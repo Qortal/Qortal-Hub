@@ -142,10 +142,40 @@ export function parseDecimalAmount(
   return { atomic, text: normalised, value: numeric };
 }
 
+/**
+ * The QORT balance that getBalanceInfo gives, in 1e-8 units. Core writes it as
+ * a bare number ("1E-8" for a tiny one), so it arrives as a JSON number, which
+ * `balanceToAtomic` doesn't read. It is exact up to 2^51 of the smallest unit,
+ * 22.5 million QORT. One that can't be read is 0, so it never funds a payment.
+ */
+export function qortBalanceToAtomic(balance: unknown): bigint {
+  try {
+    return parseDecimalAmount(balance, { allowZero: true }).atomic;
+  } catch {
+    return BigInt(0);
+  }
+}
+
 export class FeeNotApprovedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'FeeNotApprovedError';
+  }
+}
+
+/**
+ * A fee the node gave (decimal text) in 1e-8 units, to add to others or to an
+ * amount. Throws FeeNotApprovedError when it can't be read.
+ */
+export function feeToAtomic(fee: unknown): bigint {
+  try {
+    return parseDecimalAmount(fee, { allowZero: true }).atomic;
+  } catch {
+    throw new FeeNotApprovedError(
+      i18n.t('question:message.error.fee_invalid', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
 }
 
@@ -306,6 +336,22 @@ export function parseAssetId(value: unknown): number {
     if (Number.isSafeInteger(id)) return id;
   }
   throw new InvalidAssetIdError();
+}
+
+/** The asset id of QORT, the asset that pays the fees. */
+const QORT_ASSET_ID = 0;
+
+/**
+ * What a transfer needs from the QORT balance, in 1e-8 units. Core takes the
+ * amount and the fee of a QORT transfer from one balance; of another asset,
+ * only the fee is QORT.
+ */
+export function qortNeededForTransfer(
+  assetId: number,
+  amountAtomic: bigint,
+  feeAtomic: bigint
+): bigint {
+  return assetId === QORT_ASSET_ID ? amountAtomic + feeAtomic : feeAtomic;
 }
 
 /** Core's limit for a registered name, in UTF-8 bytes. */

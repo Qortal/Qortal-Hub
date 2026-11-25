@@ -27,6 +27,7 @@ import {
   checkSignedTransactionFee,
   checkValueTransferFee,
   FeeNotApprovedError,
+  feeToAtomic,
   formatAtomicAmount,
   InvalidAmountError,
   InvalidAssetIdError,
@@ -36,6 +37,8 @@ import {
   MAX_VALUE_TRANSFER_FEE_QORT,
   parseAssetId,
   parseDecimalAmount,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   recipientDisplayLabel,
   recipientFromNameRecord,
   TRANSFER_ASSET_TX_TYPE,
@@ -289,6 +292,77 @@ describe('balanceToAtomic', () => {
     [true],
   ])('reads %j as nothing to spend', (balance) => {
     expect(balanceToAtomic(balance)).toBe(BigInt(0));
+  });
+});
+
+describe('qortBalanceToAtomic', () => {
+  it.each([
+    // The text Core answers, and what it is in 1e-8 units.
+    ['0E-8', BigInt(0)],
+    ['1E-8', BigInt(1)],
+    ['0.00000100', BigInt(100)],
+    ['0.29000000', BigInt(29000000)],
+    ['3.25000000', BigInt(325000000)],
+    ['10587774.74999999', BigInt('1058777474999999')],
+    ['22517998.13685248', BigInt('2251799813685248')],
+  ])('reads the JSON number %s exactly', (body, atomic) => {
+    expect(qortBalanceToAtomic(JSON.parse(body))).toBe(atomic);
+  });
+
+  it('reads decimal text', () => {
+    expect(qortBalanceToAtomic('3.25000000')).toBe(BigInt(325000000));
+  });
+
+  it.each([
+    [undefined],
+    [null],
+    [''],
+    ['abc'],
+    ['NaN'],
+    ['0x64'],
+    [Number.NaN],
+    [Number.POSITIVE_INFINITY],
+    [-1],
+    [{}],
+    [{ error: 102 }],
+    [['100']],
+    [true],
+  ])('reads %j as nothing to spend', (balance) => {
+    expect(qortBalanceToAtomic(balance)).toBe(BigInt(0));
+  });
+});
+
+describe('feeToAtomic', () => {
+  it.each([
+    ['0.01000000', BigInt(1000000)],
+    ['0.00000001', BigInt(1)],
+    // A node may ask for no fee.
+    ['0.00000000', BigInt(0)],
+  ])('reads the fee %s', (fee, atomic) => {
+    expect(feeToAtomic(fee)).toBe(atomic);
+  });
+
+  // 'NaN' is what getFee gives for a node answer that isn't a number.
+  it.each([['NaN'], [''], ['-0.01'], [undefined], [null], [Number.NaN]])(
+    'refuses %j as an invalid fee',
+    (fee) => {
+      expect(() => feeToAtomic(fee)).toThrow(FeeNotApprovedError);
+      expect(() => feeToAtomic(fee)).toThrow(/fee_invalid/);
+    }
+  );
+});
+
+describe('qortNeededForTransfer', () => {
+  const amount = BigInt(325000000);
+  const fee = BigInt(1000000);
+
+  it('is the amount and the fee for QORT', () => {
+    expect(qortNeededForTransfer(0, amount, fee)).toBe(BigInt(326000000));
+  });
+
+  it('is only the fee for any other asset', () => {
+    expect(qortNeededForTransfer(1, amount, fee)).toBe(fee);
+    expect(qortNeededForTransfer(5, amount, fee)).toBe(fee);
   });
 });
 

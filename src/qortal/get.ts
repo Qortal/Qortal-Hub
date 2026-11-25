@@ -57,11 +57,14 @@ import {
   balanceToAtomic,
   checkSignedTransactionFee,
   checkValueTransferFee,
+  feeToAtomic,
   formatAtomicAmount,
   parseAssetId,
   parseDecimalAmount,
   type ParsedAmount,
   InvalidRecipientError,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   RecipientInvisibleCharactersError,
   recipientDisplayLabel,
 } from '../transactions/paymentSafety';
@@ -8326,7 +8329,9 @@ export const multiPaymentWithPrivateData = async (
   const additionalArbitraryTxsWithoutPayment =
     data?.additionalArbitraryTxsWithoutPayment || [];
   let totalAtomic = BigInt(0);
-  let fee = 0;
+  let feeAtomic = BigInt(0);
+  const paymentFeeAtomic = feeToAtomic(paymentFee);
+  const arbitraryFeeAtomic = feeToAtomic(arbitraryFee);
   for (const payment of payments) {
     const paymentRefId = uid.rnd();
     const requiredFieldsPayment = ['recipient', 'amount'];
@@ -8368,7 +8373,7 @@ export const multiPaymentWithPrivateData = async (
       paymentRefId,
     });
 
-    fee = fee + +paymentFee;
+    feeAtomic = feeAtomic + paymentFeeAtomic;
     totalAtomic = totalAtomic + parsedAmount.atomic;
 
     if (payment.arbitraryTxs && payment.arbitraryTxs.length > 0) {
@@ -8421,7 +8426,7 @@ export const multiPaymentWithPrivateData = async (
           publicKeys: [receiverPublicKey, ...additionalPublicKeys],
         });
 
-        fee = fee + +arbitraryFee;
+        feeAtomic = feeAtomic + arbitraryFeeAtomic;
       }
     }
   }
@@ -8478,7 +8483,7 @@ export const multiPaymentWithPrivateData = async (
         publicKeys: additionalPublicKeys,
       });
 
-      fee = fee + +arbitraryFee;
+      feeAtomic = feeAtomic + arbitraryFeeAtomic;
     }
   }
 
@@ -8490,7 +8495,10 @@ export const multiPaymentWithPrivateData = async (
     );
   const balance = await getBalanceInfo();
 
-  if (+balance < fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, totalAtomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
@@ -8538,7 +8546,7 @@ export const multiPaymentWithPrivateData = async (
         amount: totalAmountText,
         postProcess: 'capitalizeFirstChar',
       }),
-      fee: fee,
+      fee: formatAtomicAmount(feeAtomic),
       confirmCheckbox: true,
     },
     isFromExtension,
@@ -8728,9 +8736,13 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
   // The fee the dialog shows: no fee above the ceiling is shown, and the
   // transfer refuses a node fee higher than this one.
   checkValueTransferFee(fee);
+  const feeAtomic = feeToAtomic(fee);
   const balance = await getBalanceInfo();
 
-  if (+balance < +fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, parsedAmount.atomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
