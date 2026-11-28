@@ -50,6 +50,13 @@ export class QdnModelDownloadError extends Error {
   }
 }
 
+/** These models come through the user's own node, never the public one. */
+function ownNodeOnly(): void {
+  if (getDefaultStore().get(isRunningPublicNodeAtom)) {
+    throw new QdnModelDownloadError({ code: 'public_node' });
+  }
+}
+
 function wait(
   ms: number,
   signal: AbortSignal,
@@ -89,10 +96,9 @@ export async function downloadQdnModelWithRetries(
   for (;;) {
     if (signal.aborted) throw new QortinoInstallError('cancelled');
     options.onRetry(null);
-    // Also when Hub switched to the public node during the download.
-    if (getDefaultStore().get(isRunningPublicNodeAtom)) {
-      throw new QdnModelDownloadError({ code: 'public_node' });
-    }
+    // Before each try, and before each request to the node in it (Hub may
+    // go to the public node in the middle of a part).
+    ownNodeOnly();
     const check = checkDeviceForModel(
       await readDeviceTier(),
       await savedModelBytes(model),
@@ -110,6 +116,7 @@ export async function downloadQdnModelWithRetries(
       return await downloadQdnModel(model, {
         signal,
         verified,
+        checkNode: ownNodeOnly,
         onProgress: (progress) => {
           reached = Math.max(reached, progressScore(progress));
           options.onProgress(progress);
@@ -122,6 +129,8 @@ export async function downloadQdnModelWithRetries(
       ) {
         throw new QortinoInstallError('cancelled');
       }
+      // Hub went to the public node: another try can't change that.
+      if (e instanceof QdnModelDownloadError) throw e;
       const error = jobError(e);
       const damagedPart =
         error.code === 'checksum' ? (error.detail ?? '') : null;

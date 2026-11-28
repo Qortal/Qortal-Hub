@@ -38,7 +38,10 @@ It is off until the user opens it. Nothing is downloaded unless they ask.
     its parts are bigger than the public node carries, and it has no layout
     in smaller parts like Qortino's own model. On the public node the row
     says so and offers no Download, and a download stops if Hub switches to
-    the public node. Stop keeps the parts saved so far (and the
+    the public node: that is checked before each try and right before each
+    request to the node (asking for a part, each status check, building and
+    saving it), so no part comes through the public node. Stop keeps the
+    parts saved so far (and the
     node keeps the chunks it fetched), to carry on from; Remove deletes
     every part.
   - **A file on this computer:** "Add a model file…" opens a file picker

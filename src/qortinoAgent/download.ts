@@ -186,10 +186,18 @@ function statusPath(part: ResolvedPart): string {
 
 async function fetchResourceStatus(
   part: ResolvedPart,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  checkNode?: () => void
 ): Promise<ResourceStatusPayload | null> {
+  let url: string;
   try {
-    const res = await fetch(await createEndpoint(statusPath(part)), { signal });
+    url = await createEndpoint(statusPath(part));
+  } catch {
+    return null;
+  }
+  checkNode?.();
+  try {
+    const res = await fetch(url, { signal });
     if (!res.ok) return null;
     return (await res.json()) as ResourceStatusPayload;
   } catch {
@@ -203,9 +211,11 @@ async function fetchResourceStatus(
  */
 async function kickPartFetch(
   part: ResolvedPart,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  checkNode?: () => void
 ): Promise<void> {
   const url = await createEndpoint(`${resourcePath(part)}?async=true`);
+  checkNode?.();
   // A node that already holds the part answers with the whole file: only
   // the asking matters, so the answer is let go of unread.
   void fetch(url, { signal })
@@ -254,7 +264,8 @@ function untilCancelled<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 async function waitForPartReady(
   part: ResolvedPart,
   onPercent: (percent: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  checkNode?: () => void
 ): Promise<void> {
   let delay = 500;
   let bestChunks = -1;
@@ -264,7 +275,7 @@ async function waitForPartReady(
   for (;;) {
     if (signal?.aborted) throw new QortinoInstallError('cancelled');
 
-    const status = await fetchResourceStatus(part, signal);
+    const status = await fetchResourceStatus(part, signal, checkNode);
     const state = String(status?.status || '');
     const local = Number(status?.localChunkCount || 0);
     const total = Number(status?.totalChunkCount || 0);
@@ -298,12 +309,13 @@ async function waitForPartReady(
       Date.now() - lastAskedAt > REFETCH_AFTER_MS
     ) {
       lastAskedAt = Date.now();
-      await kickPartFetch(part, signal);
+      await kickPartFetch(part, signal, checkNode);
     }
 
     // All chunks present but not assembled yet — ask the node to build.
     if (state === 'DOWNLOADED') {
       const buildUrl = await createEndpoint(`${statusPath(part)}?build=true`);
+      checkNode?.();
       void fetch(buildUrl, { signal }).catch(() => undefined);
     }
 
@@ -317,7 +329,8 @@ async function savePart(
   part: ResolvedPart,
   relativePath: string,
   onBytes: (received: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  checkNode?: () => void
 ): Promise<void> {
   const progressHandle = await QortinoLlm.addListener(
     'downloadProgress',
@@ -339,6 +352,7 @@ async function savePart(
     const { apiKey, url } = await createNativeNodeRequest(resourcePath(part));
     // Cancelled before the transfer was asked for: there is nothing to stop.
     if (signal?.aborted) throw new QortinoInstallError('cancelled');
+    checkNode?.();
     try {
       await QortinoLlm.downloadUrl({
         ...(apiKey ? { apiKey } : {}),
@@ -470,6 +484,11 @@ type PartsDownload = {
    * Each part that passes is added.
    */
   verified?: Set<string>;
+  /**
+   * Runs right before each request to the node about a part, once its
+   * address is known; throwing stops the download there.
+   */
+  checkNode?: () => void;
 };
 
 function progressReporter(
@@ -494,7 +513,7 @@ async function downloadModelParts(
   model: QortinoModelSpec,
   options: PartsDownload
 ): Promise<void> {
-  const { signal, fetchAhead, verified } = options;
+  const { signal, fetchAhead, verified, checkNode } = options;
   const report = progressReporter(model, options.onProgress);
 
   report('locate', 1, 0, 0);
@@ -513,7 +532,7 @@ async function downloadModelParts(
   const askFor = async (i: number) => {
     if (i >= resolved.length || onDisk[i] || asked.has(i)) return;
     asked.add(i);
-    await kickPartFetch(resolved[i], signal);
+    await kickPartFetch(resolved[i], signal, checkNode);
   };
   if (fetchAhead === undefined) {
     await Promise.all(resolved.map((_, i) => askFor(i)));
@@ -542,7 +561,7 @@ async function downloadModelParts(
         continue;
       }
       verified?.delete(rel);
-      await kickPartFetch(part, signal);
+      await kickPartFetch(part, signal, checkNode);
     }
 
     await waitForPartReady(
@@ -554,13 +573,15 @@ async function downloadModelParts(
           Math.round((percent / 100) * part.sizeBytes),
           part.sizeBytes
         ),
-      signal
+      signal,
+      checkNode
     );
     await savePart(
       part,
       rel,
       (received) => report('save', index, received, part.sizeBytes),
-      signal
+      signal,
+      checkNode
     );
 
     report('verify', index, 0, part.sizeBytes);
@@ -638,6 +659,8 @@ export async function downloadQdnModel(
     signal?: AbortSignal;
     /** Parts an earlier try of this download already checked. */
     verified?: Set<string>;
+    /** Runs right before each request to the node; throwing stops it. */
+    checkNode?: () => void;
   }
 ): Promise<{ path: string }> {
   if (!isQortinoLlmNativeAvailable()) {
