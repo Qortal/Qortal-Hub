@@ -158,7 +158,9 @@
       "minting_todo": "Acuñar mantiene la cadena en marcha. La tarjeta de acuñación muestra por dónde empezar.",
       "reachable_ok": "Otros nodos se conectan al tuyo (entrantes ahora: {{inbound}}).",
       "reachable_todo": "Aún no se ha conectado ningún otro nodo al tuyo. Abrir el puerto {{port}} en tu router se lo permite.",
+      "reachable_todo_no_port": "Aún no se ha conectado ningún otro nodo al tuyo. Abrir el puerto de Core en tu router se lo permite.",
       "reachable_todo_upnp_off": "Aún no se ha conectado ningún otro nodo al tuyo. Abrir el puerto {{port}} en tu router, o activar UPnP en los ajustes de Core, se lo permite.",
+      "reachable_todo_upnp_off_no_port": "Aún no se ha conectado ningún otro nodo al tuyo. Abrir el puerto de Core en tu router, o activar UPnP en los ajustes de Core, se lo permite.",
       "reachable_unknown": "Aún es pronto para saber si otros nodos pueden llegar al tuyo.",
       "relay_ok": "El modo relé está activado: tu nodo pasa datos de QDN a otros.",
       "relay_todo": "El modo relé está desactivado. Con él activado, tu nodo pasa datos de QDN a otros.",
@@ -174,6 +176,7 @@
       "keys": "claves de acuñación en este nodo",
       "minting": "Este nodo está acuñando.",
       "no_key": "Este nodo aún no tiene ninguna clave de acuñación.",
+      "no_status": "Este nodo tiene una clave de acuñación, pero su estado no está disponible, así que Hub no puede saber si está acuñando.",
       "open": "abrir acuñación",
       "public": "Para acuñar necesitas tu propio nodo.",
       "syncing": "La acuñación espera a que el nodo esté sincronizado.",
@@ -199,6 +202,8 @@
       "newer_core_value": "{{version}} (pares: {{peers}})",
       "node_id": "ID del nodo",
       "processors": "procesadores",
+      "settings_failed": "No se pudieron leer los ajustes de este nodo.",
+      "settings_partly_failed": "No se pudieron leer algunos ajustes de este nodo.",
       "testnet": "Red de pruebas",
       "title": "este nodo",
       "type": "tipo",
@@ -275,7 +280,8 @@
     "side_panel_label": "nodo",
     "status": {
       "height": "Bloque {{height}}",
-      "peers": "Pares: {{peers}}"
+      "peers": "Pares: {{peers}}",
+      "unavailable": "Estado no disponible"
     },
     "sync": {
       "agreement": "mismo último bloque",

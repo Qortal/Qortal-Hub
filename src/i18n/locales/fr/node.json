@@ -158,7 +158,9 @@
       "minting_todo": "La frappe fait avancer la chaîne. La carte Minage montre par où commencer.",
       "reachable_ok": "D'autres nœuds se connectent au vôtre (entrants en ce moment : {{inbound}}).",
       "reachable_todo": "Aucun autre nœud ne s'est encore connecté au vôtre. Ouvrir le port {{port}} sur votre routeur le leur permet.",
+      "reachable_todo_no_port": "Aucun autre nœud ne s'est encore connecté au vôtre. Ouvrir le port de Core sur votre routeur le leur permet.",
       "reachable_todo_upnp_off": "Aucun autre nœud ne s'est encore connecté au vôtre. Ouvrir le port {{port}} sur votre routeur, ou activer UPnP dans les réglages de Core, le leur permet.",
+      "reachable_todo_upnp_off_no_port": "Aucun autre nœud ne s'est encore connecté au vôtre. Ouvrir le port de Core sur votre routeur, ou activer UPnP dans les réglages de Core, le leur permet.",
       "reachable_unknown": "Il est trop tôt pour savoir si d'autres nœuds peuvent joindre le vôtre.",
       "relay_ok": "Le mode relais est activé : votre nœud transmet des données QDN aux autres.",
       "relay_todo": "Le mode relais est désactivé. Activé, votre nœud transmettrait des données QDN aux autres.",
@@ -174,6 +176,7 @@
       "keys": "clés de minage sur ce nœud",
       "minting": "Ce nœud frappe.",
       "no_key": "Aucune clé de minage sur ce nœud pour l'instant.",
+      "no_status": "Ce nœud a une clé de minage, mais son statut est indisponible : Hub ne peut donc pas savoir s'il frappe.",
       "open": "ouvrir le minage",
       "public": "Le minage demande votre propre nœud.",
       "syncing": "Le minage attend que le nœud soit synchronisé.",
@@ -199,6 +202,8 @@
       "newer_core_value": "{{version}} (pairs : {{peers}})",
       "node_id": "ID du nœud",
       "processors": "processeurs",
+      "settings_failed": "Impossible de lire les paramètres de ce nœud.",
+      "settings_partly_failed": "Impossible de lire certains paramètres de ce nœud.",
       "testnet": "Réseau de test",
       "title": "ce nœud",
       "type": "type",
@@ -275,7 +280,8 @@
     "side_panel_label": "nœud",
     "status": {
       "height": "Bloc {{height}}",
-      "peers": "Pairs : {{peers}}"
+      "peers": "Pairs : {{peers}}",
+      "unavailable": "Statut indisponible"
     },
     "sync": {
       "agreement": "même dernier bloc",

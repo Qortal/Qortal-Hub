@@ -33,7 +33,7 @@ import {
 import qortalLogoOfficial from '../../assets/sidebar/qortal-logo-official.webp';
 import qortalLogoMinting from '../../assets/sidebar/qortal-logo-official-minting.webp';
 import { NodeStateLogo } from '../Desktop/NodeStateLogo';
-import { useNodeState } from '../Desktop/nodeState';
+import { nodeStateFor } from '../Desktop/nodeState';
 import mintingWatermark from '../../assets/minting/blue-grey-menu-button2-1.png';
 import {
   quietSurfaceSx,
@@ -41,6 +41,7 @@ import {
   toneOf,
   windowBackdropSx,
   windowPaperSx,
+  type Tone,
 } from './nodeManagerLook';
 import { NodeOverview } from './NodeOverview';
 import {
@@ -49,15 +50,12 @@ import {
   OPEN_NODE_MANAGER_EVENT,
   type NodeManagerSection,
 } from './nodeManagerEvents';
-import { formatCount } from './nodeOverview';
-
-type NodeStatus = {
-  height?: number;
-  isMintingPossible?: boolean;
-  isSynchronizing?: boolean;
-  numberOfConnections?: number;
-  syncPercent?: number;
-};
+import {
+  formatCount,
+  statusFromNode,
+  syncStateOf,
+  type NodeStatus,
+} from './nodeOverview';
 
 /**
  * Keeps the Node Manager: opens it on `openNodeManager`, never while Hub is
@@ -115,13 +113,15 @@ export const NodeManager = ({
   const theme = useTheme();
   const { i18n, t } = useTranslation(['node', 'core']);
   const titleId = useId();
-  const nodeState = useNodeState();
   const selectedNode = useAtomValue(selectedNodeInfoAtom);
   const status = useAtomValue(nodeInfosAtom) as NodeStatus;
   const setOpenCoreSetup = useSetAtom(isOpenCoreSetup);
   const nodeBase = selectedNode?.url || HTTPS_EXT_NODE_QORTAL_LINK;
   const isPublic = nodeBase.includes(EXT_NODE_QORTAL_LINK);
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
+  // Only a status from this node counts: none until it sends one.
+  const nodeStatus = statusFromNode(status, nodeBase);
+  const nodeState = nodeStateFor(selectedNode?.url, nodeStatus);
 
   // The minting window is still its own: this one makes way for it.
   const openMinting = useCallback(() => {
@@ -133,9 +133,13 @@ export const NodeManager = ({
     setOpenCoreSetup(true);
   }, [onClose, setOpenCoreSetup]);
 
-  const isSyncing =
-    !!status.isSynchronizing &&
-    !(typeof status.syncPercent === 'number' && status.syncPercent >= 100);
+  const sync = syncStateOf(nodeStatus);
+  const syncTone: Tone | undefined =
+    sync === 'unavailable'
+      ? undefined
+      : sync === 'syncing'
+        ? 'syncing'
+        : 'active';
   const chipSx = (color: string) => ({
     backgroundColor: alpha(color, 0.1),
     border: `1px solid ${alpha(color, 0.24)}`,
@@ -253,47 +257,59 @@ export const NodeManager = ({
         >
           <Chip
             label={
-              isSyncing
-                ? t('node:manager.sync.syncing', {
-                    percent: status.syncPercent ?? 0,
-                  })
-                : t('node:manager.sync.synced', capitalize)
+              sync === 'unavailable'
+                ? t('node:manager.status.unavailable')
+                : sync === 'syncing'
+                  ? t('node:manager.sync.syncing', {
+                      percent: nodeStatus?.syncPercent ?? 0,
+                    })
+                  : t('node:manager.sync.synced', capitalize)
             }
             size="small"
-            sx={chipSx(toneOf(theme, isSyncing ? 'syncing' : 'active').accent)}
-          />
-          {typeof status.height === 'number' ? (
-            <Chip
-              label={t('node:manager.status.height', {
-                height: formatCount(status.height, i18n.language),
-              })}
-              size="small"
-              sx={chipSx(theme.palette.text.secondary)}
-            />
-          ) : null}
-          {typeof status.numberOfConnections === 'number' ? (
-            <Chip
-              label={t('node:manager.status.peers', {
-                peers: formatCount(status.numberOfConnections, i18n.language),
-              })}
-              size="small"
-              sx={chipSx(theme.palette.text.secondary)}
-            />
-          ) : null}
-          <Chip
-            label={t(
-              nodeState === 'minting'
-                ? 'core:core.minting'
-                : 'core:core.not_minting',
-              capitalize
-            )}
-            size="small"
             sx={chipSx(
-              nodeState === 'minting'
-                ? theme.palette.other.minting
+              syncTone
+                ? toneOf(theme, syncTone).accent
                 : theme.palette.text.secondary
             )}
           />
+          {typeof nodeStatus?.height === 'number' ? (
+            <Chip
+              label={t('node:manager.status.height', {
+                height: formatCount(nodeStatus.height, i18n.language),
+              })}
+              size="small"
+              sx={chipSx(theme.palette.text.secondary)}
+            />
+          ) : null}
+          {typeof nodeStatus?.numberOfConnections === 'number' ? (
+            <Chip
+              label={t('node:manager.status.peers', {
+                peers: formatCount(
+                  nodeStatus.numberOfConnections,
+                  i18n.language
+                ),
+              })}
+              size="small"
+              sx={chipSx(theme.palette.text.secondary)}
+            />
+          ) : null}
+          {/* Whether it mints is the status's to say, too. */}
+          {nodeStatus ? (
+            <Chip
+              label={t(
+                nodeState === 'minting'
+                  ? 'core:core.minting'
+                  : 'core:core.not_minting',
+                capitalize
+              )}
+              size="small"
+              sx={chipSx(
+                nodeState === 'minting'
+                  ? theme.palette.other.minting
+                  : theme.palette.text.secondary
+              )}
+            />
+          ) : null}
           <IconButton
             aria-label={t('core:action.close', capitalize)}
             onClick={onClose}

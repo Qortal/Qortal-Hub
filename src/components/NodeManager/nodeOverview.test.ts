@@ -17,8 +17,10 @@ import {
   settingBoolean,
   settingNumber,
   signatureAsBase64,
+  statusFromNode,
   summarizePeers,
   syncEstimate,
+  syncStateOf,
 } from './nodeOverview';
 
 // Base58.ts has no types of its own.
@@ -256,6 +258,71 @@ describe('mintingSummary', () => {
 
   it("doesn't take an unread key list for no key", () => {
     expect(mintingSummary({ ...base, keyCount: null })).toBe('unknown');
+  });
+
+  it("doesn't say a key isn't minting without the node's status", () => {
+    const noStatus = { ...base, isMintingPossible: undefined };
+    expect(mintingSummary({ ...noStatus, keyCount: 1 })).toBe('no_status');
+    // No key is no key, status or not.
+    expect(mintingSummary(noStatus)).toBe('no_key');
+    expect(mintingSummary({ ...noStatus, keyCount: null })).toBe('unknown');
+  });
+});
+
+describe('statusFromNode', () => {
+  const NODE = 'https://127.0.0.1:12391';
+  const status = { height: 2000, isSynchronizing: false, syncPercent: 100 };
+
+  it('takes a status the node in use sent', () => {
+    const fromNode = { ...status, sourceNodeUrl: NODE };
+    expect(statusFromNode(fromNode, NODE)).toBe(fromNode);
+  });
+
+  it('has none before the node sends one, or after its connection closed', () => {
+    expect(statusFromNode(undefined, NODE)).toBeNull();
+    expect(statusFromNode(null, NODE)).toBeNull();
+    // Hub empties the status when the connection closes.
+    expect(statusFromNode({}, NODE)).toBeNull();
+    expect(
+      statusFromNode({ isSynchronizing: false, sourceNodeUrl: NODE }, NODE)
+    ).toBeNull();
+  });
+
+  it("doesn't take the status of the node used before", () => {
+    expect(
+      statusFromNode(
+        { ...status, sourceNodeUrl: 'https://192.168.1.20:12391' },
+        NODE
+      )
+    ).toBeNull();
+  });
+
+  it('takes a status sent with no node chosen as the public node', () => {
+    const PUBLIC = 'https://ext-node.qortal.link';
+    const unnamed = { ...status, sourceNodeUrl: '' };
+    expect(statusFromNode(status, PUBLIC)).toBe(status);
+    expect(statusFromNode(unnamed, PUBLIC)).toBe(unnamed);
+    expect(statusFromNode(status, NODE)).toBeNull();
+  });
+});
+
+describe('syncStateOf', () => {
+  it('says unavailable without a status', () => {
+    expect(syncStateOf(null)).toBe('unavailable');
+  });
+
+  it('says syncing until the node is at 100%', () => {
+    expect(
+      syncStateOf({ height: 5, isSynchronizing: true, syncPercent: 80 })
+    ).toBe('syncing');
+    expect(
+      syncStateOf({ height: 5, isSynchronizing: true, syncPercent: 100 })
+    ).toBe('synced');
+    expect(
+      syncStateOf({ height: 5, isSynchronizing: false, syncPercent: 100 })
+    ).toBe('synced');
+    // Core leaves the percent out while the chain isn't up to date.
+    expect(syncStateOf({ height: 5, isSynchronizing: false })).toBe('syncing');
   });
 });
 

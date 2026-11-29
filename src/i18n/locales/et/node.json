@@ -158,7 +158,9 @@
       "minting_todo": "Mintimine hoiab ahelat käigus. Mintimise kaart näitab, kust alustada.",
       "reachable_ok": "Teised sõlmed ühenduvad sinu omaga (sissetulevaid praegu: {{inbound}}).",
       "reachable_todo": "Ükski teine sõlm pole veel sinu omaga ühendunud. Kui avad ruuteris pordi {{port}}, saavad nad seda teha.",
+      "reachable_todo_no_port": "Ükski teine sõlm pole veel sinu omaga ühendunud. Kui avad ruuteris Core'i pordi, saavad nad seda teha.",
       "reachable_todo_upnp_off": "Ükski teine sõlm pole veel sinu omaga ühendunud. Kui avad ruuteris pordi {{port}} või lülitad Core'i seadetes UPnP sisse, saavad nad seda teha.",
+      "reachable_todo_upnp_off_no_port": "Ükski teine sõlm pole veel sinu omaga ühendunud. Kui avad ruuteris Core'i pordi või lülitad Core'i seadetes UPnP sisse, saavad nad seda teha.",
       "reachable_unknown": "Veel on vara öelda, kas teised sõlmed sinu omani jõuavad.",
       "relay_ok": "Edastusrežiim on sees: sinu sõlm annab QDN-andmeid teistele edasi.",
       "relay_todo": "Edastusrežiim on väljas. Kui see on sees, annab sinu sõlm QDN-andmeid teistele edasi.",
@@ -174,6 +176,7 @@
       "keys": "mintimisvõtmed selles sõlmes",
       "minting": "See sõlm mindib.",
       "no_key": "Selles sõlmes pole veel mintimisvõtit.",
+      "no_status": "Selles sõlmes on mintimisvõti, kuid selle olek pole saadaval, nii et Hub ei saa öelda, kas see mindib.",
       "open": "ava mintimine",
       "public": "Mintimiseks on vaja oma sõlme.",
       "syncing": "Mintimine ootab, kuni sõlm on sünkroonitud.",
@@ -199,6 +202,8 @@
       "newer_core_value": "{{version}} (sõlmi: {{peers}})",
       "node_id": "sõlme ID",
       "processors": "protsessorid",
+      "settings_failed": "Selle sõlme seadeid ei õnnestunud lugeda.",
+      "settings_partly_failed": "Osa selle sõlme seadeid ei õnnestunud lugeda.",
       "testnet": "Testvõrk",
       "title": "see sõlm",
       "type": "tüüp",
@@ -275,7 +280,8 @@
     "side_panel_label": "sõlm",
     "status": {
       "height": "Plokk {{height}}",
-      "peers": "Partnersõlmi: {{peers}}"
+      "peers": "Partnersõlmi: {{peers}}",
+      "unavailable": "Olek pole saadaval"
     },
     "sync": {
       "agreement": "sama viimane plokk",

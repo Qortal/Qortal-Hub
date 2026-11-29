@@ -158,7 +158,9 @@
       "minting_todo": "Il minting manda avanti la catena. La scheda Minting mostra da dove partire.",
       "reachable_ok": "Altri nodi si collegano al tuo (in entrata ora: {{inbound}}).",
       "reachable_todo": "Nessun altro nodo si è ancora collegato al tuo. Aprire la porta {{port}} sul router glielo permette.",
+      "reachable_todo_no_port": "Nessun altro nodo si è ancora collegato al tuo. Aprire la porta di Core sul router glielo permette.",
       "reachable_todo_upnp_off": "Nessun altro nodo si è ancora collegato al tuo. Aprire la porta {{port}} sul router, o attivare UPnP nelle impostazioni di Core, glielo permette.",
+      "reachable_todo_upnp_off_no_port": "Nessun altro nodo si è ancora collegato al tuo. Aprire la porta di Core sul router, o attivare UPnP nelle impostazioni di Core, glielo permette.",
       "reachable_unknown": "È ancora presto per dire se altri nodi possono raggiungere il tuo.",
       "relay_ok": "La modalità relay è attiva: il tuo nodo passa i dati QDN agli altri.",
       "relay_todo": "La modalità relay è disattivata. Se attiva, il tuo nodo passa i dati QDN agli altri.",
@@ -174,6 +176,7 @@
       "keys": "chiavi di minting su questo nodo",
       "minting": "Questo nodo sta facendo minting.",
       "no_key": "Su questo nodo non c'è ancora nessuna chiave di minting.",
+      "no_status": "Questo nodo ha una chiave di minting, ma il suo stato non è disponibile, quindi Hub non può sapere se sta facendo minting.",
       "open": "apri minting",
       "public": "Per il minting serve il tuo nodo.",
       "syncing": "Il minting aspetta che il nodo sia sincronizzato.",
@@ -199,6 +202,8 @@
       "newer_core_value": "{{version}} (peer: {{peers}})",
       "node_id": "ID del nodo",
       "processors": "processori",
+      "settings_failed": "Impossibile leggere le impostazioni di questo nodo.",
+      "settings_partly_failed": "Impossibile leggere alcune impostazioni di questo nodo.",
       "testnet": "Rete di test",
       "title": "questo nodo",
       "type": "tipo",
@@ -275,7 +280,8 @@
     "side_panel_label": "nodo",
     "status": {
       "height": "Blocco {{height}}",
-      "peers": "Peer: {{peers}}"
+      "peers": "Peer: {{peers}}",
+      "unavailable": "Stato non disponibile"
     },
     "sync": {
       "agreement": "stesso ultimo blocco",

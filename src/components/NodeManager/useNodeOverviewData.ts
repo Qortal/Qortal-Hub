@@ -166,7 +166,19 @@ export type NodeSettingsSubset = {
   maxDataPeers: number | null;
   relayModeEnabled: boolean | null;
   uPnPEnabled: boolean | null;
+  /** The settings whose requests failed: not known, unlike a null answer. */
+  unread: SettingName[];
 };
+
+const SETTING_NAMES = [
+  'apiWhitelistEnabled',
+  'autoUpdateEnabled',
+  'listenPort',
+  'maxDataPeers',
+  'relayModeEnabled',
+  'uPnPEnabled',
+] as const;
+type SettingName = (typeof SETTING_NAMES)[number];
 
 const readSettings = async (
   base: string,
@@ -174,15 +186,9 @@ const readSettings = async (
 ): Promise<NodeSettingsSubset> => {
   const one = (name: string) =>
     getNodeText(base, `/admin/settings/${name}`, signal);
+  const results = await Promise.allSettled(SETTING_NAMES.map(one));
   const [whitelist, autoUpdate, listenPort, maxDataPeers, relay, uPnP] =
-    await Promise.allSettled([
-      one('apiWhitelistEnabled'),
-      one('autoUpdateEnabled'),
-      one('listenPort'),
-      one('maxDataPeers'),
-      one('relayModeEnabled'),
-      one('uPnPEnabled'),
-    ]);
+    results;
   const text = (result: PromiseSettledResult<string>) =>
     result.status === 'fulfilled' ? result.value : null;
   const settings = {
@@ -195,7 +201,10 @@ const readSettings = async (
   };
   if (Object.values(settings).every((value) => value === null))
     throw new Error('No settings read');
-  return settings;
+  const unread = SETTING_NAMES.filter(
+    (_, index) => results[index].status === 'rejected'
+  );
+  return { ...settings, unread };
 };
 
 export const OVERVIEW_INTERVALS = {
