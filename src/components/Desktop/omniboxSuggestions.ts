@@ -9,6 +9,7 @@ import {
   type QortalLink,
 } from '../../utils/qortalLink/parseQortalLink';
 import type { AppBookmark } from '../Apps/AppBookmarks/bookmarkTypes';
+import { isPrivateAppBookmark } from '../Apps/AppBookmarks/privateAppBookmarks';
 import { isAppStartBookmark } from '../Apps/AppsLauncher/launcherItems';
 import { isLauncherTab } from '../Apps/launcherTabs';
 import { resourceIdentifierKey } from '../Apps/resourceIdentifier';
@@ -301,7 +302,13 @@ export const buildOmniboxOptions = (
       };
     }),
     ...(bookmarks ?? [])
-      .filter((bookmark) => bookmark?.service && bookmark?.appName)
+      // A private app's bookmark is no page to go to: its pin stands for it.
+      .filter(
+        (bookmark) =>
+          bookmark?.service &&
+          bookmark?.appName &&
+          !isPrivateAppBookmark(bookmark)
+      )
       .map((bookmark, index) => ({
         appKey: appOpenCountKey(bookmark.service, bookmark.appName),
         option: { bookmark, kind: 'bookmark' } as OmniboxOption,

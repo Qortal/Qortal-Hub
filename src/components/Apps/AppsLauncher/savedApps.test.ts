@@ -9,7 +9,11 @@ import type {
   AppBookmarkFolder,
 } from '../AppBookmarks/bookmarkTypes';
 import { buildBookmarkLink } from '../AppBookmarks/bookmarkStorage';
-import { buildLauncherItems, removeFolderItem } from './launcherItems';
+import {
+  buildLauncherItems,
+  canBeInFolder,
+  removeFolderItem,
+} from './launcherItems';
 import { buildLauncherPins } from './launcherPins';
 import {
   changesFromOlderFields,
@@ -613,6 +617,279 @@ describe('copies saved by Hubs and GO that do not know saved apps', () => {
         readOlderFields({ sortablePinnedApps: fields.sortablePinnedApps })
       )
     ).toBe(false);
+  });
+});
+
+/** A private app's own bookmark, as the launcher makes it for a folder. */
+const privateBookmark = (
+  id: string,
+  identifier: string,
+  folderId: string | null
+): AppBookmark => ({
+  id,
+  name: `Tool ${identifier}`,
+  service: 'DOCUMENT',
+  appName: 'Publisher',
+  identifier,
+  path: '',
+  link: buildBookmarkLink({
+    service: 'DOCUMENT',
+    appName: 'Publisher',
+    identifier,
+    path: '',
+  }),
+  folderId,
+  createdAt: 10,
+  updatedAt: 10,
+  privateApp: { groupId: 12 },
+});
+
+const TOOL_KEY = 'private|DOCUMENT|publisher|tool-1';
+
+/** A launcher with a private app put into a folder, beside a page. */
+const launcherWithPrivateApp = () =>
+  stores(
+    [app('Q-Mail'), privateApp('tool-1')],
+    [folder('f1', 'Tools')],
+    [
+      bookmark('b1', 'Q-Blog', 'blog/post-1', 'f1'),
+      privateBookmark('p1', 'tool-1', 'f1'),
+    ],
+    ['APP-Q-Mail', 'folder:f1']
+  );
+
+describe('a private app in a folder', () => {
+  it('comes back from QDN in its folder, with what decrypts it', () => {
+    const apps = savedFrom(launcherWithPrivateApp());
+    const written = JSON.parse(JSON.stringify(toSavedAppsField(apps)));
+    const read = readSavedApps({ savedApps: written })!;
+
+    expect(shows(read)).toBe(shows(apps));
+    const derived = deriveLauncher(read);
+    expect(derived.data.bookmarks).toContainEqual(
+      expect.objectContaining({
+        id: 'p1',
+        name: 'Tool tool-1',
+        service: 'DOCUMENT',
+        appName: 'Publisher',
+        identifier: 'tool-1',
+        path: '',
+        folderId: 'f1',
+        privateApp: { groupId: 12 },
+      })
+    );
+    // The launcher shows the pinned app in that folder.
+    const [, tools] = buildLauncherItems(
+      buildLauncherPins(derived.pins, []),
+      { ...derived.data, updatedAt: 0 },
+      { order: derived.order, openFolders: [] }
+    );
+    expect(
+      tools.type === 'folder' &&
+        tools.children.map((child) => child.pin?.app.privateAppProperties)
+    ).toEqual([undefined, privateApp('tool-1').privateAppProperties]);
+  });
+
+  it('is saved where Hubs that don’t know it look for no page, so they skip it', () => {
+    const written = toSavedAppsField(savedFrom(launcherWithPrivateApp()));
+    const record = written.bookmarks.find(
+      (entry) => (entry as { id?: string }).id === 'p1'
+    );
+    // No `service` or `appName` of its own: a Hub reading bookmarks for
+    // pages finds none here, and leaves the record out.
+    expect(record).toEqual({
+      k: TOOL_KEY,
+      id: 'p1',
+      name: 'Tool tool-1',
+      privateApp: {
+        service: 'DOCUMENT',
+        name: 'Publisher',
+        identifier: 'tool-1',
+        groupId: 12,
+      },
+      folder: 'f1',
+      pos: expect.any(String),
+      at: 100,
+    });
+  });
+
+  it('skips a private app’s record without its group, rather than take it for a page', () => {
+    const read = readSavedApps({
+      savedApps: {
+        v: 1,
+        pins: [],
+        folders: [],
+        bookmarks: [
+          {
+            k: TOOL_KEY,
+            id: 'p1',
+            name: 'Tool',
+            privateApp: {
+              service: 'DOCUMENT',
+              name: 'Publisher',
+              identifier: 'tool-1',
+            },
+            folder: null,
+            pos: 'V',
+            at: 5,
+          },
+          {
+            k: 'DOCUMENT|publisher|tool-2|',
+            id: 'p2',
+            name: 'Tool',
+            service: 'DOCUMENT',
+            appName: 'Publisher',
+            identifier: 'tool-2',
+            privateApp: { groupId: '' },
+            folder: null,
+            pos: 'V',
+            at: 5,
+          },
+        ],
+      },
+    })!;
+    expect(read.bookmarks.size).toBe(0);
+  });
+
+  it('records nothing after a round trip, and a new group when it has one', () => {
+    const apps = savedFrom(launcherWithPrivateApp());
+    expect(recordStores(apps, deriveLauncher(apps), () => 999).isChanged).toBe(
+      false
+    );
+
+    const launcher = launcherWithPrivateApp();
+    const regrouped = {
+      ...launcher,
+      data: {
+        ...launcher.data,
+        bookmarks: launcher.data.bookmarks.map((entry) =>
+          entry.id === 'p1' ? { ...entry, privateApp: { groupId: 13 } } : entry
+        ),
+      },
+    };
+    const result = recordStores(apps, regrouped, () => 999);
+    expect([...result.changed.bookmarks.keys()]).toEqual([TOOL_KEY]);
+    expect(result.changed.bookmarks.get(TOOL_KEY)).toMatchObject({
+      privateApp: { groupId: 13 },
+      at: 999,
+    });
+  });
+
+  it('stays out of the fields older Hubs and GO read, where the app stays pinned', () => {
+    const apps = savedFrom(launcherWithPrivateApp());
+    const fields = olderFieldsOf(apps);
+    expect(fields.appBookmarks.bookmarks.map((entry) => entry.id)).toEqual([
+      'b1',
+    ]);
+    expect(fields.sortablePinnedApps).toContainEqual(
+      expect.objectContaining({ isPrivate: true })
+    );
+    expect(olderFieldsMatch(apps, readOlderFields(fields))).toBe(true);
+  });
+
+  it('leaves the older fields as a Hub that doesn’t know it makes them, so it finds nothing changed', () => {
+    const apps = savedFrom(launcherWithPrivateApp());
+    const field = JSON.parse(JSON.stringify(toSavedAppsField(apps)));
+    // That Hub reads saved apps without the private app's record.
+    const seenThere = readSavedApps({
+      savedApps: {
+        ...field,
+        bookmarks: field.bookmarks.filter(
+          (entry: { privateApp?: unknown }) => !entry.privateApp
+        ),
+      },
+    })!;
+
+    expect(
+      olderFieldsMatch(seenThere, readOlderFields(olderFieldsOf(apps)))
+    ).toBe(true);
+  });
+
+  it('is kept when a copy from a Hub or GO that doesn’t know it is taken in', () => {
+    const base = savedFrom(launcherWithPrivateApp());
+    const go = olderFieldsOf(base);
+    // GO renamed the folder, never having seen the private app in it.
+    go.appBookmarks.folders = go.appBookmarks.folders.map((entry) => ({
+      ...entry,
+      name: 'Kit',
+    }));
+
+    const result = changesFromOlderFields(base, readOlderFields(go), 500);
+
+    expect(result.changed.bookmarks.size).toBe(0);
+    const derived = deriveLauncher(result.apps);
+    expect(derived.data.folders.map((entry) => entry.name)).toEqual(['Kit']);
+    expect(derived.data.bookmarks).toContainEqual(
+      expect.objectContaining({
+        id: 'p1',
+        folderId: 'f1',
+        privateApp: { groupId: 12 },
+      })
+    );
+  });
+
+  it('goes when such a copy unpinned its app, which that client showed in the row', () => {
+    const base = savedFrom(launcherWithPrivateApp());
+    const go = olderFieldsOf(base);
+    go.sortablePinnedApps = go.sortablePinnedApps.filter(
+      (entry) => !entry.isPrivate
+    );
+
+    const result = changesFromOlderFields(base, readOlderFields(go), 500);
+
+    const derived = deriveLauncher(result.apps);
+    expect(derived.pins.some((entry) => entry.isPrivate)).toBe(false);
+    expect(
+      derived.data.bookmarks.filter((entry) => !!entry.privateApp)
+    ).toEqual([]);
+  });
+
+  it('keeps an identifier written "default" as it is, and its folder', () => {
+    const helper = privateApp('default');
+    expect(canBeInFolder(buildLauncherPins([helper], [])[0])).toBe(true);
+    const apps = savedFrom(
+      stores(
+        [app('Q-Mail'), helper],
+        [folder('f1', 'Tools')],
+        [privateBookmark('p1', 'default', 'f1')],
+        ['APP-Q-Mail', 'folder:f1']
+      )
+    );
+
+    const written = JSON.parse(JSON.stringify(toSavedAppsField(apps)));
+    const read = readSavedApps({ savedApps: written })!;
+
+    expect(
+      deriveLauncher(read).data.bookmarks.filter((entry) => !!entry.privateApp)
+    ).toEqual([
+      expect.objectContaining({
+        id: 'p1',
+        identifier: 'default',
+        folderId: 'f1',
+      }),
+    ]);
+  });
+
+  it('goes with its folder when such a copy removed the folder', () => {
+    const base = savedFrom(launcherWithPrivateApp());
+    const go = olderFieldsOf(base);
+    // Removing the folder put the page it held in the row.
+    go.appBookmarks.folders = [];
+    go.appBookmarks.bookmarks = go.appBookmarks.bookmarks.map((entry) => ({
+      ...entry,
+      folderId: null,
+    }));
+    go.launcherOrder = go.launcherOrder.filter((key) => key !== 'folder:f1');
+
+    const result = changesFromOlderFields(base, readOlderFields(go), 500);
+
+    expect(result.changed.bookmarks.get(TOOL_KEY)).toEqual({
+      k: TOOL_KEY,
+      removed: true,
+      at: 500,
+    });
+    // The app itself stays pinned, now in the row.
+    expect(pinNames(result.apps)).toContain('tool-1');
   });
 });
 

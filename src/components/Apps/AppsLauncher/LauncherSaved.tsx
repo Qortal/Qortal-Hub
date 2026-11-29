@@ -36,12 +36,15 @@ import type {
   AppBookmarkFolder,
   AppBookmarksForAddress,
 } from '../AppBookmarks/bookmarkTypes';
+import {
+  isPrivateAppBookmark,
+  privateAppBookmarkTarget,
+} from '../AppBookmarks/privateAppBookmarks';
 import { saveToLocalStorage } from '../AppsNavBarDesktop';
-import { useLauncherTabId } from '../launcherTabs';
 import {
   LauncherBookmarkIcon,
   LauncherBookmarkTile,
-  openLauncherBookmark,
+  useOpenLauncherBookmark,
 } from './LauncherBookmarkTile';
 import { LauncherDeleteFolderDialog } from './LauncherDeleteFolderDialog';
 import {
@@ -60,6 +63,7 @@ import { LauncherFolderPanel } from './LauncherFolderPanel';
 import {
   applyLauncherDrop,
   buildLauncherItems,
+  canBeInFolder,
   createFolderWithItem,
   isFolderItemKey,
   type LauncherArrangement,
@@ -102,10 +106,15 @@ import { useLauncherView } from './useLauncherView';
 const uid = new ShortUniqueId({ length: 10 });
 
 const folderPictures = (item: LauncherFolderItem): FolderPicture[] =>
-  item.children.map((child) => ({
-    key: child.key,
-    appName: child.bookmark.appName,
-  }));
+  item.children.map((child) =>
+    isPrivateAppBookmark(child.bookmark)
+      ? // A private app's logo, or a lock until it was opened.
+        {
+          key: child.key,
+          src: child.pin?.app.privateAppProperties?.logo ?? null,
+        }
+      : { key: child.key, appName: child.bookmark.appName }
+  );
 
 const folderLabel = (item: LauncherFolderItem) =>
   `${item.folder.name} · ${item.children.length}`;
@@ -151,7 +160,7 @@ export const LauncherSaved = ({
   const [view, setView] = useLauncherView(myAddress);
   const countEdit = useCountLauncherEdit(myAddress);
   const openPin = useOpenLauncherPin();
-  const launcherTabId = useLauncherTabId();
+  const openBookmark = useOpenLauncherBookmark();
 
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [drop, setDrop] = useState<LauncherDrop | null>(null);
@@ -234,13 +243,17 @@ export const LauncherSaved = ({
       data: bookmarks,
       view,
       newFolder: { id: uid.rnd(), name: newFolderName },
-      // An app in a folder is a bookmark of the app's start page.
-      makeBookmark: (pin: LauncherPin): AppBookmark => {
-        const target = {
-          service: String(pin.app.service),
-          appName: String(pin.app.name),
-          path: '',
-        };
+      // An app in a folder is a bookmark of the app's start page, and a
+      // private app one of itself, with what decrypts it.
+      makeBookmark: (pin: LauncherPin): AppBookmark | null => {
+        const target = pin.app.isPrivate
+          ? privateAppBookmarkTarget(pin.app.privateAppProperties)
+          : {
+              service: String(pin.app.service),
+              appName: String(pin.app.name),
+              path: '',
+            };
+        if (!target) return null;
         return {
           ...target,
           id: uid.rnd(),
@@ -317,11 +330,9 @@ export const LauncherSaved = ({
   const openItem = useCallback(
     (item: LauncherLeafItem) => {
       if (item.pin) void openPin(item.pin.app);
-      else if (item.type === 'bookmark') {
-        openLauncherBookmark(item.bookmark, launcherTabId);
-      }
+      else if (item.type === 'bookmark') void openBookmark(item.bookmark);
     },
-    [launcherTabId, openPin]
+    [openBookmark, openPin]
   );
 
   const startRenaming = useCallback(
@@ -445,7 +456,7 @@ export const LauncherSaved = ({
         id={item.key}
         key={item.key}
         mark={dropMarkFor(drop, item.key)}
-        staysInRow={!!item.pin?.app.isPrivate}
+        staysInRow={!!item.pin && !canBeInFolder(item.pin)}
       >
         {(buttonProps) =>
           item.pin ? (

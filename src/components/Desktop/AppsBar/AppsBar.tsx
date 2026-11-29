@@ -69,10 +69,15 @@ type AppsBarProps = {
 
 /** The small pictures on a folder: the apps of the bookmarks it holds. */
 const folderPicturesOf = (item: AppsBarFolderItem): FolderPicture[] =>
-  item.items.map(({ bookmark }) => ({
-    key: bookmark.id,
-    appName: bookmark.appName,
-  }));
+  item.items.map(({ bookmark, privateApp }) =>
+    privateApp
+      ? // A private app's logo, or a lock until it was opened.
+        {
+          key: bookmark.id,
+          src: privateApp.privateAppProperties?.logo ?? null,
+        }
+      : { key: bookmark.id, appName: bookmark.appName }
+  );
 
 /** The picture of one item: the pinned app's, the folder's or the app's. */
 const AppsBarIcon = ({
@@ -87,6 +92,9 @@ const AppsBarIcon = ({
   }
   if (item.type === 'folder') {
     return <LauncherFolderIcon pictures={folderPicturesOf(item)} size={size} />;
+  }
+  if (item.privateApp) {
+    return <LauncherPinIcon app={item.privateApp} size={size} />;
   }
   return <LauncherAppIcon appName={item.bookmark.appName} size={size} />;
 };
@@ -197,6 +205,9 @@ export function AppsBar({ address }: AppsBarProps) {
       if (item.type === 'folder') return;
       if (item.type === 'pin') {
         if (!(await openPin(item.pin))) return;
+      } else if (item.privateApp) {
+        // A private app opens decrypted, as its pin does.
+        if (!(await openPin(item.privateApp))) return;
       } else {
         executeEvent('addTab', { data: bookmarkTabData(item.bookmark) });
       }
@@ -251,7 +262,11 @@ export function AppsBar({ address }: AppsBarProps) {
       return t('core:bookmarks.bookmark_count', { count: item.items.length });
     }
     if (item.type === 'bookmark') {
-      return bookmarkSubtitle(item.bookmark, labelOfService);
+      return bookmarkSubtitle(
+        item.bookmark,
+        labelOfService,
+        t('core:app_private', { postProcess: 'capitalizeFirstChar' })
+      );
     }
     return '';
   };
