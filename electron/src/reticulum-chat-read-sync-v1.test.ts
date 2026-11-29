@@ -256,8 +256,8 @@ class OwnDevices {
 }
 
 /** Takes a database back to a Hub that kept no read receipts of their own. */
-function dropReadReceiptTables(device: Device): void {
-  const db = new Database(device.dbPath);
+function dropReadReceiptTables(dbPath: string): void {
+  const db = new Database(dbPath);
   db.exec(`
     DROP TABLE reticulum_chat_read_receipts;
     DROP TABLE reticulum_chat_read_coverage_devices;
@@ -1160,7 +1160,7 @@ describe('read state with an own device that sends no read coverage', () => {
 
     // The phone passes on every receipt it holds when it starts.
     later(1_000);
-    await account.restart(hub, () => dropReadReceiptTables(hub));
+    await account.restart(hub, () => dropReadReceiptTables(hub.dbPath));
     await account.restart(phone);
     await account.replay(phone);
 
@@ -1193,7 +1193,7 @@ describe('read state with an own device that sends no read coverage', () => {
     await account.read(laptop, first.timestamp);
 
     later(1_000);
-    await account.restart(hub, () => dropReadReceiptTables(hub));
+    await account.restart(hub, () => dropReadReceiptTables(hub.dbPath));
     await account.restart(phone);
     await account.replay(phone);
 
@@ -1236,7 +1236,7 @@ describe('read state with an own device that sends no read coverage', () => {
     later();
     await account.read(laptop, second.timestamp);
     later(1_000);
-    await account.restart(hub, () => dropReadReceiptTables(hub));
+    await account.restart(hub, () => dropReadReceiptTables(hub.dbPath));
     phone.online = true;
     await account.restart(phone);
     await account.replay(phone);
@@ -1310,6 +1310,60 @@ describe('known read receipts', () => {
       expect(read(now + 2, 6_000)).toBe(true);
       describe(now + 2);
       expect(readUpTo()).toBe(4_000);
+    } finally {
+      db.close();
+      fs.rmSync(root, { recursive: true });
+    }
+  });
+
+  it('takes the receipts a database had before for described, once', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rchat-read-receipts-'));
+    const dbPath = path.join(root, 'reticulum-chat.db');
+    let db = new ReticulumChatDatabase(dbPath);
+    const keep = (signedAt: number, channelId?: string) =>
+      db.upsertDeviceReadState({
+        ownerAddress: 'Qme',
+        scopeType: 'group',
+        scopeId: `${GROUP_ID}:${channelId ?? CHANNEL_ID}`,
+        groupId: GROUP_ID,
+        channelId,
+        upToTimestamp: signedAt - 1_000,
+        signedAt,
+        authorPublicKey: 'key',
+        signature: 'signature',
+      });
+    const described = (signedAt: number, channelId = CHANNEL_ID) =>
+      db.isReadReceiptDescribed(GROUP_ID, channelId, 'Qme', signedAt);
+    try {
+      // The receipts kept for each channel, one stored without its channel,
+      // and coverage that names an older receipt.
+      keep(5_000);
+      keep(6_000, 'side');
+      db.applyRemoteAuthorReadCoverage(
+        GROUP_ID,
+        CHANNEL_ID,
+        [
+          {
+            authorAddress: 'Qauthor',
+            authorStreamId: 'a'.repeat(32),
+            coveredSeq: 1,
+          },
+        ],
+        'Qme',
+        4_000
+      );
+      db.close();
+      dropReadReceiptTables(dbPath);
+      db = new ReticulumChatDatabase(dbPath);
+      expect(described(5_000)).toBe(true);
+      expect(described(6_000, 'side')).toBe(true);
+      expect(described(4_000)).toBe(true);
+
+      // Later receipts are described by what happens to them, not by a start.
+      keep(7_000);
+      db.close();
+      db = new ReticulumChatDatabase(dbPath);
+      expect(described(7_000)).toBe(false);
     } finally {
       db.close();
       fs.rmSync(root, { recursive: true });
