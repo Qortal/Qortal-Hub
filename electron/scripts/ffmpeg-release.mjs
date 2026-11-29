@@ -75,9 +75,9 @@ export const programName = (target, program) =>
 
 /**
  * Whether resources/ffmpeg/<target> holds both programs, built by this
- * recipe (its BUILD_INFO.json says so). With `release`, also with the AV1
- * parts a package carries (SVT-AV1 and dav1d): one built without them (no
- * --release, cmake or meson missing) is built again.
+ * recipe (its BUILD_INFO.json says so). With `release`, also with every
+ * part a package carries (SVT-AV1, Opus and dav1d): one built without AV1
+ * reading (no --release, meson missing) is built again.
  */
 export function isFolderCurrent(dir, target, recipe, { release = false } = {}) {
   try {
@@ -85,7 +85,8 @@ export function isFolderCurrent(dir, target, recipe, { release = false } = {}) {
       fs.readFileSync(path.join(dir, 'BUILD_INFO.json'), 'utf8')
     );
     if (info?.target !== target || info?.recipe !== recipe) return false;
-    if (release && !(info.sources?.svtav1 && info.sources?.dav1d)) {
+    const parts = ['svtav1', 'opus', 'dav1d'];
+    if (release && !parts.every((name) => info.sources?.[name])) {
       return false;
     }
     return ['ffmpeg', 'ffprobe'].every((program) =>

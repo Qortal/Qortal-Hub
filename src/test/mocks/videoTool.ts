@@ -129,8 +129,6 @@ export function createFakeVideoTool(): FakeVideoTool {
       available: true as const,
       ffmpegVersion: 'test',
       freeBytes: 100 * 1024 ** 3,
-      av1: true,
-      cpuThreads: 16,
       canPause: true,
     })),
     addFiles: vi.fn(

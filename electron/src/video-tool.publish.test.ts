@@ -147,7 +147,6 @@ describe('publishing a converted video when Electron main refuses the request', 
       fetch: nodeFetch,
       showSaveDialog: vi.fn(async () => ({ canceled: true })),
       freeBytes: async () => 1024 * 1024 * MiB,
-      cpuThreads: () => 16,
       platform: 'linux',
       // The node Hub uses (its origin is in the main window's CSP).
       allowEndpoint: (endpoint) =>

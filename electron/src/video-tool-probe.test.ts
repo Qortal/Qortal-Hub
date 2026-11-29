@@ -176,7 +176,7 @@ describe('summarizeProbe', () => {
     expect(probeOf([videoStream()]).playableAsIs).toBe(true);
   });
 
-  it('is playable as is in AV1 too, at 8 or 10 bits, with AAC sound', () => {
+  it('is playable as is in AV1 too, at 8 or 10 bits, with AAC or Opus sound', () => {
     expect(
       probeOf([videoStream({ codec_name: 'av1', pix_fmt: 'yuv420p' })])
         .playableAsIs
@@ -191,11 +191,18 @@ describe('summarizeProbe', () => {
         { index: 1, codec_type: 'audio', codec_name: 'aac', channels: 2 },
       ]).playableAsIs
     ).toBe(true);
-    // Opus sound, 4:4:4, or HEVC: converted.
+    // Opus plays in an MP4 as AAC does.
     expect(
       probeOf([
         videoStream({ codec_name: 'av1' }),
         { index: 1, codec_type: 'audio', codec_name: 'opus', channels: 2 },
+      ]).playableAsIs
+    ).toBe(true);
+    // Other sound, 4:4:4, or HEVC: converted.
+    expect(
+      probeOf([
+        videoStream({ codec_name: 'av1' }),
+        { index: 1, codec_type: 'audio', codec_name: 'vorbis', channels: 2 },
       ]).playableAsIs
     ).toBe(false);
     expect(

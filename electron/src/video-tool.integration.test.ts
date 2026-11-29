@@ -157,7 +157,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       '-i',
       'testsrc2=size=640x360:rate=25',
       '-t',
-      '3',
+      '10',
       '-c:v',
       'mpeg4',
       '-b:v',
@@ -294,9 +294,15 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     }
   }
 
-  it('reports the shipped ffmpeg, which writes AV1', async () => {
-    const status = await service.status();
-    expect(status).toMatchObject({ available: true, av1: true });
+  it('reports the shipped ffmpeg, which writes AV1 and Opus', async () => {
+    expect(await service.status()).toMatchObject({ available: true });
+    const encoders = execFileSync(shippedFfmpeg, [
+      '-hide_banner',
+      '-encoders',
+    ]).toString('utf8');
+    expect(encoders).toMatch(/\blibsvtav1\b/);
+    expect(encoders).toMatch(/\blibopus\b/);
+    expect(encoders).not.toMatch(/\blibx264\b/);
   });
 
   it('converts to AV1 with SVT-AV1, in one pass, on a fine clock', async () => {
@@ -306,13 +312,12 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     const job = service.startJob(OWNER, {
       sourceId: clip.id,
       quality: '360',
-      codec: 'av1',
       subtitles: [],
       sizeLimitBytes: 2 * 1024 * 1024 * 1024,
     });
     const done = await finished(job.jobId);
     expect(done.errorDetail).toBeUndefined();
-    expect(done.plan).toMatchObject({ codec: 'av1', twoPass: false });
+    expect(done.plan).toMatchObject({ codec: 'av1' });
     expect(done.output).toMatchObject({
       codec: 'av1',
       width: 640,
@@ -351,7 +356,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(times.every((time, i) => i === 0 || time > times[i - 1])).toBe(true);
   }, 90_000);
 
-  it('converts an MKV with AC-3 and subtitles into a faststart H.264/AAC MP4', async () => {
+  it('converts an MKV with AC-3 and subtitles into a faststart AV1/Opus MP4', async () => {
     const [clip, czech] = await service.addFiles(OWNER, [
       { path: path.join(work, 'clip.mkv'), name: 'clip.mkv' },
       { path: path.join(work, 'clip.cs.srt'), name: 'clip.cs.srt' },
@@ -387,7 +392,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(done.errorDetail).toBeUndefined();
     expect(done).toMatchObject({
       phase: 'done',
-      plan: { mode: 'encode', twoPass: false, width: 320, height: 240 },
+      plan: { mode: 'encode', codec: 'av1', width: 320, height: 240 },
       output: {
         width: 320,
         height: 240,
@@ -415,8 +420,8 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     );
     const info = streamsOf(video);
     expect(info.streams.map((stream) => stream.codec_name)).toEqual([
-      'h264',
-      'aac',
+      'av1',
+      'opus',
     ]);
     expect(info.streams[0]).toMatchObject({ pix_fmt: 'yuv420p' });
     expect(info.streams[1]).toMatchObject({
@@ -468,13 +473,13 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(existsSync(video)).toBe(false);
   }, 90_000);
 
-  it('fits a tight limit with two passes and cleans the pass logs', async () => {
+  it('fits a tight limit in one capped encode and leaves nothing beside it', async () => {
     const [clip] = await service.addFiles(OWNER, [
       { path: path.join(work, 'busy.mkv'), name: 'busy.mkv' },
     ]);
-    // 3 s at 360p: the cap would be 300 kB (800 kb/s, no sound; the source
-    // has more); 250 kB forces two-pass.
-    const limit = 250_000;
+    // 10 s at 360p: the cap would be 600 kB (480 kb/s, no sound; the source
+    // has more), so 500 kB caps it to fit.
+    const limit = 500_000;
     const job = service.startJob(OWNER, {
       sourceId: clip.id,
       quality: '360',
@@ -483,17 +488,69 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     });
     const done = await finished(job.jobId);
     expect(done.errorDetail).toBeUndefined();
-    expect(done.plan).toMatchObject({ twoPass: true });
+    expect(done.phase).toBe('done');
     expect(done.output.size).toBeLessThanOrEqual(limit);
-    expect(
-      events.some(
-        (event) =>
-          event.state.jobId === job.jobId && event.state.phase === 'pass1'
-      )
-    ).toBe(true);
     const dir = path.join(work, 'userData', 'video-publisher-jobs', job.jobId);
     expect((await fs.readdir(dir)).sort()).toEqual(['subtitles', 'video.mp4']);
   }, 90_000);
+
+  it('converts a busy clip under a limit its cap fits', async () => {
+    const [clip] = await service.addFiles(OWNER, [
+      { path: path.join(work, 'busy.mkv'), name: 'busy.mkv' },
+    ]);
+    // 360p's cap, 480 kb/s with no sound, is 600 kB for 10 s: inside a
+    // 615 kB limit's budget (602.7 kB), so nothing is fitted. At SVT-AV1's
+    // own overshoot allowance this picture came out 641 kB.
+    const job = service.startJob(OWNER, {
+      sourceId: clip.id,
+      quality: '360',
+      subtitles: [],
+      sizeLimitBytes: 615_000,
+    });
+    const done = await finished(job.jobId);
+    expect(done.errorDetail).toBeUndefined();
+    expect(done.phase).toBe('done');
+    expect(done.output.size).toBeLessThanOrEqual(615_000);
+  }, 90_000);
+
+  it('keeps a 3-minute busy clip within the "at most" size the window showed', async () => {
+    make([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=640x360:rate=25',
+      '-t',
+      '180',
+      '-c:v',
+      'mpeg4',
+      '-b:v',
+      '2M',
+      '-minrate',
+      '2M',
+      '-maxrate',
+      '2M',
+      '-bufsize',
+      '2M',
+      path.join(work, 'busy180.mkv'),
+    ]);
+    const [clip] = await service.addFiles(OWNER, [
+      { path: path.join(work, 'busy180.mkv'), name: 'busy180.mkv' },
+    ]);
+    // A 2 GB limit: nothing is fitted, the cap is 360p's own 480 kb/s. At
+    // SVT-AV1's own overshoot allowance it came out 11.67 MB against the
+    // 11.22 MB the card said it would be at most.
+    const job = service.startJob(OWNER, {
+      sourceId: clip.id,
+      quality: '360',
+      subtitles: [],
+      sizeLimitBytes: 2 * 1024 * 1024 * 1024,
+    });
+    const done = await finished(job.jobId);
+    expect(done.errorDetail).toBeUndefined();
+    expect(done.phase).toBe('done');
+    // plan.estimateBytes is what the card shows as "360p, at most …".
+    expect(done.output.size).toBeLessThanOrEqual(done.plan.estimateBytes);
+  }, 120_000);
 
   it("writes an MP4's mov_text track and times MicroDVD at the video's rate", async () => {
     const [clip, micro] = await service.addFiles(OWNER, [
@@ -526,14 +583,14 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     );
   }, 90_000);
 
-  it('copies an H.264 picture, and keeps H.264 + AAC as is', async () => {
+  it('copies an H.264 picture for Original quality, and keeps H.264 + AAC as is', async () => {
     const [ac3, aac] = await service.addFiles(OWNER, [
       { path: path.join(work, 'h264-ac3.mkv'), name: 'h264-ac3.mkv' },
       { path: path.join(work, 'h264-aac.mkv'), name: 'h264-aac.mkv' },
     ]);
     const copy = service.startJob(OWNER, {
       sourceId: ac3.id,
-      quality: '720',
+      quality: 'original',
       subtitles: [],
       sizeLimitBytes: 100 * 1024 * 1024,
     });
@@ -554,7 +611,11 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       plan: { mode: 'keep' },
       output: { width: 320, height: 240, hasAudio: true },
     });
-    for (const job of [copy, keep]) {
+    // The copy's AC-3 became Opus; the kept file's AAC stays.
+    for (const [job, sound] of [
+      [copy, 'opus'],
+      [keep, 'aac'],
+    ] as const) {
       const video = path.join(
         work,
         'userData',
@@ -566,7 +627,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       expect(boxes.indexOf('moov')).toBeLessThan(boxes.indexOf('mdat'));
       expect(streamsOf(video).streams.map((s) => s.codec_name)).toEqual([
         'h264',
-        'aac',
+        sound,
       ]);
     }
   }, 90_000);

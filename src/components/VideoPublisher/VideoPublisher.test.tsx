@@ -681,7 +681,7 @@ describe('VideoPublisher', () => {
     tool.probes.set(
       'Clip.mp4',
       fakeProbe({
-        durationSec: 3600,
+        durationSec: 7200,
         video: {
           ...fakeProbe().video,
           width: 1280,
@@ -693,8 +693,6 @@ describe('VideoPublisher', () => {
     );
     renderWindow();
     await addVideos(file('Clip.mp4'));
-    // H.264: AV1 fits this hour in 500 MB even at 720p.
-    fireEvent.click(screen.getByRole('button', { name: /^H\.264/ }));
     // The one place quality is chosen: the window's, greyed above the
     // video's own size. The card has no list of its own.
     expect(
@@ -708,7 +706,7 @@ describe('VideoPublisher', () => {
         /Your videos go up to 720p, so bigger sizes are greyed out/
       )
     ).toBeInTheDocument();
-    // An hour at 720p doesn't fit 500 MB: the window's 720p steps down.
+    // Two hours at 720p don't fit 500 MB: the window's 720p steps down.
     expect(
       screen.getByText(/Too long for 720p within the limit: converts at 540p/)
     ).toBeInTheDocument();
@@ -740,51 +738,22 @@ describe('VideoPublisher', () => {
     expect(within(card('Clip')).getByText(/720p, at most/)).toBeInTheDocument();
   });
 
-  const format = (name: RegExp) => screen.getByRole('button', { name });
-  const toolStatus = (av1: boolean, cpuThreads: number) =>
-    vi.mocked(tool.status).mockResolvedValue({
-      available: true,
-      ffmpegVersion: 'test',
-      freeBytes: 100 * 1024 ** 3,
-      av1,
-      cpuThreads,
-      canPause: true,
-    });
-
-  it('converts to AV1 by default, or to H.264 when chosen', async () => {
+  it('says where a converted video plays when it is saved, and only then', async () => {
     renderWindow();
     await addVideos(file('Clip.mp4'));
-    await waitFor(() =>
-      expect(format(/^AV1/)).toHaveAttribute('aria-pressed', 'true')
+    const note = /Converting makes AV1 video/;
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this PC' }));
+    expect(screen.getByText(note)).toHaveTextContent(
+      /Nothing is published\. Converting makes AV1 video, which plays in browsers/
     );
+    // No choice of format anywhere.
     expect(
-      screen.getByText(/Often 40 % smaller than H\.264/)
-    ).toBeInTheDocument();
-    fireEvent.click(format(/^H\.264/));
-    expect(format(/^H\.264/)).toHaveAttribute('aria-pressed', 'true');
+      screen.queryByRole('button', { name: /^H\.264/ })
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByText(/Converts faster and plays everywhere/)
-    ).toBeInTheDocument();
-  });
-
-  it('picks H.264 on a PC with few threads, and says why', async () => {
-    toolStatus(true, 4);
-    renderWindow();
-    await addVideos(file('Clip.mp4'));
-    await waitFor(() =>
-      expect(
-        screen.getByText(/This PC has few processor threads \(4\)/)
-      ).toBeInTheDocument()
-    );
-    expect(format(/^H\.264/)).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('offers H.264 only when the converter has no AV1', async () => {
-    toolStatus(false, 16);
-    renderWindow();
-    await addVideos(file('Clip.mp4'));
-    await waitFor(() => expect(format(/^AV1/)).toBeDisabled());
-    expect(screen.getByText(/This Hub can't write AV1/)).toBeInTheDocument();
+      screen.queryByRole('button', { name: /^AV1/ })
+    ).not.toBeInTheDocument();
   });
 
   it('asks for approval with the resources and fee right before publishing', async () => {
@@ -1217,8 +1186,6 @@ describe('VideoPublisher', () => {
       available: true,
       ffmpegVersion: 'test',
       freeBytes: 100 * 1024 ** 3,
-      av1: true,
-      cpuThreads: 16,
       canPause: false,
     });
     renderWindow();

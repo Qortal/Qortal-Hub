@@ -343,29 +343,15 @@ describe('VideoPublisherController', () => {
     await settle();
   });
 
-  it('converts to AV1 on a fast PC, else H.264, and passes it to the job', async () => {
-    // Before the converter's status is known: H.264.
-    expect(controller.codec()).toBe('h264');
-    controller.setEncoderInfo({ av1: true, cpuThreads: 16 });
-    expect(controller.codec()).toBe('av1');
-    controller.setEncoderInfo({ av1: true, cpuThreads: 4 });
-    expect(controller.codec()).toBe('h264');
-    controller.updateSettings({ codec: 'av1' });
-    expect(controller.codec()).toBe('av1');
-    // Never AV1 when this Hub can't write it.
-    controller.setEncoderInfo({ av1: false, cpuThreads: 16 });
-    expect(controller.codec()).toBe('h264');
-
-    controller.setEncoderInfo({ av1: true, cpuThreads: 16 });
-    controller.updateSettings({ codec: null });
+  it('sends no picture format: the engine always converts to AV1', async () => {
     await controller.loadNodeLimit();
     await controller.addFiles([file('First.mp4')]);
     setShared({ category: 99 });
     controller.start(ACCOUNT);
     await settle();
-    expect(vi.mocked(tool.startJob).mock.calls[0][0]).toMatchObject({
-      codec: 'av1',
-    });
+    expect(vi.mocked(tool.startJob).mock.calls[0][0]).not.toHaveProperty(
+      'codec'
+    );
   });
 
   it('keeps a destination the user picked', async () => {
@@ -809,7 +795,7 @@ describe('VideoPublisherController', () => {
 
   describe('pausing a conversion', () => {
     it('pauses and resumes the job, and shows no time left meanwhile', async () => {
-      controller.setEncoderInfo({ av1: true, cpuThreads: 16, canPause: true });
+      controller.setEncoderInfo({ canPause: true });
       expect(controller.canPause()).toBe(true);
       await controller.addFiles([file('Film.mkv')]);
       setShared({ category: 1 });
@@ -840,7 +826,7 @@ describe('VideoPublisherController', () => {
     });
 
     it("can't pause where the converter says so, or a video that isn't converting", async () => {
-      controller.setEncoderInfo({ av1: true, cpuThreads: 16, canPause: false });
+      controller.setEncoderInfo({ canPause: false });
       expect(controller.canPause()).toBe(false);
       await controller.addFiles([file('Film.mkv')]);
       await settle();

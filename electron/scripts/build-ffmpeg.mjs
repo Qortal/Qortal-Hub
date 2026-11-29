@@ -6,12 +6,13 @@
  * - readers for MKV/WebM, MP4/MOV/3GP, AVI, WMV/ASF, FLV, MPEG-TS/PS, Ogg,
  *   MXF, DV and the usual sound and subtitle files;
  * - the common video, sound and subtitle decoders (AV1 through dav1d);
- * - SVT-AV1 and x264 (video), AAC, WebVTT/SRT and JPEG writers, and the MP4
- *   muxer;
+ * - SVT-AV1 (video), Opus (libopus) and AAC (sound), WebVTT/SRT and JPEG
+ *   writers, and the MP4 muxer;
  * - scaling, deinterlacing, rotation and overlay filters.
  *
- * ffmpeg with x264 is GPL (v2 or later), which fits Hub's GPL-3.0; SVT-AV1
- * is BSD-3-Clause-Clear with the AOMedia patent licence. The licences and
+ * Nothing GPL-only is built in, so ffmpeg is LGPL-2.1-or-later, which fits
+ * Hub's GPL-3.0; SVT-AV1 is BSD-3-Clause-Clear with the AOMedia patent
+ * licence, libopus BSD-3-Clause and dav1d BSD-2-Clause. The licences and
  * BUILD_INFO.json (versions, hashes, configure line) go next to the
  * binaries, in resources/ffmpeg/<platform>-<arch>/. No path of the machine
  * that built it is written into them (configure's paths are relative).
@@ -23,9 +24,9 @@
  * It builds this machine's own target (Linux, macOS), or win-x64 on Linux
  * (cross-built with the x86_64-w64-mingw32 toolchain); see canBuildHere.
  * Needs a C toolchain and make. nasm and pkgconf are built here when they
- * are missing; dav1d needs meson and ninja and SVT-AV1 needs cmake (taken
- * from `uv` when present). Without them AV1 decoding, or AV1 writing, is
- * left out with a warning, and the window then offers H.264 only;
+ * are missing; SVT-AV1 needs cmake and dav1d meson and ninja (taken from
+ * `uv` when present). Without cmake it stops: SVT-AV1 is the only video
+ * writer. Without meson AV1 decoding is left out with a warning, and
  * --release (packaging) stops instead. --if-needed keeps a folder this same
  * script built (its BUILD_INFO.json's recipe).
  */
@@ -56,10 +57,10 @@ export const SOURCES = {
     url: 'https://distfiles.ariadne.space/pkgconf/pkgconf-2.3.0.tar.xz',
     sha256: '3a9080ac51d03615e7c1910a0a2a8df08424892b5f13b0628a204d3fcce0ea8b',
   },
-  x264: {
-    version: 'b35605ace3ddf7c1a5d67a2eb553f034aef41d55',
-    url: 'https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2',
-    sha256: '6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224',
+  opus: {
+    version: '1.6.1',
+    url: 'https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz',
+    sha256: '6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1',
   },
   svtav1: {
     version: '2.3.0',
@@ -103,7 +104,7 @@ export const COMPONENTS = {
     adpcm_ima_qt
     ssa ass subrip srt webvtt movtext text microdvd subviewer subviewer1
     sami mpl2 realtext vplayer pjs stl jacosub dvdsub pgssub dvbsub xsub`),
-  encoder: list(`libx264 aac webvtt subrip srt mjpeg`),
+  encoder: list(`libsvtav1 libopus aac webvtt subrip srt mjpeg`),
   muxer: list(`mp4 webvtt srt image2 null`),
   parser: list(`
     h264 hevc vp8 vp9 av1 mpeg4video mpegvideo mpegaudio aac aac_latm ac3
@@ -290,7 +291,8 @@ async function main() {
       ? 'x86_64-w64-mingw32-'
       : '';
 
-  // Tools: nasm (x264's and dav1d's assembly), pkgconf (ffmpeg finds libs).
+  // Tools: nasm (SVT-AV1's and dav1d's assembly), pkgconf (ffmpeg finds
+  // libs).
   if (spawnSync('nasm', ['-v'], { env, stdio: 'ignore' }).status !== 0) {
     const dir = freshUnpack(await fetchSource('nasm', srcDir), buildDir);
     run('./configure', [`--prefix=${tools}`], { cwd: dir, env });
@@ -316,24 +318,32 @@ async function main() {
     pkgConfig = 'pkgconf';
   }
 
-  // x264
+  // libopus (the Opus writer: ffmpeg's own is experimental). Its neural
+  // extras (DRED, deep PLC, OSCE) stay off, as by default.
   {
-    const dir = freshUnpack(await fetchSource('x264', srcDir), buildDir);
+    const dir = freshUnpack(await fetchSource('opus', srcDir), buildDir);
     const flags = [
       `--prefix=${prefix}`,
       '--enable-static',
-      '--disable-cli',
-      '--enable-pic',
-      '--disable-opencl',
-      '--disable-lavf',
-      '--disable-swscale',
-      '--disable-ffms',
-      '--disable-gpac',
-      '--disable-lsmash',
+      '--disable-shared',
+      '--with-pic',
+      '--disable-doc',
+      '--disable-extra-programs',
     ];
-    if (cross)
-      flags.push('--host=x86_64-w64-mingw32', `--cross-prefix=${cross}`);
-    run('./configure', flags, { cwd: dir, env });
+    if (cross) flags.push('--host=x86_64-w64-mingw32');
+    run('./configure', flags, {
+      cwd: dir,
+      // Its own flags come on top; only the source's folder is renamed.
+      // For MinGW it also gets no _FORTIFY_SOURCE (libopus adds it for any
+      // GCC, and its checks would need libssp at ffmpeg's link), as
+      // SVT-AV1 leaves it out there.
+      env: {
+        ...env,
+        CFLAGS: `-O2 -ffile-prefix-map=${dir}=opus${
+          cross ? ' -D_FORTIFY_SOURCE=0' : ''
+        }`,
+      },
+    });
     run(make, ['-j', jobs], { cwd: dir, env });
     run(make, ['install'], { cwd: dir, env });
   }
@@ -390,8 +400,7 @@ async function main() {
     }
   }
 
-  // SVT-AV1 (the AV1 writer), needs cmake.
-  let withSvtAv1 = false;
+  // SVT-AV1 (the video writer), needs cmake.
   {
     let cmake = has('cmake') ? 'cmake' : null;
     if (!cmake && has('uv')) {
@@ -401,43 +410,41 @@ async function main() {
       }
       cmake = path.join(venv, 'bin', 'cmake');
     }
-    if (cmake) {
-      const dir = freshUnpack(await fetchSource('svtav1', srcDir), buildDir);
-      const flags = [
-        '-S',
-        '.',
-        '-B',
-        'build-hub',
-        '-DCMAKE_BUILD_TYPE=Release',
-        `-DCMAKE_INSTALL_PREFIX=${prefix}`,
-        '-DCMAKE_INSTALL_LIBDIR=lib',
-        '-DBUILD_SHARED_LIBS=OFF',
-        '-DBUILD_APPS=OFF',
-        '-DBUILD_TESTING=OFF',
-        // CMake 4 refuses the old minimum of SVT-AV1's bundled cpuinfo.
-        '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
-        // Its messages quote their source files: by name in SVT-AV1, not by
-        // the build machine's path.
-        `-DCMAKE_C_FLAGS=-ffile-prefix-map=${dir}=SVT-AV1`,
-        `-DCMAKE_CXX_FLAGS=-ffile-prefix-map=${dir}=SVT-AV1`,
-      ];
-      if (cross) {
-        flags.push(
-          '-DCMAKE_SYSTEM_NAME=Windows',
-          `-DCMAKE_C_COMPILER=${cross}gcc`,
-          `-DCMAKE_CXX_COMPILER=${cross}g++`,
-          `-DCMAKE_RC_COMPILER=${cross}windres`
-        );
-      }
-      run(cmake, flags, { cwd: dir, env });
-      run(cmake, ['--build', 'build-hub', '-j', jobs], { cwd: dir, env });
-      run(cmake, ['--install', 'build-hub'], { cwd: dir, env });
-      withSvtAv1 = true;
-    } else if (args.release) {
-      throw new Error('cmake (or uv) is needed for the AV1 writer (SVT-AV1).');
-    } else {
-      console.warn('cmake not found: building without the AV1 writer.');
+    if (!cmake) {
+      throw new Error(
+        'cmake (or uv) is needed for the video writer (SVT-AV1).'
+      );
     }
+    const dir = freshUnpack(await fetchSource('svtav1', srcDir), buildDir);
+    const flags = [
+      '-S',
+      '.',
+      '-B',
+      'build-hub',
+      '-DCMAKE_BUILD_TYPE=Release',
+      `-DCMAKE_INSTALL_PREFIX=${prefix}`,
+      '-DCMAKE_INSTALL_LIBDIR=lib',
+      '-DBUILD_SHARED_LIBS=OFF',
+      '-DBUILD_APPS=OFF',
+      '-DBUILD_TESTING=OFF',
+      // CMake 4 refuses the old minimum of SVT-AV1's bundled cpuinfo.
+      '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
+      // Its messages quote their source files: by name in SVT-AV1, not by
+      // the build machine's path.
+      `-DCMAKE_C_FLAGS=-ffile-prefix-map=${dir}=SVT-AV1`,
+      `-DCMAKE_CXX_FLAGS=-ffile-prefix-map=${dir}=SVT-AV1`,
+    ];
+    if (cross) {
+      flags.push(
+        '-DCMAKE_SYSTEM_NAME=Windows',
+        `-DCMAKE_C_COMPILER=${cross}gcc`,
+        `-DCMAKE_CXX_COMPILER=${cross}g++`,
+        `-DCMAKE_RC_COMPILER=${cross}windres`
+      );
+    }
+    run(cmake, flags, { cwd: dir, env });
+    run(cmake, ['--build', 'build-hub', '-j', jobs], { cwd: dir, env });
+    run(cmake, ['--install', 'build-hub'], { cwd: dir, env });
   }
 
   // ffmpeg
@@ -446,9 +453,6 @@ async function main() {
   const decoders = withDav1d
     ? `${COMPONENTS.decoder},libdav1d`
     : COMPONENTS.decoder;
-  const encoders = withSvtAv1
-    ? `${COMPONENTS.encoder},libsvtav1`
-    : COMPONENTS.encoder;
   // ffmpeg keeps its configure line in the binary (-buildconf): relative
   // paths and a placeholder prefix (never installed to) leave the build
   // machine's folders out of it.
@@ -459,7 +463,6 @@ async function main() {
     '--pkg-config-flags=--static',
     `--extra-cflags=-I${fromFfmpeg(path.join(prefix, 'include'))}`,
     `--extra-ldflags=-L${fromFfmpeg(path.join(prefix, 'lib'))}`,
-    '--enable-gpl',
     '--enable-static',
     '--disable-shared',
     '--disable-autodetect',
@@ -473,10 +476,11 @@ async function main() {
     '--enable-avfilter',
     '--enable-swscale',
     '--enable-swresample',
-    '--enable-libx264',
+    '--enable-libsvtav1',
+    '--enable-libopus',
     `--enable-demuxer=${COMPONENTS.demuxer}`,
     `--enable-decoder=${decoders}`,
-    `--enable-encoder=${encoders}`,
+    `--enable-encoder=${COMPONENTS.encoder}`,
     `--enable-muxer=${COMPONENTS.muxer}`,
     `--enable-parser=${COMPONENTS.parser}`,
     `--enable-bsf=${COMPONENTS.bsf}`,
@@ -484,7 +488,6 @@ async function main() {
     `--enable-filter=${COMPONENTS.filter}`,
   ];
   if (withDav1d) configure.push('--enable-libdav1d');
-  if (withSvtAv1) configure.push('--enable-libsvtav1');
   // MKV's compressed headers and PNG need zlib on every platform.
   configure.push('--enable-zlib');
   if (platform === 'linux') {
@@ -499,7 +502,7 @@ async function main() {
     );
   }
   run('./configure', configure, { cwd: dir, env });
-  checkComponents(dir, withSvtAv1 ? { encoder: 'libsvtav1' } : {});
+  checkComponents(dir);
   run(make, ['-j', jobs], { cwd: dir, env });
 
   // ffprobe on its own, with readers only: from the build above it would
@@ -577,43 +580,34 @@ async function main() {
   // Each part's licence goes beside the programs (a missing one stops the
   // build), with a NOTICE.txt saying what they are and where the source is.
   const svtDir = path.join(buildDir, `SVT-AV1-v${SOURCES.svtav1.version}`);
+  const opusDir = path.join(buildDir, `opus-${SOURCES.opus.version}`);
   const dav1dDir = path.join(buildDir, `dav1d-${SOURCES.dav1d.version}`);
   const parts = [
     {
       name: 'ffmpeg',
       title: `ffmpeg ${SOURCES.ffmpeg.version}`,
-      licence: 'GPL-2.0-or-later (built with --enable-gpl)',
+      licence: 'LGPL-2.1-or-later (built without GPL-only parts)',
       files: [
-        [dir, 'COPYING.GPLv2', 'ffmpeg-COPYING.GPLv2'],
+        [dir, 'COPYING.LGPLv2.1', 'ffmpeg-COPYING.LGPLv2.1'],
         [dir, 'LICENSE.md', 'ffmpeg-LICENSE.md'],
       ],
     },
     {
-      name: 'x264',
-      title: `x264 (${SOURCES.x264.version.slice(0, 12)})`,
-      licence: 'GPL-2.0-or-later',
+      name: 'svtav1',
+      title: `SVT-AV1 ${SOURCES.svtav1.version}`,
+      licence:
+        'BSD-3-Clause-Clear, with the Alliance for Open Media Patent License 1.0',
       files: [
-        [
-          path.join(buildDir, `x264-${SOURCES.x264.version}`),
-          'COPYING',
-          'x264-COPYING',
-        ],
+        [svtDir, 'LICENSE.md', 'svtav1-LICENSE.md'],
+        [svtDir, 'PATENTS.md', 'svtav1-PATENTS.md'],
       ],
     },
-    ...(withSvtAv1
-      ? [
-          {
-            name: 'svtav1',
-            title: `SVT-AV1 ${SOURCES.svtav1.version}`,
-            licence:
-              'BSD-3-Clause-Clear, with the Alliance for Open Media Patent License 1.0',
-            files: [
-              [svtDir, 'LICENSE.md', 'svtav1-LICENSE.md'],
-              [svtDir, 'PATENTS.md', 'svtav1-PATENTS.md'],
-            ],
-          },
-        ]
-      : []),
+    {
+      name: 'opus',
+      title: `Opus ${SOURCES.opus.version} (libopus)`,
+      licence: 'BSD-3-Clause',
+      files: [[opusDir, 'COPYING', 'opus-COPYING']],
+    },
     ...(withDav1d
       ? [
           {
@@ -666,7 +660,6 @@ async function main() {
         sources: Object.fromEntries(
           Object.entries(SOURCES)
             .filter(([name]) => name !== 'dav1d' || withDav1d)
-            .filter(([name]) => name !== 'svtav1' || withSvtAv1)
             .map(([name, source]) => [name, source])
         ),
         configure,

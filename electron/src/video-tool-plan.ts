@@ -1,10 +1,11 @@
 /**
- * Decides how a video becomes an MP4 that plays in Q-Apps (H.264 + AAC,
- * +faststart) under the node's publish limit, as ffmpeg argument lists.
+ * Decides how a video becomes an MP4 that plays in Q-Apps (AV1 + Opus,
+ * +faststart; a picture or sound that already plays is copied) under the
+ * node's publish limit, as ffmpeg argument lists.
  *
  * Pure and free of Node imports, so the renderer can import it too (for
  * example to grey out qualities a long video can't fit at): call
- * planVideoJob(probe, spec) without paths and read everything but `passes`.
+ * planVideoJob(probe, spec) without paths and read everything but `args`.
  */
 import type {
   VideoJobFailedSubtitle,
@@ -19,64 +20,74 @@ export type VideoQualityStep = {
   /** The landscape box; a portrait video uses it turned. */
   width: number;
   height: number;
+  /** SVT-AV1's CRF. */
   crf: number;
+  /** The picture's cap (`-maxrate`), kb/s. */
   maxrateKbps: number;
-  /** Two-pass never goes below this video bitrate. */
+  /** A video fitted to the limit never goes below this picture bitrate. */
   floorKbps: number;
+  /** Converted (Opus) sound. */
   audioKbps: number;
   fpsCap: number;
 };
 
-/** Largest first. */
+/**
+ * Largest first. The CRFs, caps and floors are the x264 steps the publisher
+ * had before (CRF 22–26, caps 5000–800 kb/s) at CRF + 9 and 0.6 × the
+ * bitrate: on a 2-minute scene of a 1620×1080 film, SVT-AV1 CRF 30 came
+ * within 0.3 dB of x264 CRF 22's XPSNR at 62 % of its bitrate, and CRF 36
+ * matched its SSIM at 38 % (2026-11-16). The sound is Opus at 32 kb/s less
+ * than the AAC it replaced, which sounds as good or better.
+ */
 export const VIDEO_QUALITIES: readonly VideoQualityStep[] = [
   {
     id: '1080',
     width: 1920,
     height: 1080,
-    crf: 22,
-    maxrateKbps: 5000,
-    floorKbps: 2000,
-    audioKbps: 160,
+    crf: 31,
+    maxrateKbps: 3000,
+    floorKbps: 1200,
+    audioKbps: 128,
     fpsCap: 60,
   },
   {
     id: '720',
     width: 1280,
     height: 720,
-    crf: 23,
-    maxrateKbps: 2800,
-    floorKbps: 1100,
-    audioKbps: 128,
+    crf: 32,
+    maxrateKbps: 1680,
+    floorKbps: 660,
+    audioKbps: 96,
     fpsCap: 60,
   },
   {
     id: '540',
     width: 960,
     height: 540,
-    crf: 23,
-    maxrateKbps: 1800,
-    floorKbps: 700,
-    audioKbps: 128,
+    crf: 32,
+    maxrateKbps: 1080,
+    floorKbps: 420,
+    audioKbps: 96,
     fpsCap: 30,
   },
   {
     id: '480',
     width: 854,
     height: 480,
-    crf: 24,
-    maxrateKbps: 1400,
-    floorKbps: 550,
-    audioKbps: 128,
+    crf: 33,
+    maxrateKbps: 840,
+    floorKbps: 330,
+    audioKbps: 96,
     fpsCap: 30,
   },
   {
     id: '360',
     width: 640,
     height: 360,
-    crf: 26,
-    maxrateKbps: 800,
-    floorKbps: 300,
-    audioKbps: 96,
+    crf: 35,
+    maxrateKbps: 480,
+    floorKbps: 180,
+    audioKbps: 64,
     fpsCap: 30,
   },
 ];
@@ -98,15 +109,21 @@ export const withMuxOverhead = (bytes: number): number =>
 /** Copying a picture is fine up to this much over the quality's cap. */
 const COPY_BITRATE_TOLERANCE = 1.25;
 /**
- * How many bits an H.264 re-encode may spend for each of the source's own:
- * newer codecs pack the same picture into fewer. Older ones (H.264 itself,
- * MPEG-2, MPEG-4 Part 2) count 1, a ceiling that's safe for them too.
+ * How many H.264 bits one of the source's own is worth: newer codecs pack
+ * the same picture into fewer. Older ones (H.264 itself, MPEG-2, MPEG-4
+ * Part 2) count 1, a ceiling that's safe for them too.
  */
 const H264_BITS_PER_SOURCE_BIT: Readonly<Record<string, number>> = {
   hevc: 1.5,
   vp9: 1.4,
   av1: 1.8,
 };
+/**
+ * AV1's bits for each of H.264's at the same look (the measurement above
+ * VIDEO_QUALITIES): a re-encode's cap from its source is the source's
+ * bitrate in H.264's worth times this.
+ */
+const AV1_BITRATE_SHARE = 0.6;
 /**
  * The source's cap never goes below this (a near-still picture), unless the
  * file would then outgrow the original.
@@ -119,37 +136,45 @@ const AUDIO_MIN_KBPS = 64;
  * original's sound took; under this, the picture is encoded instead.
  */
 const COPY_AUDIO_FLOOR_KBPS = 16;
-/** Original quality's x264 CRF is this much under the step's own (finer). */
+/** Original quality's CRF is this much under the step's own (finer). */
 const ORIGINAL_CRF_DROP = 4;
 /**
- * AV1 (SVT-AV1 2.3.0) against x264 on a 2-minute scene of a 1620×1080 film
- * (2026-11-16, 16 threads): preset 8 took x264 medium's time; CRF 30 came
- * within 0.3 dB of CRF 22's XPSNR at 62 % of its bitrate, and CRF 36 matched
- * its SSIM at 38 %. So AV1's caps and floors are x264's times this share,
- * and its CRF is x264's plus the offset (22 → 31 at 1080p).
+ * SVT-AV1 2.3.0's preset, on every PC. Against x264 medium on that scene,
+ * on 16 threads it took x264's time (2026-11-16); on 4 (two 3.5 GHz cores
+ * and their second threads, 2026-11-29) 47.7 s against x264's 55.0 s, or
+ * 49.7 s with AVX2 only and 85.7 s with SSE4.1 only (a CPU from before
+ * 2013), at 38 % of x264's bitrate. Presets 10 and 12 took 25.5 and 18.7 s,
+ * but lost 0.9 and 1.4 dB of XPSNR at about the same size.
  */
-export const AV1_BITRATE_SHARE = 0.6;
-export const AV1_CRF_OFFSET = 9;
 export const AV1_PRESET = 8;
-/** AAC sound is copied when it's no more than this over the planned rate. */
-const AUDIO_COPY_TOLERANCE = 1.5;
-// H.264 level 4.1 limits (macroblocks per frame and per second).
-const LEVEL_41_FRAME_MBS = 8192;
-const LEVEL_41_MBS_PER_SEC = 245760;
+/**
+ * How far over its cap SVT-AV1's capped CRF may go before it reins in
+ * (`mbr-overshoot-pct`, 50 by default). At 50 a busy 10 s clip came out
+ * 117 % of a 392 kb/s cap and 128 % of 300, over the window's "at most";
+ * at 10, 94 % and 98 %. A 2-minute film scene that wanted more than its cap
+ * came out 66 % of 400 kb/s (77 % at 50) and 79 % of 250 (95 %).
+ */
+export const AV1_CAP_OVERSHOOT_PCT = 10;
+/**
+ * AAC or Opus sound (both play in Q-Apps) is copied when it's no more than
+ * this over the planned (Opus) rate: AAC takes about a third more for the
+ * same sound, so AAC keeps the copies it had at 1.5 × its own rates
+ * (160/128/96 kb/s then).
+ */
+const AUDIO_COPY_TOLERANCE = 2;
+/** Sound that plays in Q-Apps as it is, in an MP4. */
+const PLAYABLE_AUDIO_CODECS = new Set(['aac', 'opus']);
 
 export type VideoJobPaths = {
   input: string;
   /** The MP4 written. */
   video: string;
-  /** -passlogfile prefix for two-pass jobs. */
-  passLogPrefix: string;
   subtitle: (id: string) => string;
 };
 
 const PLACEHOLDER_PATHS: VideoJobPaths = {
   input: 'input',
   video: 'video.mp4',
-  passLogPrefix: 'passlog',
   subtitle: (id) => `subtitles/${id}.vtt`,
 };
 
@@ -168,23 +193,20 @@ export type PlannedSubtitle = {
 export type VideoPlan = VideoJobPlanSummary & {
   ok: true;
   /**
-   * ffmpeg runs in order (two for two-pass), for the video only: subtitles
-   * are written afterwards, each in its own run (subtitleStreamArgs,
-   * subtitleFileArgs), so a track that can't be converted leaves the video
-   * fine.
+   * The ffmpeg run for the video alone: subtitles are written afterwards,
+   * each in its own run (subtitleStreamArgs, subtitleFileArgs), so a track
+   * that can't be converted leaves the video fine.
    */
-  passes: string[][];
+  args: string[];
   /** The frame rate written (the source's, or capped). */
   outputFps: number;
   hasAudio: boolean;
   audioIndex: number | null;
   /** Of the planned sound, copied or encoded. */
   audioKbps: number;
-  /** Two-pass target, or an AV1 fit's cap; absent for CRF and copies. */
-  videoKbps?: number;
-  /** A one-pass encode's cap (`-maxrate`): CRF never goes above it. */
+  /** An encode's cap (`-maxrate`): CRF never goes above it. */
   maxrateKbps?: number;
-  /** AV1 capped to fit the limit (it has no two-pass here). */
+  /** Capped to fit the limit (SVT-AV1 has no two-pass in ffmpeg). */
   capFit?: boolean;
   /** The quality whose caps apply. */
   quality: VideoQualityId;
@@ -265,14 +287,6 @@ function cappedRate(fps: number, cap: number) {
   if (fps <= limit) return null;
   const divisor = Math.ceil(fps / limit);
   return { fps: fps / divisor, expression: rateExpression(fps, divisor) };
-}
-
-function h264Level(size: Size, fps: number): '4.1' | '4.2' {
-  const frameMbs = Math.ceil(size.width / 16) * Math.ceil(size.height / 16);
-  return frameMbs <= LEVEL_41_FRAME_MBS &&
-    frameMbs * fps <= LEVEL_41_MBS_PER_SEC
-    ? '4.1'
-    : '4.2';
 }
 
 const fileArg = (path: string) => `file:${path}`;
@@ -363,48 +377,47 @@ export function fpsRational(fps: number): string {
 }
 
 /**
- * The disk x264's two-pass stats need beside the MP4 while pass 2 runs: the
- * .mbtree file holds about one byte per 16×16 macroblock per frame, the .log
- * about 120 bytes per frame (both with a margin).
+ * A second run after an overshoot aims this far under the limit (or the
+ * original): even within its cap, SVT-AV1 lands a little closer to a lower
+ * one on a hard picture (a busy 10 s clip: 94 % of a 392 kb/s cap, 98 % of
+ * 300), so a retry aimed at 96 % could still land over.
  */
-export function twoPassLogBytes(plan: VideoPlan, durationSec: number): number {
-  if (!plan.twoPass || !(durationSec > 0)) return 0;
-  const frames = Math.ceil(durationSec * (plan.outputFps || 30));
-  const macroblocks = Math.ceil(plan.width / 16) * Math.ceil(plan.height / 16);
-  return Math.ceil(macroblocks * frames * 1.05 + frames * 256);
-}
-
-/** A second pass after an overshoot aims this far under the limit. */
-const RETRY_SHARE = 0.96;
+const RETRY_SHARE = 0.9;
 
 /**
- * The lower video bitrate for re-running the last pass when a result fitted
- * to the limit (two-pass, or AV1 capped to fit) came out over it, or null
+ * The lower cap for running an encode again when it came out over the
+ * limit (one capped to fit it, or one whose cap was within it), or null
  * when a retry can't help.
  */
-export function retryTwoPassKbps(
+export function retryUnderLimitKbps(
   plan: VideoPlan,
   outputBytes: number,
   sizeLimitBytes: number,
   durationSec: number
 ): number | null {
-  if (!(plan.twoPass || plan.capFit) || !plan.videoKbps || durationSec <= 0) {
+  const current = plan.maxrateKbps;
+  if (
+    plan.mode !== 'encode' ||
+    !current ||
+    durationSec <= 0 ||
+    outputBytes <= sizeLimitBytes
+  ) {
     return null;
   }
   const audioBytes = (plan.audioKbps * 1000 * durationSec) / 8;
   const target = sizeLimitBytes * RETRY_SHARE - audioBytes;
   const actual = outputBytes - audioBytes;
   if (target <= 0 || actual <= 0) return null;
-  const kbps = Math.floor((plan.videoKbps * target) / actual);
-  return kbps > 0 && kbps < plan.videoKbps ? kbps : null;
+  const kbps = Math.floor((current * target) / actual);
+  return kbps > 0 && kbps < current ? kbps : null;
 }
 
 /**
- * A lower bitrate for running an encode's last pass again when it came out
- * bigger than its original, which the window promises none does: the cap
- * (or two-pass target) scaled to land under RETRY_SHARE of the original.
- * CRF's cap binds only on hard pictures (grain, noise), and the encoder can
- * overshoot it a little. Null for copies, or when a retry can't help.
+ * A lower cap for running an encode again when it came out bigger than its
+ * original, which the window promises none does: the cap scaled to land
+ * under RETRY_SHARE of the original. CRF's cap binds only on hard pictures
+ * (grain, noise), and the encoder can overshoot it a little. Null for
+ * copies, or when a retry can't help.
  */
 export function retryUnderOriginalKbps(
   plan: VideoPlan,
@@ -412,7 +425,7 @@ export function retryUnderOriginalKbps(
   originalBytes: number,
   durationSec: number
 ): number | null {
-  const current = plan.twoPass ? plan.videoKbps : plan.maxrateKbps;
+  const current = plan.maxrateKbps;
   if (
     plan.mode !== 'encode' ||
     !current ||
@@ -430,23 +443,11 @@ export function retryUnderOriginalKbps(
   return kbps >= SOURCE_CAP_MIN_KBPS && kbps < current ? kbps : null;
 }
 
-/** An AV1 pass capped to fit, with another cap. */
+/** An encode's arguments with another cap. */
 export function withVideoCap(args: string[], kbps: number): string[] {
   const values: Record<string, string> = {
     '-maxrate': `${kbps}k`,
     '-bufsize': `${kbps * 2}k`,
-  };
-  return args.map((arg, index) =>
-    index > 0 && values[args[index - 1]] ? values[args[index - 1]] : arg
-  );
-}
-
-/** A pass's arguments with another two-pass video bitrate. */
-export function withVideoBitrate(args: string[], kbps: number): string[] {
-  const values: Record<string, string> = {
-    '-b:v': `${kbps}k`,
-    '-maxrate': `${Math.round(kbps * 1.5)}k`,
-    '-bufsize': `${kbps * 3}k`,
   };
   return args.map((arg, index) =>
     index > 0 && values[args[index - 1]] ? values[args[index - 1]] : arg
@@ -578,7 +579,7 @@ export function planVideoJob(
   };
 
   if (spec.quality === 'keep') {
-    const audioPlayable = !audio || audio.codec === 'aac';
+    const audioPlayable = !audio || PLAYABLE_AUDIO_CODECS.has(audio.codec);
     if (!probe.playableAsIs || !audioPlayable || burn) {
       return { ok: false, error: 'keep-not-allowed', detail: 'not-playable' };
     }
@@ -593,7 +594,6 @@ export function planVideoJob(
       ...sharedResult,
       mode: 'keep',
       codec: video.codec === 'av1' ? 'av1' : 'h264',
-      twoPass: false,
       outputFps: video.fps,
       // The original's own streams, repackaged: no bigger than the original.
       estimateBytes:
@@ -604,19 +604,17 @@ export function planVideoJob(
       height: display.height,
       audioKbps: audioKbpsKnown ?? 0,
       quality: stepHolding(display).id,
-      passes: [
-        [
-          ...COMMON_INPUT_ARGS,
-          '-i',
-          fileArg(paths.input),
-          '-map',
-          `0:${video.index}`,
-          ...(audio ? ['-map', `0:${audio.index}`] : []),
-          '-c',
-          'copy',
-          ...MP4_OUTPUT_ARGS,
-          fileArg(paths.video),
-        ],
+      args: [
+        ...COMMON_INPUT_ARGS,
+        '-i',
+        fileArg(paths.input),
+        '-map',
+        `0:${video.index}`,
+        ...(audio ? ['-map', `0:${audio.index}`] : []),
+        '-c',
+        'copy',
+        ...MP4_OUTPUT_ARGS,
+        fileArg(paths.video),
       ],
     };
   }
@@ -628,22 +626,23 @@ export function planVideoJob(
   if (!chosenStep) {
     return { ok: false, error: 'invalid-spec', detail: 'quality' };
   }
-  // Original quality: the source's own size (never above 1080p, level
-  // 4.1), its picture copied whenever it can be, else encoded finer than the
-  // step's own and without the step's cap. The steps keep their caps.
+  // Original quality: the source's own size (never above 1080p), its
+  // picture copied whenever it can be, else encoded finer than the step's
+  // own and without the step's cap. The steps keep their caps.
   const originalQuality = spec.quality === 'original';
   const output = fitInto(display, chosenStep);
   const step = stepHolding(output);
   const rateCap = cappedRate(video.fps, step.fpsCap);
   const outputFps = rateCap ? rateCap.fps : video.fps;
 
-  const copyAudio =
-    audio?.codec === 'aac' &&
+  const playableSound =
+    !!audio &&
+    PLAYABLE_AUDIO_CODECS.has(audio.codec) &&
     audio.channels <= 2 &&
     audioKbpsKnown !== undefined &&
     audioKbpsKnown <= step.audioKbps * AUDIO_COPY_TOLERANCE;
   // Converted sound: the step's rate, but no more than the original's own
-  // (Opus at 32 kb/s gains nothing from AAC at 128), down to AUDIO_MIN_KBPS.
+  // (a 32 kb/s sound gains nothing from 96), down to AUDIO_MIN_KBPS.
   const encodedAudioKbps =
     audioKbpsKnown !== undefined
       ? Math.min(
@@ -651,35 +650,37 @@ export function planVideoJob(
           Math.max(AUDIO_MIN_KBPS, Math.round(audioKbpsKnown))
         )
       : step.audioKbps;
-  const audioKbps = !audio ? 0 : copyAudio ? audioKbpsKnown : encodedAudioKbps;
-  const audioArgsAt = (kbps: number) =>
-    !audio
-      ? ['-an']
-      : copyAudio
-        ? ['-map', `0:${audio.index}`, '-c:a', 'copy']
-        : [
-            '-map',
-            `0:${audio.index}`,
-            '-c:a',
-            'aac',
-            '-b:a',
-            `${kbps}k`,
-            '-ac',
-            '2',
-            '-ar',
-            '48000',
-          ];
-  const audioArgs = audioArgsAt(audioKbps);
-
-  // AV1 writes the same picture in fewer bits: its caps are a share of x264's.
-  const av1 = spec.codec === 'av1';
-  const share = av1 ? AV1_BITRATE_SHARE : 1;
-  const stepMaxrateKbps = Math.round(step.maxrateKbps * share);
-  const stepFloorKbps = Math.round(step.floorKbps * share);
+  const soundFor = (copy: boolean) => {
+    const kbps = !audio ? 0 : copy ? audioKbpsKnown : encodedAudioKbps;
+    const argsAt = (at: number) =>
+      !audio
+        ? ['-an']
+        : copy
+          ? ['-map', `0:${audio.index}`, '-c:a', 'copy']
+          : [
+              '-map',
+              `0:${audio.index}`,
+              '-c:a',
+              'libopus',
+              '-b:a',
+              `${at}k`,
+              '-ac',
+              '2',
+              '-ar',
+              '48000',
+            ];
+    return { copy, kbps, argsAt };
+  };
+  // Copied when it plays as it is: beside a copied picture, and beside an
+  // encoded one unless the limit takes the bits from the picture (below).
+  const copiedSound = soundFor(playableSound);
+  const copyAudio = copiedSound.copy;
+  const audioKbps = copiedSound.kbps;
+  const audioArgsAt = copiedSound.argsAt;
 
   // Fast path: a picture that already fits is copied, only the sound is
-  // converted. H.264 with H.264 chosen (or for Original quality); AV1 with
-  // AV1 chosen (8- or 10-bit, which every AV1 player decodes).
+  // converted. AV1 (8- or 10-bit, which every AV1 player decodes); H.264
+  // only for Original quality, since AV1 at a step is smaller.
   // What the original holds besides its picture (its sound, its container):
   // a converted sound gets no more, so the file never outgrows the original.
   const soundRoomKbps =
@@ -704,11 +705,10 @@ export function planVideoJob(
       : undefined;
   const copyablePicture =
     video.codec === 'h264'
-      ? (!av1 || originalQuality) &&
+      ? originalQuality &&
         video.bitDepth === 8 &&
         (video.pixFmt === 'yuv420p' || video.pixFmt === 'yuvj420p')
       : video.codec === 'av1' &&
-        av1 &&
         (video.pixFmt === 'yuv420p' || video.pixFmt === 'yuv420p10le');
   if (
     copyablePicture &&
@@ -718,9 +718,7 @@ export function planVideoJob(
     fitsIn(display, chosenStep) &&
     sourceKbps !== undefined &&
     (originalQuality ||
-      sourceKbps <=
-        (video.codec === 'av1' ? stepMaxrateKbps : step.maxrateKbps) *
-          COPY_BITRATE_TOLERANCE) &&
+      sourceKbps <= step.maxrateKbps * COPY_BITRATE_TOLERANCE) &&
     copyEstimate !== undefined &&
     copyEstimate <= budget &&
     (!audio || copyAudio || copyAudioKbps >= COPY_AUDIO_FLOOR_KBPS)
@@ -729,7 +727,6 @@ export function planVideoJob(
       ...sharedResult,
       mode: 'copy-video',
       codec: video.codec === 'av1' ? 'av1' : 'h264',
-      twoPass: false,
       outputFps: video.fps,
       estimateBytes:
         copyBound !== undefined
@@ -739,27 +736,26 @@ export function planVideoJob(
       height: display.height,
       audioKbps: copyAudioKbps,
       quality: step.id,
-      passes: [
-        [
-          ...COMMON_INPUT_ARGS,
-          '-i',
-          fileArg(paths.input),
-          '-map',
-          `0:${video.index}`,
-          '-c:v',
-          'copy',
-          ...audioArgsAt(copyAudioKbps),
-          ...MP4_OUTPUT_ARGS,
-          fileArg(paths.video),
-        ],
+      args: [
+        ...COMMON_INPUT_ARGS,
+        '-i',
+        fileArg(paths.input),
+        '-map',
+        `0:${video.index}`,
+        '-c:v',
+        'copy',
+        ...audioArgsAt(copyAudioKbps),
+        ...MP4_OUTPUT_ARGS,
+        fileArg(paths.video),
       ],
     };
   }
 
-  // Encode. One pass at CRF with the cap when the cap fits the budget, else
-  // two-pass at the bitrate that fills it, down to the quality's floor. The
-  // cap is the quality's own (Original quality has none of its own), but
-  //  - never above what the source had, in H.264's worth: a smaller picture
+  // Encode, at CRF with the cap. When the cap doesn't fit the budget, the
+  // cap drops to the bitrate that fills it (SVT-AV1 has no two-pass in
+  // ffmpeg), down to the quality's floor. The cap is the quality's own
+  // (Original quality has none of its own), but
+  //  - never above what the source had, in AV1's worth: a smaller picture
   //    gains no detail from more bits, only size (a 1080p H.264 film of
   //    1.6 Mb/s once came out of 720p at 2.5);
   //  - never so high that the file outgrows the original, the MP4's own
@@ -767,58 +763,68 @@ export function planVideoJob(
   const sourceCapKbps =
     sourceKbps !== undefined
       ? Math.round(
-          sourceKbps * (H264_BITS_PER_SOURCE_BIT[video.codec] ?? 1) * share
+          sourceKbps *
+            (H264_BITS_PER_SOURCE_BIT[video.codec] ?? 1) *
+            AV1_BITRATE_SHARE
         )
       : undefined;
-  const originalRoomKbps =
-    duration && probe.size > MUX_OVERHEAD_BYTES
-      ? Math.floor(
-          (((probe.size - MUX_OVERHEAD_BYTES) / (1 + MUX_OVERHEAD_SHARE)) * 8) /
-            duration /
-            1000 -
-            audioKbps
-        )
-      : undefined;
-  const originalCapKbps =
-    originalRoomKbps !== undefined && originalRoomKbps > 0
-      ? originalRoomKbps
-      : undefined;
-  const caps = [
-    originalQuality ? undefined : stepMaxrateKbps,
-    sourceCapKbps,
-    originalCapKbps,
-  ].filter((cap): cap is number => cap !== undefined);
-  // The near-still floor never lifts the file over the original.
-  const capFloorKbps = Math.min(
-    SOURCE_CAP_MIN_KBPS,
-    originalCapKbps ?? SOURCE_CAP_MIN_KBPS
-  );
-  let maxrateKbps = caps.length
-    ? Math.max(capFloorKbps, Math.min(...caps))
-    : stepMaxrateKbps;
-  let capBytes = bytesAt(maxrateKbps + audioKbps);
-  let twoPassKbps: number | undefined;
+  const capsWith = (soundKbps: number) => {
+    const originalRoomKbps =
+      duration && probe.size > MUX_OVERHEAD_BYTES
+        ? Math.floor(
+            (((probe.size - MUX_OVERHEAD_BYTES) / (1 + MUX_OVERHEAD_SHARE)) *
+              8) /
+              duration /
+              1000 -
+              soundKbps
+          )
+        : undefined;
+    const originalCapKbps =
+      originalRoomKbps !== undefined && originalRoomKbps > 0
+        ? originalRoomKbps
+        : undefined;
+    const caps = [
+      originalQuality ? undefined : step.maxrateKbps,
+      sourceCapKbps,
+      originalCapKbps,
+    ].filter((cap): cap is number => cap !== undefined);
+    // The near-still floor never lifts the file over the original.
+    const capFloorKbps = Math.min(
+      SOURCE_CAP_MIN_KBPS,
+      originalCapKbps ?? SOURCE_CAP_MIN_KBPS
+    );
+    const maxrate = caps.length
+      ? Math.max(capFloorKbps, Math.min(...caps))
+      : step.maxrateKbps;
+    return {
+      maxrate,
+      fits: !duration || bytesAt(maxrate + soundKbps) <= budget,
+    };
+  };
+  // A copied sound that's bigger than its conversion would take bits from
+  // a picture fitted to the limit: then it's converted instead.
+  let sound = copiedSound;
+  let { maxrate: maxrateKbps, fits } = capsWith(sound.kbps);
+  if (!fits && sound.copy && sound.kbps > encodedAudioKbps) {
+    sound = soundFor(false);
+    ({ maxrate: maxrateKbps, fits } = capsWith(sound.kbps));
+  }
+  let capBytes = bytesAt(maxrateKbps + sound.kbps);
   let capFit = false;
-  if (duration && capBytes > budget) {
-    const fitting = Math.floor((budget * 8) / duration / 1000 - audioKbps);
-    if (fitting < stepFloorKbps) {
+  if (!fits) {
+    const fitting = Math.floor((budget * 8) / duration / 1000 - sound.kbps);
+    if (fitting < step.floorKbps) {
       return {
         ok: false,
         error: 'too-long-for-limit',
         maxDurationSec: Math.floor(
-          (budget * 8) / ((stepFloorKbps + audioKbps) * 1000)
+          (budget * 8) / ((step.floorKbps + sound.kbps) * 1000)
         ),
       };
     }
-    if (av1) {
-      // No two-pass for SVT-AV1 in ffmpeg: CRF capped at the bitrate that
-      // fits (its average stays well under the cap).
-      maxrateKbps = fitting;
-      capBytes = bytesAt(fitting + audioKbps);
-      capFit = true;
-    } else {
-      twoPassKbps = fitting;
-    }
+    maxrateKbps = fitting;
+    capBytes = bytesAt(fitting + sound.kbps);
+    capFit = true;
   }
 
   const filters: string[] = [];
@@ -848,121 +854,51 @@ export function planVideoJob(
       `overlay=x=(W-w)/2:y=H-h:eof_action=pass,${afterOverlay.join(',')}[vout]`
     : `[0:${video.index}]${[...filters, ...afterOverlay].join(',')}[vout]`;
 
-  const videoArgs = [
-    '-filter_complex',
-    graph,
-    '-map',
-    '[vout]',
-    ...(av1
-      ? [
-          '-c:v',
-          'libsvtav1',
-          '-preset',
-          String(AV1_PRESET),
-          '-pix_fmt',
-          'yuv420p',
-        ]
-      : [
-          '-c:v',
-          'libx264',
-          '-preset',
-          'medium',
-          '-profile:v',
-          'high',
-          '-level:v',
-          h264Level(output, outputFps),
-          '-pix_fmt',
-          'yuv420p',
-          '-g',
-          String(Math.max(1, Math.round(outputFps * 2))),
-        ]),
-    // Phones' variable frame rate is kept unless the rate is being capped,
-    // on a fine clock: on the frame rate's own, a film's millisecond
-    // timestamps (41/42 ms apart) landed two on one tick and played back
-    // jerkily (one film: 419 of its first 1,439 frames).
-    ...(rateCap
-      ? []
-      : ['-fps_mode', 'passthrough', '-enc_time_base:v', '1:90000']),
-  ];
-  const crf =
-    (originalQuality ? step.crf - ORIGINAL_CRF_DROP : step.crf) +
-    (av1 ? AV1_CRF_OFFSET : 0);
-  const input = ['-i', fileArg(paths.input)];
-  const summary = {
-    mode: 'encode' as const,
-    codec: av1 ? ('av1' as const) : ('h264' as const),
+  const crf = originalQuality ? step.crf - ORIGINAL_CRF_DROP : step.crf;
+  return {
+    ...sharedResult,
+    mode: 'encode',
+    codec: 'av1',
     outputFps,
     width: output.width,
     height: output.height,
-    audioKbps,
+    audioKbps: sound.kbps,
     quality: step.id,
-  };
-
-  if (twoPassKbps === undefined) {
-    return {
-      ...sharedResult,
-      ...summary,
-      twoPass: false,
-      maxrateKbps,
-      ...(capFit ? { capFit: true, videoKbps: maxrateKbps } : {}),
-      estimateBytes: withMuxOverhead(capBytes),
-      passes: [
-        [
-          ...COMMON_INPUT_ARGS,
-          ...input,
-          ...videoArgs,
-          '-crf',
-          String(crf),
-          '-maxrate',
-          `${maxrateKbps}k`,
-          '-bufsize',
-          `${maxrateKbps * 2}k`,
-          ...audioArgs,
-          ...MP4_OUTPUT_ARGS,
-          fileArg(paths.video),
-        ],
-      ],
-    };
-  }
-
-  const rateArgs = (pass: 1 | 2) => [
-    '-b:v',
-    `${twoPassKbps}k`,
-    '-maxrate',
-    `${Math.round(twoPassKbps * 1.5)}k`,
-    '-bufsize',
-    `${twoPassKbps * 3}k`,
-    '-pass',
-    String(pass),
-    '-passlogfile',
-    paths.passLogPrefix,
-  ];
-  return {
-    ...sharedResult,
-    ...summary,
-    twoPass: true,
-    videoKbps: twoPassKbps,
-    estimateBytes: withMuxOverhead(bytesAt(twoPassKbps + audioKbps)),
-    passes: [
-      [
-        ...COMMON_INPUT_ARGS,
-        ...input,
-        ...videoArgs,
-        ...rateArgs(1),
-        '-an',
-        '-f',
-        'null',
-        '-',
-      ],
-      [
-        ...COMMON_INPUT_ARGS,
-        ...input,
-        ...videoArgs,
-        ...rateArgs(2),
-        ...audioArgs,
-        ...MP4_OUTPUT_ARGS,
-        fileArg(paths.video),
-      ],
+    maxrateKbps,
+    ...(capFit ? { capFit: true } : {}),
+    estimateBytes: withMuxOverhead(capBytes),
+    args: [
+      ...COMMON_INPUT_ARGS,
+      '-i',
+      fileArg(paths.input),
+      '-filter_complex',
+      graph,
+      '-map',
+      '[vout]',
+      '-c:v',
+      'libsvtav1',
+      '-preset',
+      String(AV1_PRESET),
+      '-pix_fmt',
+      'yuv420p',
+      '-svtav1-params',
+      `mbr-overshoot-pct=${AV1_CAP_OVERSHOOT_PCT}`,
+      // Phones' variable frame rate is kept unless the rate is being capped,
+      // on a fine clock: on the frame rate's own, a film's millisecond
+      // timestamps (41/42 ms apart) landed two on one tick and played back
+      // jerkily (one film: 419 of its first 1,439 frames).
+      ...(rateCap
+        ? []
+        : ['-fps_mode', 'passthrough', '-enc_time_base:v', '1:90000']),
+      '-crf',
+      String(crf),
+      '-maxrate',
+      `${maxrateKbps}k`,
+      '-bufsize',
+      `${maxrateKbps * 2}k`,
+      ...sound.argsAt(sound.kbps),
+      ...MP4_OUTPUT_ARGS,
+      fileArg(paths.video),
     ],
   };
 }

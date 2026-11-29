@@ -30,10 +30,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  type VideoCodec,
-  videoToolPreviewUrl,
-} from '../../../electron/src/video-tool-types';
+import { videoToolPreviewUrl } from '../../../electron/src/video-tool-types';
 import {
   episodeLabel,
   isListedInSubscreen,
@@ -51,6 +48,7 @@ import {
   listFormat,
   probeSummary,
   resolutionOf,
+  videoCodecName,
 } from './format';
 import { ItemFieldsForm } from './ItemFieldsForm';
 import {
@@ -99,8 +97,6 @@ type Props = {
   index: number;
   item: QueueItem;
   limitBytes: number;
-  /** The picture format the window converts to (its estimates follow). */
-  codec: VideoCodec;
   /** Several ready videos: each has a tick for the next Publish. */
   tickable: boolean;
   /**
@@ -131,7 +127,6 @@ export const QueueItemCard = memo(function QueueItemCard({
   account,
   canMoveDown,
   canMoveUp,
-  codec,
   controller,
   destination: windowDestination,
   expanded,
@@ -192,8 +187,8 @@ export const QueueItemCard = memo(function QueueItemCard({
     item.probe || probing ? missingFields(destination, item, shared) : [];
   const [previewMinimized, setPreviewMinimized] = useState(false);
   const options = useMemo(
-    () => qualityOptions(item.probe, limitBytes, item.audioIndex, codec),
-    [item.probe, limitBytes, item.audioIndex, codec]
+    () => qualityOptions(item.probe, limitBytes, item.audioIndex),
+    [item.probe, limitBytes, item.audioIndex]
   );
   const chosen = effectiveQuality(options, settings.quality, item.quality);
   const chosenSize = chosenOption(options, chosen.quality)?.estimateBytes;
@@ -369,7 +364,7 @@ export const QueueItemCard = memo(function QueueItemCard({
   const converted = output
     ? [
         'MP4',
-        output.codec ? t(`core:video_publisher.format.${output.codec}`) : '',
+        output.codec ? videoCodecName(output.codec) : '',
         formatBytes(output.size, locale),
         linesOf(output.width, output.height),
         `${output.width}×${output.height}`,

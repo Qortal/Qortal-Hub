@@ -11,7 +11,6 @@
 import { getDefaultStore } from 'jotai';
 import { userInfoAtom } from '../../atoms/global';
 import type {
-  VideoCodec,
   VideoJobSpec,
   VideoJobState,
   VideoJobSubtitle,
@@ -85,11 +84,6 @@ import {
   requestPublishApproval,
 } from './publishApproval';
 
-/**
- * AV1 from this many logical processors up: with 16, SVT-AV1 (preset 8)
- * converted as fast as x264 (2026-11-16); with fewer it falls behind.
- */
-export const AV1_MIN_THREADS = 8;
 import { effectiveQuality, qualityOptions } from './qualityOptions';
 import {
   chosenSubtitles,
@@ -632,23 +626,9 @@ export class VideoPublisherController {
     });
   }
 
-  /** What the converter can do (its status): AV1, and the PC's threads. */
+  /** What the converter can do (its status): pausing. */
   setEncoderInfo(info: VideoEncoderInfo | null): void {
     this.deps.store.set(videoEncoderAtom, info);
-  }
-
-  /**
-   * The picture format new conversions use: the user's choice, else AV1 on
-   * a PC with AV1_MIN_THREADS or more (it converts as fast as H.264 there),
-   * else H.264. Never AV1 when this Hub can't write it.
-   */
-  codec(): VideoCodec {
-    const encoder = this.deps.store.get(videoEncoderAtom);
-    if (!encoder?.av1) return 'h264';
-    return (
-      this.settings.codec ??
-      (encoder.cpuThreads >= AV1_MIN_THREADS ? 'av1' : 'h264')
-    );
   }
 
   sizeLimitFor(destination: VideoDestination): number {
@@ -1052,12 +1032,10 @@ export class VideoPublisherController {
 
   /** The engine's job for a video, with the quality it converts at. */
   private specFor(item: QueueItem, context: RunContext): VideoJobSpec | null {
-    const codec = this.codec();
     const options = qualityOptions(
       item.probe,
       context.sizeLimitBytes,
-      item.audioIndex,
-      codec
+      item.audioIndex
     );
     const { quality } = effectiveQuality(
       options,
@@ -1068,7 +1046,6 @@ export class VideoPublisherController {
     return {
       sourceId: item.source.id,
       quality,
-      codec,
       ...(item.audioIndex !== undefined ? { audioIndex: item.audioIndex } : {}),
       ...(item.burnSubtitleIndex != null
         ? { burnSubtitleIndex: item.burnSubtitleIndex }

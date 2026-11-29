@@ -1,5 +1,4 @@
 import type {
-  VideoCodec,
   VideoFrame,
   VideoJobOutput,
   VideoJobQuality,
@@ -230,11 +229,6 @@ export type VideoPublisherSettings = {
    * it can be), or Keep as is where a video can keep its file.
    */
   quality: VideoQualityId | 'original' | 'keep';
-  /**
-   * The picture format the user chose; null: AV1 on a PC fast enough for it,
-   * else H.264 (VideoPublisherController.codec).
-   */
-  codec: VideoCodec | null;
   reviewFirst: boolean;
   shared: SharedFields;
   series: SeriesFields;
@@ -287,8 +281,6 @@ export type NodeLimit = { bytes: number; publicNode: boolean };
 
 /** What this Hub's converter can do, once its status is known. */
 export type VideoEncoderInfo = {
-  av1: boolean;
-  cpuThreads: number;
   /** A conversion can be paused here (not on Windows). */
   canPause?: boolean;
 };

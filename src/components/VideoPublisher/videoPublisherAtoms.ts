@@ -17,7 +17,6 @@ export const VIDEO_PUBLISHER_DEFAULT_SETTINGS: VideoPublisherSettings = {
   destination: 'qtube',
   destinationChosen: false,
   quality: '720',
-  codec: null,
   // Each converted video waits to be previewed: the quality is seen
   // before anything goes up.
   reviewFirst: true,
@@ -44,7 +43,7 @@ export const videoPublisherSettingsAtom = atom<VideoPublisherSettings>(
 
 export const videoRunAtom = atom<VideoRunState>(VIDEO_PUBLISHER_IDLE_RUN);
 
-/** Whether the converter writes AV1, and the PC's threads, once known. */
+/** What the converter can do (pausing), once its status is known. */
 export const videoEncoderAtom = atom<VideoEncoderInfo | null>(
   null as VideoEncoderInfo | null
 );

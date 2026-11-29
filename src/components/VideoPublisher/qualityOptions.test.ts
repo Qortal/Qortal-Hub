@@ -51,14 +51,15 @@ describe('qualityOptions', () => {
     expect(Object.values(options).every((option) => option.available)).toBe(
       true
     );
-    // 20 minutes at 720p, capped at the source's own 1.8 Mb/s (not 720p's
-    // 2.8): about 280 MiB at most, the MP4's overhead counted.
-    expect(options['720'].estimateBytes).toBeGreaterThan(275 * 1024 * 1024);
-    expect(options['720'].estimateBytes).toBeLessThan(285 * 1024 * 1024);
+    // 20 minutes at 720p, capped at the source's own 1.8 Mb/s of H.264 in
+    // AV1's worth (1080 kb/s, under 720p's 1680), its AAC sound copied:
+    // about 176 MiB at most, the MP4's overhead counted.
+    expect(options['720'].estimateBytes).toBeGreaterThan(170 * 1024 * 1024);
+    expect(options['720'].estimateBytes).toBeLessThan(180 * 1024 * 1024);
     expect(options['720'].width).toBe(1280);
     // An upper bound: the MP4's own bytes are counted too.
     expect(options['720'].estimateBytes).toBe(
-      withMuxOverhead(((1800 + 128) * 1000 * 1200) / 8)
+      withMuxOverhead(((1080 + 128) * 1000 * 1200) / 8)
     );
   });
 
@@ -128,9 +129,10 @@ describe('qualityOptions', () => {
       available: false,
       reason: 'too-long',
     });
-    // 98 % of 500 MiB at 1080p's floor (2000 + 160 kb/s): about 32 minutes.
-    expect(options['1080'].maxDurationSec).toBeGreaterThan(31 * 60);
-    expect(options['1080'].maxDurationSec).toBeLessThan(33 * 60);
+    // 98 % of 500 MiB at 1080p's floor (1200 + the copied 128 kb/s):
+    // about 51 minutes.
+    expect(options['1080'].maxDurationSec).toBeGreaterThan(51 * 60);
+    expect(options['1080'].maxDurationSec).toBeLessThan(52 * 60);
     expect(options.keep).toMatchObject({ available: false, reason: 'too-big' });
     expect(options['360'].available).toBe(true);
   });
@@ -236,7 +238,8 @@ describe('effectiveQuality', () => {
     const options = qualityOptions(sized(1920, 1080, lasting(3600)), MB500);
     const chosen = effectiveQuality(options, '1080');
     expect(chosen.steppedDown).toBe(true);
-    expect(['540', '480', '360']).toContain(chosen.quality);
+    // An hour at 1080p's floor overflows 500 MiB; 720p's fits.
+    expect(chosen.quality).toBe('720');
   });
 
   it('honours the video’s own choice only when it’s available', () => {

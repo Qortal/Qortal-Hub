@@ -9,7 +9,6 @@ import {
   type VideoQualityStep,
 } from '../../../electron/src/video-tool-plan';
 import type {
-  VideoCodec,
   VideoJobQuality,
   VideoProbe,
   VideoQualityId,
@@ -76,13 +75,11 @@ function planOption(
   probe: VideoProbe,
   id: VideoJobQuality,
   sizeLimitBytes: number,
-  audioIndex: number | null | undefined,
-  codec: VideoCodec
+  audioIndex: number | null | undefined
 ): QualityOption {
   const plan = planVideoJob(probe, {
     sourceId: probe.sourceId,
     quality: id,
-    codec,
     subtitles: [],
     sizeLimitBytes,
     ...(audioIndex !== undefined ? { audioIndex } : {}),
@@ -115,15 +112,14 @@ function planOption(
 export function qualityOptions(
   probe: VideoProbe | undefined,
   sizeLimitBytes: number,
-  audioIndex?: number | null,
-  codec: VideoCodec = 'h264'
+  audioIndex?: number | null
 ): QualityOption[] {
   const size = probe ? displaySize(probe) : null;
   if (!probe || !size || !(sizeLimitBytes > 0)) return [];
 
   const steps = VIDEO_QUALITIES.map((step) =>
     fillsBox(size, step)
-      ? planOption(probe, step.id, sizeLimitBytes, audioIndex, codec)
+      ? planOption(probe, step.id, sizeLimitBytes, audioIndex)
       : ({ id: step.id, available: false, reason: 'above-source' } as const)
   );
   const options: QualityOption[] = [...steps];
@@ -138,11 +134,11 @@ export function qualityOptions(
     );
   });
   options.push({
-    ...planOption(probe, 'original', sizeLimitBytes, audioIndex, codec),
+    ...planOption(probe, 'original', sizeLimitBytes, audioIndex),
     between: fitsInBox(size, VIDEO_QUALITIES[0]) && !ownSizeReached,
   });
   if (probe.playableAsIs) {
-    options.push(planOption(probe, 'keep', sizeLimitBytes, audioIndex, codec));
+    options.push(planOption(probe, 'keep', sizeLimitBytes, audioIndex));
   }
   return options;
 }

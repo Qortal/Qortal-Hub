@@ -213,6 +213,10 @@ export const DestinationPicker = ({
         sx={{ color: theme.palette.text.secondary, fontSize: '0.78rem' }}
       >
         {t(DESCRIPTION_KEYS[value])}
+        {/* A saved file goes beyond Q-Apps: where AV1 plays, and where not. */}
+        {value === 'save'
+          ? ` ${t('core:video_publisher.destination.save_plays')}`
+          : null}
       </Typography>
     </Box>
   );

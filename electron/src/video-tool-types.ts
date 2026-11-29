@@ -82,10 +82,6 @@ export type VideoToolStatus =
       ffmpegVersion: string;
       /** Free bytes where main writes job files. */
       freeBytes: number | null;
-      /** This ffmpeg can write AV1 (SVT-AV1). */
-      av1: boolean;
-      /** The PC's logical processors: AV1 wants several. */
-      cpuThreads: number;
       /** A conversion can be paused here (not on Windows). */
       canPause: boolean;
     }
@@ -147,8 +143,8 @@ export type VideoProbe = {
     isForced: boolean;
   })[];
   /**
-   * H.264 8-bit or AV1 8/10-bit, 4:2:0, with AAC (or no) sound: `keep` is
-   * allowed.
+   * H.264 8-bit or AV1 8/10-bit, 4:2:0, with AAC, Opus or no sound: `keep`
+   * is allowed.
    */
   playableAsIs: boolean;
 };
@@ -163,17 +159,15 @@ export type VideoJobSubtitle =
       encoding?: string;
     };
 
-/** The picture's format: AV1 (SVT-AV1) or H.264 (x264). */
+/**
+ * A result's picture format: AV1 when encoded (SVT-AV1), or an H.264 or
+ * AV1 picture kept or copied as it was.
+ */
 export type VideoCodec = 'av1' | 'h264';
 
 export type VideoJobSpec = {
   sourceId: string;
   quality: VideoJobQuality;
-  /**
-   * What a re-encoded picture becomes; H.264 when absent. A copied picture
-   * keeps its own (an AV1 one only with AV1 chosen).
-   */
-  codec?: VideoCodec;
   /** ffprobe stream index of the sound to keep; null = no sound. Default: the default/first one. */
   audioIndex?: number | null;
   subtitles: VideoJobSubtitle[];
@@ -186,7 +180,6 @@ export type VideoJobSpec = {
 export type VideoJobPhase =
   | 'queued'
   | 'analyzing'
-  | 'pass1'
   | 'encoding'
   | 'subtitles'
   | 'done'
@@ -229,7 +222,6 @@ export type VideoJobPlanSummary = {
   mode: 'keep' | 'copy-video' | 'encode';
   /** The result's picture format. */
   codec: VideoCodec;
-  twoPass: boolean;
   /** Upper bound of the result's size. */
   estimateBytes: number;
   width: number;

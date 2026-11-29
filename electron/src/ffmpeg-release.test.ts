@@ -112,24 +112,45 @@ describe('a folder built earlier', () => {
     );
   });
 
-  it('needs the AV1 parts in a folder a package carries', () => {
-    const withAv1 = folder(
+  it('needs every part in a folder a package carries', () => {
+    const whole = folder(
       'linux-x64',
-      { target: 'linux-x64', recipe, sources: { svtav1: {}, dav1d: {} } },
+      {
+        target: 'linux-x64',
+        recipe,
+        sources: { svtav1: {}, opus: {}, dav1d: {} },
+      },
       ['ffmpeg', 'ffprobe']
     );
-    expect(
-      isFolderCurrent(withAv1, 'linux-x64', recipe, { release: true })
-    ).toBe(true);
-    // Built without cmake or meson: H.264 only, and no AV1 reading.
-    const h264Only = folder(
+    expect(isFolderCurrent(whole, 'linux-x64', recipe, { release: true })).toBe(
+      true
+    );
+    // Built without meson: no AV1 reading.
+    const noAv1Reading = folder(
       'linux-arm64',
-      { target: 'linux-arm64', recipe, sources: { x264: {}, ffmpeg: {} } },
+      {
+        target: 'linux-arm64',
+        recipe,
+        sources: { svtav1: {}, opus: {}, ffmpeg: {} },
+      },
       ['ffmpeg', 'ffprobe']
     );
-    expect(isFolderCurrent(h264Only, 'linux-arm64', recipe)).toBe(true);
+    expect(isFolderCurrent(noAv1Reading, 'linux-arm64', recipe)).toBe(true);
     expect(
-      isFolderCurrent(h264Only, 'linux-arm64', recipe, { release: true })
+      isFolderCurrent(noAv1Reading, 'linux-arm64', recipe, { release: true })
+    ).toBe(false);
+    // One from before Opus (and with x264) isn't one a package carries.
+    const older = folder(
+      'darwin-arm64',
+      {
+        target: 'darwin-arm64',
+        recipe,
+        sources: { x264: {}, svtav1: {}, dav1d: {} },
+      },
+      ['ffmpeg', 'ffprobe']
+    );
+    expect(
+      isFolderCurrent(older, 'darwin-arm64', recipe, { release: true })
     ).toBe(false);
   });
 

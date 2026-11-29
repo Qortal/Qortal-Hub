@@ -2084,6 +2084,7 @@
       "qtube_desc": "Video Q-Tube'is, koos kaanepildi ja subtiitritega.",
       "save": "Salvesta sellesse arvutisse",
       "save_desc": "Teisendatakse ja salvestatakse sinu valitud kohta. Midagi ei avaldata.",
+      "save_plays": "Teisendamisel tekib AV1-video. See mängib brauserites, Hubis, VLC-s ja Androidis, kuid mitte vanematel Apple'i seadmetel ega paljudel teleritel.",
       "series": "Telesari",
       "series_suggestion": "Need paistavad olevat sarja osad.",
       "series_suggestion_action": "Avalda telesarjana",
@@ -2182,17 +2183,6 @@
       "subcategory": "Alamkategooria",
       "title": "Pealkiri",
       "year": "Aasta"
-    },
-    "format": {
-      "av1": "AV1",
-      "av1_desc": "soovitatud · väiksemad failid",
-      "h264": "H.264",
-      "h264_desc": "kiirem teisendus",
-      "heading": "Vorming",
-      "hint_av1": "Sama pildi juures sageli 40% väiksem kui H.264. Mängib Hubis ja uuemates brauserites, kuid mitte vanemate Apple'i seadmete Safaris.",
-      "hint_h264": "Teisendab kiiremini ja mängib kõikjal, kuid failid on suuremad. Soovitatud vorming on AV1.",
-      "no_av1": "See Hub ei saa AV1 kirjutada, seega teisendatakse videod H.264-ks.",
-      "slow_pc": "Sellel arvutil on vähe protsessori lõimi ({{threads}}), seega on valitud H.264: AV1 teisendaks siin aeglaselt."
     },
     "limit": {
       "own_node": "Kuni {{size}} video kohta sinu sõlmes.",

@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FIRST_PASS_SHARE,
-  FfmpegProgressParser,
-  jobProgress,
-} from './video-tool-progress';
+import { FfmpegProgressParser, jobProgress } from './video-tool-progress';
 
 const block = (outTimeUs: number, speed: string, progress = 'continue') =>
   [
@@ -54,41 +50,24 @@ describe('FfmpegProgressParser', () => {
 });
 
 describe('jobProgress', () => {
-  it('measures one pass against the duration, with speed and ETA', () => {
+  it('measures the encode against the duration, with speed and ETA', () => {
     expect(
       jobProgress(
         { ended: false, outTimeSec: 30, speed: 2 },
-        { durationSec: 120, pass: 1, passes: 1 }
+        { durationSec: 120 }
       )
     ).toEqual({ percent: 25, speed: 2, etaSec: 45 });
-  });
-
-  it('weights pass 1 of two at 40 %, and prices pass 2 by it', () => {
-    expect(FIRST_PASS_SHARE).toBe(0.4);
-    const half = { ended: false, outTimeSec: 60, speed: 4 };
-    // 60 s of pass 1 left, then pass 2 at 1.5× pass 1's time (180 s of
-    // media at pass 1's speed): 240 / 4.
-    expect(jobProgress(half, { durationSec: 120, pass: 1, passes: 2 })).toEqual(
-      { percent: 20, speed: 4, etaSec: 60 }
-    );
-    // Pass 2 halfway: 70 %, its own 60 s left at its speed.
-    expect(jobProgress(half, { durationSec: 120, pass: 2, passes: 2 })).toEqual(
-      { percent: 70, speed: 4, etaSec: 15 }
-    );
   });
 
   it('clamps, scales and copes with an unknown duration', () => {
     expect(
       jobProgress(
         { ended: false, outTimeSec: 500 },
-        { durationSec: 120, pass: 1, passes: 1, scale: 97 }
+        { durationSec: 120, scale: 97 }
       )
     ).toEqual({ percent: 97 });
-    expect(
-      jobProgress(
-        { ended: true, speed: 3 },
-        { durationSec: 0, pass: 1, passes: 1 }
-      )
-    ).toEqual({ percent: 100 });
+    expect(jobProgress({ ended: true, speed: 3 }, { durationSec: 0 })).toEqual({
+      percent: 100,
+    });
   });
 });

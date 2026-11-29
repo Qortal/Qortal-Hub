@@ -238,7 +238,8 @@ export function summarizeProbe(
     (codec === 'h264' && PLAYABLE_PIXEL_FORMATS.has(pixFmt) && depth === 8) ||
     (codec === 'av1' && PLAYABLE_AV1_PIXEL_FORMATS.has(pixFmt));
   const playableAsIs =
-    playablePicture && (!mainAudio || mainAudio.codec === 'aac');
+    playablePicture &&
+    (!mainAudio || mainAudio.codec === 'aac' || mainAudio.codec === 'opus');
 
   return {
     sourceId: source.id,

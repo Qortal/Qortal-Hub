@@ -2084,6 +2084,7 @@
       "qtube_desc": "Q-Tube 上的视频，带封面和字幕。",
       "save": "保存到这台电脑",
       "save_desc": "转换后保存到你选择的位置，不会发布任何内容。",
+      "save_plays": "转换后的视频为 AV1 格式，可在浏览器、Hub、VLC 和 Android 上播放，但旧款 Apple 设备和许多电视无法播放。",
       "series": "电视剧集",
       "series_suggestion": "这些看起来是一部剧集的各集。",
       "series_suggestion_action": "作为电视剧集发布",
@@ -2182,17 +2183,6 @@
       "subcategory": "子分类",
       "title": "标题",
       "year": "年份"
-    },
-    "format": {
-      "av1": "AV1",
-      "av1_desc": "推荐 · 文件更小",
-      "h264": "H.264",
-      "h264_desc": "转换更快",
-      "heading": "格式",
-      "hint_av1": "画质相同时通常比 H.264 小约 40%。可在 Hub 和新版浏览器中播放，但旧款 Apple 设备上的 Safari 无法播放。",
-      "hint_h264": "转换更快，到处都能播放，但文件更大。推荐使用 AV1 格式。",
-      "no_av1": "此 Hub 无法写入 AV1，因此视频会转换为 H.264。",
-      "slow_pc": "这台电脑的处理器线程较少（{{threads}}），因此选用 H.264：在这里 AV1 转换会很慢。"
     },
     "limit": {
       "own_node": "在你自己的节点上，每个视频最多 {{size}}。",

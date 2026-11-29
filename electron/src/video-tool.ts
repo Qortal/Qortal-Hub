@@ -47,13 +47,11 @@ import type { FfprobeJson } from './video-tool-probe';
 import {
   fpsRational,
   planVideoJob,
-  retryTwoPassKbps,
+  retryUnderLimitKbps,
   retryUnderOriginalKbps,
   withVideoCap,
   subtitleFileArgs,
   subtitleStreamArgs,
-  twoPassLogBytes,
-  withVideoBitrate,
   type PlannedSubtitle,
 } from './video-tool-plan';
 import { FfmpegProgressParser, jobProgress } from './video-tool-progress';
@@ -360,8 +358,6 @@ export type VideoToolDeps = {
     options: SpawnOptions
   ) => ChildProcess;
   freeBytes?: (dir: string) => Promise<number | null>;
-  /** The PC's logical processors (tests); os.cpus() otherwise. */
-  cpuThreads?: () => number;
   /**
    * Whether a chunk may be posted to this endpoint (the node Hub uses).
    * Without it, only localhost is allowed.
@@ -415,17 +411,10 @@ const shortString = (value: unknown, max: number) =>
 /** A clean copy of a renderer's spec, or null when it's malformed. */
 export function normalizeJobSpec(raw: unknown): VideoJobSpec | null {
   if (!isObject(raw)) return null;
-  const {
-    sourceId,
-    quality,
-    codec,
-    audioIndex,
-    burnSubtitleIndex,
-    sizeLimitBytes,
-  } = raw;
+  const { sourceId, quality, audioIndex, burnSubtitleIndex, sizeLimitBytes } =
+    raw;
   if (!shortString(sourceId, 200)) return null;
   if (!QUALITIES.includes(quality as VideoJobQuality)) return null;
-  if (codec !== undefined && codec !== 'av1' && codec !== 'h264') return null;
   if (audioIndex !== undefined && audioIndex !== null && !isIndex(audioIndex))
     return null;
   if (
@@ -445,7 +434,6 @@ export function normalizeJobSpec(raw: unknown): VideoJobSpec | null {
   return {
     sourceId: sourceId as string,
     quality: quality as VideoJobQuality,
-    ...(codec ? { codec: codec as VideoCodec } : {}),
     ...(audioIndex !== undefined ? { audioIndex: audioIndex as number } : {}),
     subtitles,
     ...(burnSubtitleIndex !== undefined
@@ -736,8 +724,11 @@ export class VideoToolService {
   >();
   private readonly children = new Set<ChildProcess>();
   private version: string | null = null;
-  /** Whether this ffmpeg can write AV1 (asked once, with the version). */
-  private av1: boolean | null = null;
+  /**
+   * Whether this ffmpeg has the AV1 and Opus writers (asked once, with the
+   * version): an older or partial build left in place can't convert.
+   */
+  private writers: boolean | null = null;
   /** Hub is quitting: nothing new starts. */
   private stopping = false;
   /** Files saved through the dialog, per page: openSaved opens only these. */
@@ -910,20 +901,27 @@ export class VideoToolService {
         return { available: false, reason: 'failed' };
       }
     }
-    if (this.av1 === null) {
+    if (this.writers === null) {
       try {
         const result = await this.run('ffmpeg', ['-hide_banner', '-encoders'], {
           keepStdout: 1 * MiB,
           timeoutMs: VERSION_TIMEOUT_MS,
         });
         // A list that didn't come says nothing: it's asked for again next
-        // time, rather than leaving AV1 off until Hub restarts.
+        // time, and a job meanwhile fails on ffmpeg's own word.
         if (result.code === 0) {
-          this.av1 = /\blibsvtav1\b/.test(result.stdout.toString('utf8'));
+          const list = result.stdout.toString('utf8');
+          this.writers = /\blibsvtav1\b/.test(list) && /\blibopus\b/.test(list);
+          if (!this.writers) {
+            this.deps.log?.('[VideoTool] ffmpeg lacks libsvtav1 or libopus');
+          }
         }
       } catch (error) {
         this.deps.log?.('[VideoTool] ffmpeg -encoders failed:', error);
       }
+    }
+    if (this.writers === false) {
+      return { available: false, reason: 'missing-binary' };
     }
     await fs.mkdir(this.jobsRoot(), { recursive: true }).catch(() => undefined);
     const freeBytes = await (this.deps.freeBytes ?? statfsFree)(
@@ -933,12 +931,7 @@ export class VideoToolService {
       available: true,
       ffmpegVersion: this.version,
       freeBytes,
-      av1: this.av1 === true,
       canPause: this.canPause(),
-      cpuThreads: Math.max(
-        1,
-        this.deps.cpuThreads?.() ?? os.cpus().length ?? 1
-      ),
     };
   }
 
@@ -1491,7 +1484,6 @@ export class VideoToolService {
       {
         input: job.source.path,
         video: path.join(job.dir, VIDEO_FILE),
-        passLogPrefix: path.join(job.dir, 'passlog'),
         subtitle: (id) => path.join(subtitleDir, `${id}.vtt`),
       }
     );
@@ -1695,7 +1687,6 @@ export class VideoToolService {
     const plan = planVideoJob(probe, job.state.spec, {
       input: job.source.path,
       video: videoPath,
-      passLogPrefix: path.join(job.dir, 'passlog'),
       subtitle: (id) => path.join(subtitleDir, `${id}.vtt`),
     });
     if (plan.ok === false) {
@@ -1711,7 +1702,6 @@ export class VideoToolService {
       plan: {
         mode: plan.mode,
         codec: plan.codec,
-        twoPass: plan.twoPass,
         estimateBytes: plan.estimateBytes,
         width: plan.width,
         height: plan.height,
@@ -1720,11 +1710,7 @@ export class VideoToolService {
 
     await fs.mkdir(subtitleDir, { recursive: true });
     const free = await (this.deps.freeBytes ?? statfsFree)(job.dir);
-    // Two-pass keeps x264's stats (the .mbtree) on disk beside the MP4.
-    const needed =
-      plan.estimateBytes * FREE_SPACE_FACTOR +
-      twoPassLogBytes(plan, probe.durationSec) +
-      FREE_SPACE_MARGIN;
+    const needed = plan.estimateBytes * FREE_SPACE_FACTOR + FREE_SPACE_MARGIN;
     if (free !== null && free < needed) {
       throw new JobFailure('disk-full', `needs ${Math.ceil(needed)} bytes`);
     }
@@ -1736,48 +1722,31 @@ export class VideoToolService {
       (track) => track.source === 'stream'
     );
     const scale = plan.subtitles.length ? ENCODE_SHARE_WITH_SUBTITLES : 100;
-    const passOptions = {
-      durationSec: probe.durationSec,
-      passes: plan.passes.length,
-      scale,
-    };
-    for (const [index, args] of plan.passes.entries()) {
-      await this.runPass(job, args, { ...passOptions, pass: index + 1 });
-    }
+    const encodeOptions = { durationSec: probe.durationSec, scale };
+    await this.runEncode(job, plan.args, encodeOptions);
     const limit = job.state.spec.sizeLimitBytes;
     let size = (await fs.stat(videoPath)).size;
-    // Two-pass can overshoot a little on short videos: one more second pass
-    // at the bitrate that lands under the limit (AV1 capped to fit: the
-    // pass again, with a lower cap).
-    const retryKbps =
-      size > limit
-        ? retryTwoPassKbps(plan, size, limit, probe.durationSec)
-        : null;
+    // A hard picture can take an encode a little over its cap, and so over
+    // the limit: once more, with the cap that lands under it.
+    const retryKbps = retryUnderLimitKbps(plan, size, limit, probe.durationSec);
     if (retryKbps) {
-      const last = plan.passes.length - 1;
-      await this.runPass(
+      await this.runEncode(
         job,
-        plan.twoPass
-          ? withVideoBitrate(plan.passes[last], retryKbps)
-          : withVideoCap(plan.passes[last], retryKbps),
-        { ...passOptions, pass: last + 1 }
+        withVideoCap(plan.args, retryKbps),
+        encodeOptions
       );
       size = (await fs.stat(videoPath)).size;
     }
     // No video comes out bigger than its original (the window says so): an
-    // encode that did (a hard, noisy picture) runs its last pass again once,
-    // lower.
+    // encode that did (a hard, noisy picture) runs again once, lower.
     const smallerKbps = retryKbps
       ? null
       : retryUnderOriginalKbps(plan, size, probe.size, probe.durationSec);
     if (smallerKbps) {
-      const last = plan.passes.length - 1;
-      await this.runPass(
+      await this.runEncode(
         job,
-        plan.twoPass
-          ? withVideoBitrate(plan.passes[last], smallerKbps)
-          : withVideoCap(plan.passes[last], smallerKbps),
-        { ...passOptions, pass: last + 1 }
+        withVideoCap(plan.args, smallerKbps),
+        encodeOptions
       );
       size = (await fs.stat(videoPath)).size;
     }
@@ -1802,8 +1771,6 @@ export class VideoToolService {
         if (written !== true) failedSubtitles.push(written);
       }
     }
-    await removePassLogs(job.dir);
-
     const subtitles = await this.collectSubtitles(
       plan.subtitles,
       failedSubtitles,
@@ -1843,20 +1810,13 @@ export class VideoToolService {
     });
   }
 
-  private async runPass(
+  private async runEncode(
     job: Job,
     args: string[],
-    options: {
-      durationSec: number;
-      pass: number;
-      passes: number;
-      scale: number;
-    }
+    options: { durationSec: number; scale: number }
   ): Promise<void> {
     this.checkCancelled(job);
-    this.update(job, {
-      phase: options.passes === 2 && options.pass === 1 ? 'pass1' : 'encoding',
-    });
+    this.update(job, { phase: 'encoding' });
     const parser = new FfmpegProgressParser();
     const startedAt = this.now();
     const pausedBefore = job.pausedMs;
@@ -2389,15 +2349,6 @@ function failedEntry(track: PlannedSubtitle) {
     language: track.language,
     ...(track.label ? { label: track.label } : {}),
   };
-}
-
-async function removePassLogs(dir: string): Promise<void> {
-  const entries = await fs.readdir(dir).catch(() => [] as string[]);
-  await Promise.all(
-    entries
-      .filter((entry) => entry.startsWith('passlog'))
-      .map((entry) => fs.rm(path.join(dir, entry), { force: true }))
-  );
 }
 
 /** Registers videoTool:* for the main window only. */

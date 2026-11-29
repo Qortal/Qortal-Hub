@@ -38,7 +38,7 @@ import { formatBytes, leftOutText } from './format';
 import { PublishedList } from './PublishedList';
 import { calloutSx, paneSx, paneTint, publisherTheme } from './publisherTheme';
 import { PublishedActions } from './ResultActions';
-import { FormatSteps, QualitySteps } from './QualityPicker';
+import { QualitySteps } from './QualityPicker';
 import { QueueItemCard } from './QueueItemCard';
 import {
   effectiveQuality,
@@ -56,7 +56,6 @@ import {
 import { SeriesForm, SharedFieldsForm } from './SharedForms';
 import { useVideoPublisher } from './useVideoPublisher';
 import { videoExpandedAtom } from './videoPublisherAtoms';
-import { AV1_MIN_THREADS } from './videoPublisherController';
 import { errorCodeOf, errorMessageKey } from './videoPublisherErrors';
 import type {
   LeftOutFile,
@@ -80,19 +79,8 @@ const VIDEO_INPUT_ACCEPT =
 export const VideoPublisher = () => {
   const theme = useTheme();
   const { t, i18n } = useTranslation(['core']);
-  const {
-    controller,
-    items,
-    settings,
-    run,
-    nodeLimit,
-    account,
-    published,
-    encoder,
-  } = useVideoPublisher();
-  // AV1 unless chosen otherwise, the PC is slow for it, or this Hub can't
-  // write it (read with the settings and the encoder info just above).
-  const codec = controller.codec();
+  const { controller, items, settings, run, nodeLimit, account, published } =
+    useVideoPublisher();
   const locale = i18n.language;
   const isDark = theme.palette.mode === 'dark';
   // Hub's pills, segmented choices and fields for everything inside.
@@ -121,13 +109,7 @@ export const VideoPublisher = () => {
         if (live) {
           setToolProblem(status.available === false ? 'missing-binary' : null);
           controller.setEncoderInfo(
-            status.available
-              ? {
-                  av1: status.av1 === true,
-                  cpuThreads: status.cpuThreads ?? 0,
-                  canPause: status.canPause === true,
-                }
-              : null
+            status.available ? { canPause: status.canPause === true } : null
           );
         }
       })
@@ -160,7 +142,7 @@ export const VideoPublisher = () => {
   const ready = allReady.filter((item) => !tickable || !item.unticked);
   const readyIds = ready.map((item) => item.id);
   const readyOptions = ready.map((item) =>
-    qualityOptions(item.probe, limitBytes, item.audioIndex, codec)
+    qualityOptions(item.probe, limitBytes, item.audioIndex)
   );
   // Every one goes up as its file is (Keep as is): nothing is converted.
   const allKept =
@@ -247,7 +229,7 @@ export const VideoPublisher = () => {
     readyOptions.length
       ? readyOptions
       : allReady.map((item) =>
-          qualityOptions(item.probe, limitBytes, item.audioIndex, codec)
+          qualityOptions(item.probe, limitBytes, item.audioIndex)
         )
   );
   const steppedDownCount = readyOptions.filter(
@@ -573,7 +555,6 @@ export const VideoPublisher = () => {
             orderSensitive && index < items.length - 1 && !run.active
           }
           canMoveUp={orderSensitive && index > 0 && !run.active}
-          codec={codec}
           controller={controller}
           destination={destination}
           expanded={expanded.has(item.id)}
@@ -590,7 +571,6 @@ export const VideoPublisher = () => {
       )),
     [
       account,
-      codec,
       controller,
       destination,
       expanded,
@@ -1098,19 +1078,6 @@ export const VideoPublisher = () => {
                 disabled={locked}
                 onChange={(next) => controller.setDestination(next)}
                 value={destination}
-              />
-              <FormatSteps
-                av1={encoder?.av1 === true}
-                disabled={locked}
-                onChange={(next) => controller.updateSettings({ codec: next })}
-                slowPcThreads={
-                  encoder?.av1 &&
-                  settings.codec === null &&
-                  encoder.cpuThreads < AV1_MIN_THREADS
-                    ? encoder.cpuThreads
-                    : null
-                }
-                value={codec}
               />
               <QualitySteps
                 choices={qualityChoices}

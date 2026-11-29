@@ -2084,6 +2084,7 @@
       "qtube_desc": "Ein Video auf Q-Tube, mit Titelbild und Untertiteln.",
       "save": "Auf diesem PC speichern",
       "save_desc": "Umgewandelt und gespeichert, wo Sie möchten. Nichts wird veröffentlicht.",
+      "save_plays": "Beim Umwandeln entsteht AV1-Video. Es läuft in Browsern, in Hub, in VLC und auf Android, aber nicht auf älteren Apple-Geräten und vielen Fernsehern.",
       "series": "Serie",
       "series_suggestion": "Das sieht nach Folgen einer Serie aus.",
       "series_suggestion_action": "Als Serie veröffentlichen",
@@ -2182,17 +2183,6 @@
       "subcategory": "Unterkategorie",
       "title": "Titel",
       "year": "Jahr"
-    },
-    "format": {
-      "av1": "AV1",
-      "av1_desc": "empfohlen · kleinere Dateien",
-      "h264": "H.264",
-      "h264_desc": "schneller umgewandelt",
-      "heading": "Format",
-      "hint_av1": "Oft 40 % kleiner als H.264 bei gleichem Bild. Läuft in Hub und modernen Browsern, aber nicht in Safari auf älteren Apple-Geräten.",
-      "hint_h264": "Wandelt schneller um und läuft überall, aber die Dateien sind größer. AV1 ist das empfohlene Format.",
-      "no_av1": "Dieser Hub kann kein AV1 schreiben, daher werden Videos in H.264 umgewandelt.",
-      "slow_pc": "Dieser PC hat wenige Prozessor-Threads ({{threads}}), daher wird H.264 gewählt: AV1 würde hier langsam umwandeln."
     },
     "limit": {
       "own_node": "Bis zu {{size}} pro Video auf Ihrem Node.",

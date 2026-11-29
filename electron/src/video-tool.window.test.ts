@@ -133,7 +133,6 @@ describe('the Video publisher window with the real engine', () => {
       fetch: vi.fn(async () => new Response('ok', { status: 200 })),
       showSaveDialog: vi.fn(async () => ({ canceled: true })),
       freeBytes: async () => 1024 * 1024 * MiB,
-      cpuThreads: () => 16,
       platform: 'linux',
       spawn: ((command: string, args: string[]) => {
         const child = new FakeChild(command, args);

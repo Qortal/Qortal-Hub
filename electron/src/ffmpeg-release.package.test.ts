@@ -90,12 +90,12 @@ describe.runIf(onLinuxX64)('electron:make-lin and the bundled ffmpeg', () => {
     return { status: result.status, calls };
   };
 
-  it('builds ffmpeg again (with --release) when the folder there was built without the AV1 parts', () => {
-    // What `npm run build:ffmpeg` writes on a PC without cmake or meson:
-    // this script's recipe, but neither SVT-AV1 nor dav1d among its sources.
+  it('builds ffmpeg again (with --release) when the folder there was built without AV1 reading', () => {
+    // What `npm run build:ffmpeg` writes on a PC without meson: this
+    // script's recipe, but no dav1d among its sources.
     folder({
       recipe,
-      sources: { nasm: {}, pkgconf: {}, x264: {}, ffmpeg: {} },
+      sources: { nasm: {}, pkgconf: {}, opus: {}, svtav1: {}, ffmpeg: {} },
     });
 
     const { calls } = make();

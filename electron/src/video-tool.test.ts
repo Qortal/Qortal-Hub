@@ -144,7 +144,7 @@ let encode: Behaviour;
 let frame: Behaviour;
 let deps: VideoToolDeps;
 let service: VideoToolService;
-/** What `ffmpeg -encoders` lists (Hub's build: SVT-AV1 and x264). */
+/** What `ffmpeg -encoders` lists (Hub's build: SVT-AV1 and Opus). */
 let encodersList: string;
 let encodersCode: number;
 
@@ -168,7 +168,7 @@ beforeEach(() => {
     filePath.endsWith('video.mp4') ? outputProbe : ffprobeJson();
   encode = writeOutputs();
   encodersList =
-    ' V....D libx264    libx264 H.264\n V..... libsvtav1  SVT-AV1 encoder\n';
+    ' V..... libsvtav1  SVT-AV1 encoder\n A....D libopus    libopus Opus\n';
   encodersCode = 0;
   frame = (child) => {
     child.stdout.write(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -181,7 +181,6 @@ beforeEach(() => {
     fetch: vi.fn(async () => new Response('ok', { status: 200 })),
     showSaveDialog: vi.fn(async () => ({ canceled: true })),
     freeBytes: async () => 1024 * 1024 * MiB,
-    cpuThreads: () => 16,
     platform: 'linux',
     spawn: ((command: string, args: string[]) => {
       const child = new FakeChild(command, args);
@@ -258,42 +257,37 @@ const rejectionCode = (promise: Promise<unknown>) =>
   );
 
 describe('status', () => {
-  it('reports the version, free space, AV1 writing, the threads and pausing', async () => {
+  it('reports the version, free space and pausing', async () => {
     expect(await service.status()).toEqual({
       available: true,
       ffmpegVersion: '8.0.1',
       freeBytes: 1024 * 1024 * MiB,
-      av1: true,
-      cpuThreads: 16,
       canPause: true,
     });
   });
 
-  it('says no AV1 when this ffmpeg has no SVT-AV1', async () => {
-    encodersList = ' V....D libx264    libx264 H.264\n';
-    expect(await service.status()).toMatchObject({
-      available: true,
-      av1: false,
+  it("says missing-binary when this ffmpeg can't write AV1 or Opus", async () => {
+    // An older build left in place: x264 and no Opus writer.
+    encodersList = ' V....D libx264    libx264 H.264\n V..... libsvtav1  SVT\n';
+    expect(await service.status()).toEqual({
+      available: false,
+      reason: 'missing-binary',
     });
   });
 
-  it('asks again whether AV1 can be written after a look-up that failed', async () => {
-    // The list of encoders doesn't come the first time (a busy PC).
+  it('asks again for the writers after a look-up that failed', async () => {
+    // The list of encoders doesn't come the first time (a busy PC): that
+    // says nothing, and a job would fail on ffmpeg's own word meanwhile.
     encodersList = '';
     encodersCode = 1;
-    expect(await service.status()).toMatchObject({
-      available: true,
-      av1: false,
-    });
+    expect(await service.status()).toMatchObject({ available: true });
 
-    encodersList = ' V..... libsvtav1  SVT-AV1 encoder\n';
+    encodersList = ' V..... libsvtav1  SVT-AV1\n';
     encodersCode = 0;
-    expect(await service.status()).toMatchObject({
-      available: true,
-      av1: true,
-    });
+    expect(await service.status()).toMatchObject({ available: false });
     // An answer that came is kept: the list isn't asked for a third time.
-    expect(await service.status()).toMatchObject({ av1: true });
+    encodersList = ' V..... libsvtav1  SVT-AV1\n A....D libopus   Opus\n';
+    expect(await service.status()).toMatchObject({ available: false });
     expect(
       children.filter((child) => child.args.includes('-encoders'))
     ).toHaveLength(2);
@@ -570,7 +564,7 @@ describe('jobs', () => {
     expect(done).toMatchObject({
       phase: 'done',
       percent: 100,
-      plan: { mode: 'encode', twoPass: false, width: 1280, height: 720 },
+      plan: { mode: 'encode', codec: 'av1', width: 1280, height: 720 },
       output: {
         size: 1000,
         durationSec: 10,
@@ -671,7 +665,7 @@ describe('jobs', () => {
       phase: 'failed',
       errorCode: 'too-long-for-limit',
     });
-    expect(children.some((child) => child.args.includes('libx264'))).toBe(
+    expect(children.some((child) => child.args.includes('libsvtav1'))).toBe(
       false
     );
   });
@@ -707,8 +701,8 @@ describe('jobs', () => {
     });
   });
 
-  it('re-runs pass 2 lower when a two-pass result overshoots', async () => {
-    // 3 s at 720p: the cap is ~1.1 MB, so a 1 MB limit goes two-pass. The
+  it('runs a fitted encode again, lower, when it came out over the limit', async () => {
+    // 3 s at 720p: the cap is 666 kB, so a 600 kB limit caps it to fit. The
     // source has bits to spare (3 MiB), so its own bitrate isn't the cap.
     probeOf = (filePath) =>
       filePath.endsWith('video.mp4')
@@ -716,32 +710,76 @@ describe('jobs', () => {
         : ffprobeJson({ format: { format_name: 'mkv', duration: '3' } });
     await fs.truncate(path.join(mediaDir, 'film.mkv'), 3 * MiB);
     const source = await addFilm();
-    const secondPasses: string[][] = [];
+    const encodes: string[][] = [];
     encode = async (child) => {
-      if (child.args.includes('null')) return child.exit(0);
-      secondPasses.push(child.args);
+      encodes.push(child.args);
       const [, output] = fileArgs(child.args);
       // Over the limit the first time, under it the second.
       await fs.writeFile(output, '');
-      await fs.truncate(
-        output,
-        secondPasses.length === 1 ? 1_001_000 : 990_000
-      );
+      await fs.truncate(output, encodes.length === 1 ? 601_000 : 590_000);
       child.exit(0);
     };
     const job = service.startJob(
       OWNER,
-      spec(source.id, { sizeLimitBytes: 1_000_000 })
+      spec(source.id, { sizeLimitBytes: 600_000 })
     );
     const done = await finished(job.jobId);
     expect(done).toMatchObject({
       phase: 'done',
-      plan: { twoPass: true },
-      output: { size: 990_000 },
+      plan: { mode: 'encode' },
+      output: { size: 590_000 },
     });
-    expect(secondPasses).toHaveLength(2);
-    const rate = (args: string[]) => parseInt(args[args.indexOf('-b:v') + 1]);
-    expect(rate(secondPasses[1])).toBeLessThan(rate(secondPasses[0]));
+    expect(encodes).toHaveLength(2);
+    const cap = (args: string[]) =>
+      parseInt(args[args.indexOf('-maxrate') + 1]);
+    expect(cap(encodes[1])).toBeLessThan(cap(encodes[0]));
+    // The same encode, CRF and all, with only its cap lowered.
+    expect(
+      encodes[1].filter(
+        (_, index) =>
+          encodes[1][index - 1] !== '-maxrate' &&
+          encodes[1][index - 1] !== '-bufsize'
+      )
+    ).toEqual(
+      encodes[0].filter(
+        (_, index) =>
+          encodes[0][index - 1] !== '-maxrate' &&
+          encodes[0][index - 1] !== '-bufsize'
+      )
+    );
+  });
+
+  it('runs an encode again, lower, when it came out over a limit its cap fitted', async () => {
+    // 3 s at 720p: the cap is (1680 + 96) kb/s, 666 kB, inside a 680 kB
+    // limit's budget (666.4 kB), so nothing is fitted; a hard picture can
+    // still take it a little over.
+    probeOf = (filePath) =>
+      filePath.endsWith('video.mp4')
+        ? outputProbe
+        : ffprobeJson({ format: { format_name: 'mkv', duration: '3' } });
+    await fs.truncate(path.join(mediaDir, 'film.mkv'), 3 * MiB);
+    const source = await addFilm();
+    const encodes: string[][] = [];
+    encode = async (child) => {
+      encodes.push(child.args);
+      const [, output] = fileArgs(child.args);
+      await fs.writeFile(output, '');
+      await fs.truncate(output, encodes.length === 1 ? 681_000 : 650_000);
+      child.exit(0);
+    };
+    const job = service.startJob(
+      OWNER,
+      spec(source.id, { sizeLimitBytes: 680_000 })
+    );
+    expect(await finished(job.jobId)).toMatchObject({
+      phase: 'done',
+      output: { size: 650_000 },
+    });
+    expect(encodes).toHaveLength(2);
+    const cap = (args: string[]) =>
+      parseInt(args[args.indexOf('-maxrate') + 1]);
+    expect(cap(encodes[0])).toBe(1680);
+    expect(cap(encodes[1])).toBeLessThan(1680);
   });
 
   it('converts again, lower, a result that came out bigger than its original', async () => {
@@ -788,28 +826,27 @@ describe('jobs', () => {
     expect(encodes).toHaveLength(1);
   });
 
-  it('fails output-too-big when a retried two-pass is still over', async () => {
+  it('fails output-too-big when a fitted encode is still over after its retry', async () => {
     probeOf = (filePath) =>
       filePath.endsWith('video.mp4')
         ? outputProbe
         : ffprobeJson({ format: { format_name: 'mkv', duration: '3' } });
     await fs.truncate(path.join(mediaDir, 'film.mkv'), 3 * MiB);
     const source = await addFilm();
-    let secondPasses = 0;
+    let encodes = 0;
     encode = async (child) => {
-      if (child.args.includes('null')) return child.exit(0);
-      secondPasses += 1;
+      encodes += 1;
       const [, output] = fileArgs(child.args);
       await fs.writeFile(output, '');
-      await fs.truncate(output, 1_200_000);
+      await fs.truncate(output, 700_000);
       child.exit(0);
     };
     const job = service.startJob(
       OWNER,
-      spec(source.id, { sizeLimitBytes: 1_000_000 })
+      spec(source.id, { sizeLimitBytes: 600_000 })
     );
     expect((await finished(job.jobId)).errorCode).toBe('output-too-big');
-    expect(secondPasses).toBe(2);
+    expect(encodes).toBe(2);
   });
 
   it('fails source-missing when the file went away', async () => {
@@ -1021,32 +1058,6 @@ describe('jobs', () => {
       phase: 'failed',
       errorCode: 'disk-full',
     });
-  });
-
-  it('counts two-pass stats files in the free-space check', async () => {
-    // A 4 GB source (sparse): its own bitrate is no cap at 1080p.
-    await fs.truncate(path.join(mediaDir, 'film.mkv'), 4 * 1024 * MiB);
-    const source = await addFilm();
-    // 2 h of 1080p: the MP4 fits the limit, its .mbtree doesn't fit beside it.
-    probeOf = (filePath) =>
-      filePath.endsWith('video.mp4')
-        ? outputProbe
-        : ffprobeJson({
-            format: { format_name: 'matroska,webm', duration: '7200' },
-          });
-    deps.freeBytes = async () => 2.2 * 1024 * MiB;
-    const job = service.startJob(
-      OWNER,
-      spec(source.id, { quality: '1080', sizeLimitBytes: 2000 * MiB })
-    );
-    expect(await finished(job.jobId)).toMatchObject({
-      phase: 'failed',
-      errorCode: 'disk-full',
-      plan: { twoPass: true },
-    });
-    expect(
-      children.filter((child) => child.command.endsWith('ffmpeg'))
-    ).toHaveLength(0);
   });
 
   it('starts nothing more once Hub quits', async () => {

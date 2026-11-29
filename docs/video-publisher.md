@@ -1,7 +1,7 @@
 # Video publisher (Home window)
 
 A built-in Home window that turns any video into an MP4 that plays well in
-Q-Apps (H.264 + AAC, `+faststart`), keeps it under the node's publish limit,
+Q-Apps (AV1 + Opus, `+faststart`), keeps it under the node's publish limit,
 and publishes it, in one go, to Q-Tube, Subscreen (films and TV series),
 Torq or Q-Share — or saves it to this PC. Several files at a time, or a whole
 folder (a series).
@@ -28,20 +28,23 @@ there: `VideoToolService.hasBinaries`, passed to the preload as
 ### The bundled ffmpeg
 
 `electron/scripts/build-ffmpeg.mjs` builds ffmpeg 8.0.1 from pinned,
-checksummed sources: x264, SVT-AV1 2.3.0 (cmake from `uv`), dav1d 1.5.1
-(meson/ninja from `uv`). ffmpeg (readers, the writers, filters) is 26.5 MB;
+checksummed sources: SVT-AV1 2.3.0 (the only video writer; cmake from
+`uv`), libopus 1.6.1 (the Opus writer: ffmpeg's own is experimental) and
+dav1d 1.5.1 (AV1 reading; meson/ninja from `uv`). The AAC writer stays for
+sound saved as M4A. ffmpeg (readers, the writers, filters) is 24.7 MB;
 ffprobe is built apart, from its own copy of the source with readers only
-(no writers, filters or swscale), 12.8 MB instead of 26.3 (from the same
-build it would carry every encoder): 39.3 MB per platform in all (36.6
-before AV1). No path of the build machine is written into them: configure
-gets relative `-I`/`-L` paths and a placeholder prefix (ffmpeg keeps its
-configure line, `-buildconf`), and SVT-AV1 is compiled with
-`-ffile-prefix-map` (its messages quote their source files). The licences
-(ffmpeg GPLv2+, x264, dav1d, SVT-AV1's BSD-3-Clause-Clear and AOM patent
-licence), a NOTICE.txt (each part, its licence and its source archive) and
-BUILD_INFO.json (sources, both configure lines, and the script's own hash,
-`recipe`) go beside them. A part's licence that can't be copied stops the
-build.
+(no writers, filters or swscale), 12.8 MB (from the same build it would
+carry every encoder): 37.5 MB per platform in all. No path of the build
+machine is written into them: configure gets relative `-I`/`-L` paths and a
+placeholder prefix (ffmpeg keeps its configure line, `-buildconf`), and
+SVT-AV1 and libopus are compiled with `-ffile-prefix-map` (their messages
+quote their source files). The licences (ffmpeg LGPL-2.1+, SVT-AV1's
+BSD-3-Clause-Clear and AOM patent licence, libopus BSD-3-Clause, dav1d
+BSD-2-Clause), a NOTICE.txt (each part, its licence and its source archive)
+and BUILD_INFO.json (sources, both configure lines, and the script's own
+hash, `recipe`) go beside them. A part's licence that can't be copied stops
+the build, and so does a missing cmake (without SVT-AV1 nothing could be
+converted).
 
 #### In release builds
 
@@ -49,7 +52,7 @@ build.
 
 - `electron:make-lin-docker` (and `-appimage`, `make-arm-docker`) builds it
   inside the Debian 11 image every time (its glibc, checked against the
-  2.31 baseline like better-sqlite3), with `--release`: no AV1 parts, no
+  2.31 baseline like better-sqlite3), with `--release`: no AV1 reading, no
   package. The image has the tools (nasm, pkg-config, cmake, meson, ninja).
   Under QEMU (arm64 from an x64 host) the build takes much longer.
 - `electron:make-*` (`run-electron-package.mjs`) builds each folder the
@@ -69,17 +72,18 @@ build.
   carry is still in `resources/ffmpeg` (electron-builder would copy it in
   unchecked).
 - A folder is current only when this version of the script built it, with
-  both programs and the AV1 parts (`isFolderCurrent`): one built without
-  `--release`, missing cmake or meson, is built again.
+  both programs and every part (SVT-AV1, Opus, dav1d; `isFolderCurrent`):
+  one built without `--release` and without meson, so without AV1
+  reading, is built again.
 - macOS builds target macOS 11 (`MACOSX_DEPLOYMENT_TARGET`), so a build
   made on a newer Mac still starts on older ones.
 - Only linux-x64 has been built and run so far (here, against a new glibc,
   and in test builds); the Docker, arm64, Windows and macOS builds haven't
   been tried.
-- The licences: ffmpeg is built with `--enable-gpl` (x264), so the two
-  programs are GPL-2.0-or-later; SVT-AV1 is BSD-3-Clause-Clear with the
-  AOMedia patent licence, dav1d BSD-2-Clause. Hub runs them as separate
-  programs. Their source is the pinned archives (URLs and SHA-256 in
+- The licences: nothing GPL-only is built in (no `--enable-gpl`), so the
+  two programs are LGPL-2.1-or-later; SVT-AV1 is BSD-3-Clause-Clear with
+  the AOMedia patent licence, libopus BSD-3-Clause, dav1d BSD-2-Clause. Hub
+  runs them as separate programs. Their source is the pinned archives (URLs and SHA-256 in
   BUILD_INFO.json and NOTICE.txt) plus this script; a release can attach
   those archives (kept in the build folder's `src/`) to be sure they stay
   available.
@@ -112,8 +116,9 @@ where it sat (its drop entry's `fullPath`, `Show/Season 1/E01.mkv`) in
 - subtitles: `kind: 'picture'` for `hdmv_pgs_subtitle`, `dvd_subtitle`,
   `dvb_subtitle`, `xsub`; everything else text.
 - languages: ISO 639-2 tags as given (the renderer maps them).
-- `playableAsIs`: video `h264` with `yuv420p`/`yuvj420p` 8-bit, and every kept
-  audio stream `aac` (or no audio).
+- `playableAsIs`: video `h264` with `yuv420p`/`yuvj420p` 8-bit, or `av1`
+  4:2:0 at 8 or 10 bits, and the main audio stream `aac` or `opus` (or no
+  audio).
 - `no-video` error when there is no video stream; `probe-failed` when ffprobe
   fails.
 
@@ -123,31 +128,35 @@ Pure `planVideoJob(probe, spec)` → ffmpeg argument lists (never a shell
 line). Each quality is a box the picture must fit in, **in the video's own
 orientation** (a portrait video's 720p box is 720×1280), never enlarged:
 
-| Quality | Box       | x264   | Cap (maxrate) | Floor | Audio    |
-| ------- | --------- | ------ | ------------- | ----- | -------- |
-| 1080    | 1920×1080 | CRF 22 | 5000 kb/s     | 2000  | AAC 160k |
-| 720     | 1280×720  | CRF 23 | 2800          | 1100  | AAC 128k |
-| 540     | 960×540   | CRF 23 | 1800          | 700   | AAC 128k |
-| 480     | 854×480   | CRF 24 | 1400          | 550   | AAC 128k |
-| 360     | 640×360   | CRF 26 | 800           | 300   | AAC 96k  |
+| Quality | Box       | SVT-AV1 | Cap (maxrate) | Floor | Audio     |
+| ------- | --------- | ------- | ------------- | ----- | --------- |
+| 1080    | 1920×1080 | CRF 31  | 3000 kb/s     | 1200  | Opus 128k |
+| 720     | 1280×720  | CRF 32  | 1680          | 660   | Opus 96k  |
+| 540     | 960×540   | CRF 32  | 1080          | 420   | Opus 96k  |
+| 480     | 854×480   | CRF 33  | 840           | 330   | Opus 96k  |
+| 360     | 640×360   | CRF 35  | 480           | 180   | Opus 64k  |
+
+The CRFs, caps and floors are the x264 steps the publisher had before (CRF
+22–26, 5000–800 kb/s) at CRF + 9 and 0.6 × the bitrate, from the
+measurements under "AV1" below. The sound is Opus at 32 kb/s less than the
+AAC it replaced (160/128/96), which sounds as good or better.
 
 - `original` (**Original quality**): the source's own size (never above
-  1080p), its picture copied whenever it can be (H.264 that fits the box,
-  whatever its bitrate, when the copy fits the limit), else encoded at the
-  step's CRF − 4 (1080p: 18) without the step's maxrate: only the source's
-  own bitrate and the original's size cap it. Other settings are those of
-  the smallest step at or above its size.
-- Common output settings: `-c:v libx264 -preset medium -profile:v high`
-  (level 4.1 at most), `-pix_fmt yuv420p`, keyframe at least every 2 s
-  (`-g round(fps*2)`), frame rate kept up to 60 (30 for 540/480/360; a
-  rate up to 5 % over counts as at the cap, as a phone's 30.2 does) with
-  `-fps_mode` passthrough when below the cap, on a fine clock
-  (`-enc_time_base:v 1:90000`: on the frame rate's own clock, a film's
-  millisecond timestamps landed two frames on one tick and played back
-  jerkily: one film had 419 of its first 1,439 frames so; 0 with it),
-  `bufsize = 2 × maxrate`;
-  `-c:a aac -ac 2 -ar 48000`; `-map_metadata -1 -map_chapters -1`;
-  `-movflags +faststart`; scale with
+  1080p), its picture copied whenever it can be (AV1 or H.264 that fits the
+  box, whatever its bitrate, when the copy fits the limit), else encoded at
+  the step's CRF − 4 (1080p: 27) without the step's maxrate: only the
+  source's own bitrate and the original's size cap it. Other settings are
+  those of the smallest step at or above its size.
+- Common output settings: `-c:v libsvtav1 -preset 8 -pix_fmt yuv420p`,
+  frame rate kept up to 60 (30 for 540/480/360; a rate up to 5 % over
+  counts as at the cap, as a phone's 30.2 does) with `-fps_mode`
+  passthrough when below the cap, on a fine clock (`-enc_time_base:v
+1:90000`: on the frame rate's own clock, a film's millisecond timestamps
+  landed two frames on one tick and played back jerkily: one film had 419
+  of its first 1,439 frames so; 0 with it), CRF capped with `-maxrate`,
+  `bufsize = 2 × maxrate`, `-svtav1-params mbr-overshoot-pct=10` (see
+  "Budget"); `-c:a libopus -ac 2 -ar 48000`;
+  `-map_metadata -1 -map_chapters -1`; `-movflags +faststart`; scale with
   `scale=w:h:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`
   (non-square pixels made square first).
 - Interlaced: `bwdif` first. HDR: no tone-mapping in this build (zimg not
@@ -163,28 +172,54 @@ orientation** (a portrait video's 720p box is 720×1280), never enlarged:
   `keep`'s estimate and the cap below all use it.
 - **Never more bits than the source had**: a re-encode's cap is the quality's
   maxrate, but at most the source's bitrate in H.264's worth (× 1.5 for HEVC,
-  × 1.4 for VP9, × 1.8 for AV1, × 1 for H.264 and older codecs), and never
-  under 200 kb/s. A smaller picture gains no detail from more bits, only
-  size: the film above came out of 720p at 2.06 GB (2.5 Mb/s of video),
-  from a 1.5 GB file; capped, it plans at most 1.4 GB in one pass. A long
-  video that fits at its own bitrate is no longer refused as too long.
+  × 1.4 for VP9, × 1.8 for AV1, × 1 for H.264 and older codecs) times AV1's
+  0.6, and never under 200 kb/s. A smaller picture gains no detail from more
+  bits, only size: the film above came out of 720p at 2.06 GB (x264 at
+  2.5 Mb/s of video), from a 1.5 GB file; capped, it plans at most 0.84 GB.
+  A long video that fits at its own bitrate is no longer refused as too
+  long.
 - **Never bigger than the original**: the cap is also at most what keeps the
   file within the original's size, the MP4's own bytes counted
   (`(size − 256 KiB) / 1.015 × 8 / duration − audio`). An HEVC film of
   1.6 GB was offered 2 GB at 1080p and 720p (H.264's 1.5× of HEVC's
   bitrate); now every estimate is at most 1.6 GB. Copies (`keep`, a copied
   picture) keep the original's own picture bits. The cap binds only on a
-  hard picture (grain, noise), and the encoder can overshoot it: a 2-minute
-  noisy HEVC clip of 50.2 MB came out 56.5 MB in AV1. An encode that comes
-  out bigger than its original runs its last pass again once, its cap (or
-  two-pass target) scaled to land under 96 % of the original
-  (`retryUnderOriginalKbps`; the plan keeps its cap as `maxrateKbps`).
+  hard picture (grain, noise), and the encoder could overshoot it: a
+  2-minute noisy HEVC clip of 50.2 MB came out 56.5 MB in AV1 at SVT-AV1's
+  own overshoot allowance. An encode that comes out bigger than its
+  original runs again once, its cap scaled to land under 90 % of the
+  original (`retryUnderOriginalKbps`; the plan keeps its cap as
+  `maxrateKbps`).
 - **Budget**: `budget = floor(sizeLimitBytes × 0.98)`. `cap_total = (maxrate +
-audio) × duration / 8`. If `cap_total ≤ budget`: one pass, CRF with the cap.
-  Else video bitrate `= budget × 8 / duration − audio`; if that is below the
-  floor → `too-long-for-limit` (before encoding), else two-pass ABR
-  (`-b:v`, `-maxrate 1.5×`, `-bufsize 3×`, `-pass 1 -an -f null`, then
-  `-pass 2`), passlog in the job folder.
+audio) × duration / 8`. If `cap_total ≤ budget`: CRF with the cap. Else
+  the cap drops to `budget × 8 / duration − audio`; if that is below the
+  floor → `too-long-for-limit` (before encoding), else CRF with that cap
+  (`capFit`). ffmpeg's SVT-AV1 wrapper has no two-pass. A copied sound
+  bigger than its conversion would take those bits from a picture fitted
+  this way, so then it's converted (AAC at 192 kb/s beside a 2-hour 1080p
+  film on 500 MiB left the picture under 540p's floor).
+- **The cap holds**: SVT-AV1's capped CRF may go over its cap by
+  `mbr-overshoot-pct` before it reins in, 50 % by default. Measured with
+  the bundled ffmpeg (share of the cap's size):
+
+  | Allowance    | Busy 10 s clip, 392k | Same, 300k | Film scene, 400k | Same, 250k |
+  | ------------ | -------------------- | ---------- | ---------------- | ---------- |
+  | 50 (default) | 117 %                | 128 %      | 77 %             | 95 %       |
+  | 25           | 107 %                | 109 %      | 71 %             | 90 %       |
+  | **10**       | 94 %                 | 98 %       | 66 %             | 79 %       |
+  | 0            | 86 %                 | 91 %       | 62 %             | 75 %       |
+
+  At 10 the cap holds on the hardest picture, where 50 broke the window's
+  "at most" (a 3-minute busy clip: 11.67 MB against 11.22) and a limit the
+  cap fitted (641 kB for 615 kB); a picture that wants more than its cap
+  gives up a little more than at 50. Over the limit anyway, any encode
+  runs again, once, its cap scaled to land under 90 % of the limit
+  (`retryUnderLimitKbps`, `withVideoCap`): even within its cap a hard
+  picture lands closer to a lower one, so 96 % could still land over.
+  One-pass VBR (`-b:v`) was no better (80 % of the scene's target, about
+  twice it on a short busy clip). With the 2 GB and 500 MiB limits a fit
+  only happens from about 22 minutes on.
+
 - **Estimate** (`estimateBytes`, the window's "at most"): the streams' bytes
   plus the MP4's own (`withMuxOverhead`: + 1.5 % + 256 KiB), so it is an
   upper bound (a 2-minute 1080p encode estimated at 73.8 MB without it came
@@ -194,13 +229,19 @@ audio) × duration / 8`. If `cap_total ≤ budget`: one pass, CRF with the cap.
   faststart flags; refused unless `playableAsIs` and it fits.
   `playableAsIs` is H.264 8-bit 4:2:0, or AV1 4:2:0 at 8 or 10 bits (it
   plays wherever AV1 plays: Chromium, Hub and GO's WebView included,
-  Firefox, Safari on Apple devices that decode AV1), with AAC (or no)
-  sound. The plan names the kept picture's own codec (`codec: 'av1'` for an
+  Firefox, Safari on Apple devices that decode AV1), with AAC, Opus or
+  no sound. The plan names the kept picture's own codec (`codec: 'av1'` for an
   AV1 file).
-- H.264 video that fits the chosen box (no scaling needed, 8-bit 4:2:0) with
-  non-AAC sound: video `-c:v copy`, only the audio encoded.
+- AV1 video that fits the chosen box (no scaling needed, 8- or 10-bit 4:2:0,
+  under the step's cap × 1.25), or H.264 (8-bit 4:2:0) for Original
+  quality: video `-c:v copy`, only the audio encoded unless it is AAC or
+  Opus (stereo at most) within twice the planned Opus rate (AAC takes about
+  a third more for the same sound, so AAC keeps the copies it had at 1.5 ×
+  its own rates). Beside an encoded picture the same, unless the picture
+  is fitted to the limit (see "Budget"). H.264 at a step is encoded to AV1:
+  smaller.
 - One audio stream: `audioIndex` or the default-flagged or the first.
-- Subtitles: after the video, never in its passes, so a track ffmpeg can't
+- Subtitles: after the video, never in its run, so a track ffmpeg can't
   convert leaves the video fine. The chosen text streams go in one run of
   their own (`-map 0:<index> -c:s webvtt subtitles/<n>.vtt` each, the file
   read once); if it fails, each runs alone and only the ones that fail are
@@ -218,14 +259,15 @@ audio) × duration / 8`. If `cap_total ≤ budget`: one pass, CRF with the cap.
   (Q-Tube's/Subscreen's limit); bigger ones fail that track only.
 - After encoding, `output-too-big` if the result exceeds `sizeLimitBytes`.
 
-### AV1 (`codec: 'av1'`)
+### AV1 (SVT-AV1 preset 8)
 
-The window converts to AV1 by default: `-c:v libsvtav1 -preset 8 -pix_fmt
-yuv420p`, CRF = x264's + 9 (1080p 31, 720p and 540p 32, 480p 33, 360p 35;
-Original quality 27 at 1080p), and every cap and floor 0.6× x264's (a
-source's own bitrate counts at 0.6× its H.264 worth). Measured on a
-2-minute scene of a 1620×1080 HEVC film with Ubuntu's ffmpeg 8.0.1 and
-SVT-AV1 2.3.0 (16 threads, 2026-11-16):
+Every conversion is AV1; the window has no format to choose (until
+2026-11-29 it offered H.264 too, and picked it on a PC with fewer than 8
+logical processors). Measured on a 2-minute scene of a 1620×1080 HEVC film
+with ffmpeg 8.0.1 and SVT-AV1 2.3.0, against x264 medium (which the
+publisher used before):
+
+On 16 threads (Ubuntu's ffmpeg, 2026-11-16):
 
 | Encoder                  | Time | Bitrate   | XPSNR (Y) | SSIM   |
 | ------------------------ | ---- | --------- | --------- | ------ |
@@ -237,29 +279,33 @@ SVT-AV1 2.3.0 (16 threads, 2026-11-16):
 | SVT-AV1 preset 6 CRF 36  | 45 s | 568 kb/s  | 39.43     | 0.9929 |
 | SVT-AV1 p8 CRF 36 10-bit | 31 s | 572 kb/s  | 39.75     | 0.9914 |
 
-Preset 8 takes x264 medium's time and lands 35–60 % smaller at the same
-look (XPSNR and SSIM disagree on how much); preset 10 is twice as fast but
-visibly worse, preset 6 twice as slow for little; 10-bit costs 29 % more
-time for a mixed result, so 8-bit.
+On 4 threads (two 3.5 GHz cores and their second threads, the bundled
+ffmpeg, SVT-AV1 at the parallelism it picks on a 4-core PC, 2026-11-29):
 
-- ffmpeg's SVT-AV1 wrapper has no two-pass. A video that doesn't fit the
-  limit at the cap gets one capped-CRF pass at the bitrate that fits
-  (`capFit`, `videoKbps`): SVT-AV1's average stays well under the cap (a
-  400k cap averaged 272k, 800k 414k). Over the limit anyway: the pass again
-  with a lower cap (`retryTwoPassKbps`, `withVideoCap`).
-- Copies: an AV1 picture (8- or 10-bit 4:2:0) is copied with AV1 chosen;
-  H.264 is re-encoded to AV1 at a step (smaller), copied only for Original
-  quality (or kept by Keep as is). With H.264 chosen, AV1 sources are
-  written as H.264.
-- Which: `VideoPublisherController.codec()`: the user's choice
-  (`settings.codec`), else AV1 when the converter writes it
-  (`status().av1`, from `ffmpeg -encoders`) and the PC has 8 or more
-  logical processors (`status().cpuThreads`), else H.264. The Format
-  buttons mark AV1 as the recommended format, say why when H.264 is picked
-  for a slow PC, and grey AV1 when the converter can't write it. AV1 plays in Hub, Chrome, Firefox, Edge and
-  Android; not in Safari on Apple devices without AV1 hardware (before the
-  iPhone 15 Pro and M3 Macs).
-- The card's Converted line names the format (`output.codec`).
+| Encoder                  | Time   | Bitrate   | Peak RAM | XPSNR (Y) | SSIM   |
+| ------------------------ | ------ | --------- | -------- | --------- | ------ |
+| x264 medium CRF 22       | 55.0 s | 1607 kb/s | 563 MB   | 40.42     | 0.9921 |
+| SVT-AV1 preset 8 CRF 31  | 47.7 s | 614 kb/s  | 962 MB   | 39.72     | 0.9926 |
+| the same, AVX2 only      | 49.7 s | 662 kb/s  |          |           |        |
+| the same, SSE4.1 only    | 85.7 s | 660 kb/s  |          |           |        |
+| SVT-AV1 preset 10 CRF 31 | 25.5 s | 560 kb/s  | 679 MB   | 38.86     | 0.9906 |
+| SVT-AV1 preset 12 CRF 31 | 18.7 s | 581 kb/s  | 665 MB   | 38.33     | 0.9900 |
+
+Preset 8 takes x264 medium's time or less (on a PC from before 2013,
+without AVX2, about 1.6 times it) and lands 35–60 % smaller at the same
+look (XPSNR and SSIM disagree on how much); presets 10 and 12 are faster
+but visibly worse, preset 6 twice as slow for little; 10-bit costs 29 %
+more time for a mixed result, so 8-bit. So one preset on every PC.
+
+- Copies: an AV1 picture (8- or 10-bit 4:2:0) is copied; H.264 is
+  re-encoded to AV1 at a step (smaller), copied only for Original quality
+  (or kept by Keep as is).
+- AV1 plays in Hub, Chrome, Firefox, Edge and Android; not in Safari on
+  Apple devices without AV1 hardware (before the iPhone 15 Pro and M3
+  Macs). Opus plays wherever AV1 does here. Save to this PC says where a
+  converted (AV1) video plays: a saved file goes beyond the Q-Apps.
+- The card's Converted line names the format (`output.codec`: AV1, or
+  H.264 for a picture kept as it was).
 
 ### Jobs
 
@@ -267,8 +313,7 @@ time for a mixed result, so 8-bit.
   `<userData>/video-publisher-jobs/<jobId>/` (not the OS temp dir, which can
   be a small tmpfs). Stale folders are removed at startup and on
   `releaseJob`. Free space is checked before starting (estimate × 1.1 +
-  x264's two-pass stats, about a byte per macroblock per frame, + 64 MiB)
-  → `disk-full`; a disk that fills up during the encode (ENOSPC) is
+  64 MiB) → `disk-full`; a disk that fills up during the encode (ENOSPC) is
   `disk-full` too.
 - On quit, `shutdown()` cancels the queued jobs, kills the running ones and
   starts nothing more. A job its page releases before it ends (stopped and
@@ -290,19 +335,18 @@ time for a mixed result, so 8-bit.
   the new ones are listed); a source already written (same stream, or same
   file and encoding) is copied, not converted again, so a language change
   doesn't read a big video through again. One list at a time per job.
-- `-progress pipe:1 -nostats` parsed into percent (`out_time_us / duration`,
-  pass 1 counts as 40 % of two-pass jobs: on a real 1 h 43 min 1080p film
-  pass 2 ran about 1.45× slower), `speed`, ETA (pass 2 priced at 1.5×
-  pass 1's time while pass 1 runs). Events go to the
-  renderer that started the job (`videoTool:jobEvent`).
+- `-progress pipe:1 -nostats` parsed into percent (`out_time_us /
+duration`), `speed` and ETA. Events go to the renderer that started the
+  job (`videoTool:jobEvent`).
 - ffmpeg runs at low priority (`os.setPriority(pid, 10)`, below-normal on
   Windows), `windowsHide`. Cancel kills it and deletes partial files.
 - Binary: `process.resourcesPath/ffmpeg/<platform>-<arch>/` when packaged,
   `electron/resources/ffmpeg/<platform>-<arch>/` in development
   (`QORTAL_HUB_FFMPEG_DIR` overrides). Missing → `status()` says
-  `missing-binary` (and the page never gets the bridge). `status().av1`
-  comes from `ffmpeg -encoders`; a look-up that failed is asked again next
-  time, not kept.
+  `missing-binary` (and the page never gets the bridge). So does an ffmpeg
+  without both writers, libsvtav1 and libopus (an older build left in
+  place), from `ffmpeg -encoders`; a look-up that failed is asked again
+  next time, not kept.
 
 ### Frames
 
@@ -682,7 +726,7 @@ name, service: "FILE", mimetype, size }], thumbnail: { service:
   isn't cut (a chosen poster stays upright); a Subscreen one is cut to 2:3.
   A chosen image shows whole in its tile.
 - Look: the window wraps itself in `publisherTheme` (Hub's blue pill surface
-  for a picked choice, segmented groups for Format and Quality, rounded
+  for a picked choice, segmented groups for Quality, rounded
   fields, blue progress bars), its two columns are soft panes (`paneSx`),
   and a card's notes are tinted callouts with their tone's icon; a card that
   still needs something has a warning stripe down its edge. Where to: five

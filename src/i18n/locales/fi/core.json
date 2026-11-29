@@ -2084,6 +2084,7 @@
       "qtube_desc": "Video Q-Tubessa, kansikuvan ja tekstitysten kanssa.",
       "save": "Tallenna tälle tietokoneelle",
       "save_desc": "Muunnetaan ja tallennetaan valitsemaasi paikkaan. Mitään ei julkaista.",
+      "save_plays": "Muunnos tuottaa AV1-videota. Se toimii selaimissa, Hubissa, VLC:ssä ja Androidilla, mutta ei vanhemmissa Apple-laitteissa eikä monissa televisioissa.",
       "series": "TV-sarja",
       "series_suggestion": "Nämä näyttävät sarjan jaksoilta.",
       "series_suggestion_action": "Julkaise TV-sarjana",
@@ -2182,17 +2183,6 @@
       "subcategory": "Alaluokka",
       "title": "Otsikko",
       "year": "Vuosi"
-    },
-    "format": {
-      "av1": "AV1",
-      "av1_desc": "suositeltu · pienemmät tiedostot",
-      "h264": "H.264",
-      "h264_desc": "nopeampi muunnos",
-      "heading": "Muoto",
-      "hint_av1": "Usein 40 % pienempi kuin H.264 samalla kuvanlaadulla. Toimii Hubissa ja uusissa selaimissa, mutta ei vanhempien Apple-laitteiden Safarissa.",
-      "hint_h264": "Muuntaa nopeammin ja toimii kaikkialla, mutta tiedostot ovat suurempia. Suositeltu muoto on AV1.",
-      "no_av1": "Tämä Hub ei osaa kirjoittaa AV1:tä, joten videot muunnetaan H.264-muotoon.",
-      "slow_pc": "Tässä tietokoneessa on vähän suoritinsäikeitä ({{threads}}), joten valittiin H.264: AV1:n muunnos olisi täällä hidas."
     },
     "limit": {
       "own_node": "Enintään {{size}} videota kohden omassa solmussasi.",
