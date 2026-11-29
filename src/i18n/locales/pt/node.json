@@ -207,7 +207,9 @@
       "minting_todo": "Cunhar mantém a cadeia a andar. O cartão de cunhagem mostra por onde começar.",
       "reachable_ok": "Outros nós ligam-se ao seu (de entrada agora: {{inbound}}).",
       "reachable_todo": "Ainda nenhum outro nó se ligou ao seu. Abrir a porta {{port}} no seu router permite-lhes fazê-lo.",
+      "reachable_todo_no_port": "Ainda nenhum outro nó se ligou ao seu. Abrir a porta do Core no seu router permite-lhes fazê-lo.",
       "reachable_todo_upnp_off": "Ainda nenhum outro nó se ligou ao seu. Abrir a porta {{port}} no seu router, ou ligar o UPnP nas definições do Core, permite-lhes fazê-lo.",
+      "reachable_todo_upnp_off_no_port": "Ainda nenhum outro nó se ligou ao seu. Abrir a porta do Core no seu router, ou ligar o UPnP nas definições do Core, permite-lhes fazê-lo.",
       "reachable_unknown": "Ainda é cedo para saber se outros nós conseguem chegar ao seu.",
       "relay_ok": "O modo relay está ligado: o seu nó passa dados do QDN a outros.",
       "relay_todo": "O modo relay está desligado. Ligado, o seu nó passa dados do QDN a outros.",
@@ -223,6 +225,7 @@
       "keys": "chaves de cunhagem neste nó",
       "minting": "Este nó está a cunhar.",
       "no_key": "Ainda não há nenhuma chave de cunhagem neste nó.",
+      "no_status": "Este nó tem uma chave de cunhagem, mas o seu estado está indisponível, por isso o Hub não consegue saber se está a cunhar.",
       "open": "abrir cunhagem",
       "public": "Para cunhar precisa do seu próprio nó.",
       "syncing": "A cunhagem espera que o nó esteja sincronizado.",
@@ -248,6 +251,8 @@
       "newer_core_value": "{{version}} (peers: {{peers}})",
       "node_id": "ID do nó",
       "processors": "processadores",
+      "settings_failed": "Não foi possível ler as definições deste nó.",
+      "settings_partly_failed": "Não foi possível ler algumas definições deste nó.",
       "testnet": "Rede de testes",
       "title": "este nó",
       "type": "tipo",
@@ -372,7 +377,8 @@
     "side_panel_label": "nó",
     "status": {
       "height": "Bloco {{height}}",
-      "peers": "Peers: {{peers}}"
+      "peers": "Peers: {{peers}}",
+      "unavailable": "Estado indisponível"
     },
     "sync": {
       "agreement": "mesmo último bloco",

@@ -207,7 +207,9 @@
       "minting_todo": "铸造让链持续运行。铸造卡片会告诉您从哪里开始。",
       "reachable_ok": "其他节点正在连接到您的节点（当前入站：{{inbound}}）。",
       "reachable_todo": "还没有其他节点连接到您的节点。在路由器上打开端口{{port}}即可让它们连接。",
+      "reachable_todo_no_port": "还没有其他节点连接到您的节点。在路由器上打开Core的端口即可让它们连接。",
       "reachable_todo_upnp_off": "还没有其他节点连接到您的节点。在路由器上打开端口{{port}}，或在Core设置中开启UPnP，即可让它们连接。",
+      "reachable_todo_upnp_off_no_port": "还没有其他节点连接到您的节点。在路由器上打开Core的端口，或在Core设置中开启UPnP，即可让它们连接。",
       "reachable_unknown": "现在判断其他节点能否连到您的节点还为时过早。",
       "relay_ok": "中继模式已开启：您的节点会把QDN数据转给其他节点。",
       "relay_todo": "中继模式已关闭。开启后，您的节点会把QDN数据转给其他节点。",
@@ -223,6 +225,7 @@
       "keys": "此节点上的铸造密钥",
       "minting": "此节点正在铸造。",
       "no_key": "此节点上还没有铸造密钥。",
+      "no_status": "此节点有铸造密钥，但其状态不可用，因此Hub无法判断它是否在铸造。",
       "open": "打开铸造",
       "public": "铸造需要您自己的节点。",
       "syncing": "铸造会等到节点同步完成。",
@@ -248,6 +251,8 @@
       "newer_core_value": "{{version}}（节点数：{{peers}}）",
       "node_id": "节点ID",
       "processors": "处理器",
+      "settings_failed": "无法读取此节点的设置。",
+      "settings_partly_failed": "无法读取此节点的部分设置。",
       "testnet": "测试网",
       "title": "此节点",
       "type": "类型",
@@ -372,7 +377,8 @@
     "side_panel_label": "节点",
     "status": {
       "height": "区块{{height}}",
-      "peers": "对等节点：{{peers}}"
+      "peers": "对等节点：{{peers}}",
+      "unavailable": "状态不可用"
     },
     "sync": {
       "agreement": "相同的最新区块",

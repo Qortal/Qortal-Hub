@@ -36,6 +36,7 @@ import {
   DetailRows,
   OverviewCard,
   ReadNote,
+  RetryNote,
   StatusTitle,
 } from './OverviewParts';
 import {
@@ -57,24 +58,19 @@ import {
   helpTheNetworkChecks,
   mintingSummary,
   signatureAsBase64,
+  statusFromNode,
   summarizePeers,
   syncEstimate,
+  syncStateOf,
   type HeightSample,
+  type NodeStatus,
 } from './nodeOverview';
 import {
   useNodeOverviewData,
   useReticulumOverview,
   type NodeRead,
+  type NodeSettingsSubset,
 } from './useNodeOverviewData';
-
-type NodeStatus = {
-  height?: number;
-  isMintingPossible?: boolean;
-  isSynchronizing?: boolean;
-  numberOfConnections?: number;
-  numberOfDataConnections?: number;
-  syncPercent?: number;
-};
 
 /** Re-renders every `ms`, for "made 34 seconds ago". */
 const useNow = (ms: number) => {
@@ -138,6 +134,9 @@ export const NodeOverview = ({
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
   const count = (value: number | null | undefined) =>
     typeof value === 'number' ? formatCount(value, language) : DASH;
+  // Only a status from this node counts: none until it sends one.
+  const nodeStatus = statusFromNode(status, nodeBase);
+  const sync = syncStateOf(nodeStatus);
 
   // The node's own clock, as of its last answer: block ages don't depend on
   // this PC's clock being right.
@@ -148,17 +147,18 @@ export const NodeOverview = ({
       : now;
 
   const lastBlock = data.lastBlock.value;
+  const statusHeight = nodeStatus?.height;
   const height =
-    typeof status.height === 'number' ? status.height : lastBlock?.height;
+    typeof statusHeight === 'number' ? statusHeight : lastBlock?.height;
 
   // Recent heights, for the speed and time left while syncing.
   const [samples, setSamples] = useState<HeightSample[]>([]);
   useEffect(() => {
-    if (typeof status.height !== 'number') return;
+    if (typeof statusHeight !== 'number') return;
     setSamples((previous) =>
-      addHeightSample(previous, { at: Date.now(), height: status.height })
+      addHeightSample(previous, { at: Date.now(), height: statusHeight })
     );
-  }, [status.height]);
+  }, [statusHeight]);
 
   const peers = useMemo(
     () =>
@@ -182,9 +182,9 @@ export const NodeOverview = ({
     [data.dataPeers.value, info?.buildVersion]
   );
 
-  const isSyncing =
-    !!status.isSynchronizing &&
-    !(typeof status.syncPercent === 'number' && status.syncPercent >= 100);
+  const isSyncing = sync === 'syncing';
+  const syncTone: Tone | undefined =
+    sync === 'unavailable' ? undefined : isSyncing ? 'syncing' : 'active';
   const behind =
     typeof height === 'number' && typeof peers.highestHeight === 'number'
       ? Math.max(0, peers.highestHeight - height)
@@ -195,11 +195,11 @@ export const NodeOverview = ({
 
   // The last good answer counts; "unknown" only once a read has failed.
   const minting = mintingSummary({
-    isMintingPossible: status.isMintingPossible,
+    isMintingPossible: nodeStatus?.isMintingPossible,
     isPublic,
-    isSynchronizing: status.isSynchronizing,
+    isSynchronizing: nodeStatus?.isSynchronizing,
     keyCount: data.mintingKeys.value,
-    syncPercent: status.syncPercent,
+    syncPercent: nodeStatus?.syncPercent,
   });
   // The minting window's status colours: green minting, blue syncing, rose
   // for a key that doesn't mint; the rest plain.
@@ -225,8 +225,8 @@ export const NodeOverview = ({
         : null,
     inbound: data.peers.status === 'ok' ? peers.inbound : null,
     isMintingPossible:
-      typeof status.isMintingPossible === 'boolean'
-        ? status.isMintingPossible
+      typeof nodeStatus?.isMintingPossible === 'boolean'
+        ? nodeStatus.isMintingPossible
         : null,
     newerPeers: newerPeers ? newerPeers.count : null,
     relayMode: settings?.relayModeEnabled ?? null,
@@ -246,9 +246,17 @@ export const NodeOverview = ({
       version: newerPeers?.highest ?? DASH,
     };
     if (id === 'reachable' && state === 'todo') {
-      const port = settings?.listenPort ?? defaultListenPort(info?.isTestNet);
+      const upnpOff = settings?.uPnPEnabled === false;
+      // A port the node didn't say isn't its default one: none is named.
+      if (!settings || settings.unread.includes('listenPort'))
+        return t(
+          upnpOff
+            ? 'node:manager.help.reachable_todo_upnp_off_no_port'
+            : 'node:manager.help.reachable_todo_no_port'
+        );
+      const port = settings.listenPort ?? defaultListenPort(info?.isTestNet);
       return t(
-        settings?.uPnPEnabled === false
+        upnpOff
           ? 'node:manager.help.reachable_todo_upnp_off'
           : 'node:manager.help.reachable_todo',
         { port: String(port) }
@@ -297,14 +305,16 @@ export const NodeOverview = ({
         icon={<SyncRoundedIcon />}
         id="sync"
         title={t('node:manager.sync.title', capitalize)}
-        tone={isSyncing ? 'syncing' : 'active'}
+        tone={syncTone}
       >
-        <StatusTitle tone={isSyncing ? 'syncing' : 'active'}>
-          {isSyncing
-            ? t('node:manager.sync.syncing', {
-                percent: status.syncPercent ?? 0,
-              })
-            : t('node:manager.sync.synced', capitalize)}
+        <StatusTitle tone={syncTone}>
+          {sync === 'unavailable'
+            ? t('node:manager.status.unavailable')
+            : isSyncing
+              ? t('node:manager.sync.syncing', {
+                  percent: nodeStatus?.syncPercent ?? 0,
+                })
+              : t('node:manager.sync.synced', capitalize)}
         </StatusTitle>
         <DetailRows
           rows={[
@@ -663,8 +673,41 @@ export const NodeOverview = ({
           <CardText>{t('node:manager.node.api_whitelist_off')}</CardText>
         ) : null}
         <ReadNote read={data.info} />
+        {isPublic ? null : (
+          <SettingsNote
+            infoLoading={
+              data.info.status === 'loading' && data.info.value === null
+            }
+            read={data.settings}
+          />
+        )}
       </OverviewCard>
     </Box>
+  );
+};
+
+/**
+ * Says while the node's settings are read, and when some or all of them
+ * couldn't be.
+ */
+const SettingsNote = ({
+  infoLoading,
+  read,
+}: {
+  /** The card's own note already says it's loading. */
+  infoLoading: boolean;
+  read: NodeRead<NodeSettingsSubset>;
+}) => {
+  const { t } = useTranslation(['node']);
+  if (read.status === 'loading' && infoLoading) return null;
+  if (read.status === 'ok')
+    return read.value?.unread.length > 0 ? (
+      <RetryNote onRetry={read.retry}>
+        {t('node:manager.node.settings_partly_failed')}
+      </RetryNote>
+    ) : null;
+  return (
+    <ReadNote failedText={t('node:manager.node.settings_failed')} read={read} />
   );
 };
 

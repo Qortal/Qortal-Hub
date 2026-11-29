@@ -207,7 +207,9 @@
       "minting_todo": "Minting hält die Chain am Laufen. Die Minting-Karte zeigt, wo Sie anfangen.",
       "reachable_ok": "Andere Nodes verbinden sich mit Ihrem (eingehend gerade: {{inbound}}).",
       "reachable_todo": "Bisher hat sich kein anderer Node mit Ihrem verbunden. Wenn Sie Port {{port}} in Ihrem Router öffnen, können sie es.",
+      "reachable_todo_no_port": "Bisher hat sich kein anderer Node mit Ihrem verbunden. Wenn Sie den Core-Port in Ihrem Router öffnen, können sie es.",
       "reachable_todo_upnp_off": "Bisher hat sich kein anderer Node mit Ihrem verbunden. Wenn Sie Port {{port}} in Ihrem Router öffnen oder UPnP in den Core-Einstellungen einschalten, können sie es.",
+      "reachable_todo_upnp_off_no_port": "Bisher hat sich kein anderer Node mit Ihrem verbunden. Wenn Sie den Core-Port in Ihrem Router öffnen oder UPnP in den Core-Einstellungen einschalten, können sie es.",
       "reachable_unknown": "Noch ist es zu früh, um zu sagen, ob andere Nodes Ihren erreichen.",
       "relay_ok": "Der Relay-Modus ist an: Ihr Node gibt QDN-Daten an andere weiter.",
       "relay_todo": "Der Relay-Modus ist aus. Ist er an, gibt Ihr Node QDN-Daten an andere weiter.",
@@ -223,6 +225,7 @@
       "keys": "Minting-Schlüssel auf diesem Node",
       "minting": "Dieser Node prägt.",
       "no_key": "Auf diesem Node liegt noch kein Minting-Schlüssel.",
+      "no_status": "Auf diesem Node liegt ein Minting-Schlüssel, aber sein Status ist nicht verfügbar, daher kann Hub nicht sagen, ob er gerade prägt.",
       "open": "Minting öffnen",
       "public": "Für Minting brauchen Sie Ihren eigenen Node.",
       "syncing": "Minting wartet, bis der Node synchronisiert ist.",
@@ -248,6 +251,8 @@
       "newer_core_value": "{{version}} (Peers: {{peers}})",
       "node_id": "Node-ID",
       "processors": "Prozessoren",
+      "settings_failed": "Die Einstellungen dieses Nodes ließen sich nicht lesen.",
+      "settings_partly_failed": "Einige Einstellungen dieses Nodes ließen sich nicht lesen.",
       "testnet": "Testnetz",
       "title": "dieser Node",
       "type": "Typ",
@@ -372,7 +377,8 @@
     "side_panel_label": "Node",
     "status": {
       "height": "Block {{height}}",
-      "peers": "Peers: {{peers}}"
+      "peers": "Peers: {{peers}}",
+      "unavailable": "Status nicht verfügbar"
     },
     "sync": {
       "agreement": "gleicher letzter Block",

@@ -207,7 +207,9 @@
       "minting_todo": "Minting keeps the chain going. The Minting card shows where to start.",
       "reachable_ok": "Other nodes connect to yours (inbound now: {{inbound}}).",
       "reachable_todo": "No other node has connected to yours yet. Opening port {{port}} on your router lets them.",
+      "reachable_todo_no_port": "No other node has connected to yours yet. Opening Core's port on your router lets them.",
       "reachable_todo_upnp_off": "No other node has connected to yours yet. Opening port {{port}} on your router, or turning on UPnP in Core's settings, lets them.",
+      "reachable_todo_upnp_off_no_port": "No other node has connected to yours yet. Opening Core's port on your router, or turning on UPnP in Core's settings, lets them.",
       "reachable_unknown": "It's too early to tell whether other nodes can reach yours.",
       "relay_ok": "Relay mode is on: your node passes QDN data on to others.",
       "relay_todo": "Relay mode is off. With it on, your node passes QDN data on to others.",
@@ -223,6 +225,7 @@
       "keys": "minting keys on this node",
       "minting": "This node is minting.",
       "no_key": "No minting key is on this node yet.",
+      "no_status": "This node has a minting key, but its status is unavailable, so Hub can't tell whether it's minting.",
       "open": "open minting",
       "public": "Minting needs your own node.",
       "syncing": "Minting waits until the node is synchronized.",
@@ -248,6 +251,8 @@
       "newer_core_value": "{{version}} (peers: {{peers}})",
       "node_id": "node ID",
       "processors": "processors",
+      "settings_failed": "Couldn't read this node's settings.",
+      "settings_partly_failed": "Couldn't read some of this node's settings.",
       "testnet": "Test network",
       "title": "this node",
       "type": "type",
@@ -372,7 +377,8 @@
     "side_panel_label": "node",
     "status": {
       "height": "Block {{height}}",
-      "peers": "Peers: {{peers}}"
+      "peers": "Peers: {{peers}}",
+      "unavailable": "Status unavailable"
     },
     "sync": {
       "agreement": "same last block",

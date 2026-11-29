@@ -191,8 +191,36 @@ describe('useNodeOverviewData', () => {
       maxDataPeers: 64,
       relayModeEnabled: true,
       uPnPEnabled: true,
+      // An answer it can't use is the node not saying, not a failed read.
+      unread: [],
     });
     await waitFor(() => expect(result.current.mintingKeys.value).toBe(1));
+  });
+
+  it('counts the settings whose requests failed, and fails with none read', async () => {
+    const failing = new Set(['/admin/settings/maxDataPeers']);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = url.replace(/^https:\/\/[^/]+/, '').split('?')[0];
+        if (failing.has(path)) return answer('unavailable', false);
+        if (path in answers) return answer(answers[path]);
+        if (path.startsWith('/blocks/')) return answer([]);
+        return answer({ error: 1, message: 'nope' });
+      })
+    );
+    const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+    await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+    expect(result.current.settings.value).toMatchObject({
+      maxDataPeers: null,
+      relayModeEnabled: true,
+      unread: ['maxDataPeers'],
+    });
+
+    for (const path of Object.keys(answers))
+      if (path.startsWith('/admin/settings/')) failing.add(path);
+    act(() => result.current.settings.retry());
+    await waitFor(() => expect(result.current.settings.status).toBe('error'));
   });
 
   it("doesn't read the public node's keys, settings or memory", async () => {

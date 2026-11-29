@@ -207,7 +207,9 @@
       "minting_todo": "Minttaus pitää ketjun käynnissä. Minttauskortti näyttää, mistä aloittaa.",
       "reachable_ok": "Muut solmut yhdistävät solmuusi (saapuvia nyt: {{inbound}}).",
       "reachable_todo": "Mikään muu solmu ei ole vielä yhdistänyt solmuusi. Portin {{port}} avaaminen reitittimessä päästää ne sisään.",
+      "reachable_todo_no_port": "Mikään muu solmu ei ole vielä yhdistänyt solmuusi. Coren portin avaaminen reitittimessä päästää ne sisään.",
       "reachable_todo_upnp_off": "Mikään muu solmu ei ole vielä yhdistänyt solmuusi. Portin {{port}} avaaminen reitittimessä tai UPnP:n kytkeminen päälle Coren asetuksista päästää ne sisään.",
+      "reachable_todo_upnp_off_no_port": "Mikään muu solmu ei ole vielä yhdistänyt solmuusi. Coren portin avaaminen reitittimessä tai UPnP:n kytkeminen päälle Coren asetuksista päästää ne sisään.",
       "reachable_unknown": "On vielä liian aikaista sanoa, tavoittavatko muut solmut solmusi.",
       "relay_ok": "Välitystila on päällä: solmusi välittää QDN-dataa muille.",
       "relay_todo": "Välitystila on pois päältä. Päällä ollessaan solmusi välittää QDN-dataa muille.",
@@ -223,6 +225,7 @@
       "keys": "minttausavaimet tässä solmussa",
       "minting": "Tämä solmu minttaa.",
       "no_key": "Tässä solmussa ei ole vielä minttausavainta.",
+      "no_status": "Tässä solmussa on minttausavain, mutta sen tila ei ole saatavilla, joten Hub ei voi tietää, minttaako se.",
       "open": "avaa minttaus",
       "public": "Minttaus vaatii oman solmun.",
       "syncing": "Minttaus odottaa, kunnes solmu on synkronoitu.",
@@ -248,6 +251,8 @@
       "newer_core_value": "{{version}} (vertaisia: {{peers}})",
       "node_id": "solmun tunnus",
       "processors": "prosessorit",
+      "settings_failed": "Tämän solmun asetuksia ei voitu lukea.",
+      "settings_partly_failed": "Osaa tämän solmun asetuksista ei voitu lukea.",
       "testnet": "Testiverkko",
       "title": "tämä solmu",
       "type": "tyyppi",
@@ -372,7 +377,8 @@
     "side_panel_label": "solmu",
     "status": {
       "height": "Lohko {{height}}",
-      "peers": "Vertaisia: {{peers}}"
+      "peers": "Vertaisia: {{peers}}",
+      "unavailable": "Tila ei saatavilla"
     },
     "sync": {
       "agreement": "sama viimeisin lohko",
