@@ -50,6 +50,15 @@ const conversationIdFor = async (addressA: string, addressB: string) => {
   return sha256Hex(`rchat-dm-v1:${a}:${b}`);
 };
 
+const isReticulumDmEventBetween = (
+  event: Pick<ReticulumDmEvent, 'senderAddress' | 'recipientAddress'>,
+  myAddress: string,
+  peerAddress: string
+): boolean =>
+  (event.senderAddress === myAddress &&
+    event.recipientAddress === peerAddress) ||
+  (event.senderAddress === peerAddress && event.recipientAddress === myAddress);
+
 export const isReticulumDmEventForConversation = (
   event: Pick<
     ReticulumDmEvent,
@@ -60,12 +69,7 @@ export const isReticulumDmEventForConversation = (
   peerAddress: string
 ): boolean => {
   if (!conversationId || event.conversationId !== conversationId) return false;
-  return (
-    (event.senderAddress === myAddress &&
-      event.recipientAddress === peerAddress) ||
-    (event.senderAddress === peerAddress &&
-      event.recipientAddress === myAddress)
-  );
+  return isReticulumDmEventBetween(event, myAddress, peerAddress);
 };
 
 const parsePayload = (payload: string): any => {
@@ -272,7 +276,23 @@ export function useReticulumDirectChat(
 
   const valid = Boolean(myAddress && peerAddress);
   const activeHistoryKey = valid ? `${myAddress}:${peerAddress}` : '';
-  const projection = useMemo(() => projectReticulumDmEvents(events), [events]);
+  // `events` is replaced only when a DM's history arrives. Until then it can
+  // still hold another DM's events: the DM open before, a message sent there
+  // that finished sending after the switch, or a live message of a DM that
+  // was left before its history came in. Show and count only this DM's.
+  const conversationEvents = useMemo(
+    () =>
+      valid
+        ? events.filter((event) =>
+            isReticulumDmEventBetween(event, myAddress, peerAddress)
+          )
+        : [],
+    [events, myAddress, peerAddress, valid]
+  );
+  const projection = useMemo(
+    () => projectReticulumDmEvents(conversationEvents),
+    [conversationEvents]
+  );
   const messages = projection.messages;
 
   const flushPending = useCallback(() => {
@@ -688,7 +708,7 @@ export function useReticulumDirectChat(
 
   return {
     enabled,
-    events,
+    events: conversationEvents,
     initialHistoryReady:
       activeHistoryKey !== '' && loadedInitialHistoryKey === activeHistoryKey,
     messages,
