@@ -22,6 +22,7 @@ import { appLockedAtom } from '../../atoms/presence';
 import Base58Untyped from '../../encryption/Base58';
 import { darkTheme } from '../../styles/theme-dark';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
+import { CoreSyncStatus } from '../CoreSyncStatus';
 import { NodeManagerHost } from './NodeManager';
 import { nodeManagerOpenAtom, openNodeManager } from './nodeManagerEvents';
 
@@ -80,16 +81,27 @@ const fetchMock = vi.fn(async (url: string) => {
 
 const store = getDefaultStore();
 
-const renderHost = (url = NODE) => {
+const STATUS = {
+  height: 2000,
+  isMintingPossible: false,
+  isSynchronizing: false,
+  numberOfConnections: 3,
+  numberOfDataConnections: 1,
+  syncPercent: 100,
+};
+
+const OTHER_NODE = 'https://192.168.1.20:12391';
+
+/** As Hub's status socket keeps it: with the node it came from. */
+const statusFrom = (url: string, status: object = STATUS) => ({
+  sourceNodeUrl: url,
+  ...status,
+});
+
+/** Null status: the node hasn't sent one (yet). */
+const renderHost = (url = NODE, status: object | null = STATUS) => {
   store.set(selectedNodeInfoAtom, { url } as never);
-  store.set(nodeInfosAtom, {
-    height: 2000,
-    isMintingPossible: false,
-    isSynchronizing: false,
-    numberOfConnections: 3,
-    numberOfDataConnections: 1,
-    syncPercent: 100,
-  });
+  store.set(nodeInfosAtom, status ? statusFrom(url, status) : {});
   render(
     <ThemeProvider theme={darkTheme}>
       <NodeManagerHost />
@@ -109,6 +121,24 @@ const card = (id: string) => {
   if (!element) throw new Error(`no ${id} card`);
   return within(element as HTMLElement);
 };
+
+/** The status chips in the window's header. */
+const header = () => {
+  const element = document.querySelector(
+    '[role="dialog"] [aria-live="polite"]'
+  );
+  if (!element) throw new Error('no header');
+  return within(element as HTMLElement);
+};
+
+const SETTINGS = [
+  '/admin/settings/apiWhitelistEnabled',
+  '/admin/settings/autoUpdateEnabled',
+  '/admin/settings/listenPort',
+  '/admin/settings/maxDataPeers',
+  '/admin/settings/relayModeEnabled',
+  '/admin/settings/uPnPEnabled',
+];
 
 beforeEach(() => {
   answers = {
@@ -348,6 +378,192 @@ describe('NodeManager', () => {
         "This node has a minting key, but it isn't minting right now. It mints once it's synchronized and has enough peers."
       )
     ).toBeInTheDocument();
+  });
+
+  it('says Status unavailable until the node sends its status, and again after a disconnect', async () => {
+    renderHost(NODE, null);
+    await open();
+    await card('node').findByText('Full node');
+
+    expect(header().getByText('Status unavailable')).toBeInTheDocument();
+    expect(card('sync').getByText('Status unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Synchronized')).toBeNull();
+    // Nothing else the status would say, either.
+    expect(header().queryByText(/^Block /)).toBeNull();
+    expect(header().queryByText(/^Peers: /)).toBeNull();
+    expect(header().queryByText('Not minting')).toBeNull();
+
+    act(() => store.set(nodeInfosAtom, statusFrom(NODE)));
+    expect(header().getByText('Synchronized')).toBeInTheDocument();
+    expect(card('sync').getByText('Synchronized')).toBeInTheDocument();
+    expect(header().getByText('Block 2,000')).toBeInTheDocument();
+    expect(header().getByText('Not minting')).toBeInTheDocument();
+
+    // Hub empties the status when the node's connection closes.
+    act(() => store.set(nodeInfosAtom, {}));
+    expect(header().getByText('Status unavailable')).toBeInTheDocument();
+    expect(card('sync').getByText('Status unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Synchronized')).toBeNull();
+    expect(header().queryByText('Block 2,000')).toBeNull();
+  });
+
+  it("doesn't show the node used before's status as this node's", async () => {
+    answers['/admin/mintingaccounts'] = [{ publicKey: 'key' }];
+    renderHost(NODE, {
+      ...STATUS,
+      height: 3000,
+      isMintingPossible: true,
+      sourceNodeUrl: OTHER_NODE,
+    });
+    await open();
+
+    expect(header().getByText('Status unavailable')).toBeInTheDocument();
+    expect(header().queryByText('Minting')).toBeNull();
+    expect(header().queryByText('Block 3,000')).toBeNull();
+    expect(screen.getByText('Using your own node')).toBeInTheDocument();
+    expect(card('sync').getByText('Status unavailable')).toBeInTheDocument();
+    // This node's height, from its own last block.
+    expect(await card('sync').findByText('2,000')).toBeInTheDocument();
+    expect(card('sync').queryByText('3,000')).toBeNull();
+    expect(
+      await card('minting').findByText(
+        "This node has a minting key, but its status is unavailable, so Hub can't tell whether it's minting."
+      )
+    ).toBeInTheDocument();
+    expect(card('minting').queryByText('This node is minting.')).toBeNull();
+    expect(
+      card('help').queryByText('This node mints, which keeps the chain going.')
+    ).toBeNull();
+
+    act(() =>
+      store.set(nodeInfosAtom, statusFrom(NODE, { ...STATUS, height: 2001 }))
+    );
+    expect(header().getByText('Synchronized')).toBeInTheDocument();
+    expect(header().getByText('Block 2,001')).toBeInTheDocument();
+    expect(
+      card('minting').getByText(
+        "This node has a minting key, but it isn't minting right now. It mints once it's synchronized and has enough peers."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("says when the node's settings couldn't be read, with Retry, which reads them again", async () => {
+    SETTINGS.forEach((path) => failing.add(path));
+    renderHost();
+    await open();
+
+    const node = card('node');
+    expect(
+      await node.findByText("Couldn't read this node's settings.")
+    ).toBeInTheDocument();
+    // The node's own details are there all the same.
+    expect(node.getByText('Full node')).toBeInTheDocument();
+    expect(node.queryByText('Off')).toBeNull();
+
+    failing.clear();
+    fireEvent.click(node.getByRole('button', { name: 'Retry' }));
+    // Automatic Core updates: off, as the node says.
+    expect(await node.findByText('Off')).toBeInTheDocument();
+    expect(node.getByText('On')).toBeInTheDocument();
+    expect(node.queryByText("Couldn't read this node's settings.")).toBeNull();
+    expect(node.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it("says Synchronizing, as the side panel's node card does, while the node isn't up to date", async () => {
+    // Core leaves the percent out while the chain isn't up to date and the
+    // node isn't syncing either: two peers just after a start, say.
+    answers['/peers'] = [peer('OUTBOUND'), peer('OUTBOUND')];
+    renderHost(NODE, {
+      height: 2000,
+      isMintingPossible: false,
+      isSynchronizing: false,
+      numberOfConnections: 2,
+      numberOfDataConnections: 0,
+    });
+    render(
+      <ThemeProvider theme={darkTheme}>
+        <CoreSyncStatus onOpenNodeManager={openNodeManager} panelOnly />
+      </ThemeProvider>
+    );
+    expect(screen.getByText('Synchronizing (0%)...')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Node Manager' }));
+    await screen.findByRole('dialog', { name: 'Node Manager' });
+    await card('node').findByText('Full node');
+    expect(header().getByText('Synchronizing (0%)')).toBeInTheDocument();
+    expect(card('sync').getByText('Synchronizing (0%)')).toBeInTheDocument();
+    expect(screen.queryByText('Synchronized')).toBeNull();
+  });
+
+  it("doesn't name a port it couldn't read", async () => {
+    // Nobody has connected in after two hours up.
+    answers['/peers'] = [peer('OUTBOUND')];
+    // The node listens on a port of its own; that read fails.
+    answers['/admin/settings/listenPort'] = '12400';
+    failing.add('/admin/settings/listenPort');
+    renderHost();
+    await open();
+
+    expect(
+      await card('help').findByText(
+        "No other node has connected to yours yet. Opening Core's port on your router lets them."
+      )
+    ).toBeInTheDocument();
+    expect(card('help').queryByText(/port 12392/)).toBeNull();
+  });
+
+  it("doesn't name a port it couldn't read, and still says UPnP is off", async () => {
+    answers['/peers'] = [peer('OUTBOUND')];
+    answers['/admin/settings/uPnPEnabled'] = 'false';
+    failing.add('/admin/settings/listenPort');
+    renderHost();
+    await open();
+
+    expect(
+      await card('help').findByText(
+        "No other node has connected to yours yet. Opening Core's port on your router, or turning on UPnP in Core's settings, lets them."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("says the settings are still being read once the node's info is in", async () => {
+    SETTINGS.forEach((path) => hanging.add(path));
+    renderHost();
+    await open();
+
+    const node = card('node');
+    await node.findByText('Full node');
+    expect(node.getByText('Loading...')).toBeInTheDocument();
+  });
+
+  it("says Loading once while the node's info and settings are both read", async () => {
+    hanging.add('/admin/info');
+    SETTINGS.forEach((path) => hanging.add(path));
+    renderHost();
+    await open();
+
+    expect(card('node').getAllByText('Loading...')).toHaveLength(1);
+  });
+
+  it('says when only some of the settings could be read', async () => {
+    failing.add('/admin/settings/autoUpdateEnabled');
+    renderHost();
+    await open();
+
+    const node = card('node');
+    expect(
+      await node.findByText("Couldn't read some of this node's settings.")
+    ).toBeInTheDocument();
+    // What was read is shown: the API whitelist is on.
+    expect(node.getByText('On')).toBeInTheDocument();
+    expect(node.queryByText('Off')).toBeNull();
+
+    failing.clear();
+    fireEvent.click(node.getByRole('button', { name: 'Retry' }));
+    expect(await node.findByText('Off')).toBeInTheDocument();
+    expect(
+      node.queryByText("Couldn't read some of this node's settings.")
+    ).toBeNull();
   });
 
   it('starts over after a failure, closing and opening again', async () => {
