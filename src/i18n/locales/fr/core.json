@@ -2229,8 +2229,8 @@
     "quality": {
       "converts_at": "{{quality}}, au plus {{size}}",
       "greyed": "Vos vidéos vont jusqu'à {{quality}} : les tailles plus grandes sont grisées.",
-      "heading": "Qualité",
-      "hint": "Les vidéos plus petites gardent leur taille. Une vidéo trop longue pour la limite dans cette qualité reçoit la suivante en dessous.",
+      "heading": "Résolution maximale",
+      "hint": "Les vidéos plus petites gardent leur taille. Une vidéo trop longue pour la limite dans cette résolution reçoit la suivante en dessous.",
       "keep": "Garder tel quel",
       "keep_desc": "réempaquetée en quelques secondes, sans perte",
       "never_bigger": "Aucune vidéo ne sort plus lourde que son original.",
@@ -2238,7 +2238,7 @@
       "original_desc": "sa propre taille, aussi proche de l’original que la limite le permet",
       "step": "{{lines}}p",
       "stepped_down": "Trop longue pour {{quality}} dans la limite : convertie en {{used}}.",
-      "stepped_down_count": "Trop longues pour cette qualité dans la limite, elles reçoivent la suivante en dessous : {{count}}"
+      "stepped_down_count": "Trop longues pour cette résolution dans la limite, elles reçoivent la suivante en dessous : {{count}}"
     },
     "queue": {
       "cancel_item": "Annuler {{name}}",

@@ -2229,8 +2229,8 @@
     "quality": {
       "converts_at": "{{quality}}, no máximo {{size}}",
       "greyed": "Seus vídeos vão até {{quality}}, então os tamanhos maiores ficam desativados.",
-      "heading": "Qualidade",
-      "hint": "Vídeos menores mantêm o próprio tamanho. Um vídeo longo demais para o limite nesta qualidade recebe a próxima abaixo.",
+      "heading": "Resolução máxima",
+      "hint": "Vídeos menores mantêm o próprio tamanho. Um vídeo longo demais para o limite nesta resolução recebe a próxima abaixo.",
       "keep": "Manter como está",
       "keep_desc": "reempacotado em segundos, sem perdas",
       "never_bigger": "Nenhum vídeo fica maior que o original.",
@@ -2238,7 +2238,7 @@
       "original_desc": "o próprio tamanho, o mais próximo do original que o limite permite",
       "step": "{{lines}}p",
       "stepped_down": "Longo demais para {{quality}} dentro do limite: convertido em {{used}}.",
-      "stepped_down_count": "Longos demais para esta qualidade dentro do limite, recebem a próxima abaixo: {{count}}"
+      "stepped_down_count": "Longos demais para esta resolução dentro do limite, recebem a próxima abaixo: {{count}}"
     },
     "queue": {
       "cancel_item": "Cancelar {{name}}",

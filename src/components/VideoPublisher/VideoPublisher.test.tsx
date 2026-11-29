@@ -696,7 +696,9 @@ describe('VideoPublisher', () => {
     // The one place quality is chosen: the window's, greyed above the
     // video's own size. The card has no list of its own.
     expect(
-      within(card('Clip')).queryByRole('radiogroup', { name: 'Quality' })
+      within(card('Clip')).queryByRole('radiogroup', {
+        name: 'Max resolution',
+      })
     ).not.toBeInTheDocument();
     const step = (name: string) => screen.getByRole('button', { name });
     expect(step('1080p')).toBeDisabled();
@@ -1101,7 +1103,7 @@ describe('VideoPublisher', () => {
       'video-publisher-note-as_is'
     );
     expect(ready).toHaveTextContent(
-      /^Ready to publish as it is: H\.264 and AAC, under the .+ limit\. Choose “Keep as is” under Quality to skip converting\.$/
+      /^Ready to publish as it is: H\.264 and AAC, under the .+ limit\. Choose “Keep as is” under Max resolution to skip converting\.$/
     );
     expect(
       screen.getByRole('button', { name: 'Convert and publish to Q-Tube (1)' })

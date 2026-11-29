@@ -704,9 +704,10 @@ name, service: "FILE", mimetype, size }], thumbnail: { service:
 - A ready video whose file already plays in the apps and fits the limit
   (Keep as is is open for it: `readyAsIs`) says so in green on its card:
   "Ready to publish as it is: AV1 and AAC, under the 2 GB limit. Choose
-  “Keep as is” under Quality to skip converting.", or, kept, "It goes up
+  “Keep as is” under Max resolution to skip converting.", or, kept, "It goes up
   without converting." Not for Save to this PC.
-- Quality: chosen once, in the settings column (`QualitySteps`): the five
+- Max resolution (the quality steps): chosen once, in the settings column
+  (`QualitySteps`), a ceiling (a smaller video keeps its own size): the five
   steps, greyed above every ticked video's own size
   (`windowQualityChoices`; "Your videos go up to 720p…"), and Keep as is
   when a video can keep its file (others then get the best step). The card
@@ -726,7 +727,7 @@ name, service: "FILE", mimetype, size }], thumbnail: { service:
   isn't cut (a chosen poster stays upright); a Subscreen one is cut to 2:3.
   A chosen image shows whole in its tile.
 - Look: the window wraps itself in `publisherTheme` (Hub's blue pill surface
-  for a picked choice, segmented groups for Quality, rounded
+  for a picked choice, segmented groups for Max resolution, rounded
   fields, blue progress bars), its two columns are soft panes (`paneSx`),
   and a card's notes are tinted callouts with their tone's icon; a card that
   still needs something has a warning stripe down its edge. Where to: five

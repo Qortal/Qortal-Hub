@@ -2229,8 +2229,8 @@
     "quality": {
       "converts_at": "{{quality}}, enintään {{size}}",
       "greyed": "Videosi ovat enintään {{quality}}, joten suuremmat koot on harmaannettu.",
-      "heading": "Laatu",
-      "hint": "Pienemmät videot säilyttävät oman kokonsa. Video, joka on tällä laadulla liian pitkä rajaan, saa seuraavaksi matalamman.",
+      "heading": "Enimmäisresoluutio",
+      "hint": "Pienemmät videot säilyttävät oman kokonsa. Video, joka on tällä resoluutiolla liian pitkä rajaan, saa seuraavaksi matalamman.",
       "keep": "Säilytä sellaisenaan",
       "keep_desc": "paketoidaan uudelleen sekunneissa, ilman häviötä",
       "never_bigger": "Mikään video ei tule alkuperäistään suuremmaksi.",
@@ -2238,7 +2238,7 @@
       "original_desc": "oma koko, niin lähellä alkuperäistä kuin raja sallii",
       "step": "{{lines}}p",
       "stepped_down": "Liian pitkä laadulle {{quality}} rajan sisällä: muunnetaan laatuun {{used}}.",
-      "stepped_down_count": "Liian pitkiä tälle laadulle rajan sisällä, saavat seuraavaksi matalamman: {{count}}"
+      "stepped_down_count": "Liian pitkiä tälle resoluutiolle rajan sisällä, saavat seuraavaksi matalamman: {{count}}"
     },
     "queue": {
       "cancel_item": "Peruuta {{name}}",

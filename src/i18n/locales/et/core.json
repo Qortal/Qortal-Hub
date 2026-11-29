@@ -2229,8 +2229,8 @@
     "quality": {
       "converts_at": "{{quality}}, kuni {{size}}",
       "greyed": "Sinu videod on kuni {{quality}}, seega suuremad suurused on hallid.",
-      "heading": "Kvaliteet",
-      "hint": "Väiksemad videod jäävad oma suurusesse. Video, mis on selles kvaliteedis piiri jaoks liiga pikk, saab järgmise madalama.",
+      "heading": "Suurim eraldusvõime",
+      "hint": "Väiksemad videod jäävad oma suurusesse. Video, mis on selle eraldusvõimega piiri jaoks liiga pikk, saab järgmise madalama.",
       "keep": "Jäta nii, nagu on",
       "keep_desc": "uuesti pakitud sekunditega, kadudeta",
       "never_bigger": "Ükski video ei tule suurem kui originaal.",
@@ -2238,7 +2238,7 @@
       "original_desc": "oma suurus, nii lähedal originaalile, kui piirang lubab",
       "step": "{{lines}}p",
       "stepped_down": "Piiri piires liiga pikk {{quality}} jaoks: teisendatakse {{used}} kvaliteeti.",
-      "stepped_down_count": "Piiri piires selle kvaliteedi jaoks liiga pikad, saavad järgmise madalama: {{count}}"
+      "stepped_down_count": "Piiri piires selle eraldusvõime jaoks liiga pikad, saavad järgmise madalama: {{count}}"
     },
     "queue": {
       "cancel_item": "Tühista {{name}}",

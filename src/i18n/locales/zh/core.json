@@ -2229,8 +2229,8 @@
     "quality": {
       "converts_at": "{{quality}}，最多 {{size}}",
       "greyed": "你的视频最高为 {{quality}}，更大的尺寸已变灰。",
-      "heading": "画质",
-      "hint": "较小的视频保持自身尺寸。在此画质下超出上限的视频会使用下一档较低画质。",
+      "heading": "最高分辨率",
+      "hint": "较小的视频保持自身尺寸。在此分辨率下超出上限的视频会使用下一档较低分辨率。",
       "keep": "保持原样",
       "keep_desc": "几秒内重新封装，无损",
       "never_bigger": "转换后的视频都不会比原文件更大。",
@@ -2238,7 +2238,7 @@
       "original_desc": "保持自身尺寸，在上限内尽量接近原片",
       "step": "{{lines}}p",
       "stepped_down": "在上限内对 {{quality}} 来说太长：将转换为 {{used}}。",
-      "stepped_down_count": "在上限内对此画质太长、改用下一档较低画质的视频：{{count}}"
+      "stepped_down_count": "在上限内对此分辨率太长、改用下一档较低分辨率的视频：{{count}}"
     },
     "queue": {
       "cancel_item": "取消 {{name}}",
