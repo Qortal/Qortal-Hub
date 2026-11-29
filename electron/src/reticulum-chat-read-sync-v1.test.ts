@@ -87,6 +87,9 @@ type Device = {
   manager: ReticulumChatManager;
   sendsCoverage: boolean;
   online: boolean;
+  /** Each signature waits for this while it is set. */
+  signing?: Promise<void>;
+  signatures: number;
 };
 
 class OwnDevices {
@@ -109,6 +112,8 @@ class OwnDevices {
     const signLocalFields: NonNullable<
       ReticulumChatManagerOptions['signLocalFields']
     > = async (fields) => {
+      device.signatures += 1;
+      await device.signing;
       const signedFields = {
         ...fields,
         authorAddress: this.owner.address,
@@ -123,6 +128,7 @@ class OwnDevices {
       hash,
       sendsCoverage: options.sendsCoverage,
       online: true,
+      signatures: 0,
       manager: new ReticulumChatManager({
         dbPath: path.join(root, 'reticulum-chat.db'),
         signLocalFields,
@@ -227,9 +233,35 @@ class OwnDevices {
   }
 
   close(): void {
-    for (const device of this.devices.values()) device.manager.close();
+    for (const device of this.devices.values()) {
+      if (!(device.manager as any).isClosed) device.manager.close();
+    }
     for (const root of this.roots) fs.rmSync(root, { recursive: true });
   }
+}
+
+/** Makes the database throw once it is closed, as better-sqlite3 does. */
+function refuseCallsAfterClose(device: Device): void {
+  const db = (device.manager as any).db as ReticulumChatDatabase;
+  const close = db.close.bind(db);
+  db.close = () => {
+    close();
+    const methods = Object.getOwnPropertyNames(ReticulumChatDatabase.prototype);
+    for (const name of methods) {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        ReticulumChatDatabase.prototype,
+        name
+      );
+      if (name === 'constructor' || typeof descriptor?.value !== 'function') {
+        continue;
+      }
+      Object.defineProperty(db, name, {
+        value: () => {
+          throw new TypeError('The database connection is not open');
+        },
+      });
+    }
+  };
 }
 
 async function settle(ticks = 12): Promise<void> {
@@ -1086,6 +1118,30 @@ describe('read state with an own device that sends no read coverage', () => {
       replies: 1,
       mentions: 1,
     });
+  });
+
+  it('ends a replay quietly when the Hub closes while it signs the coverage', async () => {
+    const hub = account.add('hub', { sendsCoverage: true });
+    const laptop = account.add('laptop', { sendsCoverage: true });
+
+    const message = friend.message();
+    account.receive(message, hub, laptop);
+    later();
+    await account.read(hub, message.timestamp);
+
+    // A replay as after a start: no ACKs and no coverage known to be sent.
+    (hub.manager as any).readSyncPeerAcks.clear();
+    (hub.manager as any).sentReadCoverage.clear();
+    refuseCallsAfterClose(hub);
+    let signed!: () => void;
+    hub.signing = new Promise<void>((resolve) => (signed = resolve));
+    const signaturesBefore = hub.signatures;
+    const replaying = (hub.manager as any).replayReadStatesToOwnDevices();
+    await settle(4);
+    expect(hub.signatures).toBeGreaterThan(signaturesBefore);
+    hub.manager.close();
+    signed();
+    await expect(replaying).resolves.toBeUndefined();
   });
 });
 

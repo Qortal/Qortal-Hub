@@ -15905,6 +15905,13 @@ export class ReticulumChatManager extends EventEmitter {
                       ),
                       [peerHash]
                     );
+                    // Closed while it signed: the database is closed too.
+                    if (this.isClosed) {
+                      return {
+                        ok: false,
+                        reason: 'send-command-failed',
+                      } as const;
+                    }
                   }
                   // A device that sends no coverage has read here. What is known
                   // of that goes along, but bound to no receipt: the peer would
