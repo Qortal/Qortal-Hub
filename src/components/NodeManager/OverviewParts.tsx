@@ -126,13 +126,14 @@ export const StatusTitle = ({
   tone,
 }: {
   children: ReactNode;
-  tone: Tone;
+  /** None: plain, for a state that isn't known. */
+  tone?: Tone;
 }) => {
   const theme = useTheme();
   return (
     <Typography
       sx={{
-        color: toneOf(theme, tone).accent,
+        color: tone ? toneOf(theme, tone).accent : theme.palette.text.secondary,
         fontSize: { sm: '1.9rem', xs: '1.55rem' },
         fontWeight: 800,
         letterSpacing: '-0.04em',
@@ -165,7 +166,14 @@ export const CardText = ({ children }: { children: ReactNode }) => {
  * What a card says while its answer isn't there: loading, failed (with
  * Retry), or an older answer that couldn't be refreshed. Nothing once read.
  */
-export const ReadNote = ({ read }: { read: NodeRead<unknown> }) => {
+export const ReadNote = ({
+  failedText,
+  read,
+}: {
+  /** What a failed read says when nothing was read before it. */
+  failedText?: string;
+  read: NodeRead<unknown>;
+}) => {
   const { i18n, t } = useTranslation(['node', 'core']);
   if (read.status === 'ok') return null;
   if (read.status === 'loading' && read.value === null) {
@@ -179,23 +187,32 @@ export const ReadNote = ({ read }: { read: NodeRead<unknown> }) => {
   }
   if (read.status === 'loading') return null;
   return (
+    <RetryNote onRetry={read.retry}>
+      {read.value !== null && read.at !== null
+        ? t('node:manager.read_stale', {
+            ago: formatAgo(read.at, i18n.language),
+          })
+        : (failedText ?? t('node:manager.read_failed'))}
+    </RetryNote>
+  );
+};
+
+/** A short note with Retry beside it. */
+export const RetryNote = ({
+  children,
+  onRetry,
+}: {
+  children: ReactNode;
+  onRetry: () => void;
+}) => {
+  const { t } = useTranslation(['core']);
+  return (
     <Box
       role="status"
       sx={{ alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 1 }}
     >
-      <CardText>
-        {read.value !== null && read.at !== null
-          ? t('node:manager.read_stale', {
-              ago: formatAgo(read.at, i18n.language),
-            })
-          : t('node:manager.read_failed')}
-      </CardText>
-      <Button
-        onClick={read.retry}
-        size="small"
-        sx={textButtonSx}
-        variant="text"
-      >
+      <CardText>{children}</CardText>
+      <Button onClick={onRetry} size="small" sx={textButtonSx} variant="text">
         {t('core:retry', { postProcess: 'capitalizeFirstChar' })}
       </Button>
     </Box>

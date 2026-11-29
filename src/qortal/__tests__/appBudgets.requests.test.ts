@@ -583,6 +583,32 @@ describe('votes and chat messages', () => {
     expect(budget()).toMatchObject({ used: '0', actions: 1 });
     expect(budget().recent[0]).toMatchObject({ kind: 'chat', groupId: 7 });
   });
+
+  it('keeps who a direct message went to in the list of actions', async () => {
+    giveBudget(QORT);
+    const node = stubNode();
+    // A recipient whose key the node knows, and the address it derives.
+    const keyBytes = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+    const recipient = String(publicKeyToAddress(keyBytes));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        new URL(url).pathname === `/addresses/publickey/${recipient}`
+          ? new Response(Base58.encode(keyBytes), {
+              headers: { 'content-type': 'text/plain' },
+            })
+          : node(url)
+      )
+    );
+    const { shown } = watchWindows();
+    await expect(
+      sendChatMessage({ recipient, message: 'hello' }, true, OPENED_APP)
+    ).resolves.toEqual({ signature: 'CHAT_SIG' });
+    expect(shown).toHaveLength(0);
+    expect(budget().recent).toEqual([
+      { at: expect.any(Number), kind: 'chat', fee: '0', recipient },
+    ]);
+  });
 });
 
 describe('a request the budget took is signed in its session by its own account, or not at all', () => {

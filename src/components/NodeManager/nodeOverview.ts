@@ -3,6 +3,7 @@
  * functions only: the window reads the node, these turn the answers into
  * the numbers and checks it shows.
  */
+import { HTTPS_EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 import Base58Untyped from '../../encryption/Base58';
 
 // Base58.ts has no types of its own.
@@ -253,12 +254,53 @@ export const averageBlockSeconds = (
   return ms / blocks / 1000;
 };
 
+/** The node status Hub's status socket keeps (`nodeInfosAtom`), as used here. */
+export type NodeStatus = {
+  height?: number;
+  isMintingPossible?: boolean;
+  isSynchronizing?: boolean;
+  numberOfConnections?: number;
+  numberOfDataConnections?: number;
+  syncPercent?: number;
+  /** The node it came from: the chosen node's address then, none for the default. */
+  sourceNodeUrl?: string | null;
+};
+
+/**
+ * The status, when it came from the node at `nodeBase`. Null before that node
+ * has sent one, after its connection closed (Hub empties the status then),
+ * and while all there is comes from the node used before.
+ */
+export const statusFromNode = (
+  status: NodeStatus | null | undefined,
+  nodeBase: string
+): NodeStatus | null => {
+  if (!status || !isNumber(status.height)) return null;
+  const source = status.sourceNodeUrl || HTTPS_EXT_NODE_QORTAL_LINK;
+  return source === nodeBase ? status : null;
+};
+
+export type SyncState = 'unavailable' | 'syncing' | 'synced';
+
+/**
+ * What a status from the node says about syncing: nothing without one.
+ * Core says 100% only once its chain is up to date, and leaves the percent
+ * out while it isn't and isn't syncing either (too few peers, say).
+ */
+export const syncStateOf = (status: NodeStatus | null): SyncState => {
+  if (!status) return 'unavailable';
+  return isNumber(status.syncPercent) && status.syncPercent >= 100
+    ? 'synced'
+    : 'syncing';
+};
+
 export type MintingSummary =
   | 'public'
   | 'minting'
   | 'syncing'
   | 'no_key'
   | 'key_not_minting'
+  | 'no_status'
   | 'unknown';
 
 /** Whether this node mints, or the main reason it doesn't. */
@@ -270,6 +312,7 @@ export const mintingSummary = ({
   keyCount,
 }: {
   isPublic: boolean;
+  /** Undefined while the node's status is unavailable. */
   isMintingPossible?: boolean;
   isSynchronizing?: boolean;
   syncPercent?: number;
@@ -281,7 +324,11 @@ export const mintingSummary = ({
   if (isSynchronizing && !(isNumber(syncPercent) && syncPercent >= 100))
     return 'syncing';
   if (keyCount === null) return 'unknown';
-  return keyCount > 0 ? 'key_not_minting' : 'no_key';
+  if (keyCount === 0) return 'no_key';
+  // Whether a key mints is the node's status to say.
+  return typeof isMintingPossible === 'boolean'
+    ? 'key_not_minting'
+    : 'no_status';
 };
 
 export type HelpCheckId =
