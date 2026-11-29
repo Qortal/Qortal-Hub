@@ -7,6 +7,7 @@
  * and a V1 device neither sends nor receives `read_cov`.
  */
 
+import Database from 'better-sqlite3';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -84,6 +85,7 @@ function createAuthor(identity = createIdentity()) {
 
 type Device = {
   hash: string;
+  dbPath: string;
   manager: ReticulumChatManager;
   sendsCoverage: boolean;
   online: boolean;
@@ -109,6 +111,27 @@ class OwnDevices {
     const hash = Buffer.from(name).toString('hex').padEnd(32, '0');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rchat-read-sync-v1-'));
     this.roots.push(root);
+    const device = {
+      hash,
+      dbPath: path.join(root, 'reticulum-chat.db'),
+      sendsCoverage: options.sendsCoverage,
+      online: true,
+      signatures: 0,
+    } as Device;
+    this.devices.set(hash, device);
+    this.open(device);
+    return device;
+  }
+
+  /** Restarts a device on its database; `whileOff` runs in between. */
+  async restart(device: Device, whileOff?: () => void): Promise<void> {
+    device.manager.close();
+    whileOff?.();
+    this.open(device);
+    await settle();
+  }
+
+  private open(device: Device): void {
     const signLocalFields: NonNullable<
       ReticulumChatManagerOptions['signLocalFields']
     > = async (fields) => {
@@ -124,39 +147,31 @@ class OwnDevices {
         signature: sign(this.owner, signedFields),
       } as never;
     };
-    const device: Device = {
-      hash,
-      sendsCoverage: options.sendsCoverage,
-      online: true,
-      signatures: 0,
-      manager: new ReticulumChatManager({
-        dbPath: path.join(root, 'reticulum-chat.db'),
-        signLocalFields,
-        hasGoodOverlayHealth: () => false,
-        getVerifiedReticulumPeers: () =>
-          [...this.devices.values()]
-            .filter((peer) => peer.hash !== hash)
-            .map((peer) => ({
-              destinationHash: peer.hash,
-              address: this.owner.address,
-              lastSeen: Date.now(),
-            })),
-        bridge: {
-          on: () => undefined,
-          off: () => undefined,
-          getLocalDestinationHash: () => hash,
-          sendReticulumChatDetailed: async (
-            target: string,
-            wire: ReticulumChatWire
-          ) => this.carry(device, target, wire),
-        } as any,
-      }),
-    };
-    this.devices.set(hash, device);
+    device.manager = new ReticulumChatManager({
+      dbPath: device.dbPath,
+      signLocalFields,
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () =>
+        [...this.devices.values()]
+          .filter((peer) => peer.hash !== device.hash)
+          .map((peer) => ({
+            destinationHash: peer.hash,
+            address: this.owner.address,
+            lastSeen: Date.now(),
+          })),
+      bridge: {
+        on: () => undefined,
+        off: () => undefined,
+        getLocalDestinationHash: () => device.hash,
+        sendReticulumChatDetailed: async (
+          target: string,
+          wire: ReticulumChatWire
+        ) => this.carry(device, target, wire),
+      } as any,
+    });
     device.manager.setLocalGroupMemberships([
       { groupId: GROUP_ID, isPrivate: false, localAddress: this.owner.address },
     ]);
-    return device;
   }
 
   private carry(from: Device, target: string, wire: ReticulumChatWire) {
@@ -238,6 +253,16 @@ class OwnDevices {
     }
     for (const root of this.roots) fs.rmSync(root, { recursive: true });
   }
+}
+
+/** Takes a database back to a Hub that kept no read receipts of their own. */
+function dropReadReceiptTables(device: Device): void {
+  const db = new Database(device.dbPath);
+  db.exec(`
+    DROP TABLE reticulum_chat_read_receipts;
+    DROP TABLE reticulum_chat_read_coverage_devices;
+  `);
+  db.close();
 }
 
 /** Makes the database throw once it is closed, as better-sqlite3 does. */
@@ -1118,6 +1143,106 @@ describe('read state with an own device that sends no read coverage', () => {
       replies: 1,
       mentions: 1,
     });
+  });
+
+  it('takes a receipt of this Hub from before its update that is passed back for no read', async () => {
+    const hub = account.add('hub', { sendsCoverage: true });
+    const phone = account.add('phone', { sendsCoverage: false });
+
+    const parent = mine.message();
+    account.receive(parent, hub, phone);
+    later();
+    await account.read(hub, parent.timestamp);
+    later();
+    const early = createAuthor().message({ timestamp: Date.now() + 30_000 });
+    account.receive(early, hub, phone);
+    await account.read(hub, early.timestamp);
+
+    // The phone passes on every receipt it holds when it starts.
+    later(1_000);
+    await account.restart(hub, () => dropReadReceiptTables(hub));
+    await account.restart(phone);
+    await account.replay(phone);
+
+    vi.setSystemTime(Date.now() + 1_000);
+    const reply = replyTo(parent);
+    expect(reply.timestamp).toBeLessThan(early.timestamp);
+    account.receive(reply, hub, phone);
+    expect(account.badges(hub)).toEqual({ unread: 1, replies: 1, mentions: 1 });
+  });
+
+  it('takes a receipt of another Hub from before the update that is passed on for no read', async () => {
+    const hub = account.add('hub', { sendsCoverage: true });
+    const laptop = account.add('laptop', { sendsCoverage: true });
+    const phone = account.add('phone', { sendsCoverage: false });
+
+    const parent = mine.message();
+    account.receive(parent, hub, laptop, phone);
+    later();
+    await account.read(hub, parent.timestamp);
+    later();
+    await account.read(laptop, parent.timestamp);
+
+    // Sent now, delivered at the end, and read by nobody.
+    later();
+    const late = replyTo(parent);
+    later();
+    const first = createAuthor().message();
+    account.receive(first, hub, laptop, phone);
+    later();
+    await account.read(laptop, first.timestamp);
+
+    later(1_000);
+    await account.restart(hub, () => dropReadReceiptTables(hub));
+    await account.restart(phone);
+    await account.replay(phone);
+
+    account.receive(late, hub);
+    expect(late.timestamp).toBeLessThan(first.timestamp);
+    expect(account.badges(hub)).toEqual({ unread: 1, replies: 1, mentions: 1 });
+
+    // A read of the phone itself still counts.
+    later();
+    await account.read(phone, first.timestamp);
+    expect(account.badges(hub)).toEqual(CLEAR);
+  });
+
+  it('takes an older receipt from before the update, known by its coverage, for no read', async () => {
+    const hub = account.add('hub', { sendsCoverage: true });
+    const laptop = account.add('laptop', { sendsCoverage: true });
+    const phone = account.add('phone', { sendsCoverage: false });
+
+    const parent = mine.message();
+    account.receive(parent, hub, laptop, phone);
+    later();
+    await account.read(hub, parent.timestamp);
+    later();
+    await account.read(laptop, parent.timestamp);
+
+    later();
+    const late = replyTo(parent);
+    later();
+    const first = createAuthor().message();
+    account.receive(first, hub, laptop, phone);
+    later();
+    await account.read(laptop, first.timestamp);
+
+    // The phone sleeps through the laptop's next read, which is the receipt
+    // the Hub keeps, and through the Hub's update.
+    phone.online = false;
+    later();
+    const second = createAuthor().message();
+    account.receive(second, hub, laptop);
+    later();
+    await account.read(laptop, second.timestamp);
+    later(1_000);
+    await account.restart(hub, () => dropReadReceiptTables(hub));
+    phone.online = true;
+    await account.restart(phone);
+    await account.replay(phone);
+
+    account.receive(late, hub);
+    expect(account.badges(hub)).toEqual({ unread: 1, replies: 1, mentions: 1 });
   });
 
   it('ends a replay quietly when the Hub closes while it signs the coverage', async () => {

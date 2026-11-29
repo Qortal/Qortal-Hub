@@ -14168,31 +14168,6 @@ export class ReticulumChatDatabase {
         signed_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (group_id, channel_id, address, author_address, author_stream_id)
       );
-      -- Devices of this account that have sent per-author coverage. Hub 3.0.x
-      -- sends none, and its receipts carry a sender timestamp only.
-      CREATE TABLE IF NOT EXISTS reticulum_chat_read_coverage_devices (
-        address TEXT NOT NULL,
-        source_peer TEXT NOT NULL,
-        PRIMARY KEY (address, source_peer)
-      );
-      -- Read receipts of this account, one row each. A device that sends no
-      -- coverage also passes on the receipts of those that do, and signed_at is
-      -- what tells such a receipt from one of its own.
-      CREATE TABLE IF NOT EXISTS reticulum_chat_read_receipts (
-        group_id INTEGER NOT NULL,
-        channel_id TEXT NOT NULL DEFAULT 'general',
-        address TEXT NOT NULL DEFAULT '',
-        signed_at INTEGER NOT NULL,
-        -- The device that sent it, for a receipt without coverage.
-        source_peer TEXT NOT NULL DEFAULT '',
-        -- Sender time that a receipt without coverage read up to. 0 for a
-        -- receipt signed here and for one whose coverage has landed.
-        covered_timestamp INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (group_id, channel_id, address, signed_at)
-      );
-      CREATE INDEX IF NOT EXISTS idx_rchat_read_receipts_covered
-        ON reticulum_chat_read_receipts
-          (group_id, channel_id, address, covered_timestamp);
       CREATE TABLE IF NOT EXISTS rchat_dm_read_watermarks (
         conversation_id TEXT NOT NULL,
         address TEXT NOT NULL,
@@ -14556,6 +14531,92 @@ export class ReticulumChatDatabase {
     );
   }
 
+  private initReadReceiptSchema(): void {
+    const known = this.tableColumns('reticulum_chat_read_receipts').size > 0;
+    this.db.exec(`
+      -- Devices of this account that have sent per-author coverage. Hub 3.0.x
+      -- sends none, and its receipts carry a sender timestamp only.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_coverage_devices (
+        address TEXT NOT NULL,
+        source_peer TEXT NOT NULL,
+        PRIMARY KEY (address, source_peer)
+      );
+      -- Read receipts of this account, one row each. A device that sends no
+      -- coverage also passes on the receipts of those that do, and signed_at is
+      -- what tells such a receipt from one of its own.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_receipts (
+        group_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL DEFAULT 'general',
+        address TEXT NOT NULL DEFAULT '',
+        signed_at INTEGER NOT NULL,
+        -- The device that sent it, for a receipt without coverage.
+        source_peer TEXT NOT NULL DEFAULT '',
+        -- Sender time that a receipt without coverage read up to. 0 for a
+        -- receipt signed here and for one whose coverage has landed.
+        covered_timestamp INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, channel_id, address, signed_at)
+      );
+      CREATE INDEX IF NOT EXISTS idx_rchat_read_receipts_covered
+        ON reticulum_chat_read_receipts
+          (group_id, channel_id, address, covered_timestamp);
+    `);
+    if (known) return;
+    // A Hub that ran before this table knows receipts already: those signed
+    // here and those whose coverage landed. A device that sends no coverage
+    // passes them on again after the update, and that is no read of its own.
+    // Only the newest receipt of each channel is left, and the newest of each
+    // author's coverage. The newest can also be a read of such a device, which
+    // then counts as it did before the update until that device reads again.
+    const rows = [
+      ...this.db
+        .prepare(
+          `
+          SELECT group_id, channel_id, owner_address AS address, signed_at
+          FROM rchat_device_read_state
+          WHERE scope_type = 'group'
+        `
+        )
+        .all(),
+      ...this.db
+        .prepare(
+          `
+          SELECT DISTINCT group_id, channel_id, address, signed_at
+          FROM reticulum_chat_read_author_coverage
+          WHERE signed_at > 0
+        `
+        )
+        .all(),
+    ] as Array<{
+      group_id?: number;
+      channel_id?: string | null;
+      address?: string;
+      signed_at?: number;
+    }>;
+    const insert = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, '', 0)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO NOTHING
+    `);
+    const write = this.db.transaction(() => {
+      for (const row of rows) {
+        const groupId = Number(row.group_id);
+        const address = String(row.address || '').trim();
+        const signedAt = Number(row.signed_at);
+        if (!Number.isInteger(groupId) || groupId <= 0 || !address) continue;
+        if (!Number.isSafeInteger(signedAt) || signedAt <= 0) continue;
+        insert.run(
+          groupId,
+          normalizeReticulumChatChannelId(row.channel_id),
+          address,
+          signedAt
+        );
+      }
+    });
+    write();
+  }
+
   private migrateReadWatermarkRemoteCoverageSchema(): void {
     this.ensureColumn(
       'reticulum_chat_read_watermarks',
@@ -14719,6 +14780,7 @@ export class ReticulumChatDatabase {
         name: 'read-author-coverage-receipt',
         run: () => this.migrateReadAuthorCoverageReceiptSchema(),
       },
+      { name: 'read-receipts', run: () => this.initReadReceiptSchema() },
       { name: 'message-expiry', run: () => this.migrateExpirySchema() },
       {
         name: 'dynamic-channel-expiry-policy',

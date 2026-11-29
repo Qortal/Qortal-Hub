@@ -68,6 +68,33 @@ class Statement {
       );
     }
     if (
+      this.sql.includes('FROM rchat_device_read_state') &&
+      this.sql.includes("WHERE scope_type = 'group'")
+    ) {
+      // The receipts known before `reticulum_chat_read_receipts` existed.
+      return this.store.reticulumDeviceReadStates
+        .filter((row) => row.scope_type === 'group')
+        .map((row) => ({
+          group_id: row.group_id,
+          channel_id: row.channel_id,
+          address: row.owner_address,
+          signed_at: row.signed_at,
+        }));
+    }
+    if (
+      this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
+      this.sql.includes('WHERE signed_at > 0')
+    ) {
+      return this.store.reticulumChatReadAuthorCoverage
+        .filter((row) => Number(row.signed_at) > 0)
+        .map((row) => ({
+          group_id: row.group_id,
+          channel_id: row.channel_id,
+          address: row.address,
+          signed_at: row.signed_at,
+        }));
+    }
+    if (
       this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
       this.sql.includes('WHERE group_id = ?')
     ) {
@@ -3998,6 +4025,12 @@ class MockDatabase {
     let dropMatch: RegExpExecArray | null;
     while ((dropMatch = dropTablePattern.exec(sql))) {
       this.store.schema.delete(dropMatch[1]);
+      if (dropMatch[1] === 'reticulum_chat_read_receipts') {
+        this.store.reticulumChatReadReceipts = [];
+      }
+      if (dropMatch[1] === 'reticulum_chat_read_coverage_devices') {
+        this.store.reticulumChatReadCoverageDevices = [];
+      }
     }
 
     const createTablePattern =
