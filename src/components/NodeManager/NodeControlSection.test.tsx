@@ -196,12 +196,14 @@ beforeEach(() => {
     configurable: true,
     value: clipboard,
   });
+  // As Hub's status socket keeps it: with the node it came from.
   store.set(nodeInfosAtom, {
     height: 2000,
     isMintingPossible: true,
     isSynchronizing: false,
     numberOfConnections: 3,
     numberOfDataConnections: 1,
+    sourceNodeUrl: NODE,
     syncPercent: 100,
   });
 });
@@ -1141,7 +1143,28 @@ describe('NodeControlSection', () => {
     await card('control_support').findByText('Copied!');
     const text = clipboard.writeText.mock.calls[0][0];
     expect(text).not.toMatch(/Synchronized/);
-    expect(text).toContain("This node's height: —");
+    expect(text).toContain("This node's height: — (Status unavailable)");
+    expect(text).toContain('Minting: —');
+  });
+
+  it("doesn't copy the node used before's status as this node's", async () => {
+    store.set(nodeInfosAtom, {
+      height: 3000,
+      isMintingPossible: true,
+      isSynchronizing: false,
+      numberOfConnections: 9,
+      numberOfDataConnections: 4,
+      sourceNodeUrl: OTHER_PC,
+      syncPercent: 100,
+    });
+    renderControl();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy status' }));
+    await card('control_support').findByText('Copied!');
+    const text = clipboard.writeText.mock.calls[0][0];
+    expect(text).toContain("This node's height: — (Status unavailable)");
+    expect(text).toContain('Peers: —');
+    expect(text).toContain('Minting: —');
+    expect(text).not.toContain('3,000');
   });
 
   it('copies nothing once the window is gone', async () => {

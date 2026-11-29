@@ -31,7 +31,7 @@ It takes the minting window's look, so the two read as one family. The shared pi
 - **Failed reads:** a failed read is never taken as "nothing there".
   - Each card keeps its last good answer and says it couldn't refresh, with Retry.
   - With no answer yet, it says so.
-  - The node's settings are read once each time the window opens. While they're read, This node says it's loading. When some or all of them can't be read, it says so, with Retry, and Help the network names no port to open unless the node said which.
+  - The node's settings are read once each time the Overview is shown. While they're read, This node says it's loading. When some or all of them can't be read, it says so, with Retry, and Help the network names no port to open unless the node said which.
 - **Node status:** the header, Sync, Minting and Help the network take Hub's websocket status only when it came from the node in use. Until that node sends one, after its connection closes, and while the only status is from the node used before, they say "Status unavailable" and don't guess.
   - "Synchronized" only at 100%: Core reports that once its chain is up to date, and no percent while it isn't and isn't syncing either. The window then says "Synchronizing", as the side panel's node card does.
 - **Public node:** on the public node it shows that node's numbers, and offers "Set up my own node" (Core setup).
