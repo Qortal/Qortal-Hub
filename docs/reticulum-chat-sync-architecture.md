@@ -101,6 +101,12 @@ useReticulumGroupChat(group, channel)
 
 The active chat gets local DB history immediately. But the network sync path still overlaps with the same group subscription machinery used by background groups.
 
+When the user opens a DM, `ChatDirect` marks it read up to the newest message
+or call it shows, once that DM's own history and call history have loaded:
+right after another DM was open, both lists still hold that DM's items for a
+moment. The DM unread count (`getDirectSummaries`) leaves out messages their
+sender deleted, which the chat doesn't show either.
+
 ### Current Resource Flow
 
 Attachments and large event payloads use the resource transfer path:

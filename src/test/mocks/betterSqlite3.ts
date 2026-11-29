@@ -1360,6 +1360,18 @@ class Statement {
             ) {
               return false;
             }
+            if (
+              this.sql.includes('FROM rchat_dm_events deletion') &&
+              this.store.reticulumDmEvents.some(
+                (deletion) =>
+                  deletion.target_event_id === row.event_id &&
+                  deletion.event_type === 'delete' &&
+                  deletion.conversation_id === row.conversation_id &&
+                  deletion.sender_address === row.sender_address
+              )
+            ) {
+              return false;
+            }
             return !this.store.reticulumChatSilences.some(
               (silence) =>
                 silence.owner_address === ownerAddress &&

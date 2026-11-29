@@ -532,25 +532,35 @@ export const ChatDirect = ({
   const [reticulumDirectCallHistory, setReticulumDirectCallHistory] = useState<
     any[]
   >([]);
-  const [reticulumDirectCallHistoryReady, setReticulumDirectCallHistoryReady] =
-    useState(false);
+  // The DM the calls above were read for. Right after another DM is opened
+  // they are still the previous DM's, so "ready" compares this with the DM on
+  // screen (as useReticulumDirectChat does for its history) instead of a flag
+  // that is only reset once the effects have run.
+  const [reticulumDirectCallHistoryKey, setReticulumDirectCallHistoryKey] =
+    useState('');
+  const reticulumDirectCallHistoryWantedKey = [
+    String(myAddress || '').trim(),
+    String(selectedDirect?.address || '').trim(),
+  ].join(':');
+  const reticulumDirectCallHistoryReady =
+    reticulumDirectCallHistoryKey !== '' &&
+    reticulumDirectCallHistoryKey === reticulumDirectCallHistoryWantedKey;
   useEffect(() => {
     const ownerAddress = String(myAddress || '').trim();
     const peerAddress = String(selectedDirect?.address || '').trim();
     if (!reticulumDirectUiEnabled || !ownerAddress || !peerAddress) {
       setReticulumDirectCallHistory([]);
-      setReticulumDirectCallHistoryReady(false);
+      setReticulumDirectCallHistoryKey('');
       return;
     }
     let cancelled = false;
-    setReticulumDirectCallHistoryReady(false);
     const reload = async () => {
       const records = await window.reticulumChat
         ?.getDirectCallHistory(ownerAddress, peerAddress, 100)
         .catch(() => []);
       if (!cancelled) {
         setReticulumDirectCallHistory(records || []);
-        setReticulumDirectCallHistoryReady(true);
+        setReticulumDirectCallHistoryKey(`${ownerAddress}:${peerAddress}`);
       }
     };
     void reload();
@@ -979,8 +989,13 @@ export const ChatDirect = ({
   }, [selectedDirect?.address]);
 
   useEffect(() => {
+    // Mark only what is on screen: ChatList shows this DM once its history and
+    // its calls have loaded (the same two flags). Before that the calls can
+    // still be the DM open before, and a live message of this DM can come in
+    // ahead of the older messages it would mark read.
     if (
       !reticulumDirectEnabled ||
+      !reticulumDirectInitialHistoryReady ||
       !reticulumDirectCallHistoryReady ||
       !selectedDirect?.address ||
       !isActive
@@ -996,6 +1011,7 @@ export const ChatDirect = ({
   }, [
     markReticulumDirectRead,
     reticulumDirectEnabled,
+    reticulumDirectInitialHistoryReady,
     reticulumDirectCallHistoryReady,
     reticulumDirectMessagesWithCalls,
     isActive,
