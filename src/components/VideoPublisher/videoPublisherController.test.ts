@@ -368,7 +368,9 @@ describe('VideoPublisherController', () => {
     await settle();
     expect(tool.startJob).toHaveBeenCalledTimes(1);
     const firstSpec = vi.mocked(tool.startJob).mock.calls[0][0];
-    expect(firstSpec).toMatchObject({ quality: '720', subtitles: [] });
+    // Its own size (up to 1080p), at the default CRF under its caps.
+    expect(firstSpec).toMatchObject({ quality: '1080', subtitles: [] });
+    expect(firstSpec.crf).toBeUndefined();
     expect(firstSpec.sizeLimitBytes).toBe(2000 * 1024 * 1024);
     expect(items()[0].phase).toBe('converting');
 
@@ -1985,6 +1987,46 @@ describe('VideoPublisherController', () => {
     });
   });
 
+  describe("Advanced's size and CRF", () => {
+    it('converts at its size and CRF', async () => {
+      await controller.loadNodeLimit();
+      await controller.addFiles([file('A.mp4')]);
+      setShared({ category: 99 });
+      controller.updateSettings({ advanced: true, quality: '720', crf: 24 });
+      controller.start(ACCOUNT);
+      await settle();
+      expect(vi.mocked(tool.startJob).mock.calls[0][0]).toMatchObject({
+        quality: '720',
+        crf: 24,
+      });
+    });
+
+    it('sends no CRF with a file kept as it is: nothing is encoded', async () => {
+      await controller.loadNodeLimit();
+      await controller.addFiles([file('A.mp4')]);
+      setShared({ category: 99 });
+      controller.updateSettings({ advanced: true, quality: 'keep', crf: 24 });
+      controller.start(ACCOUNT);
+      await settle();
+      const kept = vi.mocked(tool.startJob).mock.calls[0][0];
+      expect(kept.quality).toBe('keep');
+      expect(kept.crf).toBeUndefined();
+    });
+
+    it('leaves its choices out once Advanced is off again', async () => {
+      await controller.loadNodeLimit();
+      await controller.addFiles([file('A.mp4')]);
+      setShared({ category: 99 });
+      controller.updateSettings({ advanced: true, quality: '480', crf: 33 });
+      controller.updateSettings({ advanced: false });
+      controller.start(ACCOUNT);
+      await settle();
+      const spec = vi.mocked(tool.startJob).mock.calls[0][0];
+      expect(spec.quality).toBe('1080');
+      expect(spec.crf).toBeUndefined();
+    });
+  });
+
   describe('going on after a failure', () => {
     it('converts at the quality picked since when a failed conversion is retried', async () => {
       await controller.loadNodeLimit();
@@ -1992,15 +2034,18 @@ describe('VideoPublisherController', () => {
       setShared({ category: 99 });
       controller.start(ACCOUNT);
       await settle();
-      expect(vi.mocked(tool.startJob).mock.calls[0][0].quality).toBe('720');
+      expect(vi.mocked(tool.startJob).mock.calls[0][0].quality).toBe('1080');
       tool.failJob('job-1', 'output-too-big');
       await settle();
-      // "Pick a lower quality", its error says.
-      controller.updateSettings({ quality: '480' });
+      // "Pick a lower quality", its error says: Advanced's size and CRF.
+      controller.updateSettings({ advanced: true, quality: '480', crf: 31 });
       expect(controller.retry(items()[0].id)).toBe(true);
       await settle();
       expect(tool.startJob).toHaveBeenCalledTimes(2);
-      expect(vi.mocked(tool.startJob).mock.calls[1][0].quality).toBe('480');
+      expect(vi.mocked(tool.startJob).mock.calls[1][0]).toMatchObject({
+        quality: '480',
+        crf: 31,
+      });
     });
 
     it('lets a video that waited go on while the refused one is retried', async () => {

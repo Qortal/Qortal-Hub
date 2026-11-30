@@ -10,13 +10,19 @@
  */
 import { getDefaultStore } from 'jotai';
 import { userInfoAtom } from '../../atoms/global';
-import type {
-  VideoJobSpec,
-  VideoJobState,
-  VideoJobSubtitle,
-  VideoPickRequest,
-  VideoSource,
-  VideoToolBridge,
+import { canEstimate } from '../../../electron/src/video-tool-estimate';
+import {
+  VIDEO_CRF_DEFAULT,
+  VIDEO_CRF_MAX,
+  VIDEO_CRF_MIN,
+  type VideoEstimate,
+  type VideoJobSpec,
+  type VideoJobState,
+  type VideoJobSubtitle,
+  type VideoPickRequest,
+  type VideoSource,
+  type VideoToolBridge,
+  videoToolErrorCode,
 } from '../../../electron/src/video-tool-types';
 import {
   MAX_SIZE_PUBLIC_NODE,
@@ -69,9 +75,11 @@ import {
   writePublishedHistory,
 } from './publishedHistory';
 import {
+  type ItemEstimate,
   VIDEO_PUBLISHER_DEFAULT_SETTINGS,
   VIDEO_PUBLISHER_IDLE_RUN,
   videoEncoderAtom,
+  videoEstimatesAtom,
   videoNodeLimitAtom,
   videoPublishedAtom,
   videoPublisherSettingsAtom,
@@ -84,7 +92,12 @@ import {
   requestPublishApproval,
 } from './publishApproval';
 
-import { effectiveQuality, qualityOptions } from './qualityOptions';
+import {
+  effectiveQuality,
+  preferredQuality,
+  qualityExtras,
+  qualityOptions,
+} from './qualityOptions';
 import {
   chosenSubtitles,
   effectiveFields,
@@ -141,6 +154,8 @@ export type VideoPublisherDeps = {
     displayName: string,
     signal?: AbortSignal
   ) => Promise<SubscreenPersonRef | null>;
+  /** How long Advanced's choices stand before an estimate starts. */
+  estimateDelayMs: number;
 };
 
 /** The account a run publishes as. */
@@ -176,6 +191,45 @@ const TERMINAL_JOB_PHASES = new Set(['done', 'failed', 'cancelled']);
 
 /** Subtitle edits on a converted video are written once typing stops. */
 const SUBTITLE_REWRITE_DELAY_MS = 400;
+/** Advanced's estimates start once the choices have stood this long. */
+const ESTIMATE_DELAY_MS = 400;
+/**
+ * A conversion had the PC (or was just ending as one was asked): asked
+ * again this much later, unless a run's end comes back here first.
+ */
+const ESTIMATE_RETRY_MS = 3000;
+/** Each video is estimated at these CRFs: the slider reads between them. */
+const ESTIMATE_CRFS = [VIDEO_CRF_MIN, VIDEO_CRF_DEFAULT, VIDEO_CRF_MAX];
+
+/**
+ * An estimate with another's CRFs added (the newer one's settle a tie). A
+ * later one that failed leaves the numbers already in.
+ */
+function mergeEstimates(
+  current: VideoEstimate | undefined,
+  next: VideoEstimate
+): VideoEstimate {
+  if (current?.ok === true && next.ok !== true) return current;
+  if (current?.ok !== true || next.ok !== true) return next;
+  const crfs = new Set(next.points.map((point) => point.crf));
+  return {
+    ...next,
+    points: [
+      ...current.points.filter((point) => !crfs.has(point.crf)),
+      ...next.points,
+    ],
+  };
+}
+
+/** The video an estimate's key belongs to (estimateSpecFor). */
+const estimateItemId = (key: string): string | undefined => {
+  try {
+    const parsed = JSON.parse(key);
+    return Array.isArray(parsed) ? String(parsed[0]) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * The subtitles a video's job writes. Save to this PC keeps the MP4 alone
@@ -307,6 +361,12 @@ export class VideoPublisherController {
   /** The signed-in address the queue belongs to. */
   private address: string | null;
   private readonly unsubscribeAccount: () => void;
+  /** Advanced's estimates: one at a time, the next one after a pause. */
+  private estimating = false;
+  /** Goes up when another account signs in: an answer for the last is dropped. */
+  private estimateEpoch = 0;
+  private estimateTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly unsubscribeEstimates: () => void;
 
   constructor(deps: Partial<VideoPublisherDeps> = {}) {
     this.deps = {
@@ -323,6 +383,7 @@ export class VideoPublisherController {
       requestApproval: requestPublishApproval,
       findSubscreenPerson: (displayName, signal) =>
         findSubscreenPerson(displayName, { signal }),
+      estimateDelayMs: ESTIMATE_DELAY_MS,
       ...deps,
     };
     this.address = this.signedInAddress();
@@ -335,6 +396,15 @@ export class VideoPublisherController {
       this.address = address;
       void this.resetForAccount();
     });
+    // What Advanced estimates follows the choices, the videos, the run and
+    // the node's limit (a video's job, so its estimate, depends on it).
+    const offs = [
+      videoPublisherSettingsAtom,
+      videoQueueAtom,
+      videoRunAtom,
+      videoNodeLimitAtom,
+    ].map((atom) => this.deps.store.sub(atom, () => this.scheduleEstimates()));
+    this.unsubscribeEstimates = () => offs.forEach((off) => off());
   }
 
   private signedInAddress(): string | null {
@@ -422,6 +492,8 @@ export class VideoPublisherController {
       videoPublisherSettingsAtom,
       VIDEO_PUBLISHER_DEFAULT_SETTINGS
     );
+    this.estimateEpoch += 1;
+    this.deps.store.set(videoEstimatesAtom, {});
     // The published list is the new account's own.
     this.loadHistory();
     // Conversions waiting on their job's end stop waiting.
@@ -1030,22 +1102,28 @@ export class VideoPublisherController {
 
   // --- A run -----------------------------------------------------------------
 
-  /** The engine's job for a video, with the quality it converts at. */
+  /**
+   * The engine's job for a video, with the size it converts at and, with
+   * Advanced, the CRF.
+   */
   private specFor(item: QueueItem, context: RunContext): VideoJobSpec | null {
+    const settings = this.settings;
     const options = qualityOptions(
       item.probe,
       context.sizeLimitBytes,
-      item.audioIndex
+      item.audioIndex,
+      qualityExtras(item)
     );
     const { quality } = effectiveQuality(
       options,
-      this.settings.quality,
+      preferredQuality(settings),
       item.quality
     );
     if (!quality) return null;
     return {
       sourceId: item.source.id,
       quality,
+      ...(settings.advanced && quality !== 'keep' ? { crf: settings.crf } : {}),
       ...(item.audioIndex !== undefined ? { audioIndex: item.audioIndex } : {}),
       ...(item.burnSubtitleIndex != null
         ? { burnSubtitleIndex: item.burnSubtitleIndex }
@@ -1053,6 +1131,168 @@ export class VideoPublisherController {
       subtitles: jobSubtitles(item, context.destination),
       sizeLimitBytes: context.sizeLimitBytes,
     };
+  }
+
+  // --- Advanced's estimates ---------------------------------------------------
+
+  /**
+   * What an estimate of this video is made for: its job spec without a CRF
+   * (an estimate covers the slider's range), and the key it's kept under.
+   * Null when there's nothing to estimate: not read yet, past converting,
+   * or no size fits the limit.
+   */
+  estimateSpecFor(item: QueueItem): { key: string; spec: VideoJobSpec } | null {
+    if (item.phase !== 'ready' || !item.probe) return null;
+    const settings = this.settings;
+    const sizeLimitBytes = this.sizeLimitFor(settings.destination);
+    const options = qualityOptions(
+      item.probe,
+      sizeLimitBytes,
+      item.audioIndex,
+      qualityExtras(item)
+    );
+    const { quality } = effectiveQuality(
+      options,
+      preferredQuality(settings),
+      item.quality
+    );
+    if (!quality) return null;
+    const burn = item.burnSubtitleIndex ?? null;
+    return {
+      key: JSON.stringify([
+        item.id,
+        quality,
+        item.audioIndex === undefined ? 'default' : item.audioIndex,
+        burn,
+        sizeLimitBytes,
+      ]),
+      spec: {
+        sourceId: item.source.id,
+        quality,
+        ...(item.audioIndex !== undefined
+          ? { audioIndex: item.audioIndex }
+          : {}),
+        ...(burn !== null ? { burnSubtitleIndex: burn } : {}),
+        subtitles: [],
+        sizeLimitBytes,
+      },
+    };
+  }
+
+  /** The estimate a video's card shows now (for its current choices). */
+  estimateOf(
+    item: QueueItem,
+    estimates: Record<string, ItemEstimate>
+  ): ItemEstimate | undefined {
+    const target = this.estimateSpecFor(item);
+    return target ? estimates[target.key] : undefined;
+  }
+
+  private scheduleEstimates(delayMs = this.deps.estimateDelayMs) {
+    if (this.estimateTimer) clearTimeout(this.estimateTimer);
+    this.estimateTimer = setTimeout(() => {
+      this.estimateTimer = null;
+      void this.estimateNext();
+    }, delayMs);
+  }
+
+  private setEstimate(
+    key: string,
+    change: (current: ItemEstimate | undefined) => ItemEstimate | null
+  ) {
+    this.deps.store.set(videoEstimatesAtom, (all) => {
+      const next = { ...all };
+      const value = change(all[key]);
+      if (value) next[key] = value;
+      else delete next[key];
+      return next;
+    });
+  }
+
+  /**
+   * The next estimate: first one CRF (the slider's) for every video that
+   * has none, so each card gets a number soon, then the rest of the
+   * slider's range for each. Nothing while a run converts: an estimate
+   * would slow it, and its time would be wrong.
+   */
+  private nextEstimate(): {
+    key: string;
+    spec: VideoJobSpec;
+    crfs: number[];
+  } | null {
+    const estimates = this.deps.store.get(videoEstimatesAtom);
+    const targets = this.items
+      .map((item) => this.estimateSpecFor(item))
+      .filter(Boolean);
+    const first = targets.find((target) => !estimates[target.key]);
+    if (first) return { ...first, crfs: [this.settings.crf] };
+    for (const target of targets) {
+      const entry = estimates[target.key];
+      const estimate = entry?.estimate;
+      if (
+        entry?.state !== 'ready' ||
+        estimate?.ok !== true ||
+        estimate.mode !== 'encode' ||
+        !canEstimate(estimate)
+      ) {
+        continue;
+      }
+      const have = new Set(estimate.points.map((point) => point.crf));
+      const crfs = ESTIMATE_CRFS.filter((crf) => !have.has(crf));
+      if (crfs.length) return { ...target, crfs };
+    }
+    return null;
+  }
+
+  private async estimateNext(): Promise<void> {
+    if (this.estimating || !this.settings.advanced || this.run.active) return;
+    const bridge = this.deps.bridge();
+    if (!bridge?.estimate) return;
+    // Estimates of videos taken off the list go.
+    const ids = new Set(this.items.map((item) => item.id));
+    const stale = Object.keys(this.deps.store.get(videoEstimatesAtom)).filter(
+      (key) => !ids.has(estimateItemId(key))
+    );
+    stale.forEach((key) => this.setEstimate(key, () => null));
+    const next = this.nextEstimate();
+    if (!next) return;
+    this.estimating = true;
+    const epoch = this.estimateEpoch;
+    this.setEstimate(next.key, (current) => ({ ...current, state: 'working' }));
+    let againInMs = this.deps.estimateDelayMs;
+    try {
+      const estimate = await bridge.estimate(next.spec, next.crfs);
+      // Another account signed in meanwhile: not its video.
+      if (epoch !== this.estimateEpoch) return;
+      // An answer that can give no number (too long for the limit, a length
+      // that isn't known) is final: the card stops saying it's estimating.
+      this.setEstimate(next.key, (current) => {
+        const merged = mergeEstimates(current?.estimate, estimate);
+        return {
+          state: canEstimate(merged) ? 'ready' : 'failed',
+          estimate: merged,
+        };
+      });
+    } catch (error) {
+      if (epoch !== this.estimateEpoch) return;
+      const code = videoToolErrorCode(error);
+      if (code === 'busy' || code === 'cancelled') {
+        // A conversion has the PC: it's estimated once that's done (a run's
+        // end comes back here; one just ending may not, hence the timer).
+        againInMs = ESTIMATE_RETRY_MS;
+        this.setEstimate(next.key, (current) =>
+          current?.estimate ? { ...current, state: 'ready' } : null
+        );
+      } else {
+        this.setEstimate(next.key, (current) => ({
+          ...current,
+          state: 'failed',
+        }));
+      }
+    } finally {
+      this.estimating = false;
+      this.scheduleEstimates(againInMs);
+    }
   }
 
   // --- Subtitles after the conversion started --------------------------------
@@ -1475,6 +1715,9 @@ export class VideoPublisherController {
   dispose() {
     this.unsubscribe();
     this.unsubscribeAccount();
+    this.unsubscribeEstimates();
+    if (this.estimateTimer) clearTimeout(this.estimateTimer);
+    this.estimateTimer = null;
     this.aborts.forEach((abort) => abort.abort());
     this.subtitleTimers.forEach((timer) => clearTimeout(timer));
     this.subtitleTimers.clear();

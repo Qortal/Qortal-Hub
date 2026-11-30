@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Bereit zur Veröffentlichung, wie es ist: {{format}}, unter dem Limit von {{limit}}. Es wird ohne Umwandeln hochgeladen.",
-      "ready": "Bereit zur Veröffentlichung, wie es ist: {{format}}, unter dem Limit von {{limit}}. Wählen Sie „{{keep}}“ unter {{quality}}, um das Umwandeln zu überspringen."
+      "ready_advanced": "Bereit zur Veröffentlichung, wie es ist: {{format}}, unter dem Limit von {{limit}}. Wählen Sie „{{keep}}“ unter {{advanced}}, um das Umwandeln zu überspringen."
     },
     "audio": {
       "heading": "Ton",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub konnte das mit der umgewandelten Datei nicht tun.",
       "video_required": "Es gibt kein umgewandeltes Video zum Veröffentlichen."
     },
+    "estimate": {
+      "line": "{{quality}}, etwa {{size}}, {{time}}",
+      "time_hours": "etwa {{hours}} h {{minutes}} min zum Umwandeln",
+      "time_minutes": "etwa {{minutes}} min zum Umwandeln",
+      "time_under_minute": "unter einer Minute zum Umwandeln",
+      "total": "Insgesamt: etwa {{size}}, {{time}}",
+      "total_working": "Größe und Dauer werden geschätzt …",
+      "working": "{{quality}}, Größe und Dauer werden geschätzt …"
+    },
     "eta": {
       "hours": "noch {{hours}} h {{minutes}} min",
       "minutes": "noch {{minutes}} min",
@@ -2227,15 +2236,28 @@
       "partial": "nur teilweise hochgeladen"
     },
     "quality": {
+      "advanced": "Erweitert",
+      "auto_hint": "Jedes Video behält seine eigene Größe, bis 1080p. Eines, das zu lang für das Limit ist, bekommt die nächstkleinere.",
       "converts_at": "{{quality}}, höchstens {{size}}",
+      "crf": "Bildqualität",
+      "crf_hint": "{{quality}} ist der Standard. Größe und Dauer jedes Videos werden aus ein paar kurzen Stücken davon geschätzt.",
+      "crf_names": {
+        "best": "Beste",
+        "better": "Besser",
+        "good": "Gut",
+        "low": "Niedrig",
+        "medium": "Mittel"
+      },
+      "crf_sharper": "Schärfer, größere Datei",
+      "crf_smaller": "Kleinere Datei, weicher",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Ihre Videos reichen bis {{quality}}, daher sind größere Stufen ausgegraut.",
       "heading": "Maximale Auflösung",
       "hint": "Kleinere Videos behalten ihre eigene Größe. Ein Video, das in dieser Auflösung zu lang für das Limit ist, bekommt die nächstniedrigere.",
       "keep": "Unverändert lassen",
       "keep_desc": "in Sekunden neu verpackt, ohne Verlust",
       "never_bigger": "Kein Video wird größer als sein Original.",
-      "original": "Originalqualität",
-      "original_desc": "eigene Größe, so nah am Original, wie das Limit erlaubt",
+      "section": "Qualität",
       "step": "{{lines}}p",
       "stepped_down": "Zu lang für {{quality}} innerhalb des Limits: wird in {{used}} umgewandelt.",
       "stepped_down_count": "Zu lang für diese Auflösung innerhalb des Limits, sie bekommen die nächstniedrigere: {{count}}"

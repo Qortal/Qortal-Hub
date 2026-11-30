@@ -1116,6 +1116,8 @@ try {
       ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.openSaved, savedId, how),
     pickFiles: (request) =>
       ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.pickFiles, request),
+    estimate: (spec, crfs) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.estimate, spec, crfs),
     onJobEvent: (listener) => {
       const handler = (_event: unknown, payload: VideoJobEvent) =>
         listener(payload);

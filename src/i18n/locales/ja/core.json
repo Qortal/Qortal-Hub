@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "このまま公開できます：{{format}}、上限 {{limit}} 以内。変換せずにアップロードします。",
-      "ready": "このまま公開できます：{{format}}、上限 {{limit}} 以内。{{quality}} で「{{keep}}」を選ぶと変換を省けます。"
+      "ready_advanced": "このまま公開できます：{{format}}、上限 {{limit}} 以内。{{advanced}} で「{{keep}}」を選ぶと変換を省けます。"
     },
     "audio": {
       "heading": "音声",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub は変換済みファイルでそれを実行できませんでした。",
       "video_required": "公開する変換済みの動画がありません。"
     },
+    "estimate": {
+      "line": "{{quality}}、約 {{size}}、{{time}}",
+      "time_hours": "変換に約 {{hours}} 時間 {{minutes}} 分",
+      "time_minutes": "変換に約 {{minutes}} 分",
+      "time_under_minute": "変換は 1 分未満",
+      "total": "合計：約 {{size}}、{{time}}",
+      "total_working": "サイズと時間を見積もり中…",
+      "working": "{{quality}}、サイズと時間を見積もり中…"
+    },
     "eta": {
       "hours": "残り {{hours}} 時間 {{minutes}} 分",
       "minutes": "残り {{minutes}} 分",
@@ -2227,15 +2236,28 @@
       "partial": "一部のみアップロード済み"
     },
     "quality": {
+      "advanced": "詳細設定",
+      "auto_hint": "各動画は 1080p までなら本来のサイズのままです。上限に収まらない長さの動画は、一つ下のサイズになります。",
       "converts_at": "{{quality}}、最大 {{size}}",
+      "crf": "映像の品質",
+      "crf_hint": "既定は {{quality}} です。各動画のサイズと時間は、短い部分をいくつか変換して見積もります。",
+      "crf_names": {
+        "best": "最高",
+        "better": "高",
+        "good": "良",
+        "low": "低",
+        "medium": "中"
+      },
+      "crf_sharper": "より鮮明、ファイルは大きく",
+      "crf_smaller": "ファイルは小さく、ややぼやける",
+      "crf_value": "{{name}}（CRF {{crf}}）",
       "greyed": "動画は最大 {{quality}} のため、それより大きいサイズはグレー表示です。",
       "heading": "最大解像度",
       "hint": "小さい動画は本来のサイズのままです。この解像度で上限に収まらない長さの動画は、一つ下の解像度になります。",
       "keep": "そのまま",
       "keep_desc": "数秒で再パッケージ、劣化なし",
       "never_bigger": "どの動画も元のファイルより大きくなりません。",
-      "original": "元の画質",
-      "original_desc": "元のサイズのまま、上限内でできるだけ元の画質に近く",
+      "section": "画質",
       "step": "{{lines}}p",
       "stepped_down": "上限内では {{quality}} には長すぎるため、{{used}} で変換します。",
       "stepped_down_count": "上限内ではこの解像度に長すぎるため、一つ下の解像度になる動画：{{count}}"

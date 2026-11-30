@@ -1973,6 +1973,253 @@ describe('frames', () => {
   });
 });
 
+describe('estimates', () => {
+  const spec = (sourceId: string, overrides = {}) => ({
+    sourceId,
+    quality: '720',
+    subtitles: [],
+    sizeLimitBytes: 2 * 1024 * MiB,
+    ...overrides,
+  });
+  /** A 10-minute film: five pieces of 9 s each at 720p. */
+  const tenMinutes = () =>
+    ffprobeJson({ format: { format_name: 'matroska,webm', duration: '600' } });
+  const pieceRuns = () =>
+    children.filter(
+      (child) => child.command.endsWith('ffmpeg') && child.args.includes('-ss')
+    );
+
+  it('encodes a few pieces of the video at each CRF, as the job would', async () => {
+    probeOf = tenMinutes;
+    encode = writeOutputs(2000);
+    const source = await addFilm();
+    const estimate = await service.estimate(OWNER, spec(source.id), [22, 35]);
+    expect(estimate).toMatchObject({
+      ok: true,
+      mode: 'encode',
+      durationSec: 600,
+      width: 1280,
+      height: 720,
+      quality: '720',
+      audioKbps: 96,
+    });
+    if (estimate.ok !== true) throw new Error('expected an estimate');
+    expect(estimate.boundBytes).toBeGreaterThan(0);
+    // Five pieces at each CRF: their bytes, and the media they wrote.
+    expect(estimate.points.map((point) => point.crf)).toEqual([22, 35]);
+    for (const point of estimate.points) {
+      expect(point.videoBytes).toBe(5 * 2000);
+      expect(point.sampledSec).toBe(5 * 10);
+      expect(point.encodeSec).toBeGreaterThan(0);
+    }
+    const runs = pieceRuns();
+    expect(runs).toHaveLength(10);
+    const argAt = (args: string[], flag: string) =>
+      args[args.indexOf(flag) + 1];
+    expect(runs.slice(0, 5).map((run) => argAt(run.args, '-ss'))).toEqual([
+      '55.500',
+      '175.500',
+      '295.500',
+      '415.500',
+      '535.500',
+    ]);
+    expect(runs.map((run) => argAt(run.args, '-crf'))).toEqual([
+      ...Array(5).fill('22'),
+      ...Array(5).fill('35'),
+    ]);
+    for (const run of runs) {
+      expect(argAt(run.args, '-t')).toBe('9.000');
+      expect(run.args).toContain('-an');
+      expect(run.args).not.toContain('-c:a');
+    }
+    // Its pieces go once it's done.
+    const jobs = path.join(root, 'userData', 'video-publisher-jobs');
+    expect(
+      (await fs.readdir(jobs)).filter((name) => name.startsWith('estimate-'))
+    ).toEqual([]);
+  });
+
+  it("times the encoder once it's going, not its start", async () => {
+    probeOf = tenMinutes;
+    let clock = 0;
+    deps.now = () => clock;
+    service = new VideoToolService(deps);
+    // Each piece: 2 s to start, then 9 s of media written in 3 s.
+    encode = async (child) => {
+      const [, output] = fileArgs(child.args);
+      await fs.writeFile(output, Buffer.alloc(1000, 1));
+      clock += 2000;
+      child.stdout.write('out_time_us=1000000\nprogress=continue\n');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      clock += 3000;
+      child.stdout.write('out_time_us=10000000\nprogress=end\n');
+      child.exit(0);
+    };
+    const source = await addFilm();
+    const estimate = await service.estimate(OWNER, spec(source.id), [28]);
+    if (estimate.ok !== true) throw new Error('expected an estimate');
+    // 10 s of media at 3 s per 9 s, for each of the five pieces.
+    expect(estimate.points[0].sampledSec).toBe(50);
+    expect(estimate.points[0].encodeSec).toBeCloseTo(5 * ((10 * 3) / 9), 6);
+  });
+
+  it('waits for no job: refuses while one runs, and a job starting stops it', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    let held: FakeChild | undefined;
+    encode = (child) => {
+      held = child;
+    };
+    // An estimate under way stops for a job, which then runs.
+    const estimating = rejectionCode(
+      service.estimate(OWNER, spec(source.id), [28])
+    );
+    await waitFor(() => held);
+    const piece = held;
+    held = undefined;
+    const job = service.startJob(OWNER, spec(source.id));
+    expect(piece.killedWith).toBe('SIGKILL');
+    expect(await estimating).toBe('cancelled');
+    await waitFor(() => held);
+    expect(held.args).not.toContain('-ss');
+    // While it runs, an estimate waits for nothing: it's refused.
+    expect(
+      await rejectionCode(service.estimate(OWNER, spec(source.id), [28]))
+    ).toBe('busy');
+    service.cancelJob(OWNER, job.jobId);
+    await finished(job.jobId);
+  });
+
+  it('encodes nothing for a file kept as it is, or a size too long for the limit', async () => {
+    probeOf = () => ({
+      streams: [
+        {
+          index: 0,
+          codec_type: 'video',
+          codec_name: 'h264',
+          width: 1280,
+          height: 720,
+          sample_aspect_ratio: '1:1',
+          pix_fmt: 'yuv420p',
+          avg_frame_rate: '25/1',
+          bit_rate: '2000000',
+        },
+        {
+          index: 1,
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          bit_rate: '128000',
+        },
+      ],
+      format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '600' },
+    });
+    const source = await addFilm();
+    const kept = await service.estimate(
+      OWNER,
+      spec(source.id, { quality: 'keep' }),
+      [28]
+    );
+    expect(kept).toMatchObject({ ok: true, mode: 'keep', points: [] });
+    // Ten hours at 720p in a 100 MB limit.
+    probeOf = () =>
+      ffprobeJson({
+        format: { format_name: 'matroska,webm', duration: '36000' },
+      });
+    writeFileSync(path.join(mediaDir, 'long.mkv'), Buffer.alloc(4096, 2));
+    const long = await addFilm('long.mkv');
+    const tooLong = await service.estimate(
+      OWNER,
+      spec(long.id, { sizeLimitBytes: 100 * MiB }),
+      [28]
+    );
+    expect(tooLong).toMatchObject({ ok: false, error: 'too-long-for-limit' });
+    expect(pieceRuns()).toEqual([]);
+  });
+
+  it('stops an estimate when the page that asked for it goes', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    const held: FakeChild[] = [];
+    encode = (child) => {
+      held.push(child);
+    };
+    const estimating = rejectionCode(
+      service.estimate(OWNER, spec(source.id), [22, 28, 35])
+    );
+    await waitFor(() => held.length > 0);
+    // The page navigated or its renderer died: its sources and jobs go.
+    service.releaseOwner(OWNER);
+    expect(held[0].killedWith).toBe('SIGKILL');
+    expect(await estimating).toBe('cancelled');
+    // Nothing more is encoded for a page that's gone.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pieceRuns()).toHaveLength(1);
+  });
+
+  it('says cancelled when Hub quits during an estimate', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    let held: FakeChild | undefined;
+    encode = (child) => {
+      held = child;
+    };
+    const estimating = rejectionCode(
+      service.estimate(OWNER, spec(source.id), [28])
+    );
+    await waitFor(() => held);
+    service.shutdown();
+    expect(await estimating).toBe('cancelled');
+  });
+
+  it('measures no piece that wrote no picture', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    // The last piece starts past the picture's real end: ffmpeg writes an
+    // empty file and no media time.
+    let piece = 0;
+    encode = async (child) => {
+      piece += 1;
+      if (piece % 5 === 0) {
+        const [, output] = fileArgs(child.args);
+        await fs.writeFile(output, Buffer.alloc(40, 1));
+        child.stdout.write('progress=end\n');
+        child.exit(0);
+        return;
+      }
+      await writeOutputs(2000)(child);
+    };
+    const estimate = await service.estimate(OWNER, spec(source.id), [28]);
+    if (estimate.ok !== true) throw new Error('expected an estimate');
+    // Four pieces of 10 s each, not five with one of nothing.
+    expect(estimate.points[0]).toMatchObject({
+      videoBytes: 4 * 2000,
+      sampledSec: 4 * 10,
+    });
+  });
+
+  it('refuses CRFs off the slider, and says when a piece fails', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    for (const crfs of [[], [21], [22, 22], [22, 25, 28, 35], ['28'], 28]) {
+      expect(
+        await rejectionCode(service.estimate(OWNER, spec(source.id), crfs))
+      ).toBe('invalid-request');
+    }
+    encode = (child) => {
+      child.stderr.write('Error while encoding\n');
+      child.exit(1);
+    };
+    expect(
+      await rejectionCode(service.estimate(OWNER, spec(source.id), [28]))
+    ).toBe('estimate-failed');
+    const jobs = path.join(root, 'userData', 'video-publisher-jobs');
+    expect(
+      (await fs.readdir(jobs)).filter((name) => name.startsWith('estimate-'))
+    ).toEqual([]);
+  });
+});
+
 describe('helpers', () => {
   it('decodes subtitles: BOMs, strict UTF-8, chosen legacy encodings', () => {
     expect(
@@ -2047,7 +2294,8 @@ describe('helpers', () => {
     expect(
       normalizeJobSpec({
         sourceId: 's',
-        quality: 'original',
+        quality: '1080',
+        crf: 22,
         audioIndex: null,
         subtitles: [
           { source: 'stream', index: 2, language: 'en', extra: 'dropped' },
@@ -2058,7 +2306,8 @@ describe('helpers', () => {
       })
     ).toEqual({
       sourceId: 's',
-      quality: 'original',
+      quality: '1080',
+      crf: 22,
       audioIndex: null,
       subtitles: [
         { source: 'stream', index: 2, language: 'en' },
@@ -2070,6 +2319,12 @@ describe('helpers', () => {
     for (const bad of [
       null,
       { ...good, quality: 'best' },
+      // Original quality is gone: the largest size keeps a video's own.
+      { ...good, quality: 'original' },
+      { ...good, crf: 21 },
+      { ...good, crf: 36 },
+      { ...good, crf: 27.5 },
+      { ...good, crf: '28' },
       { ...good, sizeLimitBytes: -1 },
       { ...good, sizeLimitBytes: 1.5 },
       { ...good, audioIndex: -1 },

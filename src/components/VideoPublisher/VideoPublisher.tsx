@@ -38,10 +38,13 @@ import { formatBytes, leftOutText } from './format';
 import { PublishedList } from './PublishedList';
 import { calloutSx, paneSx, paneTint, publisherTheme } from './publisherTheme';
 import { PublishedActions } from './ResultActions';
-import { QualitySteps } from './QualityPicker';
+import { estimateAt } from '../../../electron/src/video-tool-estimate';
+import { type EstimateTotal, QualitySettings } from './QualityPicker';
 import { QueueItemCard } from './QueueItemCard';
 import {
   effectiveQuality,
+  preferredQuality,
+  qualityExtras,
   qualityOptions,
   shownWindowQuality,
   windowQualityChoices,
@@ -79,8 +82,16 @@ const VIDEO_INPUT_ACCEPT =
 export const VideoPublisher = () => {
   const theme = useTheme();
   const { t, i18n } = useTranslation(['core']);
-  const { controller, items, settings, run, nodeLimit, account, published } =
-    useVideoPublisher();
+  const {
+    controller,
+    items,
+    settings,
+    run,
+    nodeLimit,
+    account,
+    published,
+    estimates,
+  } = useVideoPublisher();
   const locale = i18n.language;
   const isDark = theme.palette.mode === 'dark';
   // Hub's pills, segmented choices and fields for everything inside.
@@ -142,15 +153,17 @@ export const VideoPublisher = () => {
   const ready = allReady.filter((item) => !tickable || !item.unticked);
   const readyIds = ready.map((item) => item.id);
   const readyOptions = ready.map((item) =>
-    qualityOptions(item.probe, limitBytes, item.audioIndex)
+    qualityOptions(item.probe, limitBytes, item.audioIndex, qualityExtras(item))
   );
+  // Advanced's size, else each video's own up to the largest.
+  const preferred = preferredQuality(settings);
   // Every one goes up as its file is (Keep as is): nothing is converted.
   const allKept =
     readyOptions.length > 0 &&
     readyOptions.every(
       (options, index) =>
-        effectiveQuality(options, settings.quality, ready[index].quality)
-          .quality === 'keep'
+        effectiveQuality(options, preferred, ready[index].quality).quality ===
+        'keep'
     );
   // The main button converts; previewed videos are published (or saved) later
   // from their own card, the others right after converting. Kept as they
@@ -229,12 +242,37 @@ export const VideoPublisher = () => {
     readyOptions.length
       ? readyOptions
       : allReady.map((item) =>
-          qualityOptions(item.probe, limitBytes, item.audioIndex)
+          qualityOptions(
+            item.probe,
+            limitBytes,
+            item.audioIndex,
+            qualityExtras(item)
+          )
         )
   );
   const steppedDownCount = readyOptions.filter(
-    (options) => effectiveQuality(options, settings.quality).steppedDown
+    (options) => effectiveQuality(options, preferred).steppedDown
   ).length;
+  // Advanced: what the ticked videos come to at this size and CRF, once
+  // each one's estimate is in.
+  const estimateTotal: EstimateTotal | null = (() => {
+    if (!settings.advanced || run.active || !ready.length) return null;
+    let bytes = 0;
+    let seconds = 0;
+    let counted = 0;
+    for (const item of ready) {
+      // No size fits it: its card says so, and it adds nothing.
+      if (!controller.estimateSpecFor(item)) continue;
+      const entry = controller.estimateOf(item, estimates);
+      if (entry?.state === 'failed') return null;
+      const at = estimateAt(entry?.estimate, settings.crf);
+      if (!at) return 'working';
+      bytes += at.bytes;
+      seconds += at.seconds;
+      counted += 1;
+    }
+    return counted ? { bytes, seconds } : null;
+  })();
   // This run's videos only: those of an earlier one aren't counted.
   const runIds = useMemo(() => new Set(run.itemIds ?? []), [run.itemIds]);
   const inRun = items.filter((item) => runIds.has(item.id));
@@ -557,6 +595,7 @@ export const VideoPublisher = () => {
           canMoveUp={orderSensitive && index > 0 && !run.active}
           controller={controller}
           destination={destination}
+          estimate={controller.estimateOf(item, estimates)}
           expanded={expanded.has(item.id)}
           held={controller.isHeldBySeries(item)}
           index={controller.episodeIndex(item)}
@@ -573,6 +612,7 @@ export const VideoPublisher = () => {
       account,
       controller,
       destination,
+      estimates,
       expanded,
       items,
       limitBytes,
@@ -1079,11 +1119,19 @@ export const VideoPublisher = () => {
                 onChange={(next) => controller.setDestination(next)}
                 value={destination}
               />
-              <QualitySteps
+              <QualitySettings
+                advanced={settings.advanced}
                 choices={qualityChoices}
+                converts={!allKept}
+                crf={settings.crf}
                 disabled={locked}
-                onChange={(quality) => controller.updateSettings({ quality })}
+                onAdvanced={(advanced) =>
+                  controller.updateSettings({ advanced })
+                }
+                onCrf={(crf) => controller.updateSettings({ crf })}
+                onQuality={(quality) => controller.updateSettings({ quality })}
                 steppedDownCount={steppedDownCount}
+                total={estimateTotal}
                 value={shownWindowQuality(qualityChoices, settings.quality)}
               />
               {isSeries ? (

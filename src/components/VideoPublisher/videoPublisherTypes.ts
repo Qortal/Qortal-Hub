@@ -225,10 +225,17 @@ export type VideoPublisherSettings = {
   /** The user picked the destination (no more suggestions). */
   destinationChosen: boolean;
   /**
-   * A step, Original quality (each video's own size, its picture kept when
-   * it can be), or Keep as is where a video can keep its file.
+   * Advanced on: the size and CRF below are the user's. Off: each video at
+   * its own size up to 1080p, at VIDEO_CRF_DEFAULT under its caps.
    */
-  quality: VideoQualityId | 'original' | 'keep';
+  advanced: boolean;
+  /**
+   * Advanced's largest size (smaller videos keep theirs), or Keep as is
+   * where a video can keep its file.
+   */
+  quality: VideoQualityId | 'keep';
+  /** Advanced's CRF (VIDEO_CRF_MIN–VIDEO_CRF_MAX). */
+  crf: number;
   reviewFirst: boolean;
   shared: SharedFields;
   series: SeriesFields;

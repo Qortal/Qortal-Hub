@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useMemo } from 'react';
 import { userInfoAtom } from '../../atoms/global';
 import {
+  videoEstimatesAtom,
   videoNodeLimitAtom,
   videoPublishedAtom,
   videoPublisherSettingsAtom,
@@ -30,6 +31,7 @@ export function useVideoPublisher() {
   const nodeLimit = useAtomValue(videoNodeLimitAtom);
   const userInfo = useAtomValue(userInfoAtom);
   const published = useAtomValue(videoPublishedAtom);
+  const estimates = useAtomValue(videoEstimatesAtom);
 
   useEffect(() => {
     // The node in use can change between visits: check its limit each time.
@@ -57,5 +59,6 @@ export function useVideoPublisher() {
     nodeLimit,
     account,
     published,
+    estimates,
   };
 }

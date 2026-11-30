@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Prête à publier telle quelle : {{format}}, sous la limite de {{limit}}. Elle est envoyée sans conversion.",
-      "ready": "Prête à publier telle quelle : {{format}}, sous la limite de {{limit}}. Choisissez « {{keep}} » dans {{quality}} pour éviter la conversion."
+      "ready_advanced": "Prête à publier telle quelle : {{format}}, sous la limite de {{limit}}. Choisissez « {{keep}} » dans {{advanced}} pour éviter la conversion."
     },
     "audio": {
       "heading": "Son",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub n’a pas pu faire cela avec le fichier converti.",
       "video_required": "Aucune vidéo convertie à publier."
     },
+    "estimate": {
+      "line": "{{quality}}, environ {{size}}, {{time}}",
+      "time_hours": "environ {{hours}} h {{minutes}} min de conversion",
+      "time_minutes": "environ {{minutes}} min de conversion",
+      "time_under_minute": "moins d’une minute de conversion",
+      "total": "Au total : environ {{size}}, {{time}}",
+      "total_working": "Estimation de la taille et de la durée…",
+      "working": "{{quality}}, estimation de la taille et de la durée…"
+    },
     "eta": {
       "hours": "encore {{hours}} h {{minutes}} min",
       "minutes": "encore {{minutes}} min",
@@ -2227,15 +2236,28 @@
       "partial": "seule une partie a été envoyée"
     },
     "quality": {
+      "advanced": "Avancé",
+      "auto_hint": "Chaque vidéo garde sa taille, jusqu’à 1080p. Une vidéo trop longue pour la limite reçoit la taille suivante en dessous.",
       "converts_at": "{{quality}}, au plus {{size}}",
+      "crf": "Qualité d’image",
+      "crf_hint": "{{quality}} est la valeur par défaut. La taille et la durée de chaque vidéo sont estimées à partir de quelques courts extraits.",
+      "crf_names": {
+        "best": "La meilleure",
+        "better": "Meilleure",
+        "good": "Bonne",
+        "low": "Basse",
+        "medium": "Moyenne"
+      },
+      "crf_sharper": "Plus net, fichier plus lourd",
+      "crf_smaller": "Fichier plus léger, moins net",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Vos vidéos vont jusqu'à {{quality}} : les tailles plus grandes sont grisées.",
       "heading": "Résolution maximale",
       "hint": "Les vidéos plus petites gardent leur taille. Une vidéo trop longue pour la limite dans cette résolution reçoit la suivante en dessous.",
       "keep": "Garder tel quel",
       "keep_desc": "réempaquetée en quelques secondes, sans perte",
       "never_bigger": "Aucune vidéo ne sort plus lourde que son original.",
-      "original": "Qualité d’origine",
-      "original_desc": "sa propre taille, aussi proche de l’original que la limite le permet",
+      "section": "Qualité",
       "step": "{{lines}}p",
       "stepped_down": "Trop longue pour {{quality}} dans la limite : convertie en {{used}}.",
       "stepped_down_count": "Trop longues pour cette résolution dans la limite, elles reçoivent la suivante en dessous : {{count}}"

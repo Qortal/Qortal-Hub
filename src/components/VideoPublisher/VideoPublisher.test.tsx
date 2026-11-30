@@ -99,6 +99,8 @@ const renderWindow = (
       makeQshareThumbnail: vi.fn(async () => WEBP),
       waitForPublishSlot: vi.fn(async () => true),
       requestApproval: approvals,
+      // Advanced's estimates start at once.
+      estimateDelayMs: 0,
       estimatePublishFee: vi.fn(async (count) => {
         if (feeFails) throw new Error('node down');
         return {
@@ -693,12 +695,18 @@ describe('VideoPublisher', () => {
     );
     renderWindow();
     await addVideos(file('Clip.mp4'));
-    // The one place quality is chosen: the window's, greyed above the
-    // video's own size. The card has no list of its own.
+    // Two hours at 720p don't fit 500 MB: it steps down from its own size,
+    // also without Advanced.
     expect(
-      within(card('Clip')).queryByRole('radiogroup', {
-        name: 'Max resolution',
-      })
+      within(card('Clip')).getByText(
+        /Too long for 720p within the limit: converts at 540p/
+      )
+    ).toBeInTheDocument();
+    // The one place the size is chosen: Advanced's, greyed above the
+    // video's own size. The card has no list of its own.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    expect(
+      within(card('Clip')).queryByRole('group', { name: 'Max resolution' })
     ).not.toBeInTheDocument();
     const step = (name: string) => screen.getByRole('button', { name });
     expect(step('1080p')).toBeDisabled();
@@ -708,19 +716,10 @@ describe('VideoPublisher', () => {
         /Your videos go up to 720p, so bigger sizes are greyed out/
       )
     ).toBeInTheDocument();
-    // Two hours at 720p don't fit 500 MB: the window's 720p steps down.
-    expect(
-      screen.getByText(/Too long for 720p within the limit: converts at 540p/)
-    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Keep as is/ })).toBeDisabled();
     fireEvent.click(step('360p'));
     expect(step('360p')).toHaveAttribute('aria-pressed', 'true');
-    expect(within(card('Clip')).getByText(/360p, at most/)).toBeInTheDocument();
-    // Original quality: its own size, as close to the original as fits.
-    fireEvent.click(screen.getByRole('button', { name: /^Original quality/ }));
-    expect(
-      screen.getByRole('button', { name: /^Original quality/ })
-    ).toHaveAttribute('aria-pressed', 'true');
+    expect(within(card('Clip')).getByText(/· 360p, /)).toBeInTheDocument();
     expect(
       screen.getByText(/No video comes out bigger than its original\./)
     ).toBeInTheDocument();
@@ -732,12 +731,146 @@ describe('VideoPublisher', () => {
     tool.probes.set('Clip.mp4', fakeProbe());
     renderWindow();
     await addVideos(file('Recording.webm'), file('Clip.mp4'));
-    fireEvent.click(screen.getByRole('button', { name: '720p' }));
     expect(
       within(card('Recording')).queryByText(/at most/)
     ).not.toBeInTheDocument();
-    expect(within(card('Recording')).getByText(/· 720p$/)).toBeInTheDocument();
-    expect(within(card('Clip')).getByText(/720p, at most/)).toBeInTheDocument();
+    expect(within(card('Recording')).getByText(/· 1080p$/)).toBeInTheDocument();
+    expect(
+      within(card('Clip')).getByText(/1080p, at most/)
+    ).toBeInTheDocument();
+  });
+
+  it('keeps each video its own size up to 1080p until Advanced is on', async () => {
+    renderWindow();
+    await addVideos(file('Clip.mp4'));
+    expect(
+      screen.getByText(/Each video keeps its own size, up to 1080p\./)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: '720p' })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    expect(tool.estimate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    expect(screen.getByRole('button', { name: '720p' })).toBeEnabled();
+    expect(screen.getByRole('slider')).toHaveAttribute(
+      'aria-valuetext',
+      'Good (CRF 28)'
+    );
+    // Off again: the defaults again, with Advanced's choices kept for later.
+    fireEvent.click(screen.getByRole('button', { name: '480p' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    expect(
+      within(card('Clip')).getByText(/· 1080p, at most/)
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    expect(screen.getByRole('button', { name: '480p' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it('names the CRF and estimates each video as the slider and the size change', async () => {
+    renderWindow();
+    await addVideos(file('Clip.mp4'), file('Film.mp4'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    // Each card estimates at once, then the whole range comes in.
+    await waitFor(() => expect(tool.estimate).toHaveBeenCalledTimes(4));
+    await settle();
+    const line = () =>
+      within(card('Clip')).getByText(/· 1080p, about .+ to convert$/)
+        .textContent;
+    // The fake's 20 minutes at 1.5 Mb/s, with 128 kb/s of sound: 237 MiB
+    // in 10 minutes.
+    expect(line()).toMatch(/, about 237 MB, about 10 min to convert$/);
+    expect(screen.getByText(/^In all: about /)).toBeInTheDocument();
+    const at28 = line();
+    const slider = screen.getByRole('slider');
+    fireEvent.change(slider, { target: { value: 24 } });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Best (CRF 24)');
+    // Beside the heading too, not only on the thumb.
+    expect(screen.getAllByText('Best (CRF 24)').length).toBeGreaterThan(1);
+    // Sharper: bigger, read between the CRFs it has. Nothing asked again.
+    expect(line()).not.toBe(at28);
+    expect(tool.estimate).toHaveBeenCalledTimes(4);
+    fireEvent.change(slider, { target: { value: 33 } });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Low (CRF 33)');
+    // Another size: its own estimates, the card saying so meanwhile.
+    fireEvent.click(screen.getByRole('button', { name: '720p' }));
+    await waitFor(() => expect(tool.estimate).toHaveBeenCalledTimes(8));
+    expect(vi.mocked(tool.estimate).mock.calls[4][0].quality).toBe('720');
+  });
+
+  it('totals what fits, and promises no size it could not estimate', async () => {
+    // Forty hours fit no size: its card says so, and it adds nothing.
+    tool.probes.set('Endless.mp4', fakeProbe({ durationSec: 40 * 3600 }));
+    vi.mocked(tool.estimate).mockImplementation(async (spec, crfs) => {
+      const name = tool.sources.get(spec.sourceId)?.name;
+      if (name === 'Broken.mp4') {
+        throw new Error('[video-tool:estimate-failed] no');
+      }
+      return {
+        ok: true,
+        mode: 'encode',
+        durationSec: 1200,
+        width: 1920,
+        height: 1080,
+        quality: '1080',
+        audioKbps: 128,
+        boundBytes: spec.sizeLimitBytes,
+        points: crfs.map((crf) => ({
+          crf,
+          videoBytes: 3_750_000,
+          sampledSec: 20,
+          encodeSec: 10,
+        })),
+      };
+    });
+    renderWindow();
+    await addVideos(file('Clip.mp4'), file('Endless.mp4'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    await waitFor(() =>
+      expect(screen.getByText(/^In all: about /)).toBeInTheDocument()
+    );
+    // A failed estimate: no "at most" from caps Advanced's CRF goes past.
+    await addVideos(file('Broken.mp4'));
+    await waitFor(() =>
+      expect(within(card('Broken')).getByText(/· 1080p$/)).toBeInTheDocument()
+    );
+    expect(
+      within(card('Broken')).queryByText(/at most/)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/^In all: about /)).not.toBeInTheDocument();
+  });
+
+  it('keeps the slider for the videos Keep as is cannot keep', async () => {
+    tool.probes.set(
+      'Film.mkv',
+      fakeProbe({
+        video: { ...fakeProbe().video, codec: 'hevc' },
+        playableAsIs: false,
+      })
+    );
+    renderWindow();
+    await addVideos(file('Clip.mp4'), file('Film.mkv'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Keep as is/ }));
+    // The film is converted all the same, at the slider's CRF.
+    expect(screen.getByRole('slider')).toBeEnabled();
+    await waitFor(() =>
+      expect(
+        within(card('Film')).getByText(/· 1080p, about .+ to convert$/)
+      ).toBeInTheDocument()
+    );
+  });
+
+  it('holds the slider while Keep as is converts nothing', async () => {
+    renderWindow();
+    await addVideos(file('Clip.mp4'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Keep as is/ }));
+    expect(screen.getByRole('slider')).toBeDisabled();
   });
 
   it('says where a converted video plays when it is saved, and only then', async () => {
@@ -1103,13 +1236,14 @@ describe('VideoPublisher', () => {
       'video-publisher-note-as_is'
     );
     expect(ready).toHaveTextContent(
-      /^Ready to publish as it is: H\.264 and AAC, under the .+ limit\. Choose “Keep as is” under Max resolution to skip converting\.$/
+      /^Ready to publish as it is: H\.264 and AAC, under the .+ limit\. Choose “Keep as is” under Advanced to skip converting\.$/
     );
     expect(
       screen.getByRole('button', { name: 'Convert and publish to Q-Tube (1)' })
     ).toBeInTheDocument();
 
     // Kept as it is: nothing to convert, so the button doesn't say so.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced' }));
     fireEvent.click(screen.getByRole('button', { name: /^Keep as is/ }));
     expect(
       within(card('Clip')).getByTestId('video-publisher-note-as_is')

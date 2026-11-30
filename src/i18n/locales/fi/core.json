@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Valmis julkaistavaksi sellaisenaan: {{format}}, alle {{limit}} rajan. Se lähetetään muuntamatta.",
-      "ready": "Valmis julkaistavaksi sellaisenaan: {{format}}, alle {{limit}} rajan. Valitse ”{{keep}}” kohdasta {{quality}}, niin muuntaminen jää pois."
+      "ready_advanced": "Valmis julkaistavaksi sellaisenaan: {{format}}, alle {{limit}} rajan. Valitse ”{{keep}}” kohdasta {{advanced}}, niin muuntaminen jää pois."
     },
     "audio": {
       "heading": "Ääni",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub ei voinut tehdä sitä muunnetulle tiedostolle.",
       "video_required": "Julkaistavaa muunnettua videota ei ole."
     },
+    "estimate": {
+      "line": "{{quality}}, noin {{size}}, {{time}}",
+      "time_hours": "muuntaminen noin {{hours}} h {{minutes}} min",
+      "time_minutes": "muuntaminen noin {{minutes}} min",
+      "time_under_minute": "muuntaminen alle minuutin",
+      "total": "Yhteensä: noin {{size}}, {{time}}",
+      "total_working": "Arvioidaan kokoa ja aikaa…",
+      "working": "{{quality}}, arvioidaan kokoa ja aikaa…"
+    },
     "eta": {
       "hours": "{{hours}} h {{minutes}} min jäljellä",
       "minutes": "{{minutes}} min jäljellä",
@@ -2227,15 +2236,28 @@
       "partial": "vain osa meni ylös"
     },
     "quality": {
+      "advanced": "Lisäasetukset",
+      "auto_hint": "Jokainen video säilyttää oman kokonsa 1080p:hen asti. Rajaan liian pitkä video saa seuraavaksi pienemmän koon.",
       "converts_at": "{{quality}}, enintään {{size}}",
+      "crf": "Kuvanlaatu",
+      "crf_hint": "Oletus on {{quality}}. Kunkin videon koko ja aika arvioidaan muutamasta lyhyestä pätkästä.",
+      "crf_names": {
+        "best": "Paras",
+        "better": "Parempi",
+        "good": "Hyvä",
+        "low": "Matala",
+        "medium": "Keskitaso"
+      },
+      "crf_sharper": "Terävämpi, suurempi tiedosto",
+      "crf_smaller": "Pienempi tiedosto, pehmeämpi",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Videosi ovat enintään {{quality}}, joten suuremmat koot on harmaannettu.",
       "heading": "Enimmäisresoluutio",
       "hint": "Pienemmät videot säilyttävät oman kokonsa. Video, joka on tällä resoluutiolla liian pitkä rajaan, saa seuraavaksi matalamman.",
       "keep": "Säilytä sellaisenaan",
       "keep_desc": "paketoidaan uudelleen sekunneissa, ilman häviötä",
       "never_bigger": "Mikään video ei tule alkuperäistään suuremmaksi.",
-      "original": "Alkuperäinen laatu",
-      "original_desc": "oma koko, niin lähellä alkuperäistä kuin raja sallii",
+      "section": "Laatu",
       "step": "{{lines}}p",
       "stepped_down": "Liian pitkä laadulle {{quality}} rajan sisällä: muunnetaan laatuun {{used}}.",
       "stepped_down_count": "Liian pitkiä tälle resoluutiolle rajan sisällä, saavat seuraavaksi matalamman: {{count}}"

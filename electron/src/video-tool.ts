@@ -14,6 +14,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
+  isVideoCrf,
   VIDEO_TOOL_CHANNELS,
   VIDEO_TOOL_MAX_CHUNK_BYTES,
   VIDEO_TOOL_MAX_SUBTITLE_BYTES,
@@ -21,6 +22,8 @@ import {
   videoToolErrorMessage,
 } from './video-tool-types';
 import type {
+  VideoEstimate,
+  VideoEstimatePoint,
   VideoFrame,
   VideoJobErrorCode,
   VideoJobEvent,
@@ -49,10 +52,13 @@ import {
   planVideoJob,
   retryUnderLimitKbps,
   retryUnderOriginalKbps,
+  sampleArgs,
+  samplePieces,
   withVideoCap,
   subtitleFileArgs,
   subtitleStreamArgs,
   type PlannedSubtitle,
+  type VideoPlan,
 } from './video-tool-plan';
 import { FfmpegProgressParser, jobProgress } from './video-tool-progress';
 import {
@@ -123,9 +129,15 @@ const QUALITIES: VideoJobQuality[] = [
   '540',
   '480',
   '360',
-  'original',
   'keep',
 ];
+/** The CRFs one estimate may sample. */
+const ESTIMATE_MAX_CRFS = 3;
+/**
+ * A piece's speed is read from its progress once it has written this much:
+ * before that, the encoder is still starting.
+ */
+const ESTIMATE_MIN_MEASURED_SEC = 0.5;
 const JOB_ID = /^[0-9a-f-]{36}$/;
 
 export class VideoToolError extends Error {
@@ -322,6 +334,8 @@ type RunResult = {
 
 type RunOptions = {
   onStdout?: (text: string) => void;
+  /** The process, as soon as it's started (an estimate stops it). */
+  onSpawn?: (child: ChildProcess) => void;
   /** Keep stdout (up to this many bytes) for the result. */
   keepStdout?: number;
   timeoutMs?: number;
@@ -401,6 +415,12 @@ type Job = {
   remaking?: Promise<unknown>;
 };
 
+type EstimateRun = {
+  ownerId: number;
+  cancelled: boolean;
+  child?: ChildProcess;
+};
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isIndex = (value: unknown): value is number =>
@@ -411,10 +431,17 @@ const shortString = (value: unknown, max: number) =>
 /** A clean copy of a renderer's spec, or null when it's malformed. */
 export function normalizeJobSpec(raw: unknown): VideoJobSpec | null {
   if (!isObject(raw)) return null;
-  const { sourceId, quality, audioIndex, burnSubtitleIndex, sizeLimitBytes } =
-    raw;
+  const {
+    sourceId,
+    quality,
+    crf,
+    audioIndex,
+    burnSubtitleIndex,
+    sizeLimitBytes,
+  } = raw;
   if (!shortString(sourceId, 200)) return null;
   if (!QUALITIES.includes(quality as VideoJobQuality)) return null;
+  if (crf !== undefined && !isVideoCrf(crf)) return null;
   if (audioIndex !== undefined && audioIndex !== null && !isIndex(audioIndex))
     return null;
   if (
@@ -434,6 +461,7 @@ export function normalizeJobSpec(raw: unknown): VideoJobSpec | null {
   return {
     sourceId: sourceId as string,
     quality: quality as VideoJobQuality,
+    ...(crf !== undefined ? { crf: crf as number } : {}),
     ...(audioIndex !== undefined ? { audioIndex: audioIndex as number } : {}),
     subtitles,
     ...(burnSubtitleIndex !== undefined
@@ -441,6 +469,14 @@ export function normalizeJobSpec(raw: unknown): VideoJobSpec | null {
       : {}),
     sizeLimitBytes,
   };
+}
+
+/** An estimate's CRFs: one to ESTIMATE_MAX_CRFS different ones. */
+export function normalizeEstimateCrfs(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || !raw.length || raw.length > ESTIMATE_MAX_CRFS)
+    return null;
+  if (!raw.every(isVideoCrf)) return null;
+  return new Set(raw).size === raw.length ? [...raw] : null;
 }
 
 /** A job's subtitle list from the renderer, checked; null when malformed. */
@@ -733,6 +769,9 @@ export class VideoToolService {
   private stopping = false;
   /** Files saved through the dialog, per page: openSaved opens only these. */
   private readonly savedFiles = new Map<number, Map<string, string>>();
+  /** Estimates run one at a time; a job starting stops the one going. */
+  private readonly estimateRuns = limiter(1);
+  private estimating: EstimateRun | null = null;
 
   constructor(private readonly deps: VideoToolDeps) {}
 
@@ -824,6 +863,7 @@ export class VideoToolService {
         return;
       }
       this.children.add(child);
+      options.onSpawn?.(child);
       if (job) {
         job.child = child;
         // One with a timeout (subtitles, frames) is short: a pause lets it
@@ -1326,6 +1366,9 @@ export class VideoToolService {
     if (this.stopping) throw new VideoToolError('cancelled');
     const spec = normalizeJobSpec(rawSpec);
     if (!spec) throw new VideoToolError('invalid-request', 'spec');
+    // A conversion has the PC to itself: an estimate would slow it, and its
+    // time would be wrong.
+    this.stopEstimate();
     const source = this.source(ownerId, spec.sourceId);
     const subtitleSources = new Map<number, SourceEntry>();
     spec.subtitles.forEach((track, index) => {
@@ -1353,6 +1396,166 @@ export class VideoToolService {
     const queued = { ...job.state };
     this.pump();
     return queued;
+  }
+
+  // ---- Estimates ----
+
+  /**
+   * The size and time a job with this spec would come out at, at each of
+   * `crfs`: a few short pieces of the video (samplePieces) encoded as the
+   * job would encode them. Only while no job runs or waits: they'd slow
+   * each other, and the time would be wrong.
+   */
+  async estimate(
+    ownerId: number,
+    rawSpec: unknown,
+    rawCrfs: unknown
+  ): Promise<VideoEstimate> {
+    if (this.stopping) throw new VideoToolError('cancelled');
+    const spec = normalizeJobSpec(rawSpec);
+    const crfs = normalizeEstimateCrfs(rawCrfs);
+    if (!spec || !crfs) throw new VideoToolError('invalid-request', 'estimate');
+    const source = this.source(ownerId, spec.sourceId);
+    return this.estimateRuns(async () => {
+      if (this.running || this.queue.length) throw new VideoToolError('busy');
+      const run: EstimateRun = { ownerId, cancelled: false };
+      this.estimating = run;
+      try {
+        return await this.runEstimate(source, spec, crfs, run);
+      } finally {
+        if (this.estimating === run) this.estimating = null;
+      }
+    });
+  }
+
+  private stopEstimate(): void {
+    const run = this.estimating;
+    if (!run) return;
+    run.cancelled = true;
+    run.child?.kill('SIGKILL');
+  }
+
+  private async runEstimate(
+    source: SourceEntry,
+    spec: VideoJobSpec,
+    crfs: number[],
+    run: EstimateRun
+  ): Promise<VideoEstimate> {
+    const probe = await this.probeSource(source);
+    if (run.cancelled) throw new VideoToolError('cancelled');
+    const dir = path.join(this.jobsRoot(), `estimate-${randomUUID()}`);
+    const output = path.join(dir, 'piece.mp4');
+    const planAt = (crf: number) =>
+      planVideoJob(
+        probe,
+        { ...spec, crf },
+        {
+          input: source.path,
+          video: output,
+          subtitle: (id) => path.join(dir, `${id}.vtt`),
+        }
+      );
+    const first = planAt(crfs[0]);
+    if (first.ok === false) {
+      return {
+        ok: false,
+        error: first.error,
+        ...(first.maxDurationSec !== undefined
+          ? { maxDurationSec: first.maxDurationSec }
+          : {}),
+      };
+    }
+    const durationSec = probe.durationSec > 0 ? probe.durationSec : 0;
+    const estimate = {
+      ok: true as const,
+      mode: first.mode,
+      durationSec,
+      width: first.width,
+      height: first.height,
+      quality: first.quality,
+      audioKbps: first.audioKbps,
+      boundBytes: first.estimateBytes,
+      points: [] as VideoEstimatePoint[],
+    };
+    const pieces = samplePieces(durationSec, first.width, first.height);
+    if (first.mode !== 'encode' || !pieces.length) return estimate;
+    await fs.mkdir(dir, { recursive: true });
+    try {
+      for (const crf of crfs) {
+        const plan = crf === crfs[0] ? first : planAt(crf);
+        if (plan.ok === false || plan.mode !== 'encode') continue;
+        const point: VideoEstimatePoint = {
+          crf,
+          videoBytes: 0,
+          sampledSec: 0,
+          encodeSec: 0,
+        };
+        for (const piece of pieces) {
+          const timing = await this.runPiece(
+            sampleArgs(plan, source.path, output, piece),
+            run
+          );
+          // A piece past the picture's real end wrote nothing to measure.
+          if (!timing) continue;
+          point.videoBytes += (await fs.stat(output)).size;
+          point.sampledSec += timing.encodedSec;
+          point.encodeSec += timing.encodeSec;
+        }
+        if (point.sampledSec > 0) estimate.points.push(point);
+      }
+    } finally {
+      await this.removeDir(dir);
+    }
+    return estimate;
+  }
+
+  /**
+   * One piece of an estimate: the video it encoded, and the time it took;
+   * null when it wrote no picture.
+   */
+  private async runPiece(
+    args: string[],
+    run: EstimateRun
+  ): Promise<{ encodedSec: number; encodeSec: number } | null> {
+    if (run.cancelled) throw new VideoToolError('cancelled');
+    const parser = new FfmpegProgressParser();
+    const startedAt = this.now();
+    // The first and the last media time written, and when.
+    const marks: { first?: [number, number]; last?: [number, number] } = {};
+    const result = await this.run('ffmpeg', args, {
+      lowPriority: true,
+      onSpawn: (child) => {
+        run.child = child;
+      },
+      onStdout: (text) => {
+        for (const sample of parser.push(text)) {
+          if (!((sample.outTimeSec ?? 0) > 0)) continue;
+          const mark: [number, number] = [this.now(), sample.outTimeSec];
+          marks.first ??= mark;
+          marks.last = mark;
+        }
+      },
+    });
+    run.child = undefined;
+    // Stopped for a job, its page going, or Hub quitting.
+    if (run.cancelled || this.stopping) {
+      throw new VideoToolError('cancelled');
+    }
+    if (result.code !== 0) {
+      this.deps.log?.('[VideoTool] Estimate failed:', result.stderrTail);
+      throw new VideoToolError('estimate-failed', result.stderrTail);
+    }
+    if (!marks.last) return null;
+    const encodedSec = marks.last[1];
+    // Its speed once the encoder was going: starting it takes a moment
+    // once per conversion, but once per piece here.
+    const [firstAt, firstSec] = marks.first ?? [0, 0];
+    const [lastAt, lastSec] = marks.last ?? [0, 0];
+    const encodeSec =
+      lastSec - firstSec >= ESTIMATE_MIN_MEASURED_SEC && lastAt > firstAt
+        ? (encodedSec * (lastAt - firstAt)) / 1000 / (lastSec - firstSec)
+        : (this.now() - startedAt) / 1000;
+    return { encodedSec, encodeSec };
   }
 
   listJobs(ownerId: number): VideoJobState[] {
@@ -1594,6 +1797,8 @@ export class VideoToolService {
   releaseOwner(ownerId: number): void {
     this.sources.clearOwner(ownerId);
     this.savedFiles.delete(ownerId);
+    // Its estimate has no page left to show it.
+    if (this.estimating?.ownerId === ownerId) this.stopEstimate();
     for (const job of [...this.jobs.values()]) {
       if (job.ownerId !== ownerId) continue;
       // There's no page left to tell.
@@ -2405,6 +2610,9 @@ export function registerVideoToolIpc({
   );
   handle(channels.openSaved, (owner, savedId, how) =>
     service.openSaved(owner, savedId, how)
+  );
+  handle(channels.estimate, (owner, spec, crfs) =>
+    service.estimate(owner, spec, crfs)
   );
   handle(channels.pickFiles, (owner, request) =>
     service.pickFiles(owner, request)

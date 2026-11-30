@@ -128,25 +128,31 @@ Pure `planVideoJob(probe, spec)` → ffmpeg argument lists (never a shell
 line). Each quality is a box the picture must fit in, **in the video's own
 orientation** (a portrait video's 720p box is 720×1280), never enlarged:
 
-| Quality | Box       | SVT-AV1 | Cap (maxrate) | Floor | Audio     |
-| ------- | --------- | ------- | ------------- | ----- | --------- |
-| 1080    | 1920×1080 | CRF 31  | 3000 kb/s     | 1200  | Opus 128k |
-| 720     | 1280×720  | CRF 32  | 1680          | 660   | Opus 96k  |
-| 540     | 960×540   | CRF 32  | 1080          | 420   | Opus 96k  |
-| 480     | 854×480   | CRF 33  | 840           | 330   | Opus 96k  |
-| 360     | 640×360   | CRF 35  | 480           | 180   | Opus 64k  |
+| Quality | Box       | Cap (maxrate) | Floor | Audio     |
+| ------- | --------- | ------------- | ----- | --------- |
+| 1080    | 1920×1080 | 3000 kb/s     | 1200  | Opus 128k |
+| 720     | 1280×720  | 1680          | 660   | Opus 96k  |
+| 540     | 960×540   | 1080          | 420   | Opus 96k  |
+| 480     | 854×480   | 840           | 330   | Opus 96k  |
+| 360     | 640×360   | 480           | 180   | Opus 64k  |
 
-The CRFs, caps and floors are the x264 steps the publisher had before (CRF
-22–26, 5000–800 kb/s) at CRF + 9 and 0.6 × the bitrate, from the
-measurements under "AV1" below. The sound is Opus at 32 kb/s less than the
-AAC it replaced (160/128/96), which sounds as good or better.
+The caps and floors are the x264 steps the publisher had before (5000–800
+kb/s) at 0.6 × the bitrate, from the measurements under "AV1" below. The
+sound is Opus at 32 kb/s less than the AAC it replaced (160/128/96), which
+sounds as good or better. A video smaller than the box keeps its own size
+(one between two boxes, 1366×768, at the larger one) and gets the settings
+of the smallest box that holds it.
 
-- `original` (**Original quality**): the source's own size (never above
-  1080p), its picture copied whenever it can be (AV1 or H.264 that fits the
-  box, whatever its bitrate, when the copy fits the limit), else encoded at
-  the step's CRF − 4 (1080p: 27) without the step's maxrate: only the
-  source's own bitrate and the original's size cap it. Other settings are
-  those of the smallest step at or above its size.
+- **The CRF**: every size encodes at CRF 28 (`VIDEO_CRF_DEFAULT`) under its
+  caps: on the 2-minute film scene below, CRF 28 came out at 674 kb/s and
+  39.92 dB XPSNR against CRF 31's 584 and 39.67 (2026-11-29).
+- **The user's own CRF** (`spec.crf`, 22–35, the window's Advanced): the
+  picture is encoded at it (an AV1 one too, which is otherwise copied),
+  held only under the limit and the original's size: no cap of its size
+  or its source. Under those caps a CRF of 25 came out at 774 kb/s on that
+  scene, 1,516 without them: the caps decided the size more than the CRF
+  did. Nothing else changes: the floors still step a video too long for
+  the limit down.
 - Common output settings: `-c:v libsvtav1 -preset 8 -pix_fmt yuv420p`,
   frame rate kept up to 60 (30 for 540/480/360; a rate up to 5 % over
   counts as at the cap, as a phone's 30.2 does) with `-fps_mode`
@@ -194,7 +200,9 @@ AAC it replaced (160/128/96), which sounds as good or better.
 audio) × duration / 8`. If `cap_total ≤ budget`: CRF with the cap. Else
   the cap drops to `budget × 8 / duration − audio`; if that is below the
   floor → `too-long-for-limit` (before encoding), else CRF with that cap
-  (`capFit`). ffmpeg's SVT-AV1 wrapper has no two-pass. A copied sound
+  (`capFit`). The floor is the size's, or the source's own cap when that's
+  lower (what the default CRF's caps give it anyway), so the user's own
+  CRF fits every video the default does. ffmpeg's SVT-AV1 wrapper has no two-pass. A copied sound
   bigger than its conversion would take those bits from a picture fitted
   this way, so then it's converted (AAC at 192 kb/s beside a 2-hour 1080p
   film on 500 MiB left the picture under 540p's floor).
@@ -297,9 +305,9 @@ look (XPSNR and SSIM disagree on how much); presets 10 and 12 are faster
 but visibly worse, preset 6 twice as slow for little; 10-bit costs 29 %
 more time for a mixed result, so 8-bit. So one preset on every PC.
 
-- Copies: an AV1 picture (8- or 10-bit 4:2:0) is copied; H.264 is
-  re-encoded to AV1 at a step (smaller), copied only for Original quality
-  (or kept by Keep as is).
+- Copies: an AV1 picture (8- or 10-bit 4:2:0) is copied (not at the
+  user's own CRF); H.264 is re-encoded to AV1 (smaller), or kept by Keep as
+  is.
 - AV1 plays in Hub, Chrome, Firefox, Edge and Android; not in Safari on
   Apple devices without AV1 hardware (before the iPhone 15 Pro and M3
   Macs). Opus plays wherever AV1 does here. Save to this PC says where a
@@ -704,14 +712,42 @@ name, service: "FILE", mimetype, size }], thumbnail: { service:
 - A ready video whose file already plays in the apps and fits the limit
   (Keep as is is open for it: `readyAsIs`) says so in green on its card:
   "Ready to publish as it is: AV1 and AAC, under the 2 GB limit. Choose
-  “Keep as is” under Max resolution to skip converting.", or, kept, "It goes up
+  “Keep as is” under Advanced to skip converting.", or, kept, "It goes up
   without converting." Not for Save to this PC.
-- Max resolution (the quality steps): chosen once, in the settings column
-  (`QualitySteps`), a ceiling (a smaller video keeps its own size): the five
-  steps, greyed above every ticked video's own size
-  (`windowQualityChoices`; "Your videos go up to 720p…"), and Keep as is
-  when a video can keep its file (others then get the best step). The card
-  shows only what its video converts at.
+- Quality, in the settings column (`QualitySettings`): by default nothing
+  to choose: each video keeps its own size up to 1080p at CRF 28, one too
+  long for the limit getting the next size down. **Advanced** (a switch;
+  its choices are kept while it's off, but only used while it's on) shows
+  Max resolution (a ceiling: the five sizes, greyed when no ticked video
+  comes out differently than at the one below, `windowQualityChoices`;
+  "Your videos go up to 720p…"), Keep as is when a video can keep its file
+  (others then get the largest size), and Picture quality: a CRF slider
+  from 22 to 35, named by bands (Best 22–24, Better 25–27, Good 28–30,
+  Medium 31–32, Low 33–35) with the CRF in brackets, "Good (CRF 28)".
+  The card shows only what its video converts at.
+- **Estimates** (Advanced only): each ready video's size and conversion
+  time at the slider's CRF, "1080p, about 640 MB, about 25 min to convert",
+  and the ticked videos' total under the slider. Main encodes a few short
+  pieces of the video as its job would (`estimate()`, `samplePieces`: five
+  pieces spread over it, 4 s each at 1080p and longer for smaller pictures
+  up to 30 s, the whole video when they'd cover most of it), without sound,
+  at the CRFs asked: first the slider's (so each card gets a number soon),
+  then 22, 28 and 35, between which the slider reads (`estimateAt`: bytes
+  on a log scale, time on a straight line), so moving it asks for nothing
+  more. The size is the pieces' bytes per second times the video's length,
+  with its sound and the MP4's overhead, never over the plan's upper
+  bound; the time is how fast the pieces encoded once the encoder was
+  going (not its start, once per piece), times the length. Another size,
+  sound or burned-in track is estimated afresh (each kept, so going back is
+  instant). An answer that can give no number (a video too long for the
+  limit, one whose length isn't known) ends the estimating: the card shows
+  its size alone, and there's no total. Estimates run one at a time, at low
+  priority like jobs, and never during a run: a job starting stops the one
+  going (`cancelled`), as do its page going and Hub quitting; one asked
+  while a job runs or waits is refused (`busy`) and asked again 3 s later,
+  or when the run ends. A new node limit asks again. A piece that wrote no
+  picture (past a picture's real end) isn't counted. A 10-minute clip read between CRF 22 and 28 came within a
+  fifth of its conversion's size (`video-tool.integration.test.ts`).
 - "Preview each converted video first" (on by default): a converted video
   waits with its preview, then Publish it / Save it or Discard.
 - Each item has the chosen app's fields, prefilled (title from the file name
@@ -885,13 +921,14 @@ name, service: "FILE", mimetype, size }], thumbnail: { service:
   don't move the cards (the note, under them, is scrolled into view). On
   the empty screen the published list scrolls on its own, within 45% of
   the window, so the drop zone and its buttons stay in view.
-- Qualities use the engine's own `planVideoJob` (`qualityOptions.ts`):
-  Original quality always (beside Keep as is, which shows only when
-  `playableAsIs`). The window's quality steps down per video when it
-  doesn't fit (Original quality too long at its own size: the largest step
-  that fits); a video smaller than the chosen step and between two steps
-  keeps its own size at Original quality. Under the steps: "No video comes
-  out bigger than its original".
+- Qualities use the engine's own `planVideoJob` (`qualityOptions.ts`),
+  with Keep as is only when `playableAsIs` and no track is burned in. A
+  size is greyed when the video, evened as the plan evens it (1281×721 is
+  1280×720), already fits the next smaller box. The window's size steps down
+  per video when it doesn't fit, from the size it would have had (its own
+  when smaller: "Too long for 720p within the limit: converts at 540p");
+  a video between two sizes keeps its own at the larger one. Under the
+  choices: "No video comes out bigger than its original".
 - Save to this PC isn't held to the node's limit (64 GiB, only the disk).
 - Error codes from the engine, the library and the window share one set of
   sentences, `core:video_publisher.error.<code with "_">`.

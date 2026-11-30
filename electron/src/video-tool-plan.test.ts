@@ -4,6 +4,9 @@ import {
   planVideoJob,
   retryUnderLimitKbps,
   retryUnderOriginalKbps,
+  sampleArgs,
+  samplePieces,
+  SAMPLE_PIECES,
   sourceVideoKbps,
   subtitleFileArgs,
   subtitleStreamArgs,
@@ -13,7 +16,13 @@ import {
   type VideoPlanError,
   type VideoJobPaths,
 } from './video-tool-plan';
-import type { VideoJobSpec, VideoProbe } from './video-tool-types';
+import {
+  VIDEO_CRF_DEFAULT,
+  VIDEO_CRF_MAX,
+  VIDEO_CRF_MIN,
+  type VideoJobSpec,
+  type VideoProbe,
+} from './video-tool-types';
 
 const GB = 1024 * 1024 * 1024;
 
@@ -111,15 +120,14 @@ describe('planVideoJob: sizes', () => {
       displayWidth: 1024,
       displayHeight: 576,
     });
-    const plan = ok(planVideoJob(probe, spec({ quality: 'original' }), paths));
+    const plan = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
     expect([plan.width, plan.height]).toEqual([1024, 576]);
     expect(graphOf(plan)).toContain('scale=1024:576,setsar=1');
-    // 576 lines sit between 540p and 720p: 720p's settings, finer for
-    // Original quality, and only the source's own bitrate (in AV1's worth,
-    // 0.6 of MPEG-2's) as the cap.
+    // 576 lines sit between 540p and 720p: its own size, with 720p's
+    // settings (its cap under the source's 3,926 kb/s in AV1's worth).
     expect(plan.quality).toBe('720');
-    expect(argAfter(plan.args, '-crf')).toBe('28');
-    expect(argAfter(plan.args, '-maxrate')).toBe('3926k');
+    expect(argAfter(plan.args, '-crf')).toBe(String(VIDEO_CRF_DEFAULT));
+    expect(argAfter(plan.args, '-maxrate')).toBe('1680k');
   });
 
   it('uses the display size of a rotated phone video', () => {
@@ -145,16 +153,18 @@ describe('planVideoJob: sizes', () => {
       displayHeight: 427,
       rotation: 270,
     });
-    const plan = ok(planVideoJob(probe, spec({ quality: 'original' }), paths));
+    const plan = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
     expect([plan.width, plan.height]).toEqual([240, 426]);
     expect(graphOf(plan)).toContain('scale=240:426,setsar=1');
     expect(graphOf(plan)).not.toContain('crop=');
   });
 
-  it('shrinks 4K into the 1080 box, also for original', () => {
+  it("shrinks 4K into the 1080 box, also at the user's own CRF", () => {
     const probe = makeProbe({ width: 3840, height: 2160 });
-    for (const quality of ['1080', 'original'] as const) {
-      const plan = ok(planVideoJob(probe, spec({ quality }), paths));
+    for (const crf of [undefined, VIDEO_CRF_MIN]) {
+      const plan = ok(
+        planVideoJob(probe, spec({ quality: '1080', crf }), paths)
+      );
       expect([plan.width, plan.height]).toEqual([1920, 1080]);
       expect(plan.quality).toBe('1080');
     }
@@ -165,14 +175,14 @@ describe('planVideoJob: sizes', () => {
     const plan = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
     expect([plan.width, plan.height]).toEqual([640, 360]);
     expect(graphOf(plan)).not.toContain('scale=');
-    // The caps of what actually comes out.
+    // The caps of what actually comes out, at the one CRF of every size.
     expect(plan.quality).toBe('360');
-    expect(argAfter(plan.args, '-crf')).toBe('35');
+    expect(argAfter(plan.args, '-crf')).toBe(String(VIDEO_CRF_DEFAULT));
   });
 
-  it('keeps a size between steps with original', () => {
+  it('keeps a size between steps at the larger one', () => {
     const probe = makeProbe({ width: 1024, height: 576 });
-    const plan = ok(planVideoJob(probe, spec({ quality: 'original' }), paths));
+    const plan = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
     expect([plan.width, plan.height]).toEqual([1024, 576]);
     expect(graphOf(plan)).not.toContain('scale=');
     expect(plan.quality).toBe('720');
@@ -200,7 +210,7 @@ describe('planVideoJob: encoding settings', () => {
     expect(argAfter(args, '-c:v')).toBe('libsvtav1');
     expect(argAfter(args, '-preset')).toBe('8');
     expect(argAfter(args, '-pix_fmt')).toBe('yuv420p');
-    expect(argAfter(args, '-crf')).toBe('32');
+    expect(argAfter(args, '-crf')).toBe('28');
     expect(argAfter(args, '-maxrate')).toBe('1680k');
     expect(argAfter(args, '-bufsize')).toBe('3360k');
     // The cap holds on a hard picture too (50 % over by default).
@@ -668,7 +678,7 @@ describe('planVideoJob: the size budget', () => {
     expect(plan.capFit).toBe(true);
     expect(plan.maxrateKbps).toBe(videoKbps);
     // CRF, capped: SVT-AV1 has no two-pass in ffmpeg.
-    expect(argAfter(plan.args, '-crf')).toBe('32');
+    expect(argAfter(plan.args, '-crf')).toBe('28');
     expect(argAfter(plan.args, '-maxrate')).toBe(`${videoKbps}k`);
     expect(argAfter(plan.args, '-bufsize')).toBe(`${videoKbps * 2}k`);
     expect(plan.args).not.toContain('-pass');
@@ -768,19 +778,20 @@ describe("planVideoJob: the source's own bitrate", () => {
     expect(plan.estimateBytes).toBeLessThan(0.9e9);
   });
 
-  it("copies the film's picture for Original quality and converts only the sound", () => {
-    // The tag's 5.98 Mb/s made the copy look too big for the limit.
+  it('converts the film to AV1 at its own size rather than copying it', () => {
+    // An H.264 picture is smaller as AV1 (Keep as is takes it as it is).
     const plan = ok(
       planVideoJob(
         film(),
-        spec({ quality: 'original', sizeLimitBytes: LIMIT }),
+        spec({ quality: '1080', sizeLimitBytes: LIMIT }),
         paths
       )
     );
-    expect(plan.mode).toBe('copy-video');
-    expect(plan.codec).toBe('h264');
-    expect(argAfter(plan.args, '-c:a')).toBe('libopus');
-    expect(plan.estimateBytes).toBeLessThan(1.45e9);
+    expect(plan.mode).toBe('encode');
+    expect(plan.codec).toBe('av1');
+    expect([plan.width, plan.height]).toEqual([1920, 804]);
+    expect(argAfter(plan.args, '-maxrate')).toBe('971k');
+    expect(plan.estimateBytes).toBeLessThan(0.9e9);
   });
 
   it('lets a newer codec keep more: H.264 needs more bits for its picture', () => {
@@ -889,11 +900,17 @@ describe("planVideoJob: the source's own bitrate", () => {
 
   it('never plans a file bigger than the original', () => {
     const film = hevcFilm();
-    for (const quality of ['1080', '720', 'original'] as const) {
-      const plan = ok(
-        planVideoJob(film, spec({ quality, sizeLimitBytes: LIMIT }), paths)
-      );
-      expect(plan.estimateBytes).toBeLessThanOrEqual(film.size);
+    for (const quality of ['1080', '720'] as const) {
+      for (const crf of [undefined, VIDEO_CRF_MIN]) {
+        const plan = ok(
+          planVideoJob(
+            film,
+            spec({ quality, crf, sizeLimitBytes: LIMIT }),
+            paths
+          )
+        );
+        expect(plan.estimateBytes).toBeLessThanOrEqual(film.size);
+      }
     }
     // The cap says so too: the streams fit the original, overhead and all.
     const plan = ok(planVideoJob(film, spec({ sizeLimitBytes: LIMIT }), paths));
@@ -987,7 +1004,7 @@ describe('planVideoJob: never bigger than the original, low bitrates', () => {
     expect(plan.estimateBytes).toBeLessThanOrEqual(probe.size);
   });
 
-  it('holds on every path: steps, Original quality and Keep as is', () => {
+  it("holds on every path: sizes, the user's own CRF and Keep as is", () => {
     const aac = (kbps: number, channels = 2) => [
       {
         index: 1,
@@ -1044,93 +1061,163 @@ describe('planVideoJob: never bigger than the original, low bitrates', () => {
         { size: sizeOf(3000, 448, 7200), durationSec: 7200 }
       ),
     ];
-    const qualities = [
-      '1080',
-      '720',
-      '480',
-      '360',
-      'original',
-      'keep',
-    ] as const;
+    const qualities = ['1080', '720', '480', '360', 'keep'] as const;
     for (const [index, probe] of probes.entries()) {
       for (const quality of qualities) {
-        for (const sizeLimitBytes of [2 * GB, 500 * 1024 * 1024]) {
-          const plan = planVideoJob(
-            probe,
-            spec({ quality, sizeLimitBytes }),
-            paths
-          );
-          if (plan.ok === false) continue;
-          expect(
-            plan.estimateBytes,
-            `probe ${index}, ${quality}, ${plan.mode}`
-          ).toBeLessThanOrEqual(probe.size);
+        for (const crf of [undefined, VIDEO_CRF_MIN, VIDEO_CRF_MAX]) {
+          for (const sizeLimitBytes of [2 * GB, 500 * 1024 * 1024]) {
+            const plan = planVideoJob(
+              probe,
+              spec({ quality, crf, sizeLimitBytes }),
+              paths
+            );
+            if (plan.ok === false) continue;
+            expect(
+              plan.estimateBytes,
+              `probe ${index}, ${quality}, CRF ${crf}, ${plan.mode}`
+            ).toBeLessThanOrEqual(probe.size);
+          }
         }
       }
     }
   });
 });
 
-describe('planVideoJob: Original quality', () => {
+describe("planVideoJob: the user's own CRF", () => {
   const LIMIT = 2000 * 1024 * 1024;
-
-  it('copies an H.264 picture whatever its bitrate, when it fits the limit', () => {
-    // 30 minutes of 1080p H.264 at 8 Mb/s: over 1080p's cap, so the step
-    // re-encodes it, while Original quality keeps the picture as it is.
-    const probe = makeProbe(
-      { codec: 'h264', bitrate: 8_000_000 },
-      {
-        size: Math.ceil(((8000 + 448) * 1000 * 1800) / 8),
-        durationSec: 1800,
-      }
-    );
-    const original = ok(
-      planVideoJob(
-        probe,
-        spec({ quality: 'original', sizeLimitBytes: LIMIT }),
-        paths
-      )
-    );
-    expect(original.mode).toBe('copy-video');
-    expect(
-      ok(
-        planVideoJob(
-          probe,
-          spec({ quality: '1080', sizeLimitBytes: LIMIT }),
-          paths
-        )
-      ).mode
-    ).toBe('encode');
-  });
-
-  it("encodes finer, without the step's own cap, never past the original", () => {
-    // HEVC at 6 Mb/s: 1080p stops at its 3 Mb/s cap and CRF 31; Original
-    // quality goes up to the source's own bitrate in AV1's worth, within
-    // what the original's size allows, at CRF 27.
-    const probe = makeProbe(
+  // HEVC at 6 Mb/s for 10 minutes: 1080p's cap is 3 Mb/s, the source's own
+  // 5.4 in AV1's worth.
+  const busy = () =>
+    makeProbe(
       { codec: 'hevc', bitrate: 6_000_000 },
       { size: Math.ceil(((6000 + 448) * 1000 * 600) / 8) }
     );
-    const step = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
-    expect(argAfter(step.args, '-crf')).toBe('31');
-    expect(argAfter(step.args, '-maxrate')).toBe('3000k');
-    const original = ok(
-      planVideoJob(probe, spec({ quality: 'original' }), paths)
+
+  it("encodes at it, without the size's or the source's cap, within the original", () => {
+    const probe = busy();
+    const own = ok(
+      planVideoJob(probe, spec({ quality: '1080', crf: 22 }), paths)
     );
-    expect(argAfter(original.args, '-crf')).toBe('27');
-    expect(argAfter(original.args, '-maxrate')).toBe('5400k');
-    expect(original.estimateBytes).toBeLessThanOrEqual(probe.size);
+    expect(own.crf).toBe(22);
+    expect(argAfter(own.args, '-crf')).toBe('22');
+    // Only the original's size holds it: more than 3,000 and 5,400 kb/s.
+    expect(own.maxrateKbps).toBeGreaterThan(5400);
+    expect(own.estimateBytes).toBeLessThanOrEqual(probe.size);
+    const usual = ok(planVideoJob(probe, spec({ quality: '1080' }), paths));
+    expect(usual.crf).toBe(VIDEO_CRF_DEFAULT);
+    expect(argAfter(usual.args, '-maxrate')).toBe('3000k');
   });
 
-  it("keeps the step's cap when nothing is known of the source", () => {
+  it('converts an AV1 picture at it, which would otherwise be copied', () => {
+    const av1 = makeProbe(
+      { codec: 'av1', width: 1280, height: 720, bitrate: 900_000 },
+      { size: 200 * 1024 * 1024 }
+    );
+    expect(ok(planVideoJob(av1, spec(), paths)).mode).toBe('copy-video');
+    const own = ok(planVideoJob(av1, spec({ crf: 30 }), paths));
+    expect(own.mode).toBe('encode');
+    expect(argAfter(own.args, '-crf')).toBe('30');
+  });
+
+  it('still fits the limit, and still steps down from a size too long for it', () => {
+    // 2 hours of it: 5.8 GB at the original's rate, over the limit.
+    const long = makeProbe(
+      { codec: 'hevc', bitrate: 6_000_000 },
+      {
+        durationSec: 7200,
+        size: Math.ceil(((6000 + 448) * 1000 * 7200) / 8),
+      }
+    );
+    const plan = ok(
+      planVideoJob(
+        long,
+        spec({ quality: '1080', crf: 22, sizeLimitBytes: LIMIT }),
+        paths
+      )
+    );
+    expect(plan.capFit).toBe(true);
+    expect(plan.estimateBytes).toBeLessThanOrEqual(LIMIT);
+    // 6 hours can't keep 1080p's floor under the limit, whatever the CRF.
+    const longer = makeProbe(
+      { codec: 'hevc', bitrate: 6_000_000 },
+      {
+        durationSec: 6 * 3600,
+        size: Math.ceil(((6000 + 448) * 1000 * 6 * 3600) / 8),
+      }
+    );
+    expect(
+      fail(
+        planVideoJob(
+          longer,
+          spec({ quality: '1080', crf: 22, sizeLimitBytes: LIMIT }),
+          paths
+        )
+      ).error
+    ).toBe('too-long-for-limit');
+  });
+
+  it("fits a long video its source's cap fits, at any CRF", () => {
+    // An hour of 1080p H.264 at 1.37 Mb/s in 500 MiB: the default CRF's cap
+    // (its source's, 823 kb/s) fits; the user's own CRF, without that cap,
+    // is fitted to the limit at 1,014 kb/s, under 1080p's floor of 1,200
+    // but over what its source has: no "too long".
+    const hour = makeProbe(
+      { codec: 'h264', bitrate: 1_372_000 },
+      {
+        durationSec: 3600,
+        size: 675_000_000,
+        audio: [
+          {
+            index: 1,
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+            bitrate: 128_000,
+          },
+        ],
+      }
+    );
+    const limit = 500 * 1024 * 1024;
+    const usual = ok(
+      planVideoJob(
+        hour,
+        spec({ quality: '1080', sizeLimitBytes: limit }),
+        paths
+      )
+    );
+    expect(usual.capFit).toBeUndefined();
+    const own = ok(
+      planVideoJob(
+        hour,
+        spec({ quality: '1080', crf: 22, sizeLimitBytes: limit }),
+        paths
+      )
+    );
+    expect(own.capFit).toBe(true);
+    expect(own.maxrateKbps).toBeGreaterThan(usual.maxrateKbps);
+    expect(own.estimateBytes).toBeLessThanOrEqual(limit);
+  });
+
+  it('refuses a CRF the slider has not', () => {
+    for (const crf of [VIDEO_CRF_MIN - 1, VIDEO_CRF_MAX + 1, 28.5, NaN]) {
+      expect(fail(planVideoJob(makeProbe(), spec({ crf }), paths))).toEqual({
+        ok: false,
+        error: 'invalid-spec',
+        detail: 'crf',
+      });
+    }
+  });
+
+  it("keeps the size's cap when nothing is known of the source", () => {
     const plan = ok(
       planVideoJob(
         makeProbe({}, { durationSec: 0 }),
-        spec({ quality: 'original' }),
+        spec({ quality: '1080', crf: 25 }),
         paths
       )
     );
     expect(argAfter(plan.args, '-maxrate')).toBe('3000k');
+    expect(argAfter(plan.args, '-crf')).toBe('25');
   });
 });
 
@@ -1198,7 +1285,7 @@ describe('planVideoJob: a frame rate that averages just over the cap', () => {
 });
 
 describe('planVideoJob: AV1 and H.264 pictures', () => {
-  it('copies an AV1 picture, and re-encodes H.264 at a step', () => {
+  it('copies an AV1 picture, and re-encodes H.264 at every size', () => {
     const av1Source = makeProbe(
       { codec: 'av1', width: 1280, height: 720, bitrate: 900_000 },
       { size: 200 * 1024 * 1024 }
@@ -1216,20 +1303,17 @@ describe('planVideoJob: AV1 and H.264 pictures', () => {
       { size: 200 * 1024 * 1024 }
     );
     expect(ok(planVideoJob(tenBit, spec(), paths)).mode).toBe('copy-video');
-    // An H.264 picture is written as AV1 at a step (smaller), but kept as
-    // it is for Original quality.
+    // An H.264 picture is written as AV1 (smaller) at any size: only Keep
+    // as is takes it as it is.
     const h264Source = makeProbe(
       { codec: 'h264', width: 1280, height: 720, bitrate: 2_000_000 },
       { size: 200 * 1024 * 1024 }
     );
-    const step = ok(planVideoJob(h264Source, spec(), paths));
-    expect(step.mode).toBe('encode');
-    expect(step.codec).toBe('av1');
-    const original = ok(
-      planVideoJob(h264Source, spec({ quality: 'original' }), paths)
-    );
-    expect(original.mode).toBe('copy-video');
-    expect(original.codec).toBe('h264');
+    for (const quality of ['1080', '720'] as const) {
+      const plan = ok(planVideoJob(h264Source, spec({ quality }), paths));
+      expect(plan.mode).toBe('encode');
+      expect(plan.codec).toBe('av1');
+    }
   });
 });
 
@@ -1387,5 +1471,68 @@ describe('planVideoJob: the sound beside a picture fitted to the limit', () => {
     expect(plan.capFit).toBeUndefined();
     expect(argAfter(plan.args, '-c:a')).toBe('copy');
     expect(plan.audioKbps).toBe(192);
+  });
+});
+
+describe('estimates: the pieces of a video', () => {
+  it('spreads its pieces evenly over a long video, 4 s each at 1080p', () => {
+    const pieces = samplePieces(600, 1920, 1080);
+    expect(pieces).toHaveLength(SAMPLE_PIECES);
+    expect(pieces.map((piece) => piece.lengthSec)).toEqual([4, 4, 4, 4, 4]);
+    // Centred on a tenth, three tenths… of it: none at the very start.
+    expect(pieces.map((piece) => piece.startSec)).toEqual([
+      58, 178, 298, 418, 538,
+    ]);
+  });
+
+  it('takes longer pieces of a smaller picture, up to 30 s', () => {
+    expect(samplePieces(3600, 1280, 720)[0].lengthSec).toBe(9);
+    expect(samplePieces(3600, 854, 480)[0].lengthSec).toBe(20);
+    expect(samplePieces(3600, 640, 360)[0].lengthSec).toBe(30);
+    expect(samplePieces(3600, 320, 240)[0].lengthSec).toBe(30);
+  });
+
+  it('takes the whole video when its pieces would cover most of it', () => {
+    expect(samplePieces(25, 1920, 1080)).toEqual([
+      { startSec: 0, lengthSec: 25 },
+    ]);
+    expect(samplePieces(31, 1920, 1080)).toHaveLength(SAMPLE_PIECES);
+    expect(samplePieces(0, 1920, 1080)).toEqual([]);
+  });
+
+  it("encodes a piece as the job would, without sound, into the piece's file", () => {
+    const plan = ok(planVideoJob(makeProbe(), spec({ crf: 25 }), paths));
+    const args = sampleArgs(plan, '/in/film.mkv', '/est/piece.mp4', {
+      startSec: 58,
+      lengthSec: 4,
+    });
+    // The seek and the length come before the input: only that part is read.
+    expect(args.indexOf('-ss')).toBeLessThan(args.indexOf('-i'));
+    expect(argAfter(args, '-ss')).toBe('58.000');
+    expect(argAfter(args, '-t')).toBe('4.000');
+    expect(argAfter(args, '-i')).toBe('file:/in/film.mkv');
+    // The job's picture: its graph, encoder, CRF and cap.
+    expect(argAfter(args, '-filter_complex')).toBe(graphOf(plan));
+    for (const flag of ['-c:v', '-preset', '-crf', '-maxrate', '-bufsize']) {
+      expect(argAfter(args, flag)).toBe(argAfter(plan.args, flag));
+    }
+    expect(argAfter(args, '-crf')).toBe('25');
+    expect(args).toContain('-an');
+    expect(args).not.toContain('-c:a');
+    expect(args).not.toContain('+faststart');
+    expect(argAfter(args, '-stats_period')).toBe('0.1');
+    expect(args[args.length - 1]).toBe('file:/est/piece.mp4');
+  });
+
+  it('has nothing to encode for a copy or Keep as is', () => {
+    const av1 = makeProbe(
+      { codec: 'av1', width: 1280, height: 720, bitrate: 900_000 },
+      { size: 200 * 1024 * 1024 }
+    );
+    const copy = ok(planVideoJob(av1, spec(), paths));
+    expect(copy.mode).toBe('copy-video');
+    expect(
+      sampleArgs(copy, '/in', '/out', { startSec: 0, lengthSec: 4 })
+    ).toBeNull();
   });
 });

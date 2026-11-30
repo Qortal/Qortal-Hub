@@ -30,6 +30,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { estimateAt } from '../../../electron/src/video-tool-estimate';
 import { videoToolPreviewUrl } from '../../../electron/src/video-tool-types';
 import {
   episodeLabel,
@@ -43,6 +44,7 @@ import { homeWindowWiderThan } from '../Group/HomeDesktop/homeWindows';
 import {
   containerName,
   formatBytes,
+  formatConvertTime,
   formatDuration,
   keptFormatText,
   listFormat,
@@ -62,6 +64,8 @@ import { CopyLinkButton, PublishedActions } from './ResultActions';
 import {
   chosenOption,
   effectiveQuality,
+  preferredQuality,
+  qualityExtras,
   qualityOptions,
   readyAsIs,
 } from './qualityOptions';
@@ -78,6 +82,7 @@ import type {
   PublishAccount,
   VideoPublisherController,
 } from './videoPublisherController';
+import type { ItemEstimate } from './videoPublisherAtoms';
 import { errorMessageKey } from './videoPublisherErrors';
 import type {
   ItemFields,
@@ -109,6 +114,8 @@ type Props = {
   expanded: boolean;
   onToggle: (id: string) => void;
   settings: VideoPublisherSettings;
+  /** Advanced: its size and time estimated for its current choices. */
+  estimate?: ItemEstimate;
 };
 
 const MISSING_KEYS: Record<MissingField, string> = {
@@ -129,6 +136,7 @@ export const QueueItemCard = memo(function QueueItemCard({
   canMoveUp,
   controller,
   destination: windowDestination,
+  estimate,
   expanded,
   held,
   index,
@@ -187,10 +195,17 @@ export const QueueItemCard = memo(function QueueItemCard({
     item.probe || probing ? missingFields(destination, item, shared) : [];
   const [previewMinimized, setPreviewMinimized] = useState(false);
   const options = useMemo(
-    () => qualityOptions(item.probe, limitBytes, item.audioIndex),
-    [item.probe, limitBytes, item.audioIndex]
+    () =>
+      qualityOptions(
+        item.probe,
+        limitBytes,
+        item.audioIndex,
+        qualityExtras({ burnSubtitleIndex: item.burnSubtitleIndex })
+      ),
+    [item.probe, limitBytes, item.audioIndex, item.burnSubtitleIndex]
   );
-  const chosen = effectiveQuality(options, settings.quality, item.quality);
+  const preferred = preferredQuality(settings);
+  const chosen = effectiveQuality(options, preferred, item.quality);
   const chosenSize = chosenOption(options, chosen.quality)?.estimateBytes;
   const progress = itemProgress(item);
   const title =
@@ -230,12 +245,12 @@ export const QueueItemCard = memo(function QueueItemCard({
       text: t(
         chosen.quality === 'keep'
           ? 'core:video_publisher.as_is.kept'
-          : 'core:video_publisher.as_is.ready',
+          : 'core:video_publisher.as_is.ready_advanced',
         {
           format: keptFormatText(locale, item.probe, item.audioIndex),
+          advanced: t('core:video_publisher.quality.advanced'),
           keep: t('core:video_publisher.quality.keep'),
           limit: formatBytes(limitBytes, locale),
-          quality: t('core:video_publisher.quality.heading'),
         }
       ),
       tone: 'success',
@@ -283,7 +298,7 @@ export const QueueItemCard = memo(function QueueItemCard({
       notes.push({
         key: 'quality',
         text: t('core:video_publisher.quality.stepped_down', {
-          quality: qualityLabel(t, settings.quality),
+          quality: qualityLabel(t, chosen.wanted ?? preferred),
           used: qualityLabel(t, chosen.quality),
         }),
         tone: 'info',
@@ -373,15 +388,36 @@ export const QueueItemCard = memo(function QueueItemCard({
           : '',
       ]
     : null;
-  // A video whose length isn't known has no size to promise.
+  // With Advanced, its size and time estimated at the slider's CRF (from a
+  // few short pieces of it); else the most it can come to. A video whose
+  // length isn't known has no size to promise, and neither has one at
+  // Advanced's CRF without its estimate (the caps "at most" counts on don't
+  // hold it then).
+  const ownCrf = settings.advanced && chosen.quality !== 'keep';
+  const estimated = ownCrf
+    ? estimateAt(estimate?.estimate, settings.crf)
+    : null;
   const plan =
     editable && chosen.quality
-      ? item.probe?.durationSec > 0
-        ? t('core:video_publisher.quality.converts_at', {
-            quality: qualityLabel(t, chosen.quality),
-            size: formatBytes(chosenSize ?? 0, locale),
-          })
-        : qualityLabel(t, chosen.quality)
+      ? !(item.probe?.durationSec > 0)
+        ? qualityLabel(t, chosen.quality)
+        : !ownCrf
+          ? t('core:video_publisher.quality.converts_at', {
+              quality: qualityLabel(t, chosen.quality),
+              size: formatBytes(chosenSize ?? 0, locale),
+            })
+          : estimated
+            ? t('core:video_publisher.estimate.line', {
+                quality: qualityLabel(t, chosen.quality),
+                size: formatBytes(estimated.bytes, locale),
+                time: formatConvertTime(t, estimated.seconds),
+              })
+            : // Estimates wait while a run converts.
+              estimate?.state === 'failed' || controller.run.active
+              ? qualityLabel(t, chosen.quality)
+              : t('core:video_publisher.estimate.working', {
+                  quality: qualityLabel(t, chosen.quality),
+                })
       : null;
   const detailLine = (label: string, parts: string[], tone?: string) => (
     <Typography

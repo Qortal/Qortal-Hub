@@ -1,7 +1,7 @@
 /**
- * Which qualities a video can be converted to, and how big each gets at
- * most, with the engine's own budget math (planVideoJob is pure, so the
- * window runs it too).
+ * Which sizes a video can be converted at, and how big each gets at most,
+ * with the engine's own budget math (planVideoJob is pure, so the window
+ * runs it too).
  */
 import {
   planVideoJob,
@@ -15,7 +15,7 @@ import type {
 } from '../../../electron/src/video-tool-types';
 
 export type QualityUnavailableReason =
-  /** The video is smaller: this step would give the same as a lower one. */
+  /** The video already fits the size below: this one gives the same. */
   | 'above-source'
   /** Even at the lowest bitrate it allows, it wouldn't fit the limit. */
   | 'too-long'
@@ -32,17 +32,33 @@ export type QualityOption = {
   height?: number;
   /** too-long: the longest video this quality fits. */
   maxDurationSec?: number;
-  /**
-   * Original quality only: the video's own size sits between two steps (or
-   * under the smallest), so a smaller video keeps it rather than a step.
-   */
-  between?: boolean;
 };
 
-/** A step's box filled this much counts as the video's own size. */
-const FILL_TOLERANCE = 0.97;
-
 type Size = { width: number; height: number };
+
+/**
+ * What else of a video's job decides its sizes: a burned-in track (it can't
+ * be kept as it is). Advanced's CRF needn't: the plan fits every video at
+ * it that it fits at the default.
+ */
+export type QualityExtras = { burnSubtitleIndex?: number | null };
+
+/** A video's extras, as its job gets them. */
+export const qualityExtras = (item: {
+  burnSubtitleIndex?: number | null;
+}): QualityExtras =>
+  item.burnSubtitleIndex != null
+    ? { burnSubtitleIndex: item.burnSubtitleIndex }
+    : {};
+
+/** Its own size as the plan writes it: even, like ffmpeg needs. */
+const evenSize = (size: Size): Size => {
+  const even = (value: number) => {
+    const whole = Math.floor(value);
+    return Math.max(2, whole - (whole % 2));
+  };
+  return { width: even(size.width), height: even(size.height) };
+};
 
 const displaySize = (probe: VideoProbe): Size | null =>
   probe?.video
@@ -57,15 +73,6 @@ const boxOf = (step: VideoQualityStep, size: Size): Size =>
     ? { width: step.height, height: step.width }
     : { width: step.width, height: step.height };
 
-/** The video reaches the step's box on one side at least. */
-const fillsBox = (size: Size, step: VideoQualityStep) => {
-  const box = boxOf(step, size);
-  return (
-    size.width >= box.width * FILL_TOLERANCE ||
-    size.height >= box.height * FILL_TOLERANCE
-  );
-};
-
 const fitsInBox = (size: Size, step: VideoQualityStep) => {
   const box = boxOf(step, size);
   return size.width <= box.width && size.height <= box.height;
@@ -75,7 +82,8 @@ function planOption(
   probe: VideoProbe,
   id: VideoJobQuality,
   sizeLimitBytes: number,
-  audioIndex: number | null | undefined
+  audioIndex: number | null | undefined,
+  extras: QualityExtras
 ): QualityOption {
   const plan = planVideoJob(probe, {
     sourceId: probe.sourceId,
@@ -83,6 +91,9 @@ function planOption(
     subtitles: [],
     sizeLimitBytes,
     ...(audioIndex !== undefined ? { audioIndex } : {}),
+    ...(extras.burnSubtitleIndex != null
+      ? { burnSubtitleIndex: extras.burnSubtitleIndex }
+      : {}),
   });
   if (plan.ok === true) {
     return {
@@ -105,57 +116,56 @@ function planOption(
 }
 
 /**
- * Every quality for this video under `sizeLimitBytes`, largest first: the
- * five steps, then Original quality (its own size, its picture kept when it
- * can be) and Keep as is (when it already plays in the apps).
+ * Every size for this video under `sizeLimitBytes`, largest first, then
+ * Keep as is (when it already plays in the apps), each planned as its job
+ * would be (`extras`). A size is greyed when the video, evened as the plan
+ * evens it, already fits the one below (it would come out the same): one
+ * between two sizes (1366×768) keeps its own at the larger one.
  */
 export function qualityOptions(
   probe: VideoProbe | undefined,
   sizeLimitBytes: number,
-  audioIndex?: number | null
+  audioIndex?: number | null,
+  extras: QualityExtras = {}
 ): QualityOption[] {
   const size = probe ? displaySize(probe) : null;
   if (!probe || !size || !(sizeLimitBytes > 0)) return [];
+  const own = evenSize(size);
 
-  const steps = VIDEO_QUALITIES.map((step) =>
-    fillsBox(size, step)
-      ? planOption(probe, step.id, sizeLimitBytes, audioIndex)
-      : ({ id: step.id, available: false, reason: 'above-source' } as const)
-  );
-  const options: QualityOption[] = [...steps];
-
-  // A video exactly one step's width or height (1920×800 is 1080p's)
-  // already has that step for its own size.
-  const ownSizeReached = VIDEO_QUALITIES.some((step) => {
-    const box = boxOf(step, size);
-    return (
-      Math.abs(size.width - box.width) <= 2 ||
-      Math.abs(size.height - box.height) <= 2
-    );
-  });
-  options.push({
-    ...planOption(probe, 'original', sizeLimitBytes, audioIndex),
-    between: fitsInBox(size, VIDEO_QUALITIES[0]) && !ownSizeReached,
+  const options: QualityOption[] = VIDEO_QUALITIES.map((step, index) => {
+    const below = VIDEO_QUALITIES[index + 1];
+    return below && fitsInBox(own, below)
+      ? { id: step.id, available: false, reason: 'above-source' as const }
+      : planOption(probe, step.id, sizeLimitBytes, audioIndex, extras);
   });
   if (probe.playableAsIs) {
-    options.push(planOption(probe, 'keep', sizeLimitBytes, audioIndex));
+    options.push(planOption(probe, 'keep', sizeLimitBytes, audioIndex, extras));
   }
   return options;
 }
 
-/** The window's one quality choice: a step, Original quality or Keep as is. */
-export type WindowQuality = VideoQualityId | 'original' | 'keep';
+/** The window's one size choice: a size, or Keep as is. */
+export type WindowQuality = VideoQualityId | 'keep';
 
-const isStep = (id: WindowQuality) => id !== 'original' && id !== 'keep';
+const isStep = (id: WindowQuality) => id !== 'keep';
+
+/**
+ * The size the videos are converted at: Advanced's choice, else the
+ * largest (each video keeps its own size up to it).
+ */
+export const preferredQuality = (settings: {
+  advanced: boolean;
+  quality: WindowQuality;
+}): WindowQuality =>
+  settings.advanced ? settings.quality : VIDEO_QUALITIES[0].id;
 
 export type WindowQualityChoice = { id: WindowQuality; available: boolean };
 
 /**
- * The window's quality choices for these videos (each one's
- * qualityOptions): a step is greyed when it's above every video's own size,
- * Original quality is always there, Keep as is is offered when a video
- * could keep its file, and is greyed when none can. With no video read yet,
- * every step is open.
+ * The window's size choices for these videos (each one's qualityOptions):
+ * a size is greyed when no video comes out differently at it than at the
+ * one below, Keep as is is offered when a video could keep its file, and is
+ * greyed when none can. With no video read yet, every size is open.
  */
 export function windowQualityChoices(
   perVideo: readonly (readonly QualityOption[])[]
@@ -174,34 +184,20 @@ export function windowQualityChoices(
         )
       ),
   }));
-  // Too long for it at its own size only steps that video down.
-  const original: WindowQualityChoice = {
-    id: 'original',
-    available:
-      !read.length ||
-      read.some((options) =>
-        options.some(
-          (option) =>
-            option.id === 'original' &&
-            (option.available || option.reason === 'too-long')
-        )
-      ),
-  };
   const keeps = read
     .map((options) => options.find((option) => option.id === 'keep'))
     .filter(Boolean);
   return keeps.length
     ? [
         ...steps,
-        original,
         { id: 'keep', available: keeps.some((option) => option.available) },
       ]
-    : [...steps, original];
+    : steps;
 }
 
 /**
  * The choice the window shows as picked: the preferred one, or, when it's
- * greyed, the first open step below it (what the videos then get).
+ * greyed, the first open size below it (what the videos then get).
  */
 export function shownWindowQuality(
   choices: readonly WindowQualityChoice[],
@@ -221,16 +217,21 @@ export function shownWindowQuality(
 
 export type EffectiveQuality = {
   quality: VideoJobQuality | null;
-  /** The preferred quality didn't fit the limit: a lower one is used. */
+  /** The preferred size didn't fit the limit: a smaller one is used. */
   steppedDown: boolean;
+  /**
+   * The size it would have had: the preferred one, or its own when it's
+   * smaller (what a step down is from).
+   */
+  wanted?: VideoQualityId;
 };
 
 /**
- * The quality a video converts at: its own choice when that is available,
- * else the preferred one, or the next lower step that fits (Original
- * quality and Keep as is fall back to the largest). A video smaller than
- * the preferred step, between two steps, keeps its own size (Original)
- * rather than being scaled down. Null when nothing fits the limit.
+ * The size a video converts at: its own choice when that is available,
+ * else the preferred one or, when the video already fits a smaller one,
+ * that one (its own size, never enlarged), or the next smaller one that
+ * fits the limit (Keep as is falls back to the largest). Null when nothing
+ * fits the limit.
  */
 export function effectiveQuality(
   options: readonly QualityOption[],
@@ -241,45 +242,27 @@ export function effectiveQuality(
     const own = options.find((option) => option.id === override);
     if (own?.available) return { quality: override, steppedDown: false };
   }
-  // Keep as is or Original quality where the video allows it, else the
-  // best step it fits.
   if (!isStep(preferredChoice)) {
     const own = options.find((option) => option.id === preferredChoice);
-    if (own?.available) {
-      return {
-        quality: preferredChoice as VideoJobQuality,
-        steppedDown: false,
-      };
-    }
+    if (own?.available) return { quality: preferredChoice, steppedDown: false };
   }
   const preferred: VideoQualityId = isStep(preferredChoice)
     ? (preferredChoice as VideoQualityId)
     : VIDEO_QUALITIES[0].id;
-  // Original quality too long for the limit at its own size: a step lower.
-  const originalTooLong =
-    preferredChoice === 'original' &&
-    options.some(
-      (option) => option.id === 'original' && option.reason === 'too-long'
-    );
   const steps = options.filter((option) =>
     VIDEO_QUALITIES.some((step) => step.id === option.id)
   );
   const start = steps.findIndex((option) => option.id === preferred);
-  const original = options.find((option) => option.id === 'original');
-  const ownSize = original?.available && original.between;
-  let steppedDown = originalTooLong;
+  let steppedDown = false;
+  let wanted: VideoQualityId | undefined;
   for (const option of steps.slice(Math.max(0, start))) {
-    if (option.available) return { quality: option.id, steppedDown };
-    if (option.reason === 'above-source') {
-      if (ownSize && !originalTooLong) {
-        return { quality: 'original', steppedDown: false };
-      }
-      continue;
+    if (option.reason !== 'above-source') {
+      wanted ??= option.id as VideoQualityId;
     }
-    steppedDown = true;
+    if (option.available) return { quality: option.id, steppedDown, wanted };
+    if (option.reason !== 'above-source') steppedDown = true;
   }
-  if (ownSize) return { quality: 'original', steppedDown };
-  return { quality: null, steppedDown };
+  return { quality: null, steppedDown, wanted };
 }
 
 /**

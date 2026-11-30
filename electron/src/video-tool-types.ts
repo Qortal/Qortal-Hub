@@ -29,6 +29,7 @@ export const VIDEO_TOOL_CHANNELS = {
   saveOutput: 'videoTool:saveOutput',
   openSaved: 'videoTool:openSaved',
   pickFiles: 'videoTool:pickFiles',
+  estimate: 'videoTool:estimate',
   /** main → renderer, VideoJobEvent */
   jobEvent: 'videoTool:jobEvent',
 } as const;
@@ -70,11 +71,26 @@ export type VideoQualityId = '1080' | '720' | '540' | '480' | '360';
 
 /**
  * - a VideoQualityId: fit within that box (1920×1080 … 640×360), never
- *   enlarged;
- * - 'original': re-encode at the source's own size (for sizes between steps);
+ *   enlarged: a smaller video keeps its own size;
  * - 'keep': no re-encode, repackage only (allowed when `playableAsIs`).
  */
-export type VideoJobQuality = VideoQualityId | 'original' | 'keep';
+export type VideoJobQuality = VideoQualityId | 'keep';
+
+/**
+ * SVT-AV1's CRF: lower is sharper and bigger. Without one of its own a job
+ * encodes at VIDEO_CRF_DEFAULT under its size's and its source's caps; the
+ * window's Advanced slider picks one from VIDEO_CRF_MIN to VIDEO_CRF_MAX.
+ */
+export const VIDEO_CRF_DEFAULT = 28;
+export const VIDEO_CRF_MIN = 22;
+export const VIDEO_CRF_MAX = 35;
+
+/** A whole CRF the slider can pick. */
+export const isVideoCrf = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= VIDEO_CRF_MIN &&
+  value <= VIDEO_CRF_MAX;
 
 export type VideoToolStatus =
   | {
@@ -168,6 +184,12 @@ export type VideoCodec = 'av1' | 'h264';
 export type VideoJobSpec = {
   sourceId: string;
   quality: VideoJobQuality;
+  /**
+   * The CRF the user chose (isVideoCrf): the picture is encoded at it, held
+   * only under the limit and the original's size (no cap of its size or its
+   * source, nothing copied). Without it: VIDEO_CRF_DEFAULT under those caps.
+   */
+  crf?: number;
   /** ffprobe stream index of the sound to keep; null = no sound. Default: the default/first one. */
   audioIndex?: number | null;
   subtitles: VideoJobSubtitle[];
@@ -283,7 +305,11 @@ export type VideoToolErrorCode =
   /** Hub is quitting: nothing new starts. */
   | 'cancelled'
   /** This system can't do it (pausing on Windows). */
-  | 'not-supported';
+  | 'not-supported'
+  /** A conversion is running or waiting: an estimate would slow it. */
+  | 'busy'
+  /** ffmpeg couldn't encode an estimate's piece. */
+  | 'estimate-failed';
 
 /** Thrown messages look like "[video-tool:no-video] details". */
 export const videoToolErrorMessage = (
@@ -353,6 +379,47 @@ export type VideoNodeBuildResult =
       reason: 'not-local' | 'link' | 'refused' | 'answer' | 'network';
     };
 
+/**
+ * What a few short pieces of a video took to encode at one CRF, as a job
+ * with that spec would encode them (estimate()).
+ */
+export type VideoEstimatePoint = {
+  crf: number;
+  /** The pieces' video, in bytes. */
+  videoBytes: number;
+  /** How much of the video they held, in seconds. */
+  sampledSec: number;
+  /** The time they took to encode, once the encoder was running. */
+  encodeSec: number;
+};
+
+export type VideoEstimate =
+  | {
+      ok: true;
+      /** encode: sampled at each CRF; keep or copy-video: nothing to encode. */
+      mode: VideoJobPlanSummary['mode'];
+      durationSec: number;
+      width: number;
+      height: number;
+      quality: VideoQualityId;
+      /** Of the planned sound, copied or encoded. */
+      audioKbps: number;
+      /** The plan's upper bound: the result never goes over it. */
+      boundBytes: number;
+      /** encode only, in the CRFs' order as asked. */
+      points: VideoEstimatePoint[];
+    }
+  | {
+      ok: false;
+      error:
+        | 'too-long-for-limit'
+        | 'keep-not-allowed'
+        | 'burn-in-not-supported'
+        | 'invalid-spec'
+        | 'no-video';
+      maxDurationSec?: number;
+    };
+
 /** window.videoTool, exposed by preload in Electron only. */
 export interface VideoToolBridge {
   status(): Promise<VideoToolStatus>;
@@ -410,5 +477,12 @@ export interface VideoToolBridge {
   openSaved(savedId: string, how: 'open' | 'folder'): Promise<void>;
   /** The open dialog; what was picked, added as sources ([] if cancelled). */
   pickFiles(request: VideoPickRequest): Promise<VideoSource[]>;
+  /**
+   * Encodes a few short pieces of the spec's video at each of `crfs` (its
+   * own crf aside), to tell the size and time a job would come out at.
+   * Rejects with 'busy' while a job runs or waits; a job started meanwhile
+   * stops it ('cancelled').
+   */
+  estimate(spec: VideoJobSpec, crfs: number[]): Promise<VideoEstimate>;
   onJobEvent(listener: (event: VideoJobEvent) => void): () => void;
 }

@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Ready to publish as it is: {{format}}, under the {{limit}} limit. It goes up without converting.",
-      "ready": "Ready to publish as it is: {{format}}, under the {{limit}} limit. Choose “{{keep}}” under {{quality}} to skip converting."
+      "ready_advanced": "Ready to publish as it is: {{format}}, under the {{limit}} limit. Choose “{{keep}}” under {{advanced}} to skip converting."
     },
     "audio": {
       "heading": "Sound",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub couldn't do that with the converted file.",
       "video_required": "There's no converted video to publish."
     },
+    "estimate": {
+      "line": "{{quality}}, about {{size}}, {{time}}",
+      "time_hours": "about {{hours}} h {{minutes}} min to convert",
+      "time_minutes": "about {{minutes}} min to convert",
+      "time_under_minute": "under a minute to convert",
+      "total": "In all: about {{size}}, {{time}}",
+      "total_working": "Estimating the size and time…",
+      "working": "{{quality}}, estimating its size and time…"
+    },
     "eta": {
       "hours": "{{hours}} h {{minutes}} min left",
       "minutes": "{{minutes}} min left",
@@ -2227,15 +2236,28 @@
       "partial": "only part went up"
     },
     "quality": {
+      "advanced": "Advanced",
+      "auto_hint": "Each video keeps its own size, up to 1080p. One too long for the limit gets the next size down.",
       "converts_at": "{{quality}}, at most {{size}}",
+      "crf": "Picture quality",
+      "crf_hint": "{{quality}} is the default. Each video's size and time are estimated from a few short pieces of it.",
+      "crf_names": {
+        "best": "Best",
+        "better": "Better",
+        "good": "Good",
+        "low": "Low",
+        "medium": "Medium"
+      },
+      "crf_sharper": "Sharper, bigger file",
+      "crf_smaller": "Smaller file, softer",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Your videos go up to {{quality}}, so bigger sizes are greyed out.",
       "heading": "Max resolution",
       "hint": "Smaller videos keep their own size. A video too long for the limit at this resolution gets the next one down.",
       "keep": "Keep as is",
       "keep_desc": "repackaged in seconds, nothing lost",
       "never_bigger": "No video comes out bigger than its original.",
-      "original": "Original quality",
-      "original_desc": "its own size, as close to the original as the limit allows",
+      "section": "Quality",
       "step": "{{lines}}p",
       "stepped_down": "Too long for {{quality}} within the limit: converts at {{used}}.",
       "stepped_down_count": "Too long for this resolution within the limit, so they get the next one down: {{count}}"

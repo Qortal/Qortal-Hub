@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { withMuxOverhead } from '../../../electron/src/video-tool-plan';
+import {
+  planVideoJob,
+  withMuxOverhead,
+} from '../../../electron/src/video-tool-plan';
 import { fakeProbe } from '../../test/mocks/videoTool';
 import {
   effectiveQuality,
+  preferredQuality,
   qualityOptions,
   shownWindowQuality,
   windowQualityChoices,
@@ -36,7 +40,7 @@ const lasting = (durationSec: number) => ({
 });
 
 describe('qualityOptions', () => {
-  it('offers every step, Original quality and Keep as is for a 1080p file that plays already', () => {
+  it('offers every size and Keep as is for a 1080p file that plays already', () => {
     const list = qualityOptions(sized(1920, 1080), GB2);
     const options = byId(list);
     expect(list.map((option) => option.id)).toEqual([
@@ -45,7 +49,6 @@ describe('qualityOptions', () => {
       '540',
       '480',
       '360',
-      'original',
       'keep',
     ]);
     expect(Object.values(options).every((option) => option.available)).toBe(
@@ -72,24 +75,22 @@ describe('qualityOptions', () => {
     expect(options['540'].estimateBytes).toBeLessThanOrEqual(MB500);
   });
 
-  it('greys steps above a DVD’s size and offers its own size', () => {
+  it('greys the sizes a DVD already fits under, and keeps its own at the next one up', () => {
     const options = byId(
       qualityOptions(sized(1024, 576, { playableAsIs: false }), GB2)
     );
+    // It fits 720p's box: 1080p would come out the same.
     expect(options['1080']).toMatchObject({
       available: false,
       reason: 'above-source',
     });
+    // 720p keeps its own size (it doesn't fit 540p's box).
     expect(options['720']).toMatchObject({
-      available: false,
-      reason: 'above-source',
-    });
-    expect(options['540'].available).toBe(true);
-    expect(options.original).toMatchObject({
       available: true,
       width: 1024,
       height: 576,
     });
+    expect(options['540']).toMatchObject({ width: 960, height: 540 });
     expect(options.keep).toBeUndefined();
   });
 
@@ -99,18 +100,6 @@ describe('qualityOptions', () => {
     expect(options['720']).toMatchObject({ width: 720, height: 1280 });
   });
 
-  it('offers Original quality at a step’s own size too, not as an in-between size', () => {
-    const options = byId(
-      qualityOptions(sized(1920, 800, lasting(6300)), 500 * 1024 * 1024)
-    );
-    expect(options['1080'].reason).toBe('too-long');
-    expect(options.original).toMatchObject({
-      available: false,
-      reason: 'too-long',
-      between: false,
-    });
-  });
-
   it('keeps a widescreen film’s shape at its own step', () => {
     const options = byId(qualityOptions(sized(1920, 800), GB2));
     expect(options['1080']).toMatchObject({
@@ -118,7 +107,6 @@ describe('qualityOptions', () => {
       width: 1920,
       height: 800,
     });
-    expect(options.original).toMatchObject({ available: true, between: false });
   });
 
   it('says how long a step could be when the video is too long for it', () => {
@@ -129,10 +117,11 @@ describe('qualityOptions', () => {
       available: false,
       reason: 'too-long',
     });
-    // 98 % of 500 MiB at 1080p's floor (1200 + the copied 128 kb/s):
-    // about 51 minutes.
-    expect(options['1080'].maxDurationSec).toBeGreaterThan(51 * 60);
-    expect(options['1080'].maxDurationSec).toBeLessThan(52 * 60);
+    // 98 % of 500 MiB at 1080p's floor, here its source's own 1.8 Mb/s in
+    // AV1's worth (1080, under the size's 1200), with the copied 128 kb/s:
+    // about 56 minutes.
+    expect(options['1080'].maxDurationSec).toBeGreaterThan(56 * 60);
+    expect(options['1080'].maxDurationSec).toBeLessThan(57 * 60);
     expect(options.keep).toMatchObject({ available: false, reason: 'too-big' });
     expect(options['360'].available).toBe(true);
   });
@@ -165,7 +154,7 @@ describe('qualityOptions', () => {
     });
     const options = byId(qualityOptions(film, GB2));
     expect(options['720'].estimateBytes).toBeLessThan(1.4e9);
-    // 1080p copies its picture: about the same size, at full resolution.
+    // 1080p, at its own size: no bigger than the file.
     expect(options['1080'].estimateBytes).toBeLessThan(1.45e9);
   });
 
@@ -198,7 +187,7 @@ describe('qualityOptions', () => {
     const options = qualityOptions(film, GB2).filter(
       (option) => option.available
     );
-    expect(options.map((option) => option.id)).toContain('original');
+    expect(options.map((option) => option.id)).toContain('1080');
     for (const option of options) {
       expect(option.estimateBytes).toBeLessThanOrEqual(film.size);
     }
@@ -217,6 +206,7 @@ describe('effectiveQuality', () => {
     expect(effectiveQuality(options, '720')).toEqual({
       quality: '720',
       steppedDown: false,
+      wanted: '720',
     });
   });
 
@@ -225,12 +215,18 @@ describe('effectiveQuality', () => {
     expect(effectiveQuality(options, '1080')).toEqual({
       quality: '720',
       steppedDown: false,
+      wanted: '720',
     });
   });
 
-  it('keeps a video between two steps at its own size', () => {
+  it('keeps a video between two sizes at its own, at the larger one', () => {
     const options = qualityOptions(sized(1024, 576), GB2);
-    expect(effectiveQuality(options, '720').quality).toBe('original');
+    expect(effectiveQuality(options, '1080')).toEqual({
+      quality: '720',
+      steppedDown: false,
+      wanted: '720',
+    });
+    expect(byId(options)['720'].width).toBe(1024);
     expect(effectiveQuality(options, '480').quality).toBe('480');
   });
 
@@ -238,8 +234,81 @@ describe('effectiveQuality', () => {
     const options = qualityOptions(sized(1920, 1080, lasting(3600)), MB500);
     const chosen = effectiveQuality(options, '1080');
     expect(chosen.steppedDown).toBe(true);
+    expect(chosen.wanted).toBe('1080');
     // An hour at 1080p's floor overflows 500 MiB; 720p's fits.
     expect(chosen.quality).toBe('720');
+  });
+
+  it('steps a smaller video down from its own size, not from the preferred one', () => {
+    // Two hours of 720p in 500 MB: too long at 720p, so 540p. It never was
+    // 1080p, so that's not what it stepped down from.
+    const options = qualityOptions(sized(1280, 720, lasting(7200)), MB500);
+    expect(effectiveQuality(options, '1080')).toEqual({
+      quality: '540',
+      steppedDown: true,
+      wanted: '720',
+    });
+  });
+
+  it('offers in Advanced only a size its job at the user’s CRF accepts', () => {
+    // An hour of 1080p H.264 at 1.5 Mb/s (675 MB), on a public node: its
+    // source's cap fits it at 1080p, and so does the user's own CRF.
+    const probe = fakeProbe({
+      size: 675_000_000,
+      durationSec: 3600,
+      video: { ...fakeProbe().video, bitrate: 1_372_000 },
+    });
+    const options = qualityOptions(probe, MB500);
+    for (const crf of [undefined, 22, 28, 35]) {
+      const chosen = effectiveQuality(options, '1080');
+      expect(chosen, `CRF ${crf}`).toMatchObject({
+        quality: '1080',
+        steppedDown: false,
+      });
+      const plan = planVideoJob(probe, {
+        sourceId: probe.sourceId,
+        quality: chosen.quality,
+        ...(crf !== undefined ? { crf } : {}),
+        subtitles: [],
+        sizeLimitBytes: MB500,
+      });
+      expect(plan.ok, `CRF ${crf}`).toBe(true);
+    }
+  });
+
+  it('labels the size the plan converts at (one pixel over 720p)', () => {
+    // A screen recording of 1281×721: 1280×720 once evened, as the plan
+    // writes it, so 720p, not 1080p.
+    const options = qualityOptions(sized(1281, 721), GB2);
+    const chosen = effectiveQuality(options, '1080');
+    expect(chosen.quality).toBe('720');
+    const plan = planVideoJob(sized(1281, 721), {
+      sourceId: 'source-1',
+      quality: '1080',
+      subtitles: [],
+      sizeLimitBytes: GB2,
+    });
+    expect(plan.ok === true && plan.quality).toBe('720');
+  });
+
+  it('can’t keep a file whose subtitle is burned in', () => {
+    const probe = sized(1280, 720, {
+      subtitles: [
+        {
+          index: 2,
+          codec: 'hdmv_pgs_subtitle',
+          language: 'eng',
+          kind: 'picture',
+          isDefault: false,
+          isForced: false,
+        },
+      ],
+    });
+    expect(byId(qualityOptions(probe, GB2)).keep.available).toBe(true);
+    expect(
+      byId(qualityOptions(probe, GB2, undefined, { burnSubtitleIndex: 2 })).keep
+        .available
+    ).toBe(false);
   });
 
   it('honours the video’s own choice only when it’s available', () => {
@@ -249,23 +318,39 @@ describe('effectiveQuality', () => {
     expect(effectiveQuality(options, '720', 'keep').quality).toBe('keep');
   });
 
-  it('uses Original size for a video smaller than every step', () => {
+  it('keeps a video smaller than every size at its own, at the smallest', () => {
     const options = qualityOptions(sized(320, 240), GB2);
-    expect(effectiveQuality(options, '720').quality).toBe('original');
+    expect(effectiveQuality(options, '720').quality).toBe('360');
+    expect(byId(options)['360']).toMatchObject({ width: 320, height: 240 });
   });
 
-  it('takes Original quality when chosen, else steps down from the top', () => {
-    const fits = qualityOptions(sized(1920, 1080), GB2);
-    expect(effectiveQuality(fits, 'original')).toEqual({
-      quality: 'original',
-      steppedDown: false,
-    });
-    // An hour at 1080p in a public node's 500 MB: too long at its own size.
-    const tooLong = qualityOptions(sized(1920, 1080, lasting(3600)), MB500);
-    expect(byId(tooLong).original.reason).toBe('too-long');
-    const chosen = effectiveQuality(tooLong, 'original');
-    expect(chosen.steppedDown).toBe(true);
-    expect(['720', '540', '480', '360']).toContain(chosen.quality);
+  it('gives each video its own size up to 1080p by default', () => {
+    // Without Advanced the window asks for the largest size.
+    const preferred = preferredQuality({ advanced: false, quality: '480' });
+    expect(preferred).toBe('1080');
+    for (const [width, height, quality] of [
+      [3840, 2160, '1080'],
+      [1920, 1080, '1080'],
+      [1366, 768, '1080'],
+      [1280, 720, '720'],
+      [854, 480, '480'],
+      [640, 360, '360'],
+    ] as const) {
+      const options = qualityOptions(sized(width, height), GB2);
+      const chosen = effectiveQuality(options, preferred);
+      expect(chosen, `${width}×${height}`).toEqual({
+        quality,
+        steppedDown: false,
+        wanted: quality,
+      });
+      const option = byId(options)[quality];
+      expect([option.width, option.height]).toEqual(
+        width > 1920 ? [1920, 1080] : [width, height]
+      );
+    }
+    // With Advanced, its own choice.
+    expect(preferredQuality({ advanced: true, quality: '480' })).toBe('480');
+    expect(preferredQuality({ advanced: true, quality: 'keep' })).toBe('keep');
   });
 
   it('finds nothing when no quality fits', () => {
@@ -276,6 +361,7 @@ describe('effectiveQuality', () => {
     expect(effectiveQuality(options, '1080')).toEqual({
       quality: null,
       steppedDown: true,
+      wanted: '1080',
     });
   });
 });
@@ -309,15 +395,23 @@ describe("the window's one quality choice", () => {
     expect(ids(choices)).toEqual(['keep']);
   });
 
-  it('always offers Original quality', () => {
+  it('offers the sizes, and Keep as is only when a video could keep its file', () => {
     const choices = windowQualityChoices([
       qualityOptions(sized(1280, 720), GB2),
     ]);
-    expect(choices.find((choice) => choice.id === 'original')).toEqual({
-      id: 'original',
-      available: true,
-    });
-    expect(shownWindowQuality(choices, 'original')).toBe('original');
+    expect(choices.map((choice) => choice.id)).toEqual([
+      '1080',
+      '720',
+      '540',
+      '480',
+      '360',
+      'keep',
+    ]);
+    expect(
+      windowQualityChoices([
+        qualityOptions(sized(1280, 720, { playableAsIs: false }), GB2),
+      ]).map((choice) => choice.id)
+    ).toEqual(['1080', '720', '540', '480', '360']);
   });
 
   it('opens every step before a video is read', () => {

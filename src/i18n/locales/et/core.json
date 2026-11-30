@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Valmis avaldamiseks nii, nagu on: {{format}}, alla {{limit}} piiri. See laaditakse üles ilma teisendamata.",
-      "ready": "Valmis avaldamiseks nii, nagu on: {{format}}, alla {{limit}} piiri. Vali „{{keep}}“ jaotises {{quality}}, et teisendamine vahele jätta."
+      "ready_advanced": "Valmis avaldamiseks nii, nagu on: {{format}}, alla {{limit}} piiri. Vali „{{keep}}“ jaotises {{advanced}}, et teisendamine vahele jätta."
     },
     "audio": {
       "heading": "Heli",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub ei saanud teisendatud failiga seda teha.",
       "video_required": "Avaldamiseks pole teisendatud videot."
     },
+    "estimate": {
+      "line": "{{quality}}, umbes {{size}}, {{time}}",
+      "time_hours": "teisendamiseks umbes {{hours}} h {{minutes}} min",
+      "time_minutes": "teisendamiseks umbes {{minutes}} min",
+      "time_under_minute": "teisendamiseks alla minuti",
+      "total": "Kokku: umbes {{size}}, {{time}}",
+      "total_working": "Suuruse ja aja hindamine…",
+      "working": "{{quality}}, suuruse ja aja hindamine…"
+    },
     "eta": {
       "hours": "jäänud {{hours}} h {{minutes}} min",
       "minutes": "jäänud {{minutes}} min",
@@ -2227,15 +2236,28 @@
       "partial": "üles läks ainult osa"
     },
     "quality": {
+      "advanced": "Täpsemalt",
+      "auto_hint": "Iga video jääb oma suurusesse, kuni 1080p. Piiri jaoks liiga pikk video saab järgmise väiksema suuruse.",
       "converts_at": "{{quality}}, kuni {{size}}",
+      "crf": "Pildikvaliteet",
+      "crf_hint": "Vaikimisi on {{quality}}. Iga video suurus ja aeg hinnatakse mõne lühikese lõigu põhjal.",
+      "crf_names": {
+        "best": "Parim",
+        "better": "Parem",
+        "good": "Hea",
+        "low": "Madal",
+        "medium": "Keskmine"
+      },
+      "crf_sharper": "Teravam, suurem fail",
+      "crf_smaller": "Väiksem fail, pehmem",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Sinu videod on kuni {{quality}}, seega suuremad suurused on hallid.",
       "heading": "Suurim eraldusvõime",
       "hint": "Väiksemad videod jäävad oma suurusesse. Video, mis on selle eraldusvõimega piiri jaoks liiga pikk, saab järgmise madalama.",
       "keep": "Jäta nii, nagu on",
       "keep_desc": "uuesti pakitud sekunditega, kadudeta",
       "never_bigger": "Ükski video ei tule suurem kui originaal.",
-      "original": "Algne kvaliteet",
-      "original_desc": "oma suurus, nii lähedal originaalile, kui piirang lubab",
+      "section": "Kvaliteet",
       "step": "{{lines}}p",
       "stepped_down": "Piiri piires liiga pikk {{quality}} jaoks: teisendatakse {{used}} kvaliteeti.",
       "stepped_down_count": "Piiri piires selle eraldusvõime jaoks liiga pikad, saavad järgmise madalama: {{count}}"

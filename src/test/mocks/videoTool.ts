@@ -5,6 +5,7 @@
  */
 import { vi } from 'vitest';
 import type {
+  VideoEstimate,
   VideoFrame,
   VideoJobEvent,
   VideoJobOutput,
@@ -271,6 +272,35 @@ export function createFakeVideoTool(): FakeVideoTool {
       tool.nextPick = null;
       return files ? tool.addFiles(files) : [];
     }),
+    // As main for a 1080p encode: 20 s of pieces, 1.5 Mb/s at CRF 28 and
+    // 8 % more for each step lower, encoded at twice real time.
+    estimate: vi.fn(
+      async (spec: VideoJobSpec, crfs: number[]): Promise<VideoEstimate> => {
+        const source = sources.get(spec.sourceId);
+        if (!source) throw new Error('[video-tool:source-missing]');
+        const probe = probes.get(source.name) ?? fakeProbe();
+        if (probe instanceof Error) throw probe;
+        const keep = spec.quality === 'keep';
+        return {
+          ok: true,
+          mode: keep ? 'keep' : 'encode',
+          durationSec: probe.durationSec,
+          width: 1920,
+          height: 1080,
+          quality: spec.quality === 'keep' ? '1080' : spec.quality,
+          audioKbps: 128,
+          boundBytes: spec.sizeLimitBytes,
+          points: keep
+            ? []
+            : crfs.map((crf) => ({
+                crf,
+                videoBytes: Math.round(187_500 * 20 * 1.08 ** (28 - crf)),
+                sampledSec: 20,
+                encodeSec: 10,
+              })),
+        };
+      }
+    ),
     nextPick: null,
     onJobEvent: vi.fn((listener: (event: VideoJobEvent) => void) => {
       listeners.add(listener);

@@ -4,6 +4,10 @@
  * from outside React).
  */
 import { atom } from 'jotai';
+import {
+  VIDEO_CRF_DEFAULT,
+  type VideoEstimate,
+} from '../../../electron/src/video-tool-types';
 import type { PublishedEntry } from './publishedHistory';
 import type {
   NodeLimit,
@@ -16,7 +20,9 @@ import type {
 export const VIDEO_PUBLISHER_DEFAULT_SETTINGS: VideoPublisherSettings = {
   destination: 'qtube',
   destinationChosen: false,
-  quality: '720',
+  advanced: false,
+  quality: '1080',
+  crf: VIDEO_CRF_DEFAULT,
   // Each converted video waits to be previewed: the quality is seen
   // before anything goes up.
   reviewFirst: true,
@@ -51,6 +57,21 @@ export const videoEncoderAtom = atom<VideoEncoderInfo | null>(
 /** The node's publish limit, once known. */
 export const videoNodeLimitAtom = atom<NodeLimit | null>(
   null as NodeLimit | null
+);
+
+/** An estimate of a video's size and time, for one job spec (CRF aside). */
+export type ItemEstimate = {
+  state: 'working' | 'ready' | 'failed';
+  estimate?: VideoEstimate;
+};
+
+/**
+ * Advanced's estimates, by estimateKey (the video and what it's converted
+ * as): one for each spec a video was estimated for, so going back to an
+ * earlier choice shows its numbers at once.
+ */
+export const videoEstimatesAtom = atom<Record<string, ItemEstimate>>(
+  {} as Record<string, ItemEstimate>
 );
 
 /** The signed-in account's published videos (publishedHistory). */

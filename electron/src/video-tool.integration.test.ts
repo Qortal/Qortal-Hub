@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { estimateAt } from './video-tool-estimate';
 import { VideoToolService, resolveFfmpegDir } from './video-tool';
 import type { VideoJobEvent, VideoJobState } from './video-tool-types';
 
@@ -552,6 +553,47 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(done.output.size).toBeLessThanOrEqual(done.plan.estimateBytes);
   }, 120_000);
 
+  it('estimates a CRF between the ones it encoded close to what converting comes to', async () => {
+    // Ten minutes: five pieces of 30 s (a small picture: long pieces).
+    make([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=320x240:rate=25',
+      '-t',
+      '600',
+      '-c:v',
+      'mpeg4',
+      '-b:v',
+      '1M',
+      path.join(work, 'estimate.mkv'),
+    ]);
+    const [clip] = await service.addFiles(OWNER, [
+      { path: path.join(work, 'estimate.mkv'), name: 'estimate.mkv' },
+    ]);
+    const spec = {
+      sourceId: clip.id,
+      quality: '360' as const,
+      subtitles: [],
+      sizeLimitBytes: 2 * 1024 * 1024 * 1024,
+    };
+    const estimate = await service.estimate(OWNER, spec, [22, 28, 35]);
+    if (estimate.ok !== true) throw new Error(`no estimate: ${estimate.error}`);
+    // Five pieces of 30 s each (their last frame's time, a frame short).
+    for (const point of estimate.points) {
+      expect(point.sampledSec).toBeGreaterThan(149);
+      expect(point.sampledSec).toBeLessThanOrEqual(150);
+    }
+    const at25 = estimateAt(estimate, 25);
+    const job = service.startJob(OWNER, { ...spec, crf: 25 });
+    const done = await finished(job.jobId);
+    expect(done.errorDetail).toBeUndefined();
+    // Read between CRF 22 and 28, and from a quarter of the video: within a
+    // fifth of the file it comes to.
+    expect(at25.bytes / done.output.size).toBeGreaterThan(0.8);
+    expect(at25.bytes / done.output.size).toBeLessThan(1.25);
+  }, 180_000);
+
   it("writes an MP4's mov_text track and times MicroDVD at the video's rate", async () => {
     const [clip, micro] = await service.addFiles(OWNER, [
       { path: path.join(work, 'movtext.mp4'), name: 'movtext.mp4' },
@@ -583,20 +625,21 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     );
   }, 90_000);
 
-  it('copies an H.264 picture for Original quality, and keeps H.264 + AAC as is', async () => {
+  it('converts an H.264 picture to AV1 at its own size, and keeps H.264 + AAC as is', async () => {
     const [ac3, aac] = await service.addFiles(OWNER, [
       { path: path.join(work, 'h264-ac3.mkv'), name: 'h264-ac3.mkv' },
       { path: path.join(work, 'h264-aac.mkv'), name: 'h264-aac.mkv' },
     ]);
     const copy = service.startJob(OWNER, {
       sourceId: ac3.id,
-      quality: 'original',
+      quality: '1080',
       subtitles: [],
       sizeLimitBytes: 100 * 1024 * 1024,
     });
     const copied = await finished(copy.jobId);
     expect(copied.errorDetail).toBeUndefined();
-    expect(copied.plan.mode).toBe('copy-video');
+    expect(copied.plan.mode).toBe('encode');
+    expect(copied.output).toMatchObject({ width: 320, height: 240 });
     expect((await service.probe(OWNER, aac.id)).playableAsIs).toBe(true);
     const keep = service.startJob(OWNER, {
       sourceId: aac.id,
@@ -611,10 +654,11 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       plan: { mode: 'keep' },
       output: { width: 320, height: 240, hasAudio: true },
     });
-    // The copy's AC-3 became Opus; the kept file's AAC stays.
-    for (const [job, sound] of [
-      [copy, 'opus'],
-      [keep, 'aac'],
+    // The converted file is AV1 and Opus; the kept one keeps its H.264
+    // and AAC.
+    for (const [job, picture, sound] of [
+      [copy, 'av1', 'opus'],
+      [keep, 'h264', 'aac'],
     ] as const) {
       const video = path.join(
         work,
@@ -626,7 +670,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       const boxes = await topLevelBoxes(video);
       expect(boxes.indexOf('moov')).toBeLessThan(boxes.indexOf('mdat'));
       expect(streamsOf(video).streams.map((s) => s.codec_name)).toEqual([
-        'h264',
+        picture,
         sound,
       ]);
     }
@@ -678,7 +722,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect([90, 270]).toContain(probe.video.rotation);
     const job = service.startJob(OWNER, {
       sourceId: clip.id,
-      quality: 'original',
+      quality: '1080',
       subtitles: [],
       sizeLimitBytes: 100 * 1024 * 1024,
     });

@@ -72,6 +72,20 @@ export function formatEta(t: TFunction, etaSec?: number): string {
   });
 }
 
+/** "about 12 min to convert", "about 1 h 20 min to convert". */
+export function formatConvertTime(t: TFunction, seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds < 60) return t('core:video_publisher.estimate.time_under_minute');
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return t('core:video_publisher.estimate.time_minutes', { minutes });
+  }
+  return t('core:video_publisher.estimate.time_hours', {
+    hours: Math.floor(minutes / 60),
+    minutes: minutes % 60,
+  });
+}
+
 const VIDEO_CODECS: Record<string, string> = {
   h264: 'H.264',
   hevc: 'HEVC',

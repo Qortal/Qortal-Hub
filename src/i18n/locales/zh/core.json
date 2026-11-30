@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "可以直接发布：{{format}}，在 {{limit}} 上限以内。将不经转换直接上传。",
-      "ready": "可以直接发布：{{format}}，在 {{limit}} 上限以内。在{{quality}}中选择“{{keep}}”即可跳过转换。"
+      "ready_advanced": "可以直接发布：{{format}}，在 {{limit}} 上限以内。在{{advanced}}中选择“{{keep}}”即可跳过转换。"
     },
     "audio": {
       "heading": "声音",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "Hub 无法对已转换的文件执行该操作。",
       "video_required": "没有可发布的已转换视频。"
     },
+    "estimate": {
+      "line": "{{quality}}，约 {{size}}，{{time}}",
+      "time_hours": "转换约需 {{hours}} 小时 {{minutes}} 分钟",
+      "time_minutes": "转换约需 {{minutes}} 分钟",
+      "time_under_minute": "转换不到一分钟",
+      "total": "合计：约 {{size}}，{{time}}",
+      "total_working": "正在估算大小和时间…",
+      "working": "{{quality}}，正在估算大小和时间…"
+    },
     "eta": {
       "hours": "剩余 {{hours}} 小时 {{minutes}} 分钟",
       "minutes": "剩余 {{minutes}} 分钟",
@@ -2227,15 +2236,28 @@
       "partial": "只上传了一部分"
     },
     "quality": {
+      "advanced": "高级",
+      "auto_hint": "每个视频保持自身尺寸，最高 1080p。超出上限的视频会使用下一档较小的尺寸。",
       "converts_at": "{{quality}}，最多 {{size}}",
+      "crf": "画面质量",
+      "crf_hint": "默认为 {{quality}}。每个视频的大小和时间根据其中几个短片段估算。",
+      "crf_names": {
+        "best": "最佳",
+        "better": "更好",
+        "good": "良好",
+        "low": "低",
+        "medium": "中"
+      },
+      "crf_sharper": "更清晰，文件更大",
+      "crf_smaller": "文件更小，略模糊",
+      "crf_value": "{{name}}（CRF {{crf}}）",
       "greyed": "你的视频最高为 {{quality}}，更大的尺寸已变灰。",
       "heading": "最高分辨率",
       "hint": "较小的视频保持自身尺寸。在此分辨率下超出上限的视频会使用下一档较低分辨率。",
       "keep": "保持原样",
       "keep_desc": "几秒内重新封装，无损",
       "never_bigger": "转换后的视频都不会比原文件更大。",
-      "original": "原始画质",
-      "original_desc": "保持自身尺寸，在上限内尽量接近原片",
+      "section": "画质",
       "step": "{{lines}}p",
       "stepped_down": "在上限内对 {{quality}} 来说太长：将转换为 {{used}}。",
       "stepped_down_count": "在上限内对此分辨率太长、改用下一档较低分辨率的视频：{{count}}"

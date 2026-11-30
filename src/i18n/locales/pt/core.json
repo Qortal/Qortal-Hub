@@ -1923,7 +1923,7 @@
     },
     "as_is": {
       "kept": "Pronto para publicar como está: {{format}}, dentro do limite de {{limit}}. Ele vai sem conversão.",
-      "ready": "Pronto para publicar como está: {{format}}, dentro do limite de {{limit}}. Escolha “{{keep}}” em {{quality}} para pular a conversão."
+      "ready_advanced": "Pronto para publicar como está: {{format}}, dentro do limite de {{limit}}. Escolha “{{keep}}” em {{advanced}} para pular a conversão."
     },
     "audio": {
       "heading": "Som",
@@ -2160,6 +2160,15 @@
       "unsupported_operation": "O Hub não conseguiu fazer isso com o arquivo convertido.",
       "video_required": "Não há vídeo convertido para publicar."
     },
+    "estimate": {
+      "line": "{{quality}}, cerca de {{size}}, {{time}}",
+      "time_hours": "cerca de {{hours}} h {{minutes}} min para converter",
+      "time_minutes": "cerca de {{minutes}} min para converter",
+      "time_under_minute": "menos de um minuto para converter",
+      "total": "No total: cerca de {{size}}, {{time}}",
+      "total_working": "Estimando o tamanho e o tempo…",
+      "working": "{{quality}}, estimando o tamanho e o tempo…"
+    },
     "eta": {
       "hours": "faltam {{hours}} h {{minutes}} min",
       "minutes": "faltam {{minutes}} min",
@@ -2227,15 +2236,28 @@
       "partial": "só uma parte foi enviada"
     },
     "quality": {
+      "advanced": "Avançado",
+      "auto_hint": "Cada vídeo mantém o próprio tamanho, até 1080p. Um longo demais para o limite recebe o próximo tamanho abaixo.",
       "converts_at": "{{quality}}, no máximo {{size}}",
+      "crf": "Qualidade da imagem",
+      "crf_hint": "{{quality}} é o padrão. O tamanho e o tempo de cada vídeo são estimados a partir de alguns trechos curtos.",
+      "crf_names": {
+        "best": "A melhor",
+        "better": "Melhor",
+        "good": "Boa",
+        "low": "Baixa",
+        "medium": "Média"
+      },
+      "crf_sharper": "Mais nítido, arquivo maior",
+      "crf_smaller": "Arquivo menor, menos nítido",
+      "crf_value": "{{name}} (CRF {{crf}})",
       "greyed": "Seus vídeos vão até {{quality}}, então os tamanhos maiores ficam desativados.",
       "heading": "Resolução máxima",
       "hint": "Vídeos menores mantêm o próprio tamanho. Um vídeo longo demais para o limite nesta resolução recebe a próxima abaixo.",
       "keep": "Manter como está",
       "keep_desc": "reempacotado em segundos, sem perdas",
       "never_bigger": "Nenhum vídeo fica maior que o original.",
-      "original": "Qualidade original",
-      "original_desc": "o próprio tamanho, o mais próximo do original que o limite permite",
+      "section": "Qualidade",
       "step": "{{lines}}p",
       "stepped_down": "Longo demais para {{quality}} dentro do limite: convertido em {{used}}.",
       "stepped_down_count": "Longos demais para esta resolução dentro do limite, recebem a próxima abaixo: {{count}}"
