@@ -4046,7 +4046,7 @@ export const MessageItemComponent = ({
                 </Tooltip>
               )}
 
-            {/* Reaction popover — zIndex 1400 so it appears above GlobalChatWidget (1300) */}
+            {/* Reaction popover — zIndex 1400 so it appears above dialogs (1300) */}
             {selectedReaction && (
               <Popper
                 open={Boolean(anchorEl)}
