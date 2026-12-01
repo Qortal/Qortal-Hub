@@ -82,6 +82,7 @@ import {
 } from './qortal-request-errors.ts';
 import { refuseWhileHubLocked } from './hubLocked';
 import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
+import { isNoAdminNames } from '../components/Group/adminKeyFiles';
 import { openQortalLink } from '../utils/qortalLink/openQortalLink';
 import {
   decryptResource,
@@ -1096,6 +1097,20 @@ export const encryptData = async (data, sender) => {
   }
 };
 
+// A key-file search names the group's admins. When Core lists admins but none
+// has a registered name, the group can have no key file to find; when it lists
+// none (an unknown group, or a failed read), there's no group key either.
+const noAdminNamesError = (adminAddresses: string[]) =>
+  new Error(
+    adminAddresses?.length
+      ? i18n.t('group:message.error.no_admin_names', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      : i18n.t('question:message.error.no_group_key', {
+          postProcess: 'capitalizeFirstChar',
+        })
+  );
+
 export const encryptQortalGroupData = async (data, sender) => {
   let data64 = data?.data64 || data?.base64;
   const groupId = data?.groupId;
@@ -1134,9 +1149,10 @@ export const encryptQortalGroupData = async (data, sender) => {
     }
 
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdmins(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1182,9 +1198,10 @@ export const encryptQortalGroupData = async (data, sender) => {
     }
 
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1280,9 +1297,10 @@ export const decryptQortalGroupData = async (data, sender) => {
       }
     }
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdmins(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1325,9 +1343,10 @@ export const decryptQortalGroupData = async (data, sender) => {
       secretKeyObject = groupSecretkeys[`admins-${groupId}`].secretKeyObject;
     }
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -9015,9 +9034,10 @@ export const reEncryptQortalKeys = async (data, isFromExtension, appInfo) => {
     const groupId = data.groupId;
     const addKey = data?.addKey || false;
 
-    const { names } = await getGroupAdmins(groupId);
+    const { names, addresses } = await getGroupAdmins(groupId);
 
     const publish = await getPublishesFromAdmins(names, groupId);
+    if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
     if (publish === false) {
       // create new key
 

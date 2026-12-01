@@ -786,6 +786,7 @@
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
       "name_required": "请提供名称",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
       "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",

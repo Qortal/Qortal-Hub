@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  admins: vi.fn(),
   latest: vi.fn(),
   all: vi.fn(),
   decrypt: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('../../App', async () => ({
   resumeAllQueues: mocks.resume,
 }));
 vi.mock('../Group/groupApi', () => ({
+  getGroupAdmins: mocks.admins,
   getPublishesFromAdmins: mocks.latest,
   getAllPublishesFromAdmins: mocks.all,
 }));
@@ -52,7 +54,11 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.t }) }));
 
 import { QORTAL_APP_CONTEXT } from '../../App';
 import { infoSnackGlobalAtom, txListAtom } from '../../atoms/global';
-import { AdminSpaceInner } from './AdminSpaceInner';
+import {
+  AdminSpaceInner,
+  getPublishesFromAdminsAdminSpace,
+} from './AdminSpaceInner';
+import { noAdminNames } from '../Group/adminKeyFiles';
 import { useAdminPopoverDismiss } from './useAdminPopoverDismiss';
 import { useModal } from '../../hooks/useModal';
 
@@ -173,6 +179,9 @@ async function confirmExisting() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.admins
+    .mockReset()
+    .mockResolvedValue({ names: [], addresses: [], both: [] });
   mocks.latest.mockReset().mockResolvedValue(false);
   mocks.all.mockReset().mockResolvedValue([]);
   mocks.decrypt.mockReset().mockResolvedValue({ data: 'encrypted-history' });
@@ -322,20 +331,128 @@ describe('Security panel key publishing', () => {
     );
   });
   it('does not search all publishers or allow creation while admin identity is unavailable', async () => {
-    setup({ adminList: [] });
+    const { store } = setup({ adminList: [] });
     await waitFor(() =>
       expect(
         screen.getAllByRole('button', { name: 'core:retry' })
       ).toHaveLength(2)
     );
+    expect(mocks.admins).toHaveBeenCalledWith(42);
     expect(mocks.latest).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)?.message).toBe(
+      'core:message.error.network_generic'
+    );
     expect(
       screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
     ).toBeDisabled();
     expect(
       screen.getByRole('button', { name: 'group:admin_space.create_ask' })
     ).toBeDisabled();
+  });
+
+  it('says no admin has a registered name, without searching, when Core lists admins without names', async () => {
+    mocks.admins.mockResolvedValue({
+      names: [],
+      addresses: ['admin-address'],
+      both: [],
+    });
+    mocks.latest.mockImplementation(async (names: string[]) =>
+      names.length ? false : noAdminNames()
+    );
+    const { store } = setup({ adminList: [] });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'core:retry' })
+      ).toHaveLength(2)
+    );
+    expect(mocks.latest).toHaveBeenCalledWith([], 42);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)).toMatchObject({
+      type: 'error',
+      message: 'group:message.error.no_admin_names',
+    });
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+    ).toBeDisabled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('never offers a first key when the key file list answers no_admin_names', async () => {
+    mocks.latest.mockResolvedValue(publish);
+    mocks.all.mockResolvedValue(noAdminNames());
+    const { store } = setup();
+    const button = await screen.findByRole('button', {
+      name: 'group:admin_space.publish_gsk',
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(store.get(infoSnackGlobalAtom)).toMatchObject({
+        type: 'error',
+        message: 'group:message.error.no_admin_names',
+      })
+    );
+    expect(
+      screen.queryByText('group:admin_space.create_gsk_confirm')
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'core:action.publish',
+      })
+    ).toBeDisabled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('waits for the admin list passed in when Core lists admins with names, and searches once it arrives', async () => {
+    mocks.admins.mockResolvedValue({
+      names: ['Alice+'],
+      addresses: ['admin-address'],
+      both: admins,
+    });
+    mocks.latest.mockResolvedValue(publish);
+    const { store, switchAdmins } = setup({ adminList: [] });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'core:retry' })
+      ).toHaveLength(2)
+    );
+    // Publishing needs the list passed in, so no key is loaded and no button
+    // offers to publish before it arrives.
+    expect(mocks.latest).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)?.message).toBe(
+      'core:message.error.network_generic'
+    );
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+    ).toBeDisabled();
+
+    switchAdmins(admins);
+    const button = await screen.findByRole('button', {
+      name: 'group:admin_space.publish_gsk',
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(mocks.latest).toHaveBeenCalledWith(['Alice+'], 42);
+    const search = mocks.fetch.mock.calls
+      .map(([url]) => new URL(url))
+      .find((url) => url.searchParams.has('identifier'));
+    expect(search.searchParams.getAll('name')).toEqual(['Alice+']);
+    expect(search.searchParams.get('identifier')).toBe(
+      'admins-symmetric-qchat-group-42'
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+      ).toBeEnabled()
+    );
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('preserves the existing admin key history when updating its publication', async () => {
@@ -610,5 +727,71 @@ describe('Security panel key publishing', () => {
       groupId: 42,
     });
     expect(mocks.resume).toHaveBeenCalledOnce();
+  });
+});
+
+describe('admin key file search', () => {
+  const adminFile = (name: string, created: number) => ({
+    name,
+    identifier: 'admins-symmetric-qchat-group-42',
+    created,
+  });
+
+  it.each([[[]], [['']], [undefined]])(
+    'makes no request and answers no_admin_names for %j',
+    async (names) => {
+      await expect(
+        getPublishesFromAdminsAdminSpace(names, 42)
+      ).resolves.toEqual(noAdminNames());
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it('drops a newer file from a name outside the admin list', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [adminFile('Publisher', 30), adminFile('Alice+', 10)],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toEqual(adminFile('Alice+', 10));
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [adminFile('Publisher', 30)],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toBe(false);
+  });
+
+  it('searches the admin names exactly, and drops a name that only starts with one', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [
+        adminFile('Alice+ Smith', 40),
+        adminFile('Alice+2', 30),
+        adminFile('Alice+', 10),
+      ],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toEqual(adminFile('Alice+', 10));
+    const search = new URL(mocks.fetch.mock.calls[0][0]);
+    expect(search.searchParams.getAll('name')).toEqual(['Alice+']);
+    expect(search.searchParams.get('identifier')).toBe(
+      'admins-symmetric-qchat-group-42'
+    );
+    // With prefix=true QDN matches names and identifiers by their start.
+    expect(search.searchParams.has('prefix')).toBe(false);
+  });
+
+  it('rejects an answer that is not a list', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ error: 1101 }),
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).rejects.toThrow();
   });
 });
