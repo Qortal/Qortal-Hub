@@ -1132,17 +1132,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Community discovery",
-        "legacy": "Member count and established group information",
-        "reticulum": "Search, practical filters, previews, and Group Score"
+        "legacy": "Search by name, with member count and group details",
+        "reticulum": "Search by name and description, Open/Private filter, sorting, and Group Score"
       },
       "live": {
         "area": "Live communication",
-        "legacy": "Focused on durable text chat",
-        "reticulum": "Text, mentions, direct chat, calls, and proximity voice"
+        "legacy": "Text chat with replies, reactions, and images",
+        "reticulum": "Text, @here and @everyone mentions, calls, and proximity voice in QortalLand"
       },
       "organization": {
         "area": "Organization",
-        "legacy": "A group generally centered on one conversation",
+        "legacy": "One chat per group, plus announcements and forum threads",
         "reticulum": "Channels and categories inside the same group"
       },
       "title": "From legacy Q-Chat to Reticulum Q-Chat",
@@ -1152,18 +1152,9 @@
         "reticulum": "Fast, real-time Reticulum conversations"
       }
     },
-    "gallery": {
-      "legacy_caption": "Legacy Q-Chat (2022)",
-      "legacy_heart_aria": "Celebrating Legacy Q-Chat",
-      "legacy_placeholder_aria": "Legacy Q-Chat image placeholder",
-      "legacy_placeholder_text": "Legacy interface image coming soon",
-      "reticulum_alt": "Reticulum Q-Chat interface in 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Celebrating Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Start one-to-one and group calls without leaving Q-Chat. Group calls support up to seven people and begin in a compact view that can be expanded whenever you need it.",
+        "description": "Start one-to-one and group calls without leaving Q-Chat. Group calls take up to 15 people and begin in a compact view that can be expanded whenever you need it.",
         "title": "Calls that stay out of the way"
       },
       "channels": {
@@ -1171,24 +1162,24 @@
         "title": "One community, many conversations"
       },
       "discovery": {
-        "description": "The new Group Score brings holdings, activity, history, and community size into one clear 0–100 score, helping active public groups stand out in Find Groups and invitations.",
+        "description": "Group Score brings members' QORT holdings, activity, history, and community size into one 0–100 score, so you can see at a glance how much QORT a group's members hold and which groups are active, established, and large. It shows in Find Groups, on group invite links in chat, and on a group's About page.",
         "title": "Discover communities with context"
       },
       "expiry": {
-        "description": "Choose how long messages should remain, from 24 hours to one week, or keep them with no expiry. Replies, mentions, attachments, editing, and richer message tools make everyday chat easier.",
+        "description": "Choose how long messages should remain, from one day to one month, or keep them with no expiry. Replies, mentions, attachments, editing, and richer message tools make everyday chat easier.",
         "title": "Messages on your terms"
       },
       "network": {
-        "description": "Q-Chat now uses Reticulum for its real-time conversations while keeping Qortal identities and group membership at the center. Messages feel immediate, dependable, and at home inside the Hub.",
+        "description": "Q-Chat now uses Reticulum for its real-time conversations while keeping Qortal identities and group membership at the center. Messages are signed and saved on your device first, and the ones you missed arrive from other members who are online when you reconnect.",
         "title": "A faster chat network"
       },
       "qortalland": {
-        "description": "Enter a new shared social space where you can meet other members, use moods and proximity voice, and challenge people to Chess, Checkers, or Qonnect Four, all from inside your community.",
-        "title": "Introducing QortalLand"
+        "description": "Enter a shared social space where you can meet other members, use moods and proximity voice, and challenge people to Chess, Checkers, or Qonnect Four, all from inside your community.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Highlights",
-    "intro_body": "This release combines Qortal's community identity with the speed of Reticulum. It is a substantial evolution of Q-Chat: quicker to use, easier to organize, and built for richer ways to spend time together.",
+    "intro_body": "Q-Chat combines Qortal's community identity with Reticulum's peer-to-peer network: messages go from Hub to Hub, with no proof-of-work or blockchain transaction for each one. It is quicker to use, easier to organize, and built for richer ways to spend time together.",
     "intro_title": "A new foundation for Qortal conversations",
     "title": "What's new in Q-Chat",
     "version": "Version {{version}}"
