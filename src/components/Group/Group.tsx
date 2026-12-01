@@ -121,14 +121,12 @@ import {
   migrateNotificationSettings,
   getEffectiveNotificationSettings,
   getGroupNotificationStore,
-  groupHasUnreadConsideringMute,
-  getWelcomeUnreadCount,
+  getAppBadgeCountConsideringMute,
   isScopeMuted,
   addWelcomeUnreadEventId,
   removeWelcomeUnreadEventId,
   clearWelcomeUnreadForGroup,
   reconcileWelcomeUnreadForGroup,
-  type GroupNotificationStore,
 } from '../../utils/qChatNotificationSettings';
 import { resolveChannelReadWatermarkFromSummaries } from '../../utils/qChatReadWatermark';
 import { planReticulumNotifications } from './reticulumNotificationPlan';
@@ -1683,66 +1681,16 @@ export const Group = ({
           return updated;
         });
         syncReticulumMentionNotifications(next);
-        const welcomeMap = unreadWelcomeValueRef.current;
-        let totalBadge = 0;
-        // Subtracted per group, and only for groups that actually count toward
-        // the badge. Summing the whole welcome set and subtracting it once let
-        // ids belonging to an excluded group (muted, or welcome-only-unread)
-        // eat into another group's real unread, and let a stale set drive the
-        // total to zero. `getGroupUnreadCountConsideringMute` applies the same
-        // bound the red dot uses, so the two can never disagree.
-        let totalWelcomeUnreads = 0;
-        for (const [groupIdStr, summary] of Object.entries(next)) {
-          const groupId = Number(groupIdStr);
-          if (!Number.isInteger(groupId) || groupId <= 0) continue;
-          const welcomeUnreadCount = getWelcomeUnreadCount(
-            welcomeMap,
-            groupIdStr
-          );
-          let settings: GroupNotificationStore | null = null;
-          try {
-            settings = await getGroupNotificationStore(groupId);
-            if (
-              !groupHasUnreadConsideringMute(
-                settings,
-                summary,
-                welcomeUnreadCount,
-                globalNotifFormRef.current
-              )
-            ) {
-              continue;
-            }
-          } catch {
-            // Cannot load settings — include the group's counts to be safe
-          }
-          const groupUnread = Math.max(
-            0,
-            Number((summary as any)?.unreadCount) || 0
-          );
-          const groupMention = Math.max(
-            0,
-            Number((summary as any)?.mentionCount) || 0
-          );
-          totalBadge += groupUnread + groupMention;
-          const rawWelcome = Math.max(0, welcomeUnreadCount);
-          if (rawWelcome > 0) {
-            const notifyOnWelcomePosts =
-              settings?.notifyOnWelcomePosts ??
-              globalNotifFormRef.current.notifyOnWelcomePosts ??
-              true;
-            // A set at or above the unread total is ambiguous or stale — it
-            // cannot be told apart from a set that has absorbed already-read
-            // welcome posts — so it is not subtracted, matching
-            // `resolveEffectiveWelcomeUnread`. Erring here shows a badge rather
-            // than hiding one.
-            if (!notifyOnWelcomePosts && rawWelcome < groupUnread) {
-              totalWelcomeUnreads += rawWelcome;
-            }
-          }
-        }
-        void window.reticulumChat?.updateMentionBadge?.(
-          Math.max(0, totalBadge - totalWelcomeUnreads)
+        // The app's badge (dock, taskbar) adds up the numbers the group badges
+        // show: mentions of you and replies to you, in channels that aren't
+        // muted. Other unread messages add nothing, as they show only a dot.
+        const totalBadge = await getAppBadgeCountConsideringMute(
+          next,
+          unreadWelcomeValueRef.current,
+          getGroupNotificationStore,
+          globalNotifFormRef.current
         );
+        void window.reticulumChat?.updateMentionBadge?.(totalBadge);
         return true;
       } catch (error) {
         if (refreshWasSuperseded()) return true;

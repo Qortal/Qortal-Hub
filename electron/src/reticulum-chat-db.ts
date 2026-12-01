@@ -352,6 +352,11 @@ export type ReticulumChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /**
+   * Unread messages that mention the reader or reply to them, each counted
+   * once: a reply that also mentions them is one message, not two.
+   */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   readThroughTimestamp: number;
@@ -363,6 +368,8 @@ export type ReticulumGroupChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /** The channels' mentionOrReplyCount, added up. */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   channels: ReticulumChatSummary[];
@@ -11416,6 +11423,10 @@ export class ReticulumChatDatabase {
         (total, summary) => total + summary.mentionCount,
         0
       );
+      const mentionOrReplyCount = chatNotificationSummaries.reduce(
+        (total, summary) => total + summary.mentionOrReplyCount,
+        0
+      );
 
       summaries.push({
         groupId,
@@ -11423,6 +11434,7 @@ export class ReticulumChatDatabase {
         unreadCount,
         replyCount,
         mentionCount,
+        mentionOrReplyCount,
         hasUnreadMention: mentionCount > 0,
         updatedAt: lastChannel.updatedAt,
         channels: channelSummaries.sort((a, b) => b.updatedAt - a.updatedAt),
@@ -11634,7 +11646,8 @@ export class ReticulumChatDatabase {
     activeSilencedAuthors: ReadonlySet<string>,
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     remoteAuthorCoverage: ReadonlyMap<string, number> = new Map(),
-    arrivalBoundary?: ReticulumChatReadBoundary
+    arrivalBoundary?: ReticulumChatReadBoundary,
+    countedEventIds?: Set<string>
   ): number {
     const myMentionHash = hashReticulumChatMentionAddress(myAddress);
     // As in `countUnreadReplies`: when the watermark is ahead of this device's
@@ -11651,6 +11664,7 @@ export class ReticulumChatDatabase {
       `%${myMentionHash}%`,
       now
     ) as Array<{
+      event_id?: string;
       author_address?: string;
       encrypted_payload?: string;
       mention_address_hashes?: string;
@@ -11707,6 +11721,7 @@ export class ReticulumChatDatabase {
         continue;
       }
       count += 1;
+      if (row.event_id) countedEventIds?.add(String(row.event_id));
     }
     return count;
   }
@@ -11721,7 +11736,8 @@ export class ReticulumChatDatabase {
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     recentMessageEvents: readonly ReticulumChatEvent[],
     isCoveredByRemoteAuthorRead?: (event: ReticulumChatEvent) => boolean,
-    arrivalBoundary?: ReticulumChatReadBoundary
+    arrivalBoundary?: ReticulumChatReadBoundary,
+    countedEventIds?: Set<string>
   ): number {
     if (!myAddress) return 0;
     // `created_at` is the sender's clock. When the watermark sits ahead of this
@@ -11808,6 +11824,7 @@ export class ReticulumChatDatabase {
       }
       replyEventIds.add(event.eventId);
     }
+    replyEventIds.forEach((eventId) => countedEventIds?.add(eventId));
     return replyEventIds.size;
   }
 
@@ -12049,6 +12066,10 @@ export class ReticulumChatDatabase {
       remoteAuthorCoverage.size === 0
         ? Math.max(watermark, remoteCoverage)
         : watermark;
+    // The root of every message counted as mentioning the reader or replying
+    // to them, so a reply that also mentions them is one in
+    // mentionOrReplyCount.
+    const mentionOrReplyEventIds = new Set<string>();
     const replyCount =
       myAddress && !suppressUnreadState
         ? this.countUnreadReplies(
@@ -12061,7 +12082,8 @@ export class ReticulumChatDatabase {
             ignoredThroughByAuthor,
             events,
             isCoveredByRemoteAuthorRead,
-            arrivalBoundary
+            arrivalBoundary,
+            mentionOrReplyEventIds
           )
         : 0;
     const mentionCount =
@@ -12075,7 +12097,8 @@ export class ReticulumChatDatabase {
             activeSilencedAuthors,
             ignoredThroughByAuthor,
             remoteAuthorCoverage,
-            arrivalBoundary
+            arrivalBoundary,
+            mentionOrReplyEventIds
           )
         : 0;
     let memoryMentionCount = 0;
@@ -12101,7 +12124,10 @@ export class ReticulumChatDatabase {
         effectiveMentionEvents.delete(event.targetEventId);
       }
     }
-    const countEventMentionHash = (event: ReticulumChatEvent) => {
+    const countEventMentionHash = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
         !myMentionHash ||
         event.authorAddress === myAddress ||
@@ -12122,8 +12148,12 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
-    const countEventMentionTarget = (event: ReticulumChatEvent) => {
+    const countEventMentionTarget = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
         isCoveredByRemoteAuthorRead(event) ||
         (arrivalBoundary
@@ -12146,9 +12176,10 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
     if (!suppressUnreadState) {
-      for (const event of effectiveMentionEvents.values()) {
+      for (const [rootEventId, event] of effectiveMentionEvents) {
         const hasPrivilegedTarget =
           sanitizeMentionTargets(event.mentionTargets).some(
             (target) => target.type === 'everyone' || target.type === 'here'
@@ -12161,9 +12192,9 @@ export class ReticulumChatDatabase {
             .includes(myMentionHash) &&
           (!hasPrivilegedTarget || privilegedMentionAuthorized)
         ) {
-          countEventMentionHash(event);
+          countEventMentionHash(event, rootEventId);
         } else {
-          countEventMentionTarget(event);
+          countEventMentionTarget(event, rootEventId);
         }
       }
     }
@@ -12224,7 +12255,7 @@ export class ReticulumChatDatabase {
         }
         collectTargetCandidate(event);
       }
-      for (const event of effectiveTargetEvents.values()) {
+      for (const [rootEventId, event] of effectiveTargetEvents) {
         if (
           mentionTargetAppliesTo(
             event,
@@ -12236,6 +12267,7 @@ export class ReticulumChatDatabase {
           )
         ) {
           eventMentionTargetCount += 1;
+          mentionOrReplyEventIds.add(rootEventId);
         }
       }
     }
@@ -12277,6 +12309,7 @@ export class ReticulumChatDatabase {
               }
             }
             memoryMentionCount += 1;
+            mentionOrReplyEventIds.add(rootEventId);
           }
         }
       }
@@ -12286,6 +12319,14 @@ export class ReticulumChatDatabase {
       memoryMentionCount,
       eventMentionHashCount,
       eventMentionTargetCount
+    );
+    // Every mention source above and the reply counter add the root of what
+    // they counted, so a reply that also mentions the reader is one message.
+    // Never below either count.
+    const mentionOrReplyCount = Math.max(
+      mentionOrReplyEventIds.size,
+      totalMentionCount,
+      replyCount
     );
     // A message edit can add a mention after the original message timestamp.
     // Keep this boundary separate from updatedAt/lastEvent so read state can
@@ -12307,6 +12348,7 @@ export class ReticulumChatDatabase {
       unreadCount,
       replyCount,
       mentionCount: totalMentionCount,
+      mentionOrReplyCount,
       hasUnreadMention: totalMentionCount > 0,
       updatedAt: lastEvent.timestamp,
       readThroughTimestamp,

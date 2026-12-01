@@ -15019,6 +15019,10 @@ export class ReticulumChatManager extends EventEmitter {
           (total, channel) => total + channel.mentionCount,
           0
         );
+        const mentionOrReplyCount = channels.reduce(
+          (total, channel) => total + channel.mentionOrReplyCount,
+          0
+        );
         return {
           ...summary,
           channels,
@@ -15027,6 +15031,7 @@ export class ReticulumChatManager extends EventEmitter {
           unreadCount,
           replyCount,
           mentionCount,
+          mentionOrReplyCount,
           hasUnreadMention: mentionCount > 0,
         };
       })
