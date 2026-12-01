@@ -786,6 +786,7 @@
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
       "name_required": "名前を入力してください",
+      "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
       "notify_admins": "以下の管理者に通知してみてください：",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",

@@ -65,6 +65,7 @@ import {
   getNameInfo,
   getPublishesFromAdmins,
 } from './groupApi';
+import { isAdminKeyFile, isNoAdminNames } from './adminKeyFiles';
 import { timeDifferenceForNotificationChats } from './groupConstants';
 import { decryptResource } from './groupDataPublishes';
 import { requestQueueMemberNames } from './groupQueues';
@@ -2693,11 +2694,16 @@ export const Group = ({
       if (!group?.groupId) return null;
       const groupIdStr = String(group.groupId);
       try {
-        // 1. Try cached key (same as full chat when it would use storage)
+        // 1. Try cached key (same as full chat when it would use storage),
+        // if an admin it was searched with published it
         const cached: any = await window
           .sendMessage('getGroupDataSingle', { groupId: groupIdStr })
           .catch(() => null);
-        if (cached?.secretKeyData && !cached?.error) {
+        if (
+          cached?.secretKeyData &&
+          !cached?.error &&
+          isAdminKeyFile(cached.secretKeyResource, cached.admins?.names)
+        ) {
           try {
             const decryptedKey: any = await decryptResource(
               cached.secretKeyData,
@@ -2717,6 +2723,7 @@ export const Group = ({
         const { names, addresses, both } = await getGroupAdmins(groupIdNum);
         if (!names?.length) return null;
         const publish = await getPublishesFromAdmins(names, groupIdStr);
+        if (isNoAdminNames(publish)) return null;
         if (publish === false) {
           return new Promise((resolve) => {
             setTimeout(
