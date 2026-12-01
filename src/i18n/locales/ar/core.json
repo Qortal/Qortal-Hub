@@ -774,6 +774,10 @@
   "close_quit_completely": "إغلاق تماماً",
   "close_window_behavior": "عند إغلاق النافذة",
   "comment_other": "تعليقات",
+  "composer": {
+    "draft": "مسودة",
+    "draft_unsent": "مسودة غير مرسلة"
+  },
   "contact_other": "اتصالات",
   "core": {
     "block_height": "رقم البلوك",

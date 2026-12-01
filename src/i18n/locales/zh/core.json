@@ -730,6 +730,10 @@
   "close_quit_completely": "完全退出",
   "close_window_behavior": "关闭窗口时",
   "comment_other": "评论",
+  "composer": {
+    "draft": "草稿",
+    "draft_unsent": "未发送的草稿"
+  },
   "contact_other": "联系人",
   "core": {
     "block_height": "块高度",

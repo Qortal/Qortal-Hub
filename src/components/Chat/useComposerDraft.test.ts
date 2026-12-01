@@ -1,0 +1,284 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import {
+  directDraftKey,
+  getChatDraft,
+  groupChannelDraftKey,
+  setChatDraft,
+} from '../../utils/chatDrafts';
+import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
+
+const ME = 'QaccountOne';
+const OTHER = 'QaccountTwo';
+const GENERAL = groupChannelDraftKey(12, 'general');
+const DEV = groupChannelDraftKey(12, 'ch-dev');
+
+type Props = {
+  account: string;
+  draftKey: string | null;
+  editor: Editor | null;
+  isEditing?: boolean;
+  readOnly?: boolean;
+};
+
+const editors: Editor[] = [];
+const newEditor = () => {
+  const editor = new Editor({ extensions: [StarterKit], content: '' });
+  editors.push(editor);
+  return editor;
+};
+
+/** Types at the end of the composer, as a keystroke does. */
+const type = (editor: Editor, text: string) => {
+  act(() => {
+    editor.chain().focus('end').insertContent(text).run();
+  });
+};
+
+function renderDraft(initial: Props) {
+  const switches: ComposerDraftSwitch[] = [];
+  const restored: string[] = [];
+  const hook = renderHook(
+    (props: Props) =>
+      useComposerDraft({
+        ...props,
+        isEditing: props.isEditing ?? false,
+        onSwitch: (change) => switches.push(change),
+        onRestored: (_editor, html) => restored.push(html),
+      }),
+    { initialProps: initial }
+  );
+  return { ...hook, switches, restored };
+}
+
+describe('useComposerDraft', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    editors.splice(0).forEach((editor) => editor.destroy());
+  });
+
+  it('stores what is typed under the conversation it was typed in', () => {
+    const editor = newEditor();
+    renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'half done');
+    act(() => vi.advanceTimersByTime(500));
+    expect(getChatDraft(ME, DEV)).toBe('<p>half done</p>');
+    expect(getChatDraft(ME, GENERAL)).toBe('');
+  });
+
+  it("shows each conversation's own draft when the composer moves", () => {
+    setChatDraft(ME, GENERAL, '<p>for general</p>');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'for dev');
+
+    view.rerender({ account: ME, draftKey: GENERAL, editor });
+    expect(editor.getHTML()).toBe('<p>for general</p>');
+
+    view.rerender({ account: ME, draftKey: DEV, editor });
+    expect(editor.getHTML()).toBe('<p>for dev</p>');
+    expect(getChatDraft(ME, GENERAL)).toBe('<p>for general</p>');
+  });
+
+  it('empties the composer for a conversation without a draft', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'not for the next chat');
+    view.rerender({ account: ME, draftKey: GENERAL, editor });
+    expect(editor.isEmpty).toBe(true);
+    expect(view.restored[view.restored.length - 1]).toBe('');
+  });
+
+  it('keeps the last keystrokes with the draft they were typed for', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'a');
+    // Typed within the save throttle, then the composer moves at once.
+    type(editor, 'bc');
+    view.rerender({ account: ME, draftKey: GENERAL, editor });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(getChatDraft(ME, DEV)).toBe('<p>abc</p>');
+    expect(getChatDraft(ME, GENERAL)).toBe('');
+  });
+
+  it('stores the draft of the conversation left for a new DM at once', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'a');
+    type(editor, 'b');
+    view.rerender({ account: ME, draftKey: null, editor });
+    // No timer has run: the conversation left shows its draft right away.
+    expect(getChatDraft(ME, DEV)).toBe('<p>ab</p>');
+  });
+
+  it('tells the caller which conversation the composer leaves and opens', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    view.rerender({ account: ME, draftKey: GENERAL, editor });
+    expect(view.switches).toEqual([
+      { from: null, to: { account: ME, key: DEV }, targetChanged: true },
+      {
+        from: { account: ME, key: DEV },
+        to: { account: ME, key: GENERAL },
+        targetChanged: true,
+      },
+    ]);
+  });
+
+  it('never stores the text of a message being edited', () => {
+    setChatDraft(ME, DEV, '<p>my draft</p>');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    view.rerender({ account: ME, draftKey: DEV, editor, isEditing: true });
+    act(() => {
+      editor.commands.setContent('<p>an older message</p>');
+    });
+    type(editor, ' fixed');
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(getChatDraft(ME, DEV)).toBe('<p>my draft</p>');
+
+    // The edit ends: the draft takes the composer again.
+    act(() => {
+      view.result.current.restore();
+    });
+    view.rerender({ account: ME, draftKey: DEV, editor, isEditing: false });
+    expect(editor.getHTML()).toBe('<p>my draft</p>');
+  });
+
+  it('drops the draft once its text is sent, also a save still waiting', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'a');
+    type(editor, 'b');
+    act(() => {
+      view.result.current.discard();
+      editor.commands.clearContent();
+    });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(getChatDraft(ME, DEV)).toBe('');
+  });
+
+  it('lets a send that ends after a switch drop only its own draft', () => {
+    setChatDraft(ME, GENERAL, '<p>for general</p>');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'sent from dev');
+    const sentFrom = view.result.current.currentTarget();
+
+    view.rerender({ account: ME, draftKey: GENERAL, editor });
+    expect(view.result.current.isCurrent(sentFrom)).toBe(false);
+    act(() => {
+      view.result.current.discardFor(sentFrom);
+    });
+
+    expect(getChatDraft(ME, DEV)).toBe('');
+    expect(getChatDraft(ME, GENERAL)).toBe('<p>for general</p>');
+    expect(editor.getHTML()).toBe('<p>for general</p>');
+  });
+
+  it('brings the draft back once a read-only composer can be written in', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'kept');
+    act(() => vi.advanceTimersByTime(500));
+
+    // TipTap empties a composer that turns read-only.
+    act(() => {
+      editor.setEditable(false);
+      editor.commands.clearContent();
+    });
+    view.rerender({ account: ME, draftKey: DEV, editor, readOnly: true });
+    // Turning editable again reports an update for the emptied composer.
+    act(() => {
+      editor.setEditable(true);
+    });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(getChatDraft(ME, DEV)).toBe('<p>kept</p>');
+
+    view.rerender({ account: ME, draftKey: DEV, editor, readOnly: false });
+    expect(editor.getHTML()).toBe('<p>kept</p>');
+  });
+
+  it('keeps nothing for a new DM and empties its composer', () => {
+    const peer = directDraftKey('QpeerOne');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: peer, editor });
+    type(editor, 'for the peer');
+
+    view.rerender({ account: ME, draftKey: null, editor });
+    expect(editor.isEmpty).toBe(true);
+    type(editor, 'to someone new');
+    act(() => vi.advanceTimersByTime(1_000));
+
+    view.rerender({ account: ME, draftKey: peer, editor });
+    expect(editor.getHTML()).toBe('<p>for the peer</p>');
+  });
+
+  it("keeps each account's drafts apart", () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'mine');
+    view.rerender({ account: OTHER, draftKey: DEV, editor });
+    expect(editor.isEmpty).toBe(true);
+    type(editor, 'theirs');
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(getChatDraft(ME, DEV)).toBe('<p>mine</p>');
+    expect(getChatDraft(OTHER, DEV)).toBe('<p>theirs</p>');
+  });
+
+  it('puts the draft into a new editor for the same conversation', () => {
+    const first = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor: first });
+    type(first, 'still here');
+    const second = newEditor();
+    view.rerender({ account: ME, draftKey: DEV, editor: second });
+    expect(second.getHTML()).toBe('<p>still here</p>');
+    expect(view.switches[view.switches.length - 1]).toEqual({
+      from: { account: ME, key: DEV },
+      to: { account: ME, key: DEV },
+      targetChanged: false,
+    });
+  });
+
+  it('waits for the editor before putting a draft in', () => {
+    setChatDraft(ME, DEV, '<p>waiting</p>');
+    const view = renderDraft({ account: ME, draftKey: DEV, editor: null });
+    const editor = newEditor();
+    view.rerender({ account: ME, draftKey: DEV, editor });
+    expect(editor.getHTML()).toBe('<p>waiting</p>');
+    expect(view.switches).toHaveLength(1);
+  });
+
+  it('stores the last keystrokes when Hub closes or reloads', () => {
+    const editor = newEditor();
+    renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'a');
+    type(editor, 'b');
+    expect(getChatDraft(ME, DEV)).toBe('<p>a</p>');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(getChatDraft(ME, DEV)).toBe('<p>ab</p>');
+    type(editor, 'c');
+    act(() => {
+      window.dispatchEvent(new Event('beforeunload'));
+    });
+    expect(getChatDraft(ME, DEV)).toBe('<p>abc</p>');
+  });
+
+  it('stores the last keystrokes when the composer goes away', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'a');
+    type(editor, 'b');
+    view.unmount();
+    expect(getChatDraft(ME, DEV)).toBe('<p>ab</p>');
+  });
+});

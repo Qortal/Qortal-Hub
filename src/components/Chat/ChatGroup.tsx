@@ -146,6 +146,19 @@ import {
 } from '../../hooks/useReticulumGroupChat';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
 import { MessageSizeLimitLip } from './MessageSizeLimitLip';
+import { DraftBadge } from './DraftBadge';
+import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
+import {
+  attachmentParkingKey,
+  swapParkedAttachments,
+  type ComposerAttachments,
+} from './composerAttachmentParking';
+import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import {
+  clearChatDraft,
+  groupChannelDraftKey,
+  groupDraftChannelIds,
+} from '../../utils/chatDrafts';
 import { ReticulumUnreadCountBadge } from '../common/ReticulumUnreadCountBadge';
 import { ReticulumModePill } from '../Group/ReticulumModePill';
 import {
@@ -230,6 +243,45 @@ type PendingReticulumResourceFile = {
   height?: number;
   temporaryFilePath?: string;
 };
+
+/** Lets go of picked files' previews and converted copies. */
+/**
+ * The channel a group's chat last had open, for this account: the one it
+ * opens on again when its channel list loads. '' when there is none.
+ */
+const readLastReticulumChannelId = (
+  myAddress: string,
+  groupId: string | number
+): string => {
+  try {
+    const storageKey = `qchat_last_channel_per_group_${myAddress}`;
+    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    const channelId = saved?.[String(groupId)];
+    return typeof channelId === 'string' ? channelId : '';
+  } catch {
+    // localStorage access may fail in sandboxed contexts
+    return '';
+  }
+};
+
+const releasePendingReticulumFiles = (
+  files: PendingReticulumResourceFile[]
+) => {
+  files.forEach((file) => {
+    if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+    if (file.temporaryFilePath) {
+      void window.reticulumResources?.releaseConvertedMedia?.(
+        file.temporaryFilePath
+      );
+    }
+  });
+};
+
+/** What a group composer holds besides its text. */
+type GroupComposerAttachments = ComposerAttachments<
+  PendingReticulumResourceFile,
+  string
+>;
 
 type ReticulumGroupChannel = {
   channelId: string;
@@ -841,6 +893,8 @@ const buildMentionAddressHashes = async (addresses: string[]) => [
 type ReticulumSortableChannelButtonProps = {
   channel: ReticulumGroupChannel;
   dropPosition?: ReticulumDragInsertionPosition;
+  /** The channel holds an unsent draft (utils/chatDrafts). */
+  hasDraft?: boolean;
   hasUnreadMention: boolean;
   hideMuted: boolean;
   isAdmin: boolean;
@@ -896,6 +950,7 @@ function ReticulumChannelAutoDeleteIcon() {
 function ReticulumSortableChannelButton({
   channel,
   dropPosition,
+  hasDraft = false,
   hasUnreadMention,
   hideMuted,
   isAdmin,
@@ -1016,6 +1071,7 @@ function ReticulumSortableChannelButton({
           ml: 1,
         }}
       >
+        {hasDraft && <DraftBadge />}
         {hasUnreadMention && !hideMuted && (
           <Tooltip
             title={
@@ -2155,17 +2211,22 @@ export const ChatGroup = ({
     const availableChannels = parsedChannels.filter(
       (channel) => !channel.archived
     );
+    // A draft in a channel deleted since can never be sent.
+    parsedChannels.forEach((channel) => {
+      if (
+        channel.archived &&
+        channel.channelId !== DEFAULT_RETICULUM_CHANNEL_ID
+      ) {
+        clearChatDraft(
+          myAddress,
+          groupChannelDraftKey(groupId, channel.channelId)
+        );
+      }
+    });
     setReticulumCategories(parsedCategories);
     setReticulumChannels(availableChannels);
     // Restore saved channel for this group if available
-    let savedChannel = '';
-    try {
-      const storageKey = `qchat_last_channel_per_group_${myAddress}`;
-      const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-      savedChannel = saved[String(groupId)] || '';
-    } catch {
-      // localStorage access may fail in sandboxed contexts
-    }
+    const savedChannel = readLastReticulumChannelId(myAddress, groupId);
     setSelectedReticulumChannelId(
       availableChannels.some((channel) => channel.channelId === savedChannel)
         ? savedChannel
@@ -3649,9 +3710,116 @@ export const ChatGroup = ({
     [selectedGroup, selectedReticulumChannelId]
   );
 
-  const setEditorRef = (editorInstance) => {
-    editorRef.current = editorInstance;
+  const [editorInstance, setEditorInstance] = useState(null);
+  const setEditorRef = useCallback((instance) => {
+    editorRef.current = instance;
+    setEditorInstance(instance);
+  }, []);
+
+  // Each channel (and each legacy group) keeps its own unsent draft: its text
+  // across restarts, its attachments while the chat is open. General keeps
+  // the group's own key, as does a group chat without channels.
+  //
+  // While a group's channel list loads, the selected channel is still the
+  // previous group's. Until then the draft is the one of the channel the
+  // group opens on (the one it last had open, else General), as
+  // refreshReticulumChannels picks it.
+  const composerDraftChannelId = !reticulumChatEnabled
+    ? null
+    : reticulumChannelStateGroupId === selectedReticulumGroupKey
+      ? selectedReticulumChannelId
+      : readLastReticulumChannelId(myAddress, selectedReticulumGroupKey) ||
+        null;
+  const composerDraftKey =
+    selectedGroup == null || selectedGroup === ''
+      ? null
+      : groupChannelDraftKey(selectedGroup, composerDraftChannelId);
+  const parkedAttachmentsRef = useRef(
+    new Map<string, GroupComposerAttachments>()
+  );
+  // While a message is edited, the draft's own picked files and pictures wait
+  // here: an edit sends what is picked for it (a new picture replaces the
+  // message's), and the draft's come back when the edit ends. Null while no
+  // edit is open.
+  const draftAttachmentsHeldForEditRef =
+    useRef<GroupComposerAttachments | null>(null);
+  const chatImagesToSaveRef = useRef(chatImagesToSave);
+  chatImagesToSaveRef.current = chatImagesToSave;
+  // An edit ended and its own picks were cleared: the draft's attachments
+  // are the composer's again.
+  const giveBackDraftAttachmentsAfterEdit = () => {
+    const held = draftAttachmentsHeldForEditRef.current;
+    draftAttachmentsHeldForEditRef.current = null;
+    if (!held) return;
+    pendingReticulumFilesRef.current = held.files;
+    setPendingReticulumFiles(held.files);
+    setChatImagesToSave(held.images);
   };
+  const onComposerDraftSwitch = ({
+    from,
+    to,
+    targetChanged,
+  }: ComposerDraftSwitch) => {
+    // A switch ends an open edit: what was picked for it goes, and the
+    // draft's own attachments, set aside for it, are what the composer holds.
+    const heldForEdit = draftAttachmentsHeldForEditRef.current;
+    draftAttachmentsHeldForEditRef.current = null;
+    if (heldForEdit) releasePendingReticulumFiles(pendingReticulumFiles);
+    const current: GroupComposerAttachments = heldForEdit ?? {
+      files: pendingReticulumFiles,
+      images: chatImagesToSave,
+    };
+    if (targetChanged) {
+      // Attachments stay with the conversation they were picked in.
+      const next = swapParkedAttachments(
+        parkedAttachmentsRef.current,
+        attachmentParkingKey(from),
+        attachmentParkingKey(to) ?? '',
+        current
+      );
+      if (next.files.length || pendingReticulumFiles.length) {
+        pendingReticulumFilesRef.current = next.files;
+        setPendingReticulumFiles(next.files);
+      }
+      if (next.images.length || chatImagesToSave.length) {
+        setChatImagesToSave(next.images);
+      }
+      // A reply target belongs to one channel.
+      setReplyMessage(null);
+    } else if (heldForEdit) {
+      pendingReticulumFilesRef.current = heldForEdit.files;
+      setPendingReticulumFiles(heldForEdit.files);
+      setChatImagesToSave(heldForEdit.images);
+    }
+    // An edit belongs to its message's channel and to the editor holding its
+    // text: either going ends it, and the draft takes the composer.
+    setOnEditMessage(null);
+    setIsDeleteImage(false);
+  };
+  const composerDraft = useComposerDraft({
+    account: myAddress,
+    draftKey: composerDraftKey,
+    editor: editorInstance,
+    isEditing: Boolean(onEditMessage),
+    readOnly: !canWriteSelectedReticulumChannel,
+    onSwitch: onComposerDraftSwitch,
+    onRestored: () => {
+      // Restoring emits no editor update: measure the text that came in, not
+      // keep the size of what the composer held before. After this commit's
+      // effects, which set up the measuring for a new editor.
+      setMessageSize(0);
+      setTimeout(() => void handleUpdateRef.current?.(), 0);
+    },
+  });
+  // The channels of this group with a draft, marked in the channel list.
+  const chatDraftKeys = useChatDraftKeys(myAddress);
+  const draftChannelIds = useMemo(
+    () =>
+      selectedGroup == null
+        ? new Set<string>()
+        : groupDraftChannelIds(chatDraftKeys, selectedGroup),
+    [chatDraftKeys, selectedGroup]
+  );
 
   const stopReticulumTyping = useCallback(() => {
     if (reticulumTypingStopTimerRef.current) {
@@ -3820,12 +3988,6 @@ export const ChatGroup = ({
     reticulumChatEnabled,
     reticulumHiddenAuthorAddresses,
   ]);
-
-  useEffect(() => {
-    // Draft text is intentionally shared, but a reply target belongs to one channel.
-    if (!reticulumChatEnabled) return;
-    setReplyMessage(null);
-  }, [reticulumChatEnabled, selectedGroup, selectedReticulumChannelId]);
 
   useEffect(() => {
     if (!reticulumChatEnabled || !notificationReticulumChannelId) return;
@@ -6201,23 +6363,21 @@ export const ChatGroup = ({
     selectedReticulumChannelId,
   ]);
 
+  // Empties the composer once its text was sent or thrown away. While a
+  // message is being edited the composer holds that message instead: the
+  // draft waited in storage and comes back.
   const clearEditorContent = () => {
     if (editorRef.current) {
       setMessageSize(0);
       editorRef.current.chain().focus().clearContent().run();
+      if (onEditMessage) composerDraft.restore();
+      else composerDraft.discard();
     }
   };
 
   const clearPendingReticulumFiles = useCallback(() => {
     setPendingReticulumFiles((prev) => {
-      prev.forEach((file) => {
-        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-        if (file.temporaryFilePath) {
-          void window.reticulumResources?.releaseConvertedMedia?.(
-            file.temporaryFilePath
-          );
-        }
-      });
+      releasePendingReticulumFiles(prev);
       return [];
     });
   }, []);
@@ -6227,15 +6387,17 @@ export const ChatGroup = ({
   }, [pendingReticulumFiles]);
 
   useEffect(() => {
+    const parked = parkedAttachmentsRef.current;
     return () => {
-      pendingReticulumFilesRef.current.forEach((file) => {
-        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-        if (file.temporaryFilePath) {
-          void window.reticulumResources?.releaseConvertedMedia?.(
-            file.temporaryFilePath
-          );
-        }
-      });
+      releasePendingReticulumFiles(pendingReticulumFilesRef.current);
+      releasePendingReticulumFiles(
+        draftAttachmentsHeldForEditRef.current?.files ?? []
+      );
+      draftAttachmentsHeldForEditRef.current = null;
+      parked.forEach((attachments) =>
+        releasePendingReticulumFiles(attachments.files)
+      );
+      parked.clear();
     };
   }, []);
 
@@ -6316,6 +6478,9 @@ export const ChatGroup = ({
       pauseAllQueues();
       stopReticulumTyping();
       if (editorRef.current) {
+        // The conversation this text was typed for: another one can open
+        // while it is prepared.
+        const sentDraft = composerDraft.currentTarget();
         let htmlContent = editorRef.current.getHTML();
         if (reticulumChatEnabled) {
           const normalizedMentions = normalizeExactReticulumMentions(
@@ -6715,22 +6880,40 @@ export const ChatGroup = ({
           }, 150);
         }
 
-        clearEditorContent();
-        setReplyMessage(null);
-        setOnEditMessage(null);
-        setIsDeleteImage(false);
-        setChatImagesToSave([]);
-        clearPendingReticulumFiles();
-        setReticulumMessageExpiryDurationMs(
-          resolveReticulumPreferredMessageExpiryDurationMs(
-            loadReticulumMessageExpiryPreference(
-              myAddress,
-              selectedGroup,
-              selectedReticulumChannelId
-            ),
-            selectedReticulumChannelExpiryDurationMs
-          )
-        );
+        if (sentDraft && !composerDraft.isCurrent(sentDraft)) {
+          // Another channel opened while this was prepared: the composer
+          // holds that channel's draft now, so only what was sent goes.
+          // An edit's own picks went when the switch ended it; what is parked
+          // there then is the draft's.
+          if (!onEditMessage) {
+            composerDraft.discardFor(sentDraft);
+            const parkingKey = attachmentParkingKey(sentDraft);
+            const sentAttachments =
+              parkedAttachmentsRef.current.get(parkingKey);
+            parkedAttachmentsRef.current.delete(parkingKey);
+            if (sentAttachments) {
+              releasePendingReticulumFiles(sentAttachments.files);
+            }
+          }
+        } else {
+          clearEditorContent();
+          setReplyMessage(null);
+          setOnEditMessage(null);
+          setIsDeleteImage(false);
+          setChatImagesToSave([]);
+          clearPendingReticulumFiles();
+          giveBackDraftAttachmentsAfterEdit();
+          setReticulumMessageExpiryDurationMs(
+            resolveReticulumPreferredMessageExpiryDurationMs(
+              loadReticulumMessageExpiryPreference(
+                myAddress,
+                selectedGroup,
+                selectedReticulumChannelId
+              ),
+              selectedReticulumChannelExpiryDurationMs
+            )
+          );
+        }
       }
       // send chat message
     } catch (error) {
@@ -6780,6 +6963,7 @@ export const ChatGroup = ({
       currentEditor.off('update', handleUpdateRef.current);
     };
   }, [
+    editorInstance,
     editorRef,
     encryptChatMessage,
     getSecretKey,
@@ -6801,6 +6985,8 @@ export const ChatGroup = ({
       if (!canWriteSelectedReticulumChannel) return;
       if (onEditMessage) {
         clearEditorContent();
+        clearPendingReticulumFiles();
+        giveBackDraftAttachmentsAfterEdit();
       }
       setReplyMessage(message);
       setOnEditMessage(null);
@@ -6814,6 +7000,20 @@ export const ChatGroup = ({
   const onEdit = useCallback((message) => {
     setOnEditMessage(message);
     setReplyMessage(null);
+    // The draft's own picked files and pictures step aside for the edit (an
+    // edit sends what is picked for it) and come back when it ends. An edit
+    // that follows another keeps what is held already.
+    if (!draftAttachmentsHeldForEditRef.current) {
+      draftAttachmentsHeldForEditRef.current = {
+        files: pendingReticulumFilesRef.current,
+        images: chatImagesToSaveRef.current,
+      };
+      if (pendingReticulumFilesRef.current.length) {
+        pendingReticulumFilesRef.current = [];
+        setPendingReticulumFiles([]);
+      }
+      if (chatImagesToSaveRef.current.length) setChatImagesToSave([]);
+    }
     try {
       editorRef.current
         .chain()
@@ -6909,6 +7109,7 @@ export const ChatGroup = ({
           setChatImagesToSave([]);
           clearPendingReticulumFiles();
           clearEditorContent();
+          giveBackDraftAttachmentsAfterEdit();
           return true;
         }
       }
@@ -8704,6 +8905,7 @@ export const ChatGroup = ({
             ? reticulumDragTarget.position
             : undefined
         }
+        hasDraft={draftChannelIds.has(channel.channelId)}
         hasUnreadMention={hasUnreadMention}
         hideMuted={
           channelMuted &&
@@ -10417,6 +10619,7 @@ export const ChatGroup = ({
                             setChatImagesToSave([]);
                             clearPendingReticulumFiles();
                             clearEditorContent();
+                            giveBackDraftAttachmentsAfterEdit();
                           }}
                         >
                           <ExitIcon />

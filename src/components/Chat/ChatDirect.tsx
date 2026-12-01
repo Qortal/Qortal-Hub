@@ -83,6 +83,13 @@ import { useReticulumDirectChat } from '../../hooks/useReticulumDirectChat';
 import { fileToBase64 } from '../../utils/fileReading';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
 import { MessageSizeLimitLip } from './MessageSizeLimitLip';
+import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
+import {
+  attachmentParkingKey,
+  swapParkedAttachments,
+  type ComposerAttachments,
+} from './composerAttachmentParking';
+import { directDraftKey } from '../../utils/chatDrafts';
 import {
   compressReticulumImageFile,
   convertReticulumGifFile,
@@ -157,6 +164,30 @@ type PendingReticulumDirectFile = {
   height?: number;
   temporaryFilePath?: string;
 };
+
+/** Lets go of picked files' previews and converted copies. */
+const releasePendingReticulumDirectFiles = (
+  files: PendingReticulumDirectFile[]
+) => {
+  files.forEach((file) => {
+    if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+    if (file.temporaryFilePath) {
+      void window.reticulumResources?.releaseConvertedMedia?.(
+        file.temporaryFilePath
+      );
+    }
+  });
+};
+
+/** What a DM composer holds besides its text. */
+type DirectComposerAttachments = ComposerAttachments<
+  PendingReticulumDirectFile,
+  never
+>;
+
+/** The size the DM composer counts for its HTML. */
+const directMessageSize = (html: string) =>
+  new Blob([JSON.stringify(html)]).size + 200;
 
 const sha256Hex = async (value: string): Promise<string> => {
   const bytes = new TextEncoder().encode(value);
@@ -808,9 +839,83 @@ export const ChatDirect = ({
   const qchatAcceptedOfferMetaRef = useRef(new Map());
   const qchatUserTransferIdsRef = useRef(new Set<string>());
   const qchatTerminalTransferIdsRef = useRef(new Set<string>());
-  const setEditorRef = (editorInstance) => {
-    editorRef.current = editorInstance;
+  const [editorInstance, setEditorInstance] = useState(null);
+  const setEditorRef = useCallback((instance) => {
+    editorRef.current = instance;
+    setEditorInstance(instance);
+  }, []);
+
+  // Each DM keeps its own unsent draft: its text across restarts, its
+  // attachments while the chat is open. A new chat keeps none.
+  const composerDraftKey =
+    !isNewChat && selectedDirect?.address
+      ? directDraftKey(selectedDirect.address)
+      : null;
+  const parkedAttachmentsRef = useRef(
+    new Map<string, DirectComposerAttachments>()
+  );
+  const pendingReticulumFilesRef = useRef<PendingReticulumDirectFile[]>([]);
+  pendingReticulumFilesRef.current = pendingReticulumFiles;
+  // While a message is edited, the draft's own picked file waits here: an
+  // edit sends what is picked for it, and the draft's comes back when the
+  // edit ends. Null while no edit is open.
+  const draftFilesHeldForEditRef = useRef<PendingReticulumDirectFile[] | null>(
+    null
+  );
+  // An edit ended and its own pick was cleared: the draft's file is the
+  // composer's again.
+  const giveBackDraftFilesAfterEdit = () => {
+    const held = draftFilesHeldForEditRef.current;
+    draftFilesHeldForEditRef.current = null;
+    if (!held) return;
+    pendingReticulumFilesRef.current = held;
+    setPendingReticulumFiles(held);
   };
+  const onComposerDraftSwitch = ({
+    from,
+    to,
+    targetChanged,
+  }: ComposerDraftSwitch) => {
+    // A switch ends an open edit: what was picked for it goes, and the
+    // draft's own file, set aside for it, is what the composer holds.
+    const heldForEdit = draftFilesHeldForEditRef.current;
+    draftFilesHeldForEditRef.current = null;
+    if (heldForEdit) releasePendingReticulumDirectFiles(pendingReticulumFiles);
+    const currentFiles = heldForEdit ?? pendingReticulumFiles;
+    if (targetChanged) {
+      // Attachments stay with the conversation they were picked in.
+      const next = swapParkedAttachments(
+        parkedAttachmentsRef.current,
+        attachmentParkingKey(from),
+        attachmentParkingKey(to) ?? '',
+        { files: currentFiles, images: [] }
+      );
+      if (next.files.length || pendingReticulumFiles.length) {
+        pendingReticulumFilesRef.current = next.files;
+        setPendingReticulumFiles(next.files);
+      }
+      // A reply target belongs to one conversation.
+      setReplyMessage(null);
+    } else if (heldForEdit) {
+      pendingReticulumFilesRef.current = heldForEdit;
+      setPendingReticulumFiles(heldForEdit);
+    }
+    // An edit belongs to its message's conversation and to the editor
+    // holding its text: either going ends it, and the draft takes the
+    // composer.
+    setOnEditMessage(null);
+  };
+  const composerDraft = useComposerDraft({
+    account: myAddress,
+    draftKey: composerDraftKey,
+    editor: editorInstance,
+    isEditing: Boolean(onEditMessage),
+    onSwitch: onComposerDraftSwitch,
+    onRestored: (editor, html) => {
+      // Restoring emits no editor update: measure the text that came in.
+      setMessageSize(html ? directMessageSize(editor.getHTML()) : 0);
+    },
+  });
   const publicKeyOfRecipientRef = useRef(null);
 
   useEffect(() => {
@@ -1814,10 +1919,15 @@ export const ChatDirect = ({
       }
     }
   };
+  // Empties the composer once its text was sent or thrown away. While a
+  // message is being edited the composer holds that message instead: the
+  // draft waited in storage and comes back.
   const clearEditorContent = () => {
     if (editorRef.current) {
       setMessageSize(0);
       editorRef.current.chain().focus().clearContent().run();
+      if (onEditMessage) composerDraft.restore();
+      else composerDraft.discard();
     }
   };
 
@@ -2299,30 +2409,28 @@ export const ChatDirect = ({
 
   const clearPendingReticulumFiles = useCallback(() => {
     setPendingReticulumFiles((files) => {
-      files.forEach((file) => {
-        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-        if (file.temporaryFilePath) {
-          void window.reticulumResources?.releaseConvertedMedia?.(
-            file.temporaryFilePath
-          );
-        }
-      });
+      releasePendingReticulumDirectFiles(files);
       return [];
     });
   }, []);
 
+  // Released when the chat closes. Not when the files change: files parked
+  // for another DM are still in use, and every place that drops files
+  // releases them itself.
   useEffect(() => {
+    const parked = parkedAttachmentsRef.current;
     return () => {
-      pendingReticulumFiles.forEach((file) => {
-        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-        if (file.temporaryFilePath) {
-          void window.reticulumResources?.releaseConvertedMedia?.(
-            file.temporaryFilePath
-          );
-        }
-      });
+      releasePendingReticulumDirectFiles(pendingReticulumFilesRef.current);
+      releasePendingReticulumDirectFiles(
+        draftFilesHeldForEditRef.current ?? []
+      );
+      draftFilesHeldForEditRef.current = null;
+      parked.forEach((attachments) =>
+        releasePendingReticulumDirectFiles(attachments.files)
+      );
+      parked.clear();
     };
-  }, [pendingReticulumFiles]);
+  }, []);
 
   const getReticulumImageFileDimensions = useCallback(
     (file: File): Promise<{ width: number; height: number } | null> =>
@@ -2643,10 +2751,7 @@ export const ChatDirect = ({
   useEffect(() => {
     if (!editorRef?.current) return;
     const handleUpdate = () => {
-      const htmlContent = editorRef?.current.getHTML();
-      const stringified = JSON.stringify(htmlContent);
-      const size = new Blob([stringified]).size;
-      setMessageSize(size + 200);
+      setMessageSize(directMessageSize(editorRef?.current.getHTML()));
     };
 
     // Add a listener for the editorRef?.current's content updates
@@ -2733,6 +2838,9 @@ export const ChatDirect = ({
         );
       if (isSending) return;
       if (editorRef.current) {
+        // The conversation this text was typed for: another one can open
+        // while it is sent.
+        const sentDraft = composerDraft.currentTarget();
         const htmlContent = editorRef.current.getHTML();
         const hasPendingReticulumResources =
           reticulumDirectEnabled && pendingReticulumFiles.length > 0;
@@ -2830,10 +2938,27 @@ export const ChatDirect = ({
         if (reticulumDirectTypingActiveRef.current) {
           void sendReticulumDirectTypingState(false, true);
         }
-        clearEditorContent();
-        clearPendingReticulumFiles();
-        setReplyMessage(null);
-        setOnEditMessage(null);
+        if (sentDraft && !composerDraft.isCurrent(sentDraft)) {
+          // Another DM opened while this was sent: the composer holds that
+          // DM's draft now, so only what was sent goes. An edit's own pick
+          // went when the switch ended it; what is parked then is the draft's.
+          if (!onEditMessage) {
+            composerDraft.discardFor(sentDraft);
+            const parkingKey = attachmentParkingKey(sentDraft);
+            const sentAttachments =
+              parkedAttachmentsRef.current.get(parkingKey);
+            parkedAttachmentsRef.current.delete(parkingKey);
+            if (sentAttachments) {
+              releasePendingReticulumDirectFiles(sentAttachments.files);
+            }
+          }
+        } else {
+          clearEditorContent();
+          clearPendingReticulumFiles();
+          giveBackDraftFilesAfterEdit();
+          setReplyMessage(null);
+          setOnEditMessage(null);
+        }
       }
       // send chat message
     } catch (error) {
@@ -2860,6 +2985,8 @@ export const ChatDirect = ({
     (message) => {
       if (onEditMessage) {
         clearEditorContent();
+        clearPendingReticulumFiles();
+        giveBackDraftFilesAfterEdit();
       }
       setReplyMessage(message);
       setOnEditMessage(null);
@@ -2871,6 +2998,16 @@ export const ChatDirect = ({
   const onEdit = useCallback((message) => {
     setOnEditMessage(message);
     setReplyMessage(null);
+    // The draft's own picked file steps aside for the edit (an edit sends
+    // what is picked for it) and comes back when it ends. An edit that
+    // follows another keeps what is held already.
+    if (!draftFilesHeldForEditRef.current) {
+      draftFilesHeldForEditRef.current = pendingReticulumFilesRef.current;
+      if (pendingReticulumFilesRef.current.length) {
+        pendingReticulumFilesRef.current = [];
+        setPendingReticulumFiles([]);
+      }
+    }
     editorRef.current
       .chain()
       .focus()
@@ -3757,6 +3894,8 @@ export const ChatDirect = ({
                   setReplyMessage(null);
                   setOnEditMessage(null);
                   clearEditorContent();
+                  clearPendingReticulumFiles();
+                  giveBackDraftFilesAfterEdit();
                 }}
               >
                 <ExitIcon />
