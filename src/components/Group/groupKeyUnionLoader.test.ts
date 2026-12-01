@@ -1,0 +1,488 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { storage, decrypt, state } = vi.hoisted(() => ({
+  storage: new Map<string, unknown>(),
+  decrypt: vi.fn(),
+  state: { account: 'QaccountOne' },
+}));
+
+vi.mock('../../App', () => ({
+  getBaseApiReact: () => 'http://node',
+  getArbitrarySearchSimpleEndpointReact: () =>
+    '/arbitrary/resources/searchsimple',
+}));
+vi.mock('../../utils/chromeStorage', () => ({
+  getData: vi.fn(async (key: string) =>
+    storage.has(key) ? JSON.parse(JSON.stringify(storage.get(key))) : null
+  ),
+  storeData: vi.fn(async (key: string, value: unknown) => {
+    storage.set(key, JSON.parse(JSON.stringify(value)));
+    return 'ok';
+  }),
+}));
+vi.mock('./groupDataPublishes', () => ({ decryptResource: decrypt }));
+
+import {
+  bytesToBase64,
+  keyFingerprint,
+} from '../../../electron/src/reticulum-e2e';
+import { KEY_FILE_MAX_CHARS, loadGroupKeyUnion } from './groupKeyUnionLoader';
+
+const GROUP = 5;
+const ID_G = 'symmetric-qchat-group-5';
+const ID_A = 'admins-symmetric-qchat-group-5';
+const keyBytes = (fill: number) => new Uint8Array(32).fill(fill);
+const messageKey = (fill: number) => bytesToBase64(keyBytes(fill));
+
+// A key file as the test node serves it: who it was sealed for and its keys.
+// Opening it works only for an account it was sealed for, as for a real file.
+const sealed = (recipients: string[], keys: Record<string, unknown>) =>
+  btoa(JSON.stringify({ recipients, keys }));
+
+let admins: { member: string; primaryName?: string }[] | 'fail';
+let search: Record<string, unknown>[] | 'fail';
+let files: Record<string, string | 'fail'>;
+let fetched: string[];
+
+const publish = (name: string, updated: number, identifier = ID_G) => ({
+  name,
+  identifier,
+  updated,
+});
+
+beforeEach(() => {
+  storage.clear();
+  state.account = 'QaccountOne';
+  admins = [
+    { member: 'QadminOne', primaryName: 'Admin One' },
+    { member: 'QadminTwo', primaryName: 'Admin+Two' },
+  ];
+  search = [];
+  files = {};
+  fetched = [];
+  decrypt.mockReset().mockImplementation(async (data: string) => {
+    const file = JSON.parse(atob(data));
+    if (!file.recipients.includes(state.account)) {
+      throw {
+        error: 'Unable to decrypt',
+        message: 'Unable to decrypt',
+        code: 'not_in_key_file',
+      };
+    }
+    return {
+      data: btoa(JSON.stringify(file.keys)),
+      count: file.recipients.length,
+    };
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      fetched.push(url);
+      if (url.includes('/groups/members/')) {
+        if (admins === 'fail') return new Response('', { status: 500 });
+        return new Response(JSON.stringify({ members: admins }));
+      }
+      if (url.includes('/arbitrary/resources/searchsimple')) {
+        if (search === 'fail') return new Response('', { status: 500 });
+        return new Response(JSON.stringify(search));
+      }
+      const path = decodeURIComponent(
+        new URL(url).pathname.replace('/arbitrary/DOCUMENT_PRIVATE/', '')
+      );
+      const data = files[path];
+      if (data === undefined || data === 'fail')
+        return new Response('', { status: 404 });
+      return new Response(data);
+    })
+  );
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const load = (scope: 'g' | 'a' = 'g', options = {}) =>
+  loadGroupKeyUnion(GROUP, scope, { account: state.account, ...options });
+const numbers = (result: Awaited<ReturnType<typeof load>>) =>
+  result.entries.map((entry) => entry.keyNumber);
+
+describe('loading a group key list', () => {
+  it("merges every current admin's key file", async () => {
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne', 'Qother'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '3': { messageKey: messageKey(3) },
+    });
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(numbers(result)).toEqual([3, 2, 1]);
+    // The newest file describes the list.
+    expect(result).toMatchObject({
+      publisher: 'Admin One',
+      newestPublishedAt: 200,
+      memberCount: 2,
+    });
+  });
+
+  it('searches with the admin names and reads each file under its encoded name', async () => {
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    await load();
+    const searchUrl = new URL(
+      fetched.find((url) => url.includes('searchsimple')) as string
+    );
+    expect(searchUrl.searchParams.getAll('name')).toEqual([
+      'Admin One',
+      'Admin+Two',
+    ]);
+    expect(searchUrl.searchParams.get('identifier')).toBe(ID_G);
+    expect(searchUrl.searchParams.has('prefix')).toBe(false);
+    expect(fetched).toContain(
+      `http://node/arbitrary/DOCUMENT_PRIVATE/Admin%2BTwo/${ID_G}?encoding=base64&rebuild=true`
+    );
+  });
+
+  it("leaves out a file published under a name that isn't an admin's", async () => {
+    search = [publish('Admin One2', 300), publish('Admin One', 100)];
+    files['Admin One2/' + ID_G] = sealed(['QaccountOne'], {
+      '9': { messageKey: messageKey(9) },
+    });
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const result = await load();
+    expect(numbers(result)).toEqual([1]);
+    expect(fetched.some((url) => url.includes('Admin%20One2'))).toBe(false);
+  });
+
+  it('keeps a key whose only publisher stopped being an admin', async () => {
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    expect(numbers(await load())).toEqual([2, 1]);
+
+    // Admin+Two is no longer an admin: the search doesn't find the file.
+    admins = [{ member: 'QadminOne', primaryName: 'Admin One' }];
+    search = [publish('Admin One', 200)];
+    const later = await load();
+    expect(later.status).toBe('ok');
+    expect(numbers(later)).toEqual([2, 1]);
+  });
+
+  it('keeps a kept file that failed to open this time', async () => {
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    await load();
+    // Admin+Two left. Admin One's new file opens; the kept file fails for a
+    // passing reason (not because it isn't sealed for this account).
+    admins = [{ member: 'QadminOne', primaryName: 'Admin One' }];
+    search = [publish('Admin One', 200)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const open = decrypt.getMockImplementation() as (
+      data: string
+    ) => Promise<unknown>;
+    decrypt.mockImplementationOnce(open).mockImplementationOnce(async () => {
+      throw 'Request timed out';
+    });
+    expect(numbers(await load())).toEqual([1]);
+    // The next load has key 2 again.
+    expect(numbers(await load())).toEqual([2, 1]);
+  });
+
+  it('opens a kept copy of the newest file instead of downloading it again', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    await load();
+    // QDN doesn't serve it now; the copy kept here still says it's covered.
+    files['Admin One/' + ID_G] = 'fail';
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(
+      fetched.filter((url) => url.includes('/arbitrary/DOCUMENT_PRIVATE/'))
+    ).toHaveLength(1);
+  });
+
+  it('keeps the kept files per account', async () => {
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne', 'QaccountTwo'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    await load();
+    // The file is kept sealed, as it was downloaded.
+    const kept = storage.get('group-key-files-QaccountOne') as Record<
+      string,
+      { data: string }[]
+    >;
+    expect(kept['5:g'][0].data).toBe(files['Admin+Two/' + ID_G]);
+
+    // Another account on this PC doesn't get the first account's files.
+    state.account = 'QaccountTwo';
+    search = [];
+    const other = await load();
+    expect(other.status).toBe('no_file');
+    expect(other.entries).toEqual([]);
+  });
+
+  it('keeps entries whole: a 2024 entry keeps its nonce', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1), nonce: 'old-nonce' },
+    });
+    const result = await load();
+    expect(result.entries[0].entry).toEqual({
+      messageKey: messageKey(1),
+      nonce: 'old-nonce',
+    });
+    expect(result.entries[0].fingerprint).toBe(keyFingerprint(keyBytes(1)));
+  });
+
+  it('leaves out invalid entries', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '0': { messageKey: messageKey(1) },
+      '2': { messageKey: 'short' },
+      '3': { messageKey: messageKey(3) },
+    });
+    expect(numbers(await load())).toEqual([3]);
+  });
+
+  it('gives the newest entry its recipients', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2), recipients: ['QaccountOne'] },
+    });
+    expect((await load()).recipients).toEqual(['QaccountOne']);
+  });
+
+  it('reads the admin key list from its own file', async () => {
+    search = [publish('Admin One', 100, ID_A)];
+    files['Admin One/' + ID_A] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(7) },
+    });
+    const result = await load('a');
+    expect(result.scope).toBe('a');
+    expect(numbers(result)).toEqual([1]);
+    const searchUrl = new URL(
+      fetched.find((url) => url.includes('searchsimple')) as string
+    );
+    expect(searchUrl.searchParams.get('identifier')).toBe(ID_A);
+  });
+});
+
+describe('what a load reports', () => {
+  it('no admin with a name: no search, and never "no file"', async () => {
+    admins = [{ member: 'QadminOne' }];
+    const result = await load();
+    expect(result.status).toBe('no_admin_names');
+    expect(fetched.some((url) => url.includes('searchsimple'))).toBe(false);
+  });
+
+  it("Core not answering for the admins: couldn't check", async () => {
+    admins = 'fail';
+    expect((await load()).status).toBe('network');
+  });
+
+  it('a failed search: couldn\'t check, not "no file"', async () => {
+    search = 'fail';
+    expect((await load()).status).toBe('network');
+  });
+
+  it('no file: only when every search succeeded and found none', async () => {
+    search = [];
+    const result = await load();
+    expect(result.status).toBe('no_file');
+    expect(result.entries).toEqual([]);
+  });
+
+  it('not in the newest file: says so, and still gives the keys this account has', async () => {
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['Qother'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const result = await load();
+    expect(result.status).toBe('not_in_file');
+    expect(numbers(result)).toEqual([1]);
+  });
+
+  it("the newest file not downloading: couldn't check", async () => {
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = 'fail';
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const result = await load();
+    expect(result.status).toBe('network');
+    expect(numbers(result)).toEqual([1]);
+  });
+
+  it('a load whose account changed meanwhile is given up, and keeps nothing', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    let current = true;
+    decrypt.mockImplementationOnce(async (data: string) => {
+      current = false;
+      const file = JSON.parse(atob(data));
+      return { data: btoa(JSON.stringify(file.keys)), count: 1 };
+    });
+    const cache = new Map();
+    const result = await load('g', { isCurrent: () => current, cache });
+    expect(result).toMatchObject({ status: 'network', aborted: true });
+    expect(result.entries).toEqual([]);
+    expect(storage.size).toBe(0);
+    // What it opened for the other account isn't kept for later either.
+    expect(cache.size).toBe(0);
+  });
+
+  it('is given up when the account changes while a kept file opens', async () => {
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    await load();
+    const keptBefore = JSON.stringify(
+      storage.get('group-key-files-QaccountOne')
+    );
+    // Admin+Two left, and Admin One's new file holds every key. The next
+    // load opens it, then the kept file, and the account changes meanwhile.
+    search = [publish('Admin One', 200)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    let current = true;
+    const open = decrypt.getMockImplementation() as (
+      data: string
+    ) => Promise<unknown>;
+    decrypt
+      .mockImplementationOnce(open)
+      .mockImplementationOnce(async (data: string) => {
+        current = false;
+        return open(data);
+      });
+    const result = await load('g', { isCurrent: () => current });
+    expect(result).toMatchObject({ aborted: true, entries: [] });
+    expect(JSON.stringify(storage.get('group-key-files-QaccountOne'))).toBe(
+      keptBefore
+    );
+  });
+
+  it('downloads a file version once while it is cached', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const { storeData } = await import('../../utils/chromeStorage');
+    vi.mocked(storeData).mockClear();
+    const cache = new Map();
+    await load('g', { cache });
+    await load('g', { cache });
+    const reads = fetched.filter((url) =>
+      url.includes('/arbitrary/DOCUMENT_PRIVATE/')
+    );
+    expect(reads).toHaveLength(1);
+    // The kept files didn't change, so they aren't written again.
+    expect(storeData).toHaveBeenCalledTimes(1);
+    // A new version of the file is downloaded.
+    search = [publish('Admin One', 200)];
+    await load('g', { cache });
+    expect(
+      fetched.filter((url) => url.includes('/arbitrary/DOCUMENT_PRIVATE/'))
+    ).toHaveLength(2);
+  });
+
+  it("doesn't download again a file that has no copy for this account", async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['Qother'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const cache = new Map();
+    expect((await load('g', { cache })).status).toBe('not_in_file');
+    expect((await load('g', { cache })).status).toBe('not_in_file');
+    expect(
+      fetched.filter((url) => url.includes('/arbitrary/DOCUMENT_PRIVATE/'))
+    ).toHaveLength(1);
+  });
+});
+
+describe('requests that never end or are too large', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("a search the node never answers ends as couldn't check", async () => {
+    vi.useFakeTimers();
+    const realFetch = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) =>
+        url.includes('/arbitrary/resources/searchsimple')
+          ? new Promise((_, reject) =>
+              init?.signal?.addEventListener('abort', () =>
+                reject(new Error('aborted'))
+              )
+            )
+          : realFetch(url)
+      )
+    );
+    const pending = load();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    expect(result.status).toBe('network');
+  });
+
+  it("a download whose body never ends ends as couldn't check", async () => {
+    vi.useFakeTimers();
+    search = [publish('Admin One', 200)];
+    const realFetch = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url.includes('/arbitrary/DOCUMENT_PRIVATE/')
+          ? Promise.resolve({
+              ok: true,
+              headers: new Headers(),
+              text: () => new Promise<string>(() => undefined),
+            } as unknown as Response)
+          : realFetch(url)
+      )
+    );
+    const pending = load();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const result = await pending;
+    expect(result.status).toBe('network');
+  });
+
+  it('a file far larger than any key file is not read', async () => {
+    search = [publish('Admin One', 200)];
+    files['Admin One/' + ID_G] = 'A'.repeat(KEY_FILE_MAX_CHARS + 4);
+    const result = await load();
+    expect(result.status).toBe('network');
+    expect(decrypt).not.toHaveBeenCalled();
+  });
+});

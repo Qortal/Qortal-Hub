@@ -207,6 +207,9 @@
     "unread_reply": "Resposta não lida",
     "write_not_allowed": "Não podes escrever neste canal"
   },
+  "chat_keys": {
+    "check_failed": "não foi possível verificar a chave do grupo."
+  },
   "context_menu": {
     "about_group": "Sobre o grupo",
     "change_group_avatar": "Alterar o avatar do grupo",

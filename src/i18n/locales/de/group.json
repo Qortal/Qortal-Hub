@@ -207,6 +207,9 @@
     "unread_reply": "Ungelesene Antwort",
     "write_not_allowed": "Du kannst in diesem Kanal nicht schreiben"
   },
+  "chat_keys": {
+    "check_failed": "der Gruppenschlüssel konnte nicht geprüft werden."
+  },
   "context_menu": {
     "about_group": "Über die Gruppe",
     "change_group_avatar": "Gruppen-Avatar ändern",

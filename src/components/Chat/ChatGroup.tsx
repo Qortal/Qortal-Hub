@@ -1423,6 +1423,9 @@ export const ChatGroup = ({
   reticulumCalendarTarget = null,
   onReticulumCalendarOpenChange,
   isGroupOwner = false,
+  // The private group's key state from Group's key loader (null for a
+  // public group): read by the encrypted-chat states.
+  groupKeyState = null,
 }) => {
   const userInfo = useAtomValue(userInfoAtom);
   const balance = useAtomValue(balanceAtom);

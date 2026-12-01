@@ -207,6 +207,9 @@
     "unread_reply": "Risposta non letta",
     "write_not_allowed": "Non puoi scrivere in questo canale"
   },
+  "chat_keys": {
+    "check_failed": "impossibile verificare la chiave del gruppo."
+  },
   "context_menu": {
     "about_group": "Informazioni sul gruppo",
     "change_group_avatar": "Cambia l'avatar del gruppo",

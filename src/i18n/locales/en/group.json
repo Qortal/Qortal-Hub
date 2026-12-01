@@ -207,6 +207,9 @@
     "unread_reply": "Unread reply",
     "write_not_allowed": "You cannot write in this channel"
   },
+  "chat_keys": {
+    "check_failed": "couldn't check the group key."
+  },
   "context_menu": {
     "about_group": "About Group",
     "change_group_avatar": "Change group avatar",

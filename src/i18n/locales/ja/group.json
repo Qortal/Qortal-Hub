@@ -207,6 +207,9 @@
     "unread_reply": "未読の返信",
     "write_not_allowed": "このチャンネルには書き込めません"
   },
+  "chat_keys": {
+    "check_failed": "グループの鍵を確認できませんでした。"
+  },
   "context_menu": {
     "about_group": "グループについて",
     "change_group_avatar": "グループのアバターを変更",

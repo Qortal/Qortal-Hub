@@ -207,6 +207,9 @@
     "unread_reply": "رد غير مقروء",
     "write_not_allowed": "لا يمكنك الكتابة في هذه القناة"
   },
+  "chat_keys": {
+    "check_failed": "مقدرناش نتأكد من مفتاح الجروب."
+  },
   "context_menu": {
     "about_group": "عن الجروب",
     "change_group_avatar": "تغيير صورة الجروب",

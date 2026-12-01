@@ -887,6 +887,49 @@ declare global {
         success: boolean;
         error?: string;
       }>;
+      /**
+       * Hands Q-Chat keys to main for the signed-in account (Hub's own
+       * window only). Keys are base64 of 32 bytes.
+       */
+      setE2eKeys: (input: {
+        account?: string;
+        dm?: { conversationId: string; key: string }[];
+        group?: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+          key: string;
+          nonce?: string;
+        }[];
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        added?: {
+          conversations: string[];
+          groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+          rejected: number;
+        };
+      }>;
+      /** Main stored an envelope naming a key number above those it holds. */
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+        }) => void
+      ) => () => void;
+      /** The groups this PC's database records as encrypting. */
+      getE2eGroups: () => Promise<{
+        success: boolean;
+        groupIds: number[];
+        error?: string;
+      }>;
+      /** Records that a group encrypts (never removed). */
+      markE2eGroup: (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) => Promise<{ success: boolean; error?: string }>;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,

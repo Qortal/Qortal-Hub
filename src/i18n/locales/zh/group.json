@@ -207,6 +207,9 @@
     "unread_reply": "未读回复",
     "write_not_allowed": "你无法在此频道发言"
   },
+  "chat_keys": {
+    "check_failed": "无法检查群组密钥。"
+  },
   "context_menu": {
     "about_group": "关于群组",
     "change_group_avatar": "更改群组头像",

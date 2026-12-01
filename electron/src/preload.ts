@@ -1899,6 +1899,49 @@ try {
           success: boolean;
           error?: string;
         }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as { groupId: number; scope: 'g' | 'a'; keyNumber: number }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -3103,6 +3146,49 @@ try {
           success: boolean;
           error?: string;
         }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as { groupId: number; scope: 'g' | 'a'; keyNumber: number }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,

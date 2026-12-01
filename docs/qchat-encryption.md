@@ -254,6 +254,115 @@ through `src/utils/reticulumOpenedPayload.ts`:
 - An opened payload can't set the envelope's fields, the payload state or the
   chat item's own marks (`reticulumEventEnvelope.ts`).
 
+## How a Hub gets its keys
+
+Keys reach main only from Hub's own window, through four IPC calls
+(`electron/src/reticulum-chat-e2e-ipc.ts`; renderer side
+`src/lib/reticulum/e2eKeysBridge.ts`), each refused for any other window or
+frame:
+
+- `setE2eKeys({ account, dm, group })` hands main DM conversation keys and
+  group or admin key list entries. Every entry is checked and copied field
+  by field (a key is the canonical base64 of 32 bytes; a conversation ID is
+  64 hex characters); one with a wrong shape is left out and counted as
+  rejected. Keys are taken only for the account registered with
+  `setLocalDmAddresses` since the last sign-out, and never while Hub is
+  locked: the renderer sends none then, and main refuses them.
+- `onKeysNeeded` tells Hub's window that main stored an envelope naming a key
+  number above the highest it holds for that list. Main asks at most once
+  per list every 3 minutes, never while locked, and never for the admin key
+  list of a group the account doesn't admin.
+- `getE2eGroups()` and `markE2eGroup(groupId, reason)` read and set the
+  record that a group encrypts (`rchat_e2e_groups`, shared by every account
+  and Hub on the PC, never removed). Hub sets it when a group's merged key
+  list has an entry with `recipients`, or a validated key notice came, and
+  main sets it when it stores a group envelope. A failed read is kept apart
+  from "not marked" (`getE2eMarkedGroupsResult`).
+
+Main drops every key on lock, sign-out and account switch, also when the
+signed-in account is removed without a sign-out. A main process that starts
+again holds none: Hub's window hands them over again when Reticulum chat
+becomes ready.
+
+### DM keys
+
+- `deriveReticulumDmKey({ peerAddress, peerPublicKey })` runs in the
+  background code, where the account's private key is, for Hub's own window
+  only. The peer's public key must derive the peer's address; X25519 of the
+  two converted keys must not be all zero. The private key, the shared
+  secret and the key it made are zeroed once the answer is sent. A self-DM
+  uses the account's own public key as the peer's.
+- `getReticulumDmKey(...)` (`src/lib/reticulum/e2eDmKeys.ts`) caches each key
+  per account and conversation, hands it to main and answers only once main
+  holds it, so main can open the sent copy and the replies. A key main
+  refused stays cached and is handed over again. A key derived for another
+  account than the caller named, or finished after the keys were dropped, is
+  thrown away.
+- `useReticulumDmKeys` (mounted in `App.tsx`, main window only) derives the
+  keys of the conversations in the DM list when it loads, newest first. The
+  peer's key comes only from this PC, from the peer's own signed DMs: nothing
+  is asked of the node, so the DM list isn't revealed to it. A conversation
+  whose peer key isn't known here gets its key when it is opened.
+- The renderer's keys are dropped and zeroed on lock, sign-out and account
+  switch, and derived again after unlock.
+
+### Group keys
+
+- `loadGroupKeyUnion(groupId, scope)` (`src/components/Group/groupKeyUnionLoader.ts`)
+  reads one key list: the group key (`g`, `symmetric-qchat-group-<id>`) or
+  the admin key (`a`, `admins-symmetric-qchat-group-<id>`). It opens every
+  current admin's key file, found by the admins' registered names (no search
+  without one: `no_admin_names`; a file under any other name is left out), and
+  the key files this account opened before, which Hub keeps sealed, as
+  downloaded, per account (`groupKeyFileStore.ts`: only the files that hold a
+  key no newer file holds, at most 8 per list). So a key whose only publisher
+  stopped being an admin, or that a file published from an older copy lacks,
+  isn't lost.
+- Every entry is checked (`validGroupKeyEntries`) and kept whole. Entries are
+  told apart by number and fingerprint (`groupKeyUnion.ts`): two keys published
+  under one number are both kept and reported as a collision, and a key found
+  in several files keeps the newest file's entry, with any field it lacks
+  (a 2024 `nonce`) filled in from an older copy.
+- The answer is `ok` (the newest current file opened, or there is none and a
+  kept file did), `not_in_file` (the newest file holds no copy for this
+  account), `no_file` (every search succeeded and found nothing),
+  `no_admin_names` or `network` (couldn't check). Every answer carries the
+  keys this account can open, so a member left out of the newest file still
+  reads older messages. A file that doesn't open for this account is told
+  apart by a code (`not_in_key_file`, `groupKeyFileErrors.ts`), never by the
+  error's text.
+- The loader (`groupE2eKeyLoader.ts`, run by `useGroupE2eKeyLoader` in
+  `Group.tsx` while Reticulum chat is on) keeps the lists of every private
+  group the account is in, and the admin key where it is an admin, and hands
+  them to main. It loads a list again every 10 to 15 minutes; every 2
+  minutes while, in a group that encrypts (or whose record couldn't be read),
+  the list doesn't cover this account, couldn't be checked or has no file; on
+  a validated key notice (the `qchatGroupKeyNotice` event); and when main
+  names a key number above the highest it holds (at most once per group every
+  3 minutes, a request inside that window waiting for its end, then every 2
+  minutes for up to 30 minutes until the key is held). At most 3 loads run at
+  a time. While Hub is locked it loads nothing and holds no opened key; a
+  sign-out or another account drops everything.
+- Each list is handed to main in its own call, at most its 1,024 highest keys
+  (all main keeps). A hand-over main refuses (Reticulum chat starting, the
+  account not registered there yet) is tried again every 15 seconds, 8 times,
+  and again when main says it is ready.
+- Key states per list: `loading`, `covered`, `not_covered`, `no_key` (no file,
+  and the group is known not to encrypt; for both lists) and `error` (Core or
+  QDN didn't answer, no admin has a name, a newer key file than the one last
+  read couldn't be read, or no file was found for a group that encrypts or
+  whose record couldn't be read). An error is never taken for "no key". A
+  group key entry with `recipients` records the group as encrypting.
+- Requests have time limits (20 s for the admin list and the search, 60 s for
+  a download, body included), and a file larger than 16 MiB of base64 isn't
+  read. A file whose recipient count doesn't fit its size is refused before
+  any decryption is tried. Kept files: at most 256 KiB each and 1 MiB per
+  account.
+- The chat gets the selected private group's states (`groupKeyState`). For a
+  group that encrypts, a failed check says "Couldn't check the group key"
+  above the chat, with Retry. The old key panel (`groupSectionUsesSecretKey`)
+  still never covers Reticulum chat.
+
 ## What stays readable
 
 | Field                                              | Why                                                    |

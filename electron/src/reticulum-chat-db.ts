@@ -16571,6 +16571,19 @@ export class ReticulumChatDatabase {
     return Number(row?.group_id) === groupId;
   }
 
+  /** Every group recorded as encrypting, lowest ID first. */
+  listE2eGroupIds(limit = 100_000): number[] {
+    const rows = this.e2eStatement(
+      `SELECT group_id FROM rchat_e2e_groups ORDER BY group_id LIMIT ?`
+    ).all(Math.max(1, Math.floor(limit))) as Array<{ group_id?: unknown }>;
+    const groupIds: number[] = [];
+    for (const row of rows) {
+      const groupId = Number(row?.group_id);
+      if (Number.isSafeInteger(groupId) && groupId > 0) groupIds.push(groupId);
+    }
+    return groupIds;
+  }
+
   markE2eGroup(groupId: number, reason: string, now = Date.now()): void {
     if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
     this.e2eStatement(

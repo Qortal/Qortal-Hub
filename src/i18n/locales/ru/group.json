@@ -207,6 +207,9 @@
     "unread_reply": "Непрочитанный ответ",
     "write_not_allowed": "Вы не можете писать в этом канале"
   },
+  "chat_keys": {
+    "check_failed": "не удалось проверить ключ группы."
+  },
   "context_menu": {
     "about_group": "О группе",
     "change_group_avatar": "Изменить аватар группы",

@@ -127,6 +127,7 @@ import {
 import { CoreSetup } from './components/CoreSetup.tsx';
 import { usePresence } from './hooks/usePresence';
 import { useReticulumDmAccountRegistration } from './hooks/useReticulumDmAccountRegistration';
+import { useReticulumDmKeys } from './hooks/useReticulumDmKeys';
 import { useAuth } from './hooks/useAuth.tsx';
 import type { extStates } from './types/app';
 import { AppContextInterface, QORTAL_APP_CONTEXT } from './context/AppContext';
@@ -764,6 +765,15 @@ function App() {
   }, [rawWallet]);
 
   useReticulumDmAccountRegistration({
+    managed: isMainWindow,
+    authenticated: extState === 'authenticated',
+    enabled: reticulumEnabled && reticulumChatEnabled,
+    address,
+  });
+
+  // DM conversation keys for main (docs/qchat-encryption.md); dropped on
+  // lock, sign-out and account switch.
+  useReticulumDmKeys({
     managed: isMainWindow,
     authenticated: extState === 'authenticated',
     enabled: reticulumEnabled && reticulumChatEnabled,

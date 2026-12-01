@@ -207,6 +207,9 @@
     "unread_reply": "Lugemata vastus",
     "write_not_allowed": "Sa ei saa selles kanalis kirjutada"
   },
+  "chat_keys": {
+    "check_failed": "rühma võtit ei õnnestunud kontrollida."
+  },
   "context_menu": {
     "about_group": "Rühma teave",
     "change_group_avatar": "Muuda rühma avatari",

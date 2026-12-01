@@ -207,6 +207,9 @@
     "unread_reply": "Lukematon vastaus",
     "write_not_allowed": "Et voi kirjoittaa tähän kanavaan"
   },
+  "chat_keys": {
+    "check_failed": "ryhmän avainta ei voitu tarkistaa."
+  },
   "context_menu": {
     "about_group": "Tietoja ryhmästä",
     "change_group_avatar": "Vaihda ryhmän profiilikuva",

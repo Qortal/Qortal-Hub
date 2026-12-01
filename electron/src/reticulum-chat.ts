@@ -66,6 +66,7 @@ import {
 } from './reticulum-chat-db';
 import {
   ReticulumChatE2eKeyStore,
+  type ReticulumChatE2eKeysAdded,
   type ReticulumChatE2eKeysInput,
   type ReticulumChatOpenedPayload,
   type ReticulumChatPayloadState,
@@ -257,6 +258,15 @@ export type ReticulumChatSetE2eKeysResult = {
   conversations: number;
   groups: number;
   rejected: number;
+  /** What was new: the conversations and group lists that got a key. */
+  added?: ReticulumChatE2eKeysAdded;
+};
+
+export type ReticulumChatE2eGroupMarkReason = 'recipients' | 'key_notice';
+
+export type ReticulumChatMarkE2eGroupResult = {
+  ok: boolean;
+  reason?: 'closed' | 'locked' | 'no_account' | 'invalid';
 };
 
 const RETICULUM_CHAT_EVENT_WIRE_FIELDS = [
@@ -10093,6 +10103,9 @@ export class ReticulumChatManager extends EventEmitter {
       nextAddresses.size === this.localDmAddresses.size &&
       [...nextAddresses].every((address) => this.localDmAddresses.has(address));
     if (unchanged) return;
+    // Keys belong to one signed-in account: gone with it, also on sign-out.
+    const keyAccount = this.e2eKeys.keyAccount;
+    if (keyAccount && !nextAddresses.has(keyAccount)) this.dropE2eKeys();
     const replacesAuthenticatedAccount =
       this.localDmAddresses.size > 0 && nextAddresses.size > 0;
     if (replacesAuthenticatedAccount) {
@@ -11254,6 +11267,7 @@ export class ReticulumChatManager extends EventEmitter {
       conversations: added.conversations.length,
       groups: added.groupScopes.length,
       rejected: added.rejected,
+      added,
     };
   }
 
@@ -11274,6 +11288,42 @@ export class ReticulumChatManager extends EventEmitter {
 
   isLocked(): boolean {
     return this.e2eLocked;
+  }
+
+  /** Whether Hub's window last said the signed-in account admins `groupId`. */
+  isLocalGroupAdmin(groupId: number): boolean {
+    return this.localGroupAdminIds.has(groupId);
+  }
+
+  /** The groups this PC's database records as encrypting. */
+  getE2eGroupIds(): number[] {
+    return this.db.listE2eGroupIds();
+  }
+
+  /**
+   * Records that a group encrypts, for Hub's window: its merged key list has
+   * an entry with `recipients`, or a validated key notice came for it. The
+   * record is shared by every account and Hub on this PC and never removed.
+   * Refused while locked or signed out.
+   */
+  markE2eGroup(
+    groupId: number,
+    reason: ReticulumChatE2eGroupMarkReason
+  ): ReticulumChatMarkE2eGroupResult {
+    if (this.isClosed) return { ok: false, reason: 'closed' };
+    if (this.e2eLocked) return { ok: false, reason: 'locked' };
+    if (this.localDmAddresses.size === 0) {
+      return { ok: false, reason: 'no_account' };
+    }
+    if (
+      !Number.isSafeInteger(groupId) ||
+      groupId <= 0 ||
+      (reason !== 'recipients' && reason !== 'key_notice')
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
+    this.db.markE2eGroup(groupId, reason, this.now());
+    return { ok: true };
   }
 
   /**
