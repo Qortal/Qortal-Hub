@@ -70,6 +70,7 @@ import {
 } from '../../utils/qChatViewContextSuppression';
 import { MAX_NOTIFICATION_PREVIEW_CHARS } from '../../constants/notificationConstants';
 import qortPng from '../../assets/qort.png';
+import { useGroupAccessNotifications } from './useGroupAccessNotifications';
 
 /**
  * Ask the shared gate whether this handler may present this kind for this event.
@@ -204,6 +205,9 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const globalNotifFormRef = useRef(globalNotifForm);
   globalNotifFormRef.current = globalNotifForm;
+
+  // Join requests and members waiting for the group key, for admins.
+  useGroupAccessNotifications(myAddress);
 
   const [socketOpen, setSocketOpen] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);

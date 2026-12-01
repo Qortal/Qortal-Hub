@@ -3,6 +3,17 @@
   "2_overview": "2. Visão Geral",
   "3_groups": "3. Grupos Qortal",
   "4_obtain_qort": "4. Obtendo QORTs",
+  "access_requests": {
+    "asked_while_away": "{{name}} pediu para entrar em {{group}} enquanto você estava fora",
+    "asks_to_join": "{{name}} pede para entrar em {{group}}",
+    "join_request_title": "Pedido de entrada",
+    "key_request_title": "Pedido da chave do grupo",
+    "many_ask_to_join_one": "{{count}} pessoa pede para entrar em {{group}}",
+    "many_ask_to_join_other": "{{count}} pessoas pedem para entrar em {{group}}",
+    "many_asked_while_away_one": "{{count}} pessoa pediu para entrar em {{group}} enquanto você estava fora",
+    "many_asked_while_away_other": "{{count}} pessoas pediram para entrar em {{group}} enquanto você estava fora",
+    "waiting_for_key": "{{name}} está esperando a chave do grupo em {{group}}"
+  },
   "action": {
     "add_promotion": "adicionar promoção",
     "ban": "banir membro do grupo",
@@ -776,6 +787,12 @@
     "offline": "offline",
     "park": "parque"
   },
+  "members_panel": {
+    "hide": "Ocultar membros",
+    "show": "Membros",
+    "with_join_requests_one": "Membros, {{count}} pedido de entrada pendente",
+    "with_join_requests_other": "Membros, {{count}} pedidos de entrada pendentes"
+  },
   "message": {
     "error": {
       "access_name": "não é possível enviar uma mensagem sem acesso ao seu nome",
@@ -786,7 +803,6 @@
       "group_promotion": "erro ao publicar a promoção. Por favor, tente novamente",
       "group_secret_key": "não é possível obter a chave secreta do grupo",
       "name_required": "por favor, forneça um nome",
-      "notify_admins": "tente notificar um administrador da lista abaixo:",
       "qortals_required": "você precisa de pelo menos {{ quantity }} QORTs para enviar uma mensagem",
       "thread_id": "não foi possível localizar o ID do tópico",
       "timeout_reward": "tempo limite ao aguardar confirmação de compartilhamento de recompensa",
@@ -921,11 +937,22 @@
     "all_messages_title": "New message in {{groupName}}",
     "hide_muted_channels": "Hide Muted Channels",
     "none": "none",
+    "notify_on_access_requests": "Notificar pedidos de entrada e da chave do grupo",
     "notify_on_reactions": "Notify on Reactions",
     "notify_on_replies": "notify on replies",
     "notify_on_welcome_posts": "notify on welcome posts",
     "only_mentions": "only @mentions",
     "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "Avisar os administradores",
+    "cooldown": "Você avisou os administradores há alguns minutos. Poderá fazer isso de novo um pouco mais tarde.",
+    "failed": "Não foi possível avisar os administradores. Tente novamente.",
+    "join_waiting": "Seu pedido de entrada está esperando um administrador.",
+    "key_hint": "Os administradores podem adicionar você à chave do grupo.",
+    "offline": "Nenhum administrador está online agora. Eles verão seu pedido quando abrirem o Hub.",
+    "sent_one": "Enviado para {{count}} administrador",
+    "sent_other": "Enviado para {{count}} administradores"
   },
   "onboarding": {
     "action": {

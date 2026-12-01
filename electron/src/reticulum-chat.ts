@@ -1382,6 +1382,42 @@ export type ReticulumChatReadCoverageWire = {
   v: [string];
 };
 
+/**
+ * Why a user asks a group's owner and admins for attention ("Notify the
+ * admins"): `j` = their join request is waiting, `r` = they are a member
+ * waiting to be added to the group key.
+ */
+export type ReticulumChatGroupAccessPingReason = 'j' | 'r';
+
+/**
+ * A signed note from one account to a group's owner and admins.
+ *
+ * It names no target: the sender reaches the admins' Hubs through their account
+ * leases, or along the group's interest routes. The group id travels on the
+ * outer wire (`g`) and is part of the signed fields.
+ */
+export type ReticulumChatGroupAccessPingWire = {
+  /** The reason. */
+  y: ReticulumChatGroupAccessPingReason;
+  /** When it was signed (ms). */
+  n: number;
+  /** Signer public key, base58. */
+  p: string;
+  /** Signature over the signed fields, base58. */
+  z: string;
+};
+
+/**
+ * An admin's Hub confirms a "Notify the admins" note to the hop it came from:
+ * the note's time and the start of its signature, which the sender matches.
+ */
+export type ReticulumChatGroupAccessConfirmWire = {
+  /** The note's `n`. */
+  n: number;
+  /** The note's `z`, first `RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_SIGNATURE_CHARS`. */
+  s: string;
+};
+
 export type ReticulumChatReadSyncAckWire = {
   y: 'g' | 'd';
   c: string;
@@ -1721,6 +1757,153 @@ export function verifyReticulumChatReadCoverageWire(
   }
 }
 
+/**
+ * Signed fields of a "Notify the admins" note.
+ *
+ * The signer adds `authorAddress` and `authorPublicKey`; the wallet's signing
+ * policy (`RCHAT_GROUP_ACCESS_PING_V1`) allows exactly these four keys.
+ */
+export function buildReticulumChatGroupAccessPingSignedFields(input: {
+  groupId: number;
+  reason: ReticulumChatGroupAccessPingReason;
+  timestamp: number;
+}): Record<string, unknown> {
+  return {
+    type: 'RCHAT_GROUP_ACCESS_PING_V1',
+    groupId: input.groupId,
+    reason: input.reason,
+    timestamp: input.timestamp,
+  };
+}
+
+function isGroupAccessPingReason(
+  value: unknown
+): value is ReticulumChatGroupAccessPingReason {
+  return value === 'j' || value === 'r';
+}
+
+/**
+ * Checks a note's shape and age and builds what its signature covers.
+ *
+ * Returns null for anything malformed, signed in the future (beyond the usual
+ * skew) or older than a control wire may be, so a copied note can't be replayed
+ * later. The signature itself is checked by the caller, off the main thread.
+ */
+export function reticulumChatGroupAccessPingSignatureMaterial(
+  groupId: number,
+  wire: unknown,
+  now = Date.now()
+):
+  | (ReticulumControlSignatureMaterial & {
+      reason: ReticulumChatGroupAccessPingReason;
+      signedAt: number;
+      authorPublicKey: string;
+    })
+  | null {
+  try {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return null;
+    if (!wire || typeof wire !== 'object' || Array.isArray(wire)) return null;
+    const note = wire as Partial<ReticulumChatGroupAccessPingWire>;
+    if (!isGroupAccessPingReason(note.y)) return null;
+    const signedAt = Number(note.n);
+    if (
+      !Number.isSafeInteger(signedAt) ||
+      signedAt <= 0 ||
+      signedAt > now + RETICULUM_CHAT_CONTROL_MAX_FUTURE_SKEW_MS ||
+      now - signedAt > RETICULUM_CHAT_CONTROL_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    if (
+      typeof note.p !== 'string' ||
+      note.p.length < 32 ||
+      note.p.length > 64 ||
+      typeof note.z !== 'string' ||
+      note.z.length < 32 ||
+      note.z.length > 128
+    ) {
+      return null;
+    }
+    const authorAddress = deriveAddressFromPublicKey(note.p);
+    if (!isValidQortalAddress(authorAddress)) return null;
+    const fields = {
+      ...buildReticulumChatGroupAccessPingSignedFields({
+        groupId,
+        reason: note.y,
+        timestamp: signedAt,
+      }),
+      authorAddress,
+      authorPublicKey: note.p,
+    };
+    return {
+      authorAddress,
+      authorPublicKey: note.p,
+      reason: note.y,
+      signedAt,
+      signedBytes: new Uint8Array(canonicalizeForSigning(fields)),
+      signature: new Uint8Array(base58Decode(note.z)),
+      publicKey: new Uint8Array(base58Decode(note.p)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** What matches a confirmation to the note it confirms. */
+function groupAccessConfirmKey(
+  groupId: number,
+  signedAt: number,
+  signature: string
+): string {
+  return `${groupId}:${signedAt}:${String(signature).slice(
+    0,
+    RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_SIGNATURE_CHARS
+  )}`;
+}
+
+/** Whether every admin a note went to has confirmed it. */
+function everyGroupAccessAdminConfirmed(pending: {
+  peers: Map<string, string>;
+  confirmed: Set<string>;
+}): boolean {
+  return [...new Set(pending.peers.values())].every((address) =>
+    pending.confirmed.has(address)
+  );
+}
+
+/** Verifies a "Notify the admins" note on this thread (tests and tools). */
+export function verifyReticulumChatGroupAccessPingWire(
+  groupId: number,
+  wire: unknown,
+  now = Date.now()
+): {
+  requesterAddress: string;
+  reason: ReticulumChatGroupAccessPingReason;
+  signedAt: number;
+} | null {
+  const material = reticulumChatGroupAccessPingSignatureMaterial(
+    groupId,
+    wire,
+    now
+  );
+  if (!material) return null;
+  try {
+    return verifyEd25519Detached(
+      material.signedBytes,
+      material.signature,
+      material.publicKey
+    )
+      ? {
+          requesterAddress: material.authorAddress,
+          reason: material.reason,
+          signedAt: material.signedAt,
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function verifyReticulumChatReadSyncWire(
   wire: ReticulumChatReadSyncWire,
   now = Date.now()
@@ -1949,6 +2132,18 @@ export type ReticulumChatWire =
   | { t: 'RCHAT'; k: 'hello_v3'; v: 3; f: ReticulumChatProtocolFeature[] }
   | { t: 'RCHAT'; k: 'read_sync'; w: ReticulumChatReadSyncWire }
   | { t: 'RCHAT'; k: 'read_cov'; w: ReticulumChatReadCoverageWire }
+  | {
+      t: 'RCHAT';
+      k: 'gaccess';
+      g: number;
+      w: ReticulumChatGroupAccessPingWire;
+    }
+  | {
+      t: 'RCHAT';
+      k: 'gaccess_ok';
+      g: number;
+      w: ReticulumChatGroupAccessConfirmWire;
+    }
   | { t: 'RCHAT'; k: 'read_sync_ack'; w: ReticulumChatReadSyncAckWire }
   | { t: 'RCHAT'; k: 'call_history'; w: ReticulumDirectCallHistoryWire }
   | {
@@ -2388,11 +2583,44 @@ export interface ReticulumChatManagerOptions {
     address: string
   ) => Promise<boolean | null>;
   validateGroupAdmin?: (groupId: number, address: string) => Promise<boolean>;
+  /**
+   * Whether Core lists an open join request from `address` for the group.
+   * Null when Core can't be asked; the caller then treats it as "no".
+   */
+  validateGroupJoinRequest?: (
+    groupId: number,
+    address: string
+  ) => Promise<boolean | null>;
   getVerifiedReticulumPeers?: () => ReticulumChatVerifiedTransportPeer[];
   getAccountEndpointLeases?: () => ReticulumChatAccountEndpointLease[];
   hasGoodOverlayHealth?: () => boolean;
   resourceStore?: ReticulumResourceStore | null;
 }
+
+/** What `sendGroupAccessPing` reports back to the renderer. */
+export type ReticulumChatGroupAccessPingResult =
+  | {
+      /** The note went out: to an admin's Hub, or along the group's routes. */
+      ok: true;
+      /**
+       * Admins (owner included) whose Hub took the note directly and
+       * confirmed it: it administers the group and Core vouched for the
+       * sender. Hubs without this change never confirm.
+       */
+      reachedAdmins: number;
+      /** Whether a copy also went out along the group's routes. */
+      routed: boolean;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'invalid'
+        | 'not-ready'
+        | 'signing-failed'
+        | 'cooldown'
+        | 'unsent';
+      retryAfterMs?: number;
+    };
 
 const RETICULUM_CHAT_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 const RETICULUM_CHAT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -2871,6 +3099,18 @@ const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_TTL_MS = 10 * 60_000;
 const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_MAX = 4096;
 const RETICULUM_CHAT_MEMBER_CACHE_TTL_MS = 5 * 60_000;
 const RETICULUM_CHAT_ADMIN_CACHE_TTL_MS = 30_000;
+/** A join request is approved or withdrawn often, so its answer is kept briefly. */
+const RETICULUM_CHAT_JOIN_REQUEST_CACHE_TTL_MS = 60_000;
+/** One "Notify the admins" per group and reason from this Hub's account. */
+export const RETICULUM_CHAT_GROUP_ACCESS_PING_COOLDOWN_MS = 10 * 60_000;
+/** An admin's Hub shows one note per group, requester and reason in this time. */
+export const RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS = 6 * 60 * 60_000;
+const RETICULUM_CHAT_GROUP_ACCESS_PING_MAX_TARGETS = 64;
+/** How long a sender waits for the admins' Hubs to confirm a note. */
+const RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_WAIT_MS = 8_000;
+/** How much of the note's signature a confirmation carries. */
+const RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_SIGNATURE_CHARS = 24;
+const RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX = 4_096;
 const RETICULUM_CHAT_VALIDATION_UNAVAILABLE_RETRY_MS = 10_000;
 const RETICULUM_CHAT_VALIDATION_UNAVAILABLE_MAX = 4_096;
 const RETICULUM_CHAT_METADATA_PROJECTION_RETRY_MS = 30_000;
@@ -7255,6 +7495,10 @@ export class ReticulumChatManager extends EventEmitter {
     groupId: number,
     address: string
   ) => Promise<boolean>;
+  private validateGroupJoinRequest?: (
+    groupId: number,
+    address: string
+  ) => Promise<boolean | null>;
   private getVerifiedReticulumPeers?: () => ReticulumChatVerifiedTransportPeer[];
   private getAccountEndpointLeases?: () => ReticulumChatAccountEndpointLease[];
   private hasGoodOverlayHealth?: () => boolean;
@@ -7320,6 +7564,42 @@ export class ReticulumChatManager extends EventEmitter {
     Promise<boolean | null>
   >();
   private groupMemberValidationUnavailableUntil = new Map<string, number>();
+  private groupJoinRequestValidationCache = new Map<
+    string,
+    { isJoiner: boolean; expiresAt: number }
+  >();
+  private groupJoinRequestValidationInflight = new Map<
+    string,
+    Promise<boolean | null>
+  >();
+  /** "Notify the admins" notes already handled, keyed by group and signed body. */
+  private recentInboundGroupAccessPings = new Map<string, number>();
+  /** Per (local admin, group, requester, reason): last shown, and how many since. */
+  private groupAccessRequestsShown = new Map<
+    string,
+    { shownAt: number; coalesced: number }
+  >();
+  /** Per (signer, group, reason): when this Hub last sent a note. */
+  private groupAccessPingsSent = new Map<string, number>();
+  /**
+   * Notes this Hub sent and waits to hear back about: the peers it sent each
+   * one to directly (with the admin each belongs to), and the admins whose Hub
+   * confirmed it.
+   */
+  private pendingGroupAccessConfirms = new Map<
+    string,
+    {
+      peers: Map<string, string>;
+      confirmed: Set<string>;
+      /** Still sending: more admins may be added. */
+      sending: boolean;
+      settle: () => void;
+    }
+  >();
+  private groupAccessConfirmWaitMs =
+    RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_WAIT_MS;
+  /** Per (signer, group, reason): a note being sent now. */
+  private groupAccessPingsInFlight = new Set<string>();
   private groupAdminValidationCache = new Map<
     string,
     { isAdmin: boolean; expiresAt: number }
@@ -8078,6 +8358,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.signLocalFields = options.signLocalFields;
     this.validateGroupMember = options.validateGroupMember;
     this.validateGroupAdmin = options.validateGroupAdmin;
+    this.validateGroupJoinRequest = options.validateGroupJoinRequest;
     this.getVerifiedReticulumPeers = options.getVerifiedReticulumPeers;
     this.getAccountEndpointLeases = options.getAccountEndpointLeases;
     this.hasGoodOverlayHealth = options.hasGoodOverlayHealth;
@@ -8808,6 +9089,7 @@ export class ReticulumChatManager extends EventEmitter {
       | 'signLocalFields'
       | 'validateGroupMember'
       | 'validateGroupAdmin'
+      | 'validateGroupJoinRequest'
       | 'getVerifiedReticulumPeers'
       | 'getAccountEndpointLeases'
       | 'hasGoodOverlayHealth'
@@ -8824,6 +9106,10 @@ export class ReticulumChatManager extends EventEmitter {
     this.signLocalFields = options.signLocalFields;
     this.validateGroupMember = options.validateGroupMember;
     this.validateGroupAdmin = options.validateGroupAdmin;
+    if (this.validateGroupJoinRequest !== options.validateGroupJoinRequest) {
+      this.groupJoinRequestValidationCache.clear();
+    }
+    this.validateGroupJoinRequest = options.validateGroupJoinRequest;
     this.getVerifiedReticulumPeers = options.getVerifiedReticulumPeers;
     this.getAccountEndpointLeases = options.getAccountEndpointLeases;
     this.hasGoodOverlayHealth = options.hasGoodOverlayHealth;
@@ -8979,6 +9265,16 @@ export class ReticulumChatManager extends EventEmitter {
     this.metadataPublicSnapshotCache.clear();
     this.groupMemberValidationInflight.clear();
     this.groupMemberValidationUnavailableUntil.clear();
+    this.groupJoinRequestValidationCache.clear();
+    this.groupJoinRequestValidationInflight.clear();
+    this.recentInboundGroupAccessPings.clear();
+    this.groupAccessRequestsShown.clear();
+    this.groupAccessPingsSent.clear();
+    this.groupAccessPingsInFlight.clear();
+    for (const pending of this.pendingGroupAccessConfirms.values()) {
+      pending.settle();
+    }
+    this.pendingGroupAccessConfirms.clear();
     this.groupAdminValidationInflight.clear();
     this.groupAdminValidationUnavailableUntil.clear();
     this.resourceFindRoutes.clear();
@@ -19032,6 +19328,19 @@ export class ReticulumChatManager extends EventEmitter {
           peerHash
         );
         return;
+      case 'gaccess': {
+        const accessGroupId = Number(wire.g);
+        if (!Number.isSafeInteger(accessGroupId) || accessGroupId <= 0) return;
+        void this.handleGroupAccessPing(
+          accessGroupId,
+          wire as Extract<ReticulumChatWire, { k: 'gaccess' }>,
+          peerHash
+        );
+        return;
+      }
+      case 'gaccess_ok':
+        this.handleGroupAccessConfirm(wire, peerHash);
+        return;
       case 'read_sync_ack':
         this.handleReadSyncAck(
           wire as Extract<ReticulumChatWire, { k: 'read_sync_ack' }>,
@@ -20316,6 +20625,379 @@ export class ReticulumChatManager extends EventEmitter {
     this.emitSummaryChanged(height.groupId, undefined, {
       readStateChanged: true,
     });
+  }
+
+  /**
+   * "Notify the admins" from a user to a group's owner and admins.
+   *
+   * Signs `RCHAT_GROUP_ACCESS_PING_V1` with this Hub's account and sends it to
+   * every target's account leases, and waits a few seconds for their Hubs to
+   * confirm it: an admin counts as reached only then. When no admin's Hub
+   * confirmed it, a copy goes along the group's interest routes, which a
+   * non-member's Hub has too. One note per account, group and reason every
+   * `RETICULUM_CHAT_GROUP_ACCESS_PING_COOLDOWN_MS`.
+   */
+  async sendGroupAccessPing(
+    groupId: number,
+    reason: ReticulumChatGroupAccessPingReason,
+    targetAddresses: readonly string[]
+  ): Promise<ReticulumChatGroupAccessPingResult> {
+    if (
+      !Number.isSafeInteger(groupId) ||
+      groupId <= 0 ||
+      !isGroupAccessPingReason(reason) ||
+      !Array.isArray(targetAddresses)
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const targets = [
+      ...new Set(
+        targetAddresses
+          .filter((address): address is string => typeof address === 'string')
+          .map((address) => address.trim())
+          .filter((address) => isValidQortalAddress(address))
+      ),
+    ].slice(0, RETICULUM_CHAT_GROUP_ACCESS_PING_MAX_TARGETS);
+    if (targets.length === 0) return { ok: false, reason: 'invalid' };
+    const signer = this.signLocalFields;
+    if (!this.bridge || !signer || this.isClosed) {
+      return { ok: false, reason: 'not-ready' };
+    }
+    const signedAt = this.now();
+    const unsignedWire: Extract<ReticulumChatWire, { k: 'gaccess' }> = {
+      t: 'RCHAT',
+      k: 'gaccess',
+      g: groupId,
+      w: {
+        y: reason,
+        n: signedAt,
+        // Worst-case widths, so the size check is a true upper bound.
+        p: '1'.repeat(44),
+        z: '1'.repeat(88),
+      },
+    };
+    if (!wireFitsReticulumChat(unsignedWire)) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const signed = await signer(
+      buildReticulumChatGroupAccessPingSignedFields({
+        groupId,
+        reason,
+        timestamp: signedAt,
+      })
+    ).catch(() => null);
+    if (this.isClosed) return { ok: false, reason: 'not-ready' };
+    if (
+      !signed?.signature ||
+      !signed.authorPublicKey ||
+      !signed.authorAddress
+    ) {
+      return { ok: false, reason: 'signing-failed' };
+    }
+    const cooldownKey = `${signed.authorAddress}:${groupId}:${reason}`;
+    const lastSentAt = this.groupAccessPingsSent.get(cooldownKey) ?? 0;
+    const sinceLast = this.now() - lastSentAt;
+    if (
+      lastSentAt > 0 &&
+      sinceLast < RETICULUM_CHAT_GROUP_ACCESS_PING_COOLDOWN_MS
+    ) {
+      return {
+        ok: false,
+        reason: 'cooldown',
+        retryAfterMs: RETICULUM_CHAT_GROUP_ACCESS_PING_COOLDOWN_MS - sinceLast,
+      };
+    }
+    // One at a time: a second press while the first waits is the same note.
+    if (this.groupAccessPingsInFlight.has(cooldownKey)) {
+      return { ok: false, reason: 'cooldown' };
+    }
+    const wire: Extract<ReticulumChatWire, { k: 'gaccess' }> = {
+      ...unsignedWire,
+      w: {
+        ...unsignedWire.w,
+        p: signed.authorPublicKey,
+        z: signed.signature,
+      },
+    };
+    if (!wireFitsReticulumChat(wire)) return { ok: false, reason: 'invalid' };
+    this.groupAccessPingsInFlight.add(cooldownKey);
+    try {
+      return await this.deliverGroupAccessPing(
+        groupId,
+        wire,
+        targets,
+        signed.authorAddress,
+        cooldownKey
+      );
+    } finally {
+      this.groupAccessPingsInFlight.delete(cooldownKey);
+    }
+  }
+
+  /** Sends a signed note to the admins' Hubs and waits for them to confirm. */
+  private async deliverGroupAccessPing(
+    groupId: number,
+    wire: Extract<ReticulumChatWire, { k: 'gaccess' }>,
+    targets: string[],
+    signerAddress: string,
+    cooldownKey: string
+  ): Promise<ReticulumChatGroupAccessPingResult> {
+    const localPeer = this.localPeerHash();
+    const confirmKey = groupAccessConfirmKey(groupId, wire.w.n, wire.w.z);
+    let settle: () => void = () => undefined;
+    const allConfirmed = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const pending = {
+      peers: new Map<string, string>(),
+      confirmed: new Set<string>(),
+      sending: true,
+      settle,
+    };
+    this.pendingGroupAccessConfirms.set(confirmKey, pending);
+    let reachedAdmins = 0;
+    try {
+      for (const target of targets) {
+        if (target === signerAddress) continue;
+        for (const peerHash of this.getVerifiedDmPeerHashes(target)) {
+          if (localPeer && peerHash === localPeer) continue;
+          if (this.isClosed) return { ok: false, reason: 'not-ready' };
+          // Recorded first: a confirmation can arrive before the send returns.
+          pending.peers.set(peerHash, target);
+          const result = await this.sendToPeerOnce(peerHash, wire);
+          if (!result.ok) pending.peers.delete(peerHash);
+        }
+      }
+      pending.sending = false;
+      if (everyGroupAccessAdminConfirmed(pending)) pending.settle();
+      if (pending.peers.size > 0 && !this.isClosed) {
+        // Hubs without this change take the note and drop it unread: only a
+        // confirmation says an admin's Hub read it.
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        await Promise.race([
+          allConfirmed,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, this.groupAccessConfirmWaitMs);
+            timer.unref?.();
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+      }
+      reachedAdmins = pending.confirmed.size;
+    } finally {
+      this.pendingGroupAccessConfirms.delete(confirmKey);
+    }
+    if (this.isClosed) return { ok: false, reason: 'not-ready' };
+    const delivered = pending.peers.size > 0;
+    let routed = false;
+    if (reachedAdmins === 0 && !this.isClosed) {
+      const result = await this.sendGroupRoutedControl(groupId, wire, {
+        fallbackFanout: true,
+        context: 'group_access_ping',
+      });
+      routed = result.ok === true;
+    }
+    if (!delivered && !routed) {
+      return { ok: false, reason: 'unsent' };
+    }
+    this.groupAccessPingsSent.set(cooldownKey, this.now());
+    while (
+      this.groupAccessPingsSent.size > RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
+    ) {
+      const oldest = this.groupAccessPingsSent.keys().next().value as
+        | string
+        | undefined;
+      if (!oldest) break;
+      this.groupAccessPingsSent.delete(oldest);
+    }
+    return { ok: true, reachedAdmins, routed };
+  }
+
+  /**
+   * A "Notify the admins" note arrived.
+   *
+   * Acted on only when Core vouches for the signer: an open join request for
+   * `j`, membership for `r`. A vouched-for note is passed on along the group's
+   * interest routes, so it reaches admins behind other Hubs, and is shown here
+   * only when this Hub's account administers the group, at most once per
+   * requester and reason every `RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS`.
+   */
+  private async handleGroupAccessPing(
+    groupId: number,
+    wire: Extract<ReticulumChatWire, { k: 'gaccess' }>,
+    peerHash: string
+  ): Promise<void> {
+    const material = reticulumChatGroupAccessPingSignatureMaterial(
+      groupId,
+      wire.w,
+      this.now()
+    );
+    if (!material) return;
+    const inbound = this.routePeerHash(peerHash);
+    const isLocalAdminGroup = (): boolean =>
+      this.localGroupIds.has(groupId) &&
+      this.localGroupAdminIds.has(groupId) &&
+      Boolean(this.localGroupAddresses.get(groupId));
+    const hasNextHops = (): boolean =>
+      Boolean(inbound) &&
+      this.getGroupInterestNextHops(groupId, [inbound as string]).length > 0;
+    if (!isLocalAdminGroup() && !hasNextHops()) return;
+    if (material.authorAddress === this.localGroupAddresses.get(groupId)) {
+      return;
+    }
+    const verificationAdmission = this.inboundVerificationAdmission.admit({
+      trafficClass: 'sync',
+      immediatePeer: peerHash,
+      scope: `group:${groupId}:access`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!verificationAdmission.allowed) return;
+    const verified = await this.verifyControlSignatureOffMain(material);
+    // Null is local verification pressure: the note is dropped, not the peer.
+    if (verified !== true || this.isClosed) return;
+    const admission = this.inboundAdmission.admit({
+      trafficClass: 'sync',
+      account: material.authorAddress,
+      device: inbound ?? peerHash,
+      scope: `group:${groupId}:access`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!admission.allowed) return;
+    // Route-independent: the same note through two relays is handled once.
+    const dedupeKey = `${groupId}:${this.hashControlPayload({
+      g: groupId,
+      w: {
+        y: material.reason,
+        n: material.signedAt,
+        p: material.authorPublicKey,
+        z: wire.w.z,
+      },
+    })}`;
+    if (
+      this.markRecentOrDuplicate(
+        this.recentInboundGroupAccessPings,
+        dedupeKey,
+        RETICULUM_CHAT_CONTROL_MAX_AGE_MS +
+          RETICULUM_CHAT_CONTROL_MAX_FUTURE_SKEW_MS,
+        RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
+      )
+    ) {
+      return;
+    }
+    const vouched =
+      material.reason === 'j'
+        ? await this.isValidatedGroupJoiner(groupId, material.authorAddress)
+        : await this.isValidatedGroupMember(groupId, material.authorAddress);
+    if (this.isClosed) return;
+    if (vouched !== true) {
+      // Core couldn't be asked: a later copy may try again.
+      if (vouched == null) this.recentInboundGroupAccessPings.delete(dedupeKey);
+      return;
+    }
+    if (hasNextHops()) {
+      void this.forwardGroupControlToInterestRoutes(
+        'gaccess',
+        groupId,
+        {
+          t: 'RCHAT',
+          k: 'gaccess',
+          g: groupId,
+          w: {
+            y: material.reason,
+            n: material.signedAt,
+            p: material.authorPublicKey,
+            z: wire.w.z,
+          },
+        },
+        peerHash
+      );
+    }
+    if (!isLocalAdminGroup()) return;
+    const adminAddress = this.localGroupAddresses.get(groupId) ?? '';
+    if (!adminAddress || adminAddress === material.authorAddress) return;
+    // Tells the hop it came from that an admin's Hub has it. Only the sender
+    // waits for this; a relay has nothing waiting and drops it.
+    void this.sendToPeerOnce(peerHash, {
+      t: 'RCHAT',
+      k: 'gaccess_ok',
+      g: groupId,
+      w: {
+        n: material.signedAt,
+        s: wire.w.z.slice(
+          0,
+          RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_SIGNATURE_CHARS
+        ),
+      },
+    }).catch(() => undefined);
+    const shownKey = `${adminAddress}:${groupId}:${material.authorAddress}:${material.reason}`;
+    const now = this.now();
+    const shown = this.groupAccessRequestsShown.get(shownKey);
+    if (
+      shown &&
+      now - shown.shownAt < RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS
+    ) {
+      shown.coalesced += 1;
+      return;
+    }
+    this.groupAccessRequestsShown.delete(shownKey);
+    this.groupAccessRequestsShown.set(shownKey, { shownAt: now, coalesced: 0 });
+    while (
+      this.groupAccessRequestsShown.size >
+      RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
+    ) {
+      const oldest = this.groupAccessRequestsShown.keys().next().value as
+        | string
+        | undefined;
+      if (!oldest) break;
+      this.groupAccessRequestsShown.delete(oldest);
+    }
+    this.emit('groupAccessRequest', {
+      groupId,
+      adminAddress,
+      requesterAddress: material.authorAddress,
+      reason: material.reason === 'j' ? 'join' : 'key',
+      // Notes that arrived in the last interval and weren't shown.
+      coalesced: shown?.coalesced ?? 0,
+      receivedAt: now,
+    });
+  }
+
+  /**
+   * An admin's Hub confirmed a note this Hub sent. Counted only when it comes
+   * from a peer the note went to directly (that admin's account lease; the
+   * bridge authenticates the hop), for the admin that peer belongs to.
+   */
+  private handleGroupAccessConfirm(
+    wire: Record<string, unknown>,
+    peerHash: string
+  ): void {
+    const groupId = Number(wire.g);
+    const confirm = wire.w as Partial<ReticulumChatGroupAccessConfirmWire>;
+    if (
+      !Number.isSafeInteger(groupId) ||
+      groupId <= 0 ||
+      !confirm ||
+      typeof confirm !== 'object' ||
+      !Number.isSafeInteger(confirm.n) ||
+      typeof confirm.s !== 'string' ||
+      confirm.s.length !== RETICULUM_CHAT_GROUP_ACCESS_CONFIRM_SIGNATURE_CHARS
+    ) {
+      return;
+    }
+    const pending = this.pendingGroupAccessConfirms.get(
+      groupAccessConfirmKey(groupId, confirm.n as number, confirm.s)
+    );
+    if (!pending) return;
+    const peer =
+      this.routePeerHash(peerHash) ??
+      this.normalizeResourcePeerHash(peerHash) ??
+      '';
+    const admin = peer ? pending.peers.get(peer) : undefined;
+    if (!admin) return;
+    pending.confirmed.add(admin);
+    if (!pending.sending && everyGroupAccessAdminConfirmed(pending)) {
+      pending.settle();
+    }
   }
 
   private handleReadSyncAck(
@@ -28897,6 +29579,71 @@ export class ReticulumChatManager extends EventEmitter {
     } finally {
       if (this.groupMemberValidationInflight.get(cacheKey) === validation) {
         this.groupMemberValidationInflight.delete(cacheKey);
+      }
+    }
+  }
+
+  /**
+   * Whether Core lists an open join request from `address` for the group.
+   *
+   * Fails closed: without a validator, or when Core can't be asked, the answer
+   * is not "yes". Unlike membership there is no local fallback, because a Hub
+   * holds no join-request list of its own.
+   */
+  private async isValidatedGroupJoiner(
+    groupId: number,
+    address: string
+  ): Promise<boolean | null> {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return false;
+    if (typeof address !== 'string') return false;
+    const normalizedAddress = address.trim();
+    if (!normalizedAddress || !isValidQortalAddress(normalizedAddress)) {
+      return false;
+    }
+    if (!this.validateGroupJoinRequest) return false;
+    const cacheKey = `${groupId}:${normalizedAddress}`;
+    const cached = this.groupJoinRequestValidationCache.get(cacheKey);
+    if (cached && cached.expiresAt > this.now()) return cached.isJoiner;
+    if (cached) this.groupJoinRequestValidationCache.delete(cacheKey);
+    const existing = this.groupJoinRequestValidationInflight.get(cacheKey);
+    if (existing) return existing;
+    const validator = this.validateGroupJoinRequest;
+    const validation = (async (): Promise<boolean | null> => {
+      let isJoiner: boolean | null = null;
+      try {
+        isJoiner = (await validator(groupId, normalizedAddress)) ?? null;
+      } catch (err) {
+        loggerWarn(
+          `[ReticulumChat] Join request validation failed for group=${groupId}:`,
+          err
+        );
+        return null;
+      }
+      if (isJoiner == null) return null;
+      if (this.validateGroupJoinRequest !== validator) return null;
+      this.groupJoinRequestValidationCache.set(cacheKey, {
+        isJoiner,
+        expiresAt: this.now() + RETICULUM_CHAT_JOIN_REQUEST_CACHE_TTL_MS,
+      });
+      while (
+        this.groupJoinRequestValidationCache.size >
+        RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
+      ) {
+        const oldest = this.groupJoinRequestValidationCache.keys().next()
+          .value as string | undefined;
+        if (!oldest) break;
+        this.groupJoinRequestValidationCache.delete(oldest);
+      }
+      return isJoiner;
+    })();
+    this.groupJoinRequestValidationInflight.set(cacheKey, validation);
+    try {
+      return await validation;
+    } finally {
+      if (
+        this.groupJoinRequestValidationInflight.get(cacheKey) === validation
+      ) {
+        this.groupJoinRequestValidationInflight.delete(cacheKey);
       }
     }
   }
@@ -44815,6 +45562,7 @@ export function startReticulumChatManager(
     | 'signLocalFields'
     | 'validateGroupMember'
     | 'validateGroupAdmin'
+    | 'validateGroupJoinRequest'
     | 'getVerifiedReticulumPeers'
     | 'getAccountEndpointLeases'
     | 'hasGoodOverlayHealth'
@@ -44832,6 +45580,7 @@ export function startReticulumChatManager(
     signLocalFields: options.signLocalFields,
     validateGroupMember: options.validateGroupMember,
     validateGroupAdmin: options.validateGroupAdmin,
+    validateGroupJoinRequest: options.validateGroupJoinRequest,
     getVerifiedReticulumPeers: options.getVerifiedReticulumPeers,
     getAccountEndpointLeases: options.getAccountEndpointLeases,
     hasGoodOverlayHealth: options.hasGoodOverlayHealth,

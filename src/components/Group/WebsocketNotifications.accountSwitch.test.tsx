@@ -46,6 +46,7 @@ const {
   getEffectiveNotificationSettings,
   getNotificationDeliveryMethod,
   presentationSink,
+  useGroupAccessNotifications,
 } = vi.hoisted(() => {
   const presented: string[] = [];
   /**
@@ -66,6 +67,7 @@ const {
     getEffectiveNotificationSettings: vi.fn(),
     getNotificationDeliveryMethod: vi.fn(async () => 'native'),
     presentationSink: { presented, forward },
+    useGroupAccessNotifications: vi.fn(),
   };
 });
 
@@ -148,6 +150,12 @@ vi.mock('../../atoms/global', async () => {
     unreadWelcomeEventIdsAtom: atomWithReset({}),
   };
 });
+
+// Join-request polling reads Core and has its own tests
+// (useGroupAccessNotifications.test.tsx); it isn't what this test is about.
+vi.mock('./useGroupAccessNotifications', () => ({
+  useGroupAccessNotifications,
+}));
 
 // Imported after the mocks so the component binds to them.
 import { WebSocketNotifications } from './WebsocketNotifications';
@@ -425,5 +433,10 @@ describe('WebsocketNotifications across an account switch', () => {
     });
 
     expect(presentationSink.presented).toEqual(['Standup']);
+  });
+
+  it('reads the join requests of the signed-in account', () => {
+    renderFor(ACCOUNT_A);
+    expect(useGroupAccessNotifications).toHaveBeenLastCalledWith(ACCOUNT_A);
   });
 });

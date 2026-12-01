@@ -48,7 +48,6 @@ import {
   resolveReticulumMembershipJoinedAt,
 } from '../Chat/reticulumJoinUnreadBaseline';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
-import { LoadingButton } from '@mui/lab';
 import { LoadingSnackbar } from '../Snackbar/LoadingSnackbar';
 import { GroupAnnouncements } from '../Chat/GroupAnnouncements';
 import { GroupForum } from '../Chat/GroupForum';
@@ -100,6 +99,7 @@ import {
   memberGroupsLoadedAddressAtom,
   memberGroupsWithReticulumChatAtom,
   myGroupsWhereIAmAdminAtom,
+  joinRequestsOpenGroupIdAtom,
   reticulumDirectSummariesAtom,
   reticulumChatSummariesAtom,
   reticulumChatEnabledAtom,
@@ -172,12 +172,12 @@ import {
   orderReticulumGroups,
   readReticulumGroupOrder,
 } from './reticulumGroupRail';
+import { NotifyAdminsButton } from './NotifyAdminsButton';
 import {
   beginReticulumSummaryRefresh,
   scheduleReticulumSummaryRefresh,
 } from './reticulumSummaryRefresh';
 import {
-  AdminRowBox,
   CenterBox,
   ChatContentBox,
   EncryptionKeyMessageDiv,
@@ -185,7 +185,6 @@ import {
   MainContentBox,
   NewChatOverlay,
   NoSelectionTypography,
-  NotPartAdminListBox,
   NotPartGroupDiv,
   RootBox,
   SelectedDirectOverlay,
@@ -843,7 +842,13 @@ function ReticulumGroupSectionHeader({
             });
           },
         })}
-        <Tooltip title={membersPanelOpen ? 'Hide Members' : 'Members'}>
+        <Tooltip
+          title={
+            membersPanelOpen
+              ? t('group:members_panel.hide')
+              : t('group:members_panel.show')
+          }
+        >
           <Box
             component="span"
             sx={{
@@ -856,10 +861,10 @@ function ReticulumGroupSectionHeader({
             <IconButton
               aria-label={
                 membersNotificationCount && membersNotificationCount > 0
-                  ? `Members, ${membersNotificationCount} pending join ${
-                      membersNotificationCount === 1 ? 'request' : 'requests'
-                    }`
-                  : 'Members'
+                  ? t('group:members_panel.with_join_requests', {
+                      count: membersNotificationCount,
+                    })
+                  : t('group:members_panel.show')
               }
               onClick={onMembersClick}
               size="small"
@@ -955,7 +960,6 @@ export const Group = ({
   const [newChat, setNewChat] = useState(false);
   const [openSnack, setOpenSnack] = useState(false);
   const [infoSnack, setInfoSnack] = useState(null);
-  const [isLoadingNotifyAdmin, setIsLoadingNotifyAdmin] = useState(false);
   const [isLoadingGroups, setIsLoadingGroups] = useState(true);
   const [isLoadingGroup, setIsLoadingGroup] = useState(false);
   const [isLoadingThreadKey, setIsLoadingThreadKey] = useState(false);
@@ -1009,6 +1013,11 @@ export const Group = ({
   );
   const [reticulumChatMembersPanelOpen, setReticulumChatMembersPanelOpen] =
     useState(true);
+  // A join-request notification asked for this group's join requests; the
+  // members panel opens them once it shows that group.
+  const [joinRequestsOpenGroupId, setJoinRequestsOpenGroupId] = useAtom(
+    joinRequestsOpenGroupIdAtom
+  );
   const [reticulumLandMembersPanelOpen, setReticulumLandMembersPanelOpen] =
     useState(false);
   const [reticulumSearchOverlayOpen, setReticulumSearchOverlayOpen] =
@@ -3684,49 +3693,6 @@ export const Group = ({
     };
   }, []);
 
-  const notifyAdmin = useCallback(
-    async (admin) => {
-      try {
-        setIsLoadingNotifyAdmin(true);
-        await new Promise((res, rej) => {
-          window
-            .sendMessage('notifyAdminRegenerateSecretKey', {
-              adminAddress: admin.address,
-              groupName: selectedGroup?.groupName,
-            })
-            .then((response) => {
-              if (!response?.error) {
-                res(response);
-                return;
-              }
-              rej(response.error);
-            })
-            .catch((error) => {
-              rej(
-                error.message ||
-                  t('core:message.error.generic', {
-                    postProcess: 'capitalizeFirstChar',
-                  })
-              );
-            });
-        });
-        setInfoSnack({
-          type: 'success',
-          message: 'Successfully sent notification.',
-        });
-        setOpenSnack(true);
-      } catch (error) {
-        setInfoSnack({
-          type: 'error',
-          message: 'Unable to send notification',
-        });
-      } finally {
-        setIsLoadingNotifyAdmin(false);
-      }
-    },
-    [selectedGroup?.groupName, t]
-  );
-
   const isUnread = useMemo(() => {
     if (!selectedGroup) return false;
     return (
@@ -4123,12 +4089,12 @@ export const Group = ({
     setTriedToFetchSecretKey(false);
     setOpenAddGroup(false);
     setOpenManageMembers(false);
+    setJoinRequestsOpenGroupId(null);
     setTimestampEnterData({});
     setChatMode('groups');
     setNewChat(false);
     setOpenSnack(false);
     setInfoSnack(null);
-    setIsLoadingNotifyAdmin(false);
     setIsLoadingGroups(false);
     setIsLoadingGroup(false);
     setIsLoadingThreadKey(false);
@@ -4351,6 +4317,14 @@ export const Group = ({
       const findGroup =
         memberGroupsRef.current?.find(isTheGroup) ??
         memberGroupsAtomRef.current?.find(isTheGroup);
+      if (e.detail?.openJoinRequests === true && findGroup) {
+        if (reticulumChatEnabled) {
+          setReticulumChatMembersPanelOpen(true);
+          setJoinRequestsOpenGroupId(Number(findGroup.groupId));
+        } else {
+          setOpenManageMembers(true);
+        }
+      }
       // Dismiss only notifications for this channel (not entire group)
       if (channelId) {
         const dismissGroupId = Number(groupId || findGroup?.groupId);
@@ -4412,7 +4386,13 @@ export const Group = ({
         isLoadingOpenSectionFromNotification.current = false;
       }
     },
-    [bumpReticulumReadEntryToken, selectedGroup?.groupId, getTimestampEnterChat]
+    [
+      bumpReticulumReadEntryToken,
+      selectedGroup?.groupId,
+      getTimestampEnterChat,
+      reticulumChatEnabled,
+      setJoinRequestsOpenGroupId,
+    ]
   );
 
   useEffect(() => {
@@ -4732,6 +4712,22 @@ export const Group = ({
     }
   }, [groupSection, reticulumChatEnabled]);
 
+  useEffect(() => {
+    // Another group was opened before the requested one showed: the request
+    // is no longer about what is on screen.
+    if (
+      joinRequestsOpenGroupId != null &&
+      selectedGroup?.groupId != null &&
+      Number(selectedGroup.groupId) !== joinRequestsOpenGroupId
+    ) {
+      setJoinRequestsOpenGroupId(null);
+    }
+  }, [
+    joinRequestsOpenGroupId,
+    selectedGroup?.groupId,
+    setJoinRequestsOpenGroupId,
+  ]);
+
   const reticulumMembersPanelOpen =
     groupSection === 'land'
       ? reticulumLandMembersPanelOpen
@@ -4848,15 +4844,6 @@ export const Group = ({
       setDesktopSideView(view);
     },
     [reticulumChatEnabled]
-  );
-
-  const handleNotifyAdminClick = useCallback(
-    (e: { currentTarget: HTMLElement | null }) => {
-      const address = e.currentTarget?.getAttribute('data-admin-address');
-      const admin = adminsWithNames.find((a) => a?.address === address);
-      if (admin) notifyAdmin(admin);
-    },
-    [adminsWithNames, notifyAdmin]
   );
 
   const selectGroupFunc = useCallback(
@@ -5538,41 +5525,15 @@ export const Group = ({
                           textAlign: 'center',
                         }}
                       >
-                        {t('group:message.error.notify_admins', {
-                          postProcess: 'capitalizeFirstChar',
-                        })}
+                        {t('group:notify_admins.key_hint')}
                       </Typography>
-                      <NotPartAdminListBox>
-                        {adminsWithNames.map((admin) => (
-                          <AdminRowBox key={admin?.address}>
-                            <Typography
-                              variant="body1"
-                              sx={{
-                                fontWeight: 500,
-                                color: theme.palette.text.primary,
-                              }}
-                            >
-                              {admin?.name}
-                            </Typography>
-                            <LoadingButton
-                              data-admin-address={admin?.address}
-                              loading={isLoadingNotifyAdmin}
-                              loadingPosition="start"
-                              size="small"
-                              variant="contained"
-                              onClick={handleNotifyAdminClick}
-                              sx={{
-                                textTransform: 'none',
-                                fontWeight: 600,
-                              }}
-                            >
-                              {t('core:action.notify', {
-                                postProcess: 'capitalizeFirstChar',
-                              })}
-                            </LoadingButton>
-                          </AdminRowBox>
-                        ))}
-                      </NotPartAdminListBox>
+                      {selectedGroup?.groupId ? (
+                        <NotifyAdminsButton
+                          groupId={Number(selectedGroup.groupId)}
+                          groupName={selectedGroup?.groupName ?? ''}
+                          reason="r"
+                        />
+                      ) : null}
                     </NotPartGroupDiv>
                   ) : null}
                 </>
