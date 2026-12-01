@@ -300,24 +300,11 @@ export const qWalletsWorkspaceFullScreenAtom = atomWithStorage<boolean>(
   false
 );
 
-/** Persisted: true = chat widget is closed (hidden). Reopen via right sidebar. */
-export const chatWidgetClosedAtom = atomWithStorage<boolean>(
-  'qortal_chat_widget_closed',
-  false
-);
-
 export const disableDevLogsAtom = atomWithStorage<boolean>(
   'qortal_disable_dev_logs',
   true,
   electronStorage as any
 );
-
-/** Persisted: global chat widget position and size. Saved only on drag/resize end. */
-export const globalChatWidgetBoundsAtom = atomWithStorage<{
-  x: number;
-  width: number;
-  height: number;
-} | null>('qortal_chat_widget_bounds', null, undefined, { getOnInit: true });
 
 /** Persisted: group chat Q-Manager popup size. */
 export const groupQManagerPopupSizeAtom = atomWithStorage<{

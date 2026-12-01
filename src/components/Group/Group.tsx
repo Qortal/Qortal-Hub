@@ -87,7 +87,6 @@ import { AppBudgetNotices } from '../AppBudgets/AppBudgetNotices';
 import { AdminSpace } from '../Chat/AdminSpace';
 import {
   addressInfoControllerAtom,
-  chatWidgetClosedAtom,
   enabledDevModeAtom,
   groupAnnouncementsAtom,
   groupChatTimestampsAtom,
@@ -158,7 +157,6 @@ import { useWebsocketStatus } from './useWebsocketStatus';
 import { useNotificationSettingsCache } from '../../hooks/useNotificationSettingsCache';
 import { useBumpNewlyJoinedGroups } from '../../hooks/useBumpNewlyJoinedGroups';
 import { DirectsSidebar } from './DirectsSidebar';
-import { GlobalChatWidget } from './GlobalChatWidget';
 import { openQChatTab, QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
 import {
   drainPendingNotificationNav,
@@ -922,7 +920,6 @@ export const Group = ({
   useNotificationSettingsCache();
   useBumpNewlyJoinedGroups();
   const [desktopSideView, setDesktopSideView] = useState('groups');
-  const [chatWidgetClosed, setChatWidgetClosed] = useAtom(chatWidgetClosedAtom);
   const [lastQappViewMode, setLastQappViewMode] = useState('apps');
   const [secretKey, setSecretKey] = useState(null);
   const [secretKeyPublishDate, setSecretKeyPublishDate] = useState(null);
@@ -6001,24 +5998,6 @@ export const Group = ({
           info={loadingGroupsSnackbarInfo}
         />
         <WalletsAppWrapper />
-
-        {!chatWidgetClosed && (
-          <GlobalChatWidget
-            directs={displayDirects}
-            getUserAvatarUrl={getUserAvatarUrl}
-            directChatHasUnread={directChatHasUnread}
-            timestampEnterData={timestampEnterData}
-            timeDifferenceForNotificationChats={
-              timeDifferenceForNotificationChats
-            }
-            myAddress={myAddress}
-            directAvatarLoaded={directAvatarLoaded}
-            setDirectAvatarLoaded={setDirectAvatarLoaded}
-            getTimestampEnterChat={getTimestampEnterChat}
-            getSecretKeyForGroup={getSecretKeyForGroup}
-            onClose={() => setChatWidgetClosed(true)}
-          />
-        )}
       </RootBox>
       <HubOnboardingTour
         closeGroupDiscovery={closeOnboardingGroupDiscovery}
