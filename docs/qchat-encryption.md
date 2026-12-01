@@ -363,6 +363,77 @@ becomes ready.
   above the chat, with Retry. The old key panel (`groupSectionUsesSecretKey`)
   still never covers Reticulum chat.
 
+## Encrypted DMs
+
+How a Hub decides whether a Reticulum DM is sent sealed
+(`useReticulumDirectChat.publish`, `src/lib/reticulum/dmE2eSend.ts`, main's
+`getDirectE2eState`).
+
+- **Plain DMs say the sender can read sealed ones.** Every plain DM payload is
+  JSON with `"e2eReady": 1` at the top level (signed with the rest; older Hubs
+  ignore it). A sealed payload is today's payload string, unchanged.
+- **Readiness is per author stream** (`senderStreamId`, one per Hub
+  installation). A stream is ready when its newest plain DM in the
+  conversation carries `e2eReady`, or when it has sent a DM envelope. Main
+  reads the peer's streams of the last 30 days (`isDirectE2eStreamReady`, 20
+  newest events each); a stream without an ID (older Hubs) can't be ready,
+  and with more than 32 streams one more is answered as not ready.
+- **Once encrypted, always encrypted.** A DM envelope marks its conversation
+  in `rchat_e2e_dm_conversations`, which outlives the envelope's own expiry:
+  when it is stored, when it arrives already stored or already expired, and
+  when an older version sharing the database stored it without a mark (every
+  look at the conversation reads its unmarked rows that start like an
+  envelope, also while this Hub runs). Every later event there is sealed:
+  messages, edits, reactions and deletes, whatever the send switch says. Main
+  refuses an own plain DM in a marked conversation (`e2e_required`); the
+  renderer then reads the state again and sends it sealed, or sends nothing.
+- **The send switch** `qchatE2eDmSend` (`src/constants/featureFlags.ts`):
+  `'off'` never starts encrypting a conversation; `'when_ready'` starts once
+  the peer used at least one stream in it in the last 30 days and every one is
+  ready (Saved Messages: your own streams); `'always'` seals whenever the
+  peer's key is known. With none of this, a DM goes plain with `e2eReady`.
+- **When main can't answer**, nothing is sent (never "plain" by default).
+- **The peer's key**: the caller's, then the one on the peer's newest stored
+  DM (checked against the address; in a conversation that encrypts but holds
+  none of their DMs any more, the one on their newest stored group event),
+  then Core (`getPublicKey`), asked only when sealing. A key Core gave that
+  isn't the peer's is asked for again next time. For Saved Messages, your own key. A key that isn't the peer's
+  is refused; the conversation key comes from `getReticulumDmKey`
+  (`src/lib/reticulum/e2eDmKeys.ts`), which also hands it to main so main
+  opens the sent copy and the replies.
+- **Opening a conversation that encrypts** derives its key too
+  (`useReticulumDirectChat`), with the peer's key main gives for it (from
+  their stored events; the node is asked nothing), and again after a lock or
+  another account, since the keys are dropped then. So its envelopes open
+  without waiting for a new message, also where the DM list's pass found no
+  peer key. When main holds none of the peer's events (a DM-only contact whose
+  DMs have all expired here), there is no key to derive from until the next
+  send, which asks Core; until then your own sealed messages there show
+  "Waiting for the key". A failure there shows nothing; sending handles its
+  own.
+- **No key yet**: a DM that would be sealed waits in ChatDirect's outbox
+  ("Waiting for <name>'s key", with Cancel), retried every 15 s and whenever
+  the conversation changes, sent in order once the key is known, while the
+  DM panel is open (it is dropped when the panel closes, and its notice says
+  so). A message written while others wait goes out after them. It is never
+  sent plain.
+- **Size**: main takes at most 32 KiB per DM payload, envelope included. The
+  composer checks the sealed size of the text and the edit's data before
+  sending, and `publish` checks the exact payload (with file manifests)
+  before signing; both say "This message is too long to send".
+- **Both signatures** (`signature` with the stream, `legacySignature` without)
+  cover the envelope string; `expiryDurationMs` stays readable on a sealed
+  message, with exactly the plain value (0 for none).
+- **Main** refuses a DM whose payload is a JSON object with an `e2e` field but
+  isn't a canonical DM envelope (a group envelope, another version, a
+  near-miss), on top of the 32 KiB cap and the expiry rule.
+- **What people see**: "End-to-end encrypted" in the DM header while the next
+  DM there would be sealed (its tooltip says photos and files aren't
+  encrypted yet: attachments stay plain Reticulum resources until encrypted
+  attachments), and a "Not encrypted" mark on plain DMs in such a
+  conversation (`reticulumNotEncrypted`, set after the payload's own fields;
+  for an edited message, from the edit shown).
+
 ## What stays readable
 
 | Field                                              | Why                                                    |

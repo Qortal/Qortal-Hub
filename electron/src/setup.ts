@@ -4977,6 +4977,27 @@ ipcMain.handle('reticulumChat:clearLocalAccountState', async (event) => {
   return { success: true };
 });
 
+// Whether a DM conversation encrypts, and the peer's streams' readiness
+// (docs/qchat-encryption.md, "Encrypted DMs"). Hub's own window only.
+ipcMain.handle(
+  'reticulumChat:getDirectE2eState',
+  async (event, localAddress: unknown, peerAddress: unknown) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    const manager = getReticulumChatManager();
+    if (!manager) {
+      return { success: false, error: 'Reticulum chat manager is not running' };
+    }
+    const state = manager.getDirectE2eState(
+      String(localAddress ?? ''),
+      String(peerAddress ?? '')
+    );
+    if (!state) return { success: false, error: 'not_local_account' };
+    return { success: true, ...state };
+  }
+);
+
 // Hub's lock state, from its own window. While locked, main holds no Q-Chat
 // keys or opened text and takes none (docs/qchat-encryption.md).
 ipcMain.handle('reticulumChat:setLocked', async (event, locked: unknown) => {

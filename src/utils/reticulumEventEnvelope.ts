@@ -43,6 +43,7 @@ const RETICULUM_RESERVED_RENDERER_FIELDS = new Set([
   'reticulumDeliveryStatus',
   'reticulumDeliveryUpdatedAt',
   'reticulumDirect',
+  'reticulumNotEncrypted',
   'reticulumPayloadPending',
   'reticulumPayloadState',
   's',

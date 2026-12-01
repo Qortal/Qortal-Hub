@@ -681,6 +681,23 @@ export const MessageItemComponent = ({
     'question',
     'reticulum',
   ]);
+  // A plain DM in a conversation that encrypts (set by useReticulumDirectChat
+  // after the payload's own fields), or the legacy group mark.
+  const markFields = message as unknown as Record<string, unknown> | null;
+  const isNotEncryptedDirect =
+    markFields?.reticulumDirect === true &&
+    markFields?.reticulumNotEncrypted === true;
+  const showNotEncryptedMark =
+    isNotEncryptedDirect ||
+    Boolean(markFields?.isNotEncrypted && isPrivate && !reticulumChatEnabled);
+  const notEncryptedMarkLabel = isNotEncryptedDirect
+    ? t('core:message.generic.encrypted_not', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    : t('group:message_item.unencrypted');
+  const notEncryptedMarkText = isNotEncryptedDirect
+    ? t('core:message.generic.dm_not_encrypted_tooltip')
+    : notEncryptedMarkLabel;
   const hasUnsafeSenderName = Boolean(
     message?.senderName && hasInvisibleCharacters(message.senderName)
   );
@@ -3981,22 +3998,18 @@ export const MessageItemComponent = ({
                     marginTop: '4px',
                   }}
                 >
-                  {message?.isNotEncrypted &&
-                    isPrivate &&
-                    !reticulumChatEnabled && (
-                      <Tooltip
-                        title={t('group:message_item.unencrypted')}
-                        disableFocusListener
-                      >
-                        <KeyOffIcon
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '16px',
-                            mr: '4px',
-                          }}
-                        />
-                      </Tooltip>
-                    )}
+                  {showNotEncryptedMark && (
+                    <Tooltip title={notEncryptedMarkText} disableFocusListener>
+                      <KeyOffIcon
+                        titleAccess={notEncryptedMarkLabel}
+                        sx={{
+                          color: theme.palette.text.secondary,
+                          fontSize: '16px',
+                          mr: '4px',
+                        }}
+                      />
+                    </Tooltip>
+                  )}
 
                   {Object.keys(reactions).map((reaction) => {
                     const numberOfReactions = reactions[reaction]?.length;
@@ -4061,20 +4074,16 @@ export const MessageItemComponent = ({
               )}
 
             {/* KeyOff when no reactions to show it beside */}
-            {message?.isNotEncrypted &&
-              isPrivate &&
-              !reticulumChatEnabled &&
+            {showNotEncryptedMark &&
               !(
                 reactions &&
                 Object.keys(reactions).some(
                   (r) => (reactions[r]?.length ?? 0) > 0
                 )
               ) && (
-                <Tooltip
-                  title={t('group:message_item.unencrypted')}
-                  disableFocusListener
-                >
+                <Tooltip title={notEncryptedMarkText} disableFocusListener>
                   <KeyOffIcon
+                    titleAccess={notEncryptedMarkLabel}
                     sx={{
                       color: theme.palette.text.secondary,
                       fontSize: '16px',

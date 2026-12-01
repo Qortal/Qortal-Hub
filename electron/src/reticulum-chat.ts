@@ -4684,6 +4684,66 @@ export function validateReticulumChatEventShape(
   }
 }
 
+/**
+ * A DM payload that claims to be an end-to-end envelope (a JSON object with an
+ * `e2e` field) must be a DM envelope in its one canonical form.
+ */
+export function isAcceptableDirectPayloadEnvelope(payload: string): boolean {
+  if (typeof payload !== 'string' || !/^\s*\{/.test(payload)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return true;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return true;
+  }
+  if (!Object.prototype.hasOwnProperty.call(parsed, 'e2e')) return true;
+  return parseE2eEnvelope(payload)?.s === 'd';
+}
+
+/** publishDirectEvent's error for a plain event in a conversation that encrypts. */
+export const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
+
+/** How far back a peer's author streams count for DM readiness. */
+export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether an author stream can read encrypted DMs, from the payloads of its
+ * newest events (newest first): it sent an envelope, or its newest plain DM
+ * carries `"e2eReady": 1`.
+ */
+export function isDirectE2eStreamReady(payloads: string[]): boolean {
+  if (!Array.isArray(payloads)) return false;
+  if (payloads.some((payload) => parseE2eEnvelope(payload)?.s === 'd')) {
+    return true;
+  }
+  const latestPlain = payloads.find((payload) => !parseE2eEnvelope(payload));
+  if (typeof latestPlain !== 'string') return false;
+  try {
+    const parsed = JSON.parse(latestPlain);
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).e2eReady === 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type ReticulumDmE2eState = {
+  conversationId: string;
+  /** The conversation has held an envelope: it always encrypts. */
+  encrypted: boolean;
+  /** The peer's author streams seen in the last 30 days (own, for a self-DM). */
+  streams: Array<{ streamId: string; lastSeenAt: number; ready: boolean }>;
+  /** From the peer's newest stored DM, checked against the address. */
+  peerPublicKey: string | null;
+};
+
 export function validateReticulumDmEventShape(
   event: unknown,
   now = Date.now()
@@ -4747,6 +4807,7 @@ export function validateReticulumDmEventShape(
   ) {
     return false;
   }
+  if (!isAcceptableDirectPayloadEnvelope(e.payload)) return false;
   if (e.targetEventId != null && typeof e.targetEventId !== 'string')
     return false;
   if (e.replyToEventId != null && typeof e.replyToEventId !== 'string')
@@ -11189,6 +11250,61 @@ export class ReticulumChatManager extends EventEmitter {
     return this.db.getOrCreateDirectAuthorStreamId(authorAddress);
   }
 
+  /**
+   * What the renderer needs to decide whether a DM is sent encrypted
+   * (docs/qchat-encryption.md, "Encrypted DMs"). Null for an address that
+   * isn't signed in here.
+   */
+  getDirectE2eState(
+    localAddress: string,
+    peerAddress: string
+  ): ReticulumDmE2eState | null {
+    if (
+      typeof localAddress !== 'string' ||
+      typeof peerAddress !== 'string' ||
+      !isValidQortalAddress(localAddress) ||
+      !isValidQortalAddress(peerAddress) ||
+      !ownAddressMatches(this.localDmAddresses, localAddress)
+    ) {
+      return null;
+    }
+    const conversationId = reticulumDmConversationId(localAddress, peerAddress);
+    const since = this.now() - RETICULUM_DM_E2E_READY_WINDOW_MS;
+    const streams = this.db
+      .getDirectE2eStreamPayloads(conversationId, peerAddress, since)
+      .map((stream) => ({
+        streamId: stream.streamId,
+        lastSeenAt: stream.lastSeenAt,
+        ready: isDirectE2eStreamReady(stream.payloads),
+      }));
+    const peersKey = (candidate: string | null): string | null => {
+      if (!candidate) return null;
+      try {
+        return deriveAddressFromPublicKey(candidate) === peerAddress
+          ? candidate
+          : null;
+      } catch {
+        return null;
+      }
+    };
+    const encrypted = this.db.isE2eDirectConversation(conversationId);
+    let peerPublicKey = peersKey(
+      this.db.latestDirectSenderPublicKey(conversationId, peerAddress)
+    );
+    // A conversation that encrypts but holds none of the peer's DMs any more
+    // (they expired): their key from their signed group events, so a reply
+    // doesn't wait for a key Core may not have.
+    if (!peerPublicKey && encrypted) {
+      peerPublicKey = peersKey(this.db.latestGroupAuthorPublicKey(peerAddress));
+    }
+    return {
+      conversationId,
+      encrypted,
+      streams,
+      peerPublicKey,
+    };
+  }
+
   private peerSupportsDmAuthorStreams(peerHash: string): boolean {
     return (
       this.peerFeatureSupport(peerHash, 'dm_author_streams_v1') === 'supported'
@@ -12806,7 +12922,21 @@ export class ReticulumChatManager extends EventEmitter {
       };
     }
     const selfDm = event.senderAddress === event.recipientAddress;
-    if (!this.db.hasDirectEvent(event.eventId)) {
+    const stored = this.db.hasDirectEvent(event.eventId);
+    // A conversation that has held an envelope never gets a plain event
+    // again, also when it turned encrypted after the renderer looked.
+    if (
+      !stored &&
+      !parseE2eEnvelope(event.payload) &&
+      this.db.isE2eDirectConversation(event.conversationId)
+    ) {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error: RETICULUM_DM_E2E_REQUIRED_ERROR,
+      };
+    }
+    if (!stored) {
       this.acceptDirectEvent(event, true, {
         deliveryStatus: selfDm ? 'sent' : 'pending',
       });
@@ -28365,6 +28495,13 @@ export class ReticulumChatManager extends EventEmitter {
     return false;
   }
 
+  /** A verified DM envelope marks its conversation (it always encrypts). */
+  private noteDirectEnvelopeConversation(event: ReticulumDmEvent): void {
+    if (parseE2eEnvelope(event.payload)?.s !== 'd') return;
+    if (this.db.hasE2eDirectConversationMark(event.conversationId)) return;
+    this.db.markE2eDirectConversation(event.conversationId, 'envelope');
+  }
+
   private acceptDirectEvent(
     candidate: unknown,
     ownEvent: boolean,
@@ -28381,12 +28518,22 @@ export class ReticulumChatManager extends EventEmitter {
     ) {
       return false;
     }
-    if (this.db.hasDirectEvent(event.eventId)) return false;
+    if (this.db.hasDirectEvent(event.eventId)) {
+      // Stored already, maybe by an older Hub sharing the database that
+      // doesn't mark envelopes: its conversation still encrypts from now on.
+      this.noteDirectEnvelopeConversation(event);
+      return false;
+    }
     const inserted = this.db.insertDirectEvent(
       event,
       ownEvent,
       options.deliveryStatus
     );
+    if (!inserted) {
+      // Already expired when it came: kept only as a marker, but an envelope
+      // still means the conversation encrypts.
+      this.noteDirectEnvelopeConversation(event);
+    }
     if (inserted) {
       if (event.senderAddress === event.recipientAddress) {
         this.db.markDirectRead(

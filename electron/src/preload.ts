@@ -411,6 +411,16 @@ function addChatScopedSubscriber<T>(
   };
 }
 
+type ReticulumDirectE2eStateResult =
+  | {
+      success: true;
+      conversationId: string;
+      encrypted: boolean;
+      streams: Array<{ streamId: string; lastSeenAt: number; ready: boolean }>;
+      peerPublicKey: string | null;
+    }
+  | { success: false; error?: string };
+
 type ReticulumChatReadinessPayload = {
   state: 'idle' | 'starting' | 'ready' | 'failed';
   revision: number;
@@ -1891,6 +1901,12 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
       setLocked: async (locked: boolean) =>
         ipcRenderer.invoke(
           'reticulumChat:setLocked',
@@ -3138,6 +3154,12 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
       setLocked: async (locked: boolean) =>
         ipcRenderer.invoke(
           'reticulumChat:setLocked',

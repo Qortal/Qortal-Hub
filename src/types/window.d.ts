@@ -30,6 +30,25 @@ declare global {
     payloadState?: ReticulumChatPayloadState;
   }
 
+  /**
+   * Whether a DM conversation encrypts: `encrypted` once it has held an
+   * envelope (for good), and the peer's author streams of the last 30 days
+   * with their readiness (docs/qchat-encryption.md, "Encrypted DMs").
+   */
+  type ReticulumDirectE2eStateResult =
+    | {
+        success: true;
+        conversationId: string;
+        encrypted: boolean;
+        streams: Array<{
+          streamId: string;
+          lastSeenAt: number;
+          ready: boolean;
+        }>;
+        peerPublicKey: string | null;
+      }
+    | { success: false; error?: string };
+
   interface ReticulumCalendarRecurrenceInput {
     frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
     untilLocalDate?: string;
@@ -882,6 +901,11 @@ declare global {
         success: boolean;
         error?: string;
       }>;
+      /** Whether a DM conversation encrypts (docs/qchat-encryption.md). */
+      getDirectE2eState: (
+        localAddress: string,
+        peerAddress: string
+      ) => Promise<ReticulumDirectE2eStateResult>;
       /** Hub's lock state; main holds no Q-Chat keys while locked. */
       setLocked: (locked: boolean) => Promise<{
         success: boolean;

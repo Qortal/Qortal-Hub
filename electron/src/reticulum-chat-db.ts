@@ -1661,6 +1661,13 @@ type ReticulumChatE2eDerivedRow = {
 
 /** Every envelope starts with this (its one canonical form). */
 const E2E_ENVELOPE_SQL_PREFIX = '{"e2e":1,';
+// Readiness to send encrypted DMs (docs/qchat-encryption.md, "Encrypted DMs"):
+// at most this many author streams of one account per conversation, and this
+// many of each stream's newest events looked at.
+const RETICULUM_DM_E2E_MAX_STREAMS = 32;
+const RETICULUM_DM_E2E_STREAM_SCAN = 20;
+// Conversations whose stored rows were looked at for envelopes, per run.
+const RETICULUM_DM_E2E_SCANNED_MAX = 4096;
 // The marking pass looks at rows nobody marked yet in batches; a pass stops
 // after this many (the rest waits for the next pass).
 const E2E_MARK_BATCH_ROWS = 2_000;
@@ -14738,6 +14745,11 @@ export class ReticulumChatDatabase {
         name: 'general-channel-expiry-policy',
         run: () => this.migrateGeneralChannelExpiryPolicySchema(),
       },
+      // Before qchat-e2e: marking a DM envelope marks its conversation.
+      {
+        name: 'qchat-e2e-dm-conversations',
+        run: () => this.migrateE2eDmConversationSchema(),
+      },
       // Before the attachment migration: it skips the rows this marks.
       { name: 'qchat-e2e', run: () => this.migrateE2eSchema() },
       {
@@ -15900,6 +15912,10 @@ export class ReticulumChatDatabase {
         columns: ['group_id', 'marked_at', 'reason'],
       },
       {
+        table: 'rchat_e2e_dm_conversations',
+        columns: ['conversation_id', 'marked_at', 'reason'],
+      },
+      {
         table: 'rchat_event_headers',
         columns: [
           'event_id',
@@ -16422,6 +16438,8 @@ export class ReticulumChatDatabase {
     this.markUnmarkedE2eRows(Date.now(), { start: true });
   }
 
+  private e2eDirectScanned?: Set<string>;
+
   private e2eStatement(sql: string): Statement {
     let statement = this.e2eStatements.get(sql);
     if (!statement) {
@@ -16634,6 +16652,9 @@ export class ReticulumChatDatabase {
     this.e2eStatement(
       `UPDATE rchat_dm_events SET e2e_scope = ? WHERE event_id = ?`
     ).run(envelope.s, event.eventId);
+    if (envelope.s === 'd') {
+      this.markE2eDirectConversation(event.conversationId, 'envelope', now);
+    }
     if (pending) {
       this.e2eStatement(
         `INSERT OR IGNORE INTO rchat_e2e_pending
@@ -16643,6 +16664,190 @@ export class ReticulumChatDatabase {
       ).run(event.eventId, event.conversationId, envelope.s, now);
     }
     return envelope.s;
+  }
+
+  // A DM conversation that has held an envelope always encrypts, also after
+  // that envelope expired (docs/qchat-encryption.md, "Encrypted DMs"). Rows
+  // stored before this table existed are found by isE2eDirectConversation.
+  private migrateE2eDmConversationSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rchat_e2e_dm_conversations (
+        conversation_id TEXT PRIMARY KEY,
+        marked_at INTEGER NOT NULL,
+        reason TEXT NOT NULL
+      );
+    `);
+  }
+
+  hasE2eDirectConversationMark(conversationId: string): boolean {
+    if (typeof conversationId !== 'string' || !conversationId) return false;
+    const row = this.e2eStatement(
+      `SELECT conversation_id FROM rchat_e2e_dm_conversations
+       WHERE conversation_id = ? LIMIT 1`
+    ).get(conversationId) as { conversation_id?: string } | undefined;
+    return row?.conversation_id === conversationId;
+  }
+
+  isE2eDirectConversation(conversationId: string): boolean {
+    if (typeof conversationId !== 'string' || !conversationId) return false;
+    if (this.hasE2eDirectConversationMark(conversationId)) return true;
+    // Envelope rows nobody marked yet: an older version sharing this database
+    // stores them without a mark, also while this one runs. Looked at on
+    // every call (only unmarked rows that start like an envelope), and marked
+    // as they are found, so each is read once.
+    for (let batch = 0; batch < E2E_MARK_MAX_BATCHES; batch += 1) {
+      const rows = this.e2eStatement(
+        `SELECT event_id, payload FROM rchat_dm_events
+         WHERE conversation_id = ? AND e2e_scope IS NULL AND payload LIKE ?
+         LIMIT 64`
+      ).all(conversationId, `${E2E_ENVELOPE_SQL_PREFIX}%`) as Array<{
+        event_id?: string;
+        payload?: string;
+      }>;
+      for (const row of rows) {
+        if (typeof row.event_id !== 'string') continue;
+        // An envelope gets its scope (and marks the conversation when it is
+        // a DM one); anything else is never looked at again.
+        if (
+          !this.markDirectEnvelope(
+            {
+              eventId: row.event_id,
+              conversationId,
+              payload: String(row.payload ?? ''),
+            },
+            true
+          )
+        ) {
+          this.e2eStatement(
+            `UPDATE rchat_dm_events SET e2e_scope = '-' WHERE event_id = ?`
+          ).run(row.event_id);
+        }
+      }
+      if (this.hasE2eDirectConversationMark(conversationId)) return true;
+      if (rows.length < 64) break;
+    }
+    // Rows marked as DM envelopes before the conversation table existed:
+    // looked at once per conversation and run (every envelope marked since
+    // marks its conversation too). Remembered only once the query answered.
+    this.e2eDirectScanned ??= new Set();
+    if (this.e2eDirectScanned.has(conversationId)) return false;
+    const marked = this.e2eStatement(
+      `SELECT payload FROM rchat_dm_events
+       WHERE conversation_id = ? AND e2e_scope = 'd'
+       LIMIT 8`
+    ).all(conversationId) as Array<{ payload?: string }>;
+    if (this.e2eDirectScanned.size >= RETICULUM_DM_E2E_SCANNED_MAX) {
+      this.e2eDirectScanned.clear();
+    }
+    this.e2eDirectScanned.add(conversationId);
+    if (!marked.some((item) => parseE2eEnvelope(item.payload)?.s === 'd')) {
+      return false;
+    }
+    this.markE2eDirectConversation(conversationId, 'envelope');
+    return true;
+  }
+
+  markE2eDirectConversation(
+    conversationId: string,
+    reason: string,
+    now = Date.now()
+  ): void {
+    if (typeof conversationId !== 'string' || !conversationId) return;
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_e2e_dm_conversations
+         (conversation_id, marked_at, reason)
+       VALUES (?, ?, ?)`
+    ).run(conversationId, now, String(reason || 'envelope').slice(0, 64));
+  }
+
+  /**
+   * The author streams `senderAddress` used in a DM conversation since
+   * `since`, each with the payloads of its newest events (newest first), for
+   * the readiness rule (docs/qchat-encryption.md, "Encrypted DMs").
+   */
+  getDirectE2eStreamPayloads(
+    conversationId: string,
+    senderAddress: string,
+    since: number
+  ): Array<{ streamId: string; lastSeenAt: number; payloads: string[] }> {
+    if (!conversationId || !senderAddress) return [];
+    const streams = this.e2eStatement(
+      `SELECT sender_stream_id, MAX(timestamp) AS last_seen_at
+       FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ? AND timestamp >= ?
+       GROUP BY sender_stream_id
+       ORDER BY last_seen_at DESC
+       LIMIT ?`
+    ).all(
+      conversationId,
+      senderAddress,
+      since,
+      // One more than are looked at: a stream past the limit is answered as
+      // not ready, so it can't be left out of the rule.
+      RETICULUM_DM_E2E_MAX_STREAMS + 1
+    ) as Array<{ sender_stream_id?: string; last_seen_at?: number }>;
+    const payloadsOf = this.e2eStatement(
+      `SELECT payload FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ?
+         AND sender_stream_id = ?
+       ORDER BY sender_seq DESC
+       LIMIT ?`
+    );
+    return streams
+      .slice(0, RETICULUM_DM_E2E_MAX_STREAMS + 1)
+      .map((row, index) => {
+        const streamId = String(row.sender_stream_id ?? '');
+        return {
+          streamId,
+          lastSeenAt: Number(row.last_seen_at) || 0,
+          payloads:
+            index < RETICULUM_DM_E2E_MAX_STREAMS
+              ? (
+                  payloadsOf.all(
+                    conversationId,
+                    senderAddress,
+                    streamId,
+                    RETICULUM_DM_E2E_STREAM_SCAN
+                  ) as Array<{ payload?: string }>
+                ).map((item) => String(item.payload ?? ''))
+              : [],
+        };
+      });
+  }
+
+  /** The public key on `senderAddress`'s newest stored DM in a conversation. */
+  latestDirectSenderPublicKey(
+    conversationId: string,
+    senderAddress: string
+  ): string | null {
+    if (!conversationId || !senderAddress) return null;
+    const row = this.e2eStatement(
+      `SELECT sender_public_key FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ?
+       ORDER BY timestamp DESC LIMIT 1`
+    ).get(conversationId, senderAddress) as
+      | { sender_public_key?: string }
+      | undefined;
+    return typeof row?.sender_public_key === 'string' && row.sender_public_key
+      ? row.sender_public_key
+      : null;
+  }
+
+  /**
+   * The public key on `authorAddress`'s newest stored group event, for an
+   * encrypted DM conversation whose own DMs from them are gone (expired).
+   * Not indexed by author: called only then.
+   */
+  latestGroupAuthorPublicKey(authorAddress: string): string | null {
+    if (!authorAddress) return null;
+    const row = this.e2eStatement(
+      `SELECT author_public_key FROM reticulum_chat_events
+       WHERE author_address = ?
+       ORDER BY timestamp DESC LIMIT 1`
+    ).get(authorAddress) as { author_public_key?: string } | undefined;
+    return typeof row?.author_public_key === 'string' && row.author_public_key
+      ? row.author_public_key
+      : null;
   }
 
   /** Called by the manager when a DM envelope couldn't be opened. */
