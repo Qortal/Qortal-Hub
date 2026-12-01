@@ -2,8 +2,13 @@ import {
   bytesToBase64,
   groupKeyFromEntry,
 } from '../../../electron/src/reticulum-e2e';
+import {
+  dropGroupSendingKeys,
+  setGroupSendingKey,
+} from '../../lib/reticulum/e2eGroupKeys';
 import type {
   E2eGroupKeyForMain,
+  E2eGroupKeyNotice,
   E2eKeysNeeded,
   E2eMarkedGroupsResult,
 } from '../../lib/reticulum/e2eKeysBridge';
@@ -13,7 +18,9 @@ import type {
   LoadGroupKeyUnionOptions,
 } from './groupKeyUnionLoader';
 import {
+  chatSendingKey,
   hasEntryWithRecipients,
+  sendingEntry,
   type GroupKeyScope,
   type GroupKeyUnionEntry,
 } from './groupKeyUnion';
@@ -25,11 +32,36 @@ import {
  * For each private group: the group key, and the admin key when the account
  * is an admin. Each list is loaded again every 10 to 15 minutes; every 2
  * minutes while, in a group that encrypts, it is missing, doesn't cover this
- * account or couldn't be checked; when a validated key notice comes; and when
- * main stores a message naming a key number above the highest it holds (at
- * most once per group every 3 minutes, then every 2 minutes until it is
- * held). A few loads run at a time. While Hub is locked it loads nothing and
- * keeps no opened key.
+ * account, couldn't be checked or has no sending key (its keys not loaded
+ * since an unlock, or a former admin's kept key above every current admin's
+ * key); when a validated key notice comes; and when main stores a message
+ * naming a key it lacks (at most once per group every 3 minutes, then every
+ * 2 minutes until a current admin's file holds that number or a higher one,
+ * or the key main named under that number: a former admin's kept key isn't
+ * the key looked for). A few loads run at a time. While Hub is locked it
+ * loads nothing and keeps no opened key.
+ *
+ * After each load it sets the list's sending key (e2eGroupKeys.ts): the
+ * highest key a current admin's file holds, when the newest current admin's
+ * file opened for this account; none when it didn't (an older file's key may
+ * have been replaced by one this account can't read), and none while a key
+ * known only from a file no current admin publishes is above every current
+ * admin's key, or shares the top current number and came later (new data
+ * waits: `sendingKeyWithheld`). A current admin's key that file lacks, first
+ * seen here after the kept key in a file newer than it, ends it whatever its
+ * number; the highest such key seals (`chatSendingKey`). Sending keys go with
+ * the opened keys on lock, sign-out and account switch.
+ *
+ * A validated key notice (main checked that an admin of the group signed it)
+ * records that the group encrypts (a first key's notice once a load finds its
+ * file) and loads its list again, at most once per group every 3 minutes.
+ * When it names a key above the highest key a current admin's file holds
+ * (`currentKeyNumber`, which may be above the key chat seals with),
+ * the list's state says a newer key is on its way (`awaitingKey`) for 2
+ * minutes, or until a current admin's file holds that number.
+ * Notices can't keep a list waiting: a number is waited for once, at most 16
+ * above the highest known, and for at most 4 minutes in any 10. A key this
+ * window published is waited for the same way, and looked for at once.
  */
 
 export type GroupKeyState =
@@ -56,12 +88,39 @@ export type GroupKeyStateInfo = {
   errorReason?: GroupKeyErrorReason;
   /** The highest key number held (none while no key is held). */
   keyNumber?: number;
+  /**
+   * The highest number a current admin's file holds, and its fingerprint:
+   * the key that seals new data, unless `sendingKeyWithheld` says no key
+   * does, or a former admin's kept key above it was overtaken by a current
+   * admin's newer key with a lower number (that one seals then: the
+   * registry in e2eGroupKeys.ts). A key known only from a former admin's
+   * kept file is never used to seal.
+   */
+  currentKeyNumber?: number;
+  currentFingerprint?: string;
   newestPublishedAt?: number;
   publisher?: string;
   memberCount?: number;
   recipients?: string[];
   /** Whether this PC records the group as encrypting (null: unknown). */
   marked: boolean | null;
+  /**
+   * A validated key notice named this key number, above the highest held:
+   * new messages wait for it until `until` (ms), then go with the key held.
+   */
+  awaitingKey?: { keyNumber: number; until: number };
+  /**
+   * With `not_covered`: the highest key known comes from a key file this
+   * account kept that is newer than the newest current admin's file, so this
+   * account holds every key it had (an admin can carry them into a new key).
+   */
+  newerKeptFile?: boolean;
+  /**
+   * The highest key known comes only from a key file no current admin
+   * publishes, above every key in the current admins' files: no key seals
+   * new data until a current admin makes a new key.
+   */
+  sendingKeyWithheld?: 'newest_key_not_current';
 };
 
 export type GroupKeyStates = Record<
@@ -103,8 +162,25 @@ export const GROUP_KEY_HANDOVER_RETRY_MS = 15_000;
 export const GROUP_KEY_HANDOVER_RETRIES = 8;
 /** Loads running at the same time (each asks the node several things). */
 export const GROUP_KEY_MAX_CONCURRENT_LOADS = 3;
-/** Main keeps at most this many keys per list: the highest. */
+/**
+ * Main keeps at most this many keys per list: those a current admin's file
+ * holds first (the key that seals first of all), then the highest.
+ */
 export const GROUP_KEY_MAX_PER_LIST = 1_024;
+/** Keys main named by fingerprint that a list looks for at once, at most. */
+export const GROUP_KEY_WANTED_FINGERPRINTS_MAX = 16;
+/** A key notice loads a group's lists at most this often. */
+export const GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS = 3 * 60_000;
+/** How long new messages wait for a key a notice named. */
+export const GROUP_KEY_AWAIT_MS = 2 * 60_000;
+/**
+ * Notices can make a list wait at most this long in any
+ * `GROUP_KEY_AWAIT_WINDOW_MS` (two key updates in a row each get their wait).
+ */
+export const GROUP_KEY_AWAIT_BUDGET_MS = 4 * 60_000;
+export const GROUP_KEY_AWAIT_WINDOW_MS = 10 * 60_000;
+/** A notice naming a key further above the highest known is not waited for. */
+export const GROUP_KEY_NOTICE_MAX_AHEAD = 16;
 
 type Slot = {
   groupId: number;
@@ -122,23 +198,61 @@ type Slot = {
   /** A key number main asked for that this list doesn't hold yet (0: none). */
   wanted: number;
   wantedSince: number;
+  /**
+   * Keys main named by number and fingerprint (`<number>:<fingerprint>`)
+   * that no current admin's file here holds yet, and since when.
+   */
+  wantedKeys: Map<string, number>;
+  /** A newer key a validated notice named, and how long to wait for it. */
+  awaiting: { keyNumber: number; until: number } | null;
+  awaitingTimer: ReturnType<typeof setTimeout> | null;
+  /** The highest key number a notice or publish was acted on for. */
+  awaitedUpTo: number;
+  /** When this list waited (for the budget); the last may still run. */
+  awaitLog: { from: number; to: number }[];
+  /**
+   * A validated notice said a first key was published while no key file was
+   * found: the group is recorded as encrypting once a load finds one.
+   */
+  markWhenFileFound: boolean;
   info: GroupKeyStateInfo;
 };
 
 const slotKey = (groupId: number, scope: GroupKeyScope) =>
   `${groupId}:${scope}`;
 
+const wantedKeyId = (keyNumber: number, fingerprint: string) =>
+  `${keyNumber}:${fingerprint}`;
+
+/** Whether a current admin's file holds the key `id` (wantedKeyId) names. */
+const heldByCurrentAdmin = (entries: GroupKeyUnionEntry[], id: string) =>
+  entries.some(
+    (item) =>
+      item.current === true &&
+      wantedKeyId(item.keyNumber, item.fingerprint) === id
+  );
+
 /**
- * Main's form of the keys: canonical base64, the entry's nonce kept. Only the
- * highest keys main keeps, so one list always fits one call.
+ * Main's form of the keys: canonical base64, the entry's nonce kept. The
+ * keys a current admin's file holds go first and say so
+ * (`heldByCurrentAdmin`, which main keeps in memory only), the key that
+ * seals (`chatSendingKey`) first of all; then the others, highest first. At
+ * most the keys main keeps, so one list always fits one call and the key
+ * that seals is always handed over, however many kept keys are above it.
  */
 export function groupKeysForMain(
   groupId: number,
   scope: GroupKeyScope,
   entries: GroupKeyUnionEntry[]
 ): E2eGroupKeyForMain[] {
+  const sealing = chatSendingKey(entries).entry;
+  const ordered = [
+    ...(sealing ? [sealing] : []),
+    ...entries.filter((item) => item !== sealing && item.current === true),
+    ...entries.filter((item) => item !== sealing && item.current !== true),
+  ];
   const out: E2eGroupKeyForMain[] = [];
-  for (const item of entries) {
+  for (const item of ordered) {
     if (out.length >= GROUP_KEY_MAX_PER_LIST) break;
     const key = groupKeyFromEntry(item.entry);
     if (!key) continue;
@@ -150,6 +264,7 @@ export function groupKeysForMain(
       fingerprint: item.fingerprint,
       key: bytesToBase64(key),
       ...(typeof nonce === 'string' && nonce ? { nonce } : {}),
+      ...(item.current === true ? { heldByCurrentAdmin: true as const } : {}),
     });
     key.fill(0);
   }
@@ -161,6 +276,7 @@ export class GroupE2eKeyLoader {
   private readonly slots = new Map<string, Slot>();
   private readonly cache: GroupKeyFileCache = new Map();
   private readonly keysNeededAt = new Map<number, number>();
+  private readonly noticeReloadAt = new Map<number, number>();
   private groups = new Map<number, GroupKeyLoaderGroup>();
   private marked: Set<number> | null = null;
   private markedRead: Promise<boolean> | null = null;
@@ -204,7 +320,9 @@ export class GroupE2eKeyLoader {
       const group = next.get(slot.groupId);
       if (!group || (slot.scope === 'a' && !group.isAdmin)) {
         this.stopSlot(slot);
+        this.clearAwaiting(slot);
         slot.entries = [];
+        this.setSendingKey(slot);
         this.slots.delete(key);
       }
     }
@@ -229,6 +347,12 @@ export class GroupE2eKeyLoader {
       inMain: false,
       wanted: 0,
       wantedSince: 0,
+      wantedKeys: new Map(),
+      awaiting: null,
+      awaitingTimer: null,
+      awaitedUpTo: 0,
+      awaitLog: [],
+      markWhenFileFound: false,
       info: { state: 'loading', marked: this.markedState(groupId) },
     };
     this.slots.set(key, slot);
@@ -261,12 +385,25 @@ export class GroupE2eKeyLoader {
    * recorded as encrypting (nothing there waits for its key; main's requests
    * and key notices load it sooner). 2 minutes while a group that encrypts (or
    * may: its record couldn't be read) lacks its key or couldn't be checked,
-   * and while main waits for a key number this list doesn't hold.
+   * and while main waits for a key number, or a key it named by fingerprint,
+   * that no current admin's file here holds. A covered
+   * list counts as settled only while it holds its keys and its sending key
+   * isn't withheld: after an unlock whose first load failed, or while a
+   * former admin's kept key is above every current admin's key, no key seals
+   * then, and a current admin's new key may come without a notice.
    */
   private nextDelay(slot: Slot) {
     const info = slot.info;
-    const settled = info.state === 'covered' || info.state === 'no_key';
-    if (slot.wanted === 0 && (settled || info.marked === false)) {
+    const settled =
+      (info.state === 'covered' &&
+        slot.entries.length > 0 &&
+        info.sendingKeyWithheld === undefined) ||
+      info.state === 'no_key';
+    if (
+      slot.wanted === 0 &&
+      slot.wantedKeys.size === 0 &&
+      (settled || info.marked === false)
+    ) {
       const random = (this.deps.random ?? Math.random)();
       return (
         GROUP_KEY_RELOAD_MIN_MS +
@@ -307,8 +444,29 @@ export class GroupE2eKeyLoader {
     previous: GroupKeyStateInfo,
     marked: boolean | null
   ): GroupKeyStateInfo {
+    // The key that seals is known only when the newest current admin's file
+    // opened: when it didn't, a current key from an older file may already
+    // have been replaced by a newer one this account can't read.
+    const sending =
+      result.status === 'ok' ? sendingEntry(result.entries) : undefined;
+    // A key above every current admin's key, known only from a file no
+    // current admin publishes: nothing seals until a current admin's key
+    // that file doesn't hold comes in a newer file, whatever its number.
+    // Decided where a load named the newest key: an opened list (with or
+    // without a current admin's file), or a newer kept file above a newest
+    // current file this account can't open.
+    const withheld =
+      (result.status === 'ok' ||
+        (result.status === 'not_in_file' && result.newerKeptFile === true)) &&
+      chatSendingKey(result.entries).withheld;
     const details = {
       ...(result.entries[0] ? { keyNumber: result.entries[0].keyNumber } : {}),
+      ...(sending
+        ? {
+            currentKeyNumber: sending.keyNumber,
+            currentFingerprint: sending.fingerprint,
+          }
+        : {}),
       ...(result.newestPublishedAt !== undefined
         ? { newestPublishedAt: result.newestPublishedAt }
         : {}),
@@ -317,6 +475,12 @@ export class GroupE2eKeyLoader {
         ? { memberCount: result.memberCount }
         : {}),
       ...(result.recipients ? { recipients: result.recipients } : {}),
+      ...(result.status === 'not_in_file' && result.newerKeptFile === true
+        ? { newerKeptFile: true }
+        : {}),
+      ...(withheld
+        ? { sendingKeyWithheld: 'newest_key_not_current' as const }
+        : {}),
       marked,
     };
     switch (result.status) {
@@ -338,17 +502,32 @@ export class GroupE2eKeyLoader {
         // A failed reload doesn't take back what an earlier load found,
         // unless it saw a newer key file than that load did: then the newest
         // key isn't known, and the list couldn't be checked.
-        const newerFile =
-          result.newestPublishedAt !== undefined &&
-          result.newestPublishedAt > (previous.newestPublishedAt ?? 0);
-        if (
-          !newerFile &&
-          (previous.state === 'covered' || previous.state === 'not_covered')
-        )
+        if (this.failedReloadKeeps(result, previous))
           return { ...previous, marked };
         return { state: 'error', errorReason: 'network', ...details };
       }
     }
+  }
+
+  /** A failed reload that keeps what the earlier load found (`stateFrom`). */
+  private failedReloadKeeps(
+    result: GroupKeyUnionResult,
+    previous: GroupKeyStateInfo
+  ): boolean {
+    const newerFile =
+      result.newestPublishedAt !== undefined &&
+      result.newestPublishedAt > (previous.newestPublishedAt ?? 0);
+    return (
+      !newerFile &&
+      (previous.state === 'covered' || previous.state === 'not_covered')
+    );
+  }
+
+  /** Whether this load's answer keeps the list's earlier state and keys. */
+  private keepsEarlierState(result: GroupKeyUnionResult, slot: Slot): boolean {
+    return (
+      result.status === 'network' && this.failedReloadKeeps(result, slot.info)
+    );
   }
 
   private async acquireLoad(): Promise<void> {
@@ -408,7 +587,11 @@ export class GroupE2eKeyLoader {
       }
       if (!isCurrent() || result.aborted) return;
 
-      if (result.entries.length > 0) {
+      // A failed reload that keeps the earlier state keeps its keys too (and
+      // its sending key, below): it opened only the kept files, so handing
+      // them over would tell main that no current admin's file holds the key
+      // chat still seals with, and main could let it go.
+      if (result.entries.length > 0 && !this.keepsEarlierState(result, slot)) {
         slot.entries = result.entries;
         await this.handOver(slot, isCurrent);
         if (!isCurrent()) return;
@@ -436,8 +619,54 @@ export class GroupE2eKeyLoader {
             ? this.markedState(slot.groupId)
             : null;
       }
+      const previous = slot.info;
       slot.info = this.stateFrom(result, slot.info, marked);
-      const held = slot.entries[0]?.keyNumber ?? 0;
+      // The sending key: from a load whose newest current admin's file
+      // opened; none when it didn't, or when the list couldn't be checked
+      // (a failed reload that keeps the earlier state keeps its key too).
+      // None either while a key no current admin publishes is above every
+      // current admin's key and no newer current admin's key ended that wait
+      // yet: the old copy goes too.
+      if (result.status === 'ok')
+        this.setSendingKey(slot, slot.info.sendingKeyWithheld !== undefined);
+      else if (
+        !(
+          result.status === 'network' &&
+          slot.info.state === previous.state &&
+          (previous.state === 'covered' || previous.state === 'not_covered')
+        )
+      )
+        this.setSendingKey(slot, true);
+      // A first key a notice named: recorded once a load finds a key file.
+      if (
+        slot.markWhenFileFound &&
+        (result.status === 'not_in_file' ||
+          (result.status === 'ok' &&
+            result.entries.some((item) => item.current === true)))
+      ) {
+        slot.markWhenFileFound = false;
+        if (this.markedState(slot.groupId) !== true) {
+          if (
+            await this.deps.mark(slot.groupId, 'key_notice').catch(() => false)
+          ) {
+            if (!isCurrent()) return;
+            this.addMarked(slot.groupId);
+          }
+          if (!isCurrent()) return;
+        }
+      }
+      // A key looked for is held once a current admin's file holds that
+      // number or a higher one, never by a former admin's kept key above it
+      // (a current admin's new key may be numbered below such a key).
+      const held = sendingEntry(slot.entries)?.keyNumber ?? 0;
+      // A newer key is waited for until the key that seals is that one.
+      const sendingNumber =
+        result.status === 'ok'
+          ? (sendingEntry(slot.entries)?.keyNumber ?? 0)
+          : 0;
+      if (slot.awaiting && sendingNumber >= slot.awaiting.keyNumber)
+        this.clearAwaiting(slot);
+      this.applyAwaiting(slot);
       if (
         slot.wanted > 0 &&
         (held >= slot.wanted ||
@@ -445,6 +674,15 @@ export class GroupE2eKeyLoader {
       ) {
         slot.wanted = 0;
         slot.wantedSince = 0;
+      }
+      // A key main named by fingerprint is held once a current admin's file
+      // holds it under that number; never by a former admin's kept file.
+      for (const [id, since] of [...slot.wantedKeys]) {
+        if (
+          heldByCurrentAdmin(slot.entries, id) ||
+          this.now() - since >= GROUP_KEY_NEEDED_RETRY_LIMIT_MS
+        )
+          slot.wantedKeys.delete(id);
       }
       this.publish();
     } finally {
@@ -454,6 +692,30 @@ export class GroupE2eKeyLoader {
         else this.schedule(slot, this.nextDelay(slot));
       }
     }
+  }
+
+  /**
+   * The list's sending key, from what it holds: the highest entry a current
+   * admin's file holds, or, past a former admin's kept key, the highest
+   * current admin's key that ended its wait, or none.
+   */
+  private setSendingKey(slot: Slot, none = false) {
+    const sending = none ? undefined : chatSendingKey(slot.entries).entry;
+    const key = sending ? groupKeyFromEntry(sending.entry) : null;
+    setGroupSendingKey({
+      account: this.deps.account,
+      groupId: slot.groupId,
+      scope: slot.scope,
+      key:
+        sending && key
+          ? {
+              keyNumber: sending.keyNumber,
+              fingerprint: sending.fingerprint,
+              key,
+            }
+          : null,
+    });
+    key?.fill(0);
   }
 
   /**
@@ -536,10 +798,191 @@ export class GroupE2eKeyLoader {
   }
 
   /**
-   * Main stored a message naming a key number above the highest it holds.
-   * Loads that list again, at most once per group every 3 minutes (a request
-   * inside that window waits for its end), and the admin key only for an
-   * admin. Until the key is held, the list is looked for every 2 minutes.
+   * A key notice main validated (an admin of the group signed it). The group
+   * key's notice records that the group encrypts. The list is loaded again,
+   * at most once per group every 3 minutes (a notice inside that window loads
+   * it at the window's end). Answers whether new messages now wait for the
+   * key it names (above the highest key a current admin's file holds; see
+   * the class comment for the limits). An admin key notice counts only where
+   * this account is an admin.
+   */
+  groupKeyNotice(notice: E2eGroupKeyNotice): boolean {
+    if (!this.active() || !notice) return false;
+    // A list is loaded only for a group the account is in, and its admin key
+    // only where it is an admin: no list, nothing to do.
+    const slot = this.slots.get(slotKey(notice.groupId, notice.scope));
+    if (!slot) return false;
+    const generation = this.generation;
+    if (notice.scope === 'g' && this.markedState(notice.groupId) !== true) {
+      // A first key whose file hasn't been found yet is recorded once a load
+      // finds it: a publish that never lands can't leave the group recorded
+      // as encrypting with no key file at all.
+      const fileFound =
+        slot.info.state === 'covered' || slot.info.state === 'not_covered';
+      if (notice.kind === 'f' && !fileFound) slot.markWhenFileFound = true;
+      else
+        void this.deps
+          .mark(notice.groupId, 'key_notice')
+          .catch(() => false)
+          .then((marked) => {
+            if (!marked || generation !== this.generation || !this.active())
+              return;
+            this.addMarked(notice.groupId);
+            this.publish();
+          });
+    }
+    // Compared with the highest key a current admin's file holds
+    // (`currentKeyNumber`), not with a key known only from a former admin's
+    // kept file; it may be above the key chat seals with.
+    const held = slot.info.currentKeyNumber ?? 0;
+    const known = Math.max(
+      held,
+      slot.info.keyNumber ?? 0,
+      slot.entries[0]?.keyNumber ?? 0
+    );
+    const now = this.now();
+    // Each number is acted on once (a wait running for it, or one that ran,
+    // isn't started again or made longer), and only a few above the highest
+    // known: notices can't keep new messages waiting, nor the list loading.
+    let waits = false;
+    if (
+      notice.keyNumber > held &&
+      notice.keyNumber >
+        Math.max(slot.awaiting?.keyNumber ?? 0, slot.awaitedUpTo) &&
+      notice.keyNumber <= known + GROUP_KEY_NOTICE_MAX_AHEAD
+    ) {
+      slot.awaitedUpTo = notice.keyNumber;
+      const allowed = this.awaitAllowance(slot, now);
+      if (allowed > 0) {
+        this.setAwaiting(
+          slot,
+          notice.keyNumber,
+          now + Math.min(GROUP_KEY_AWAIT_MS, allowed)
+        );
+        waits = true;
+      }
+      // Looked for every 2 minutes until held, as a key main asks for.
+      if (notice.keyNumber > slot.wanted) slot.wanted = notice.keyNumber;
+      if (slot.wantedSince === 0) slot.wantedSince = now;
+      this.publish();
+    }
+    const last = this.noticeReloadAt.get(notice.groupId);
+    if (
+      last !== undefined &&
+      now - last < GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS
+    ) {
+      const delay = last + GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS - now;
+      if (
+        slot.inFlight === null &&
+        (slot.dueAt === null || slot.dueAt > now + delay)
+      )
+        this.schedule(slot, delay);
+      return waits;
+    }
+    this.noticeReloadAt.set(notice.groupId, now);
+    void this.run(slot);
+    return waits;
+  }
+
+  /**
+   * This window published a key for a list: new messages wait for it as for
+   * a notice's (2 minutes, or until it seals), and the list is loaded now,
+   * not held back by the limits on main's requests. The key isn't used
+   * before a load finds it. Answers whether the list waits for it.
+   */
+  ownPublish(published: {
+    groupId: number;
+    scope: GroupKeyScope;
+    keyNumber: number;
+  }): boolean {
+    if (!this.active()) return false;
+    const group = this.groups.get(published?.groupId);
+    if (!group || (published.scope === 'a' && !group.isAdmin)) return false;
+    const slot = this.slots.get(slotKey(published.groupId, published.scope));
+    if (!slot || !Number.isSafeInteger(published.keyNumber)) return false;
+    const now = this.now();
+    let waits = false;
+    if (
+      published.keyNumber > (slot.info.currentKeyNumber ?? 0) &&
+      published.keyNumber > (slot.awaiting?.keyNumber ?? 0)
+    ) {
+      slot.awaitedUpTo = Math.max(slot.awaitedUpTo, published.keyNumber);
+      this.setAwaiting(slot, published.keyNumber, now + GROUP_KEY_AWAIT_MS);
+      waits = true;
+    }
+    if (published.keyNumber > slot.wanted) slot.wanted = published.keyNumber;
+    if (slot.wantedSince === 0) slot.wantedSince = now;
+    this.publish();
+    void this.run(slot);
+    return waits;
+  }
+
+  /** How long a new wait of this list may last (0: none), by the budget. */
+  private awaitAllowance(slot: Slot, now: number) {
+    const from = now - GROUP_KEY_AWAIT_WINDOW_MS;
+    slot.awaitLog = slot.awaitLog.filter((item) => item.to > from);
+    const used = slot.awaitLog.reduce(
+      (sum, item) =>
+        sum + Math.max(0, Math.min(item.to, now) - Math.max(item.from, from)),
+      0
+    );
+    return GROUP_KEY_AWAIT_BUDGET_MS - used;
+  }
+
+  /** Ends the running wait's entry in the budget's log at `now`. */
+  private closeAwaitLog(slot: Slot) {
+    const last = slot.awaitLog[slot.awaitLog.length - 1];
+    if (last && last.to > this.now()) last.to = this.now();
+  }
+
+  private setAwaiting(slot: Slot, keyNumber: number, until: number) {
+    if (slot.awaitingTimer) clearTimeout(slot.awaitingTimer);
+    this.closeAwaitLog(slot);
+    slot.awaitLog.push({ from: this.now(), to: until });
+    slot.awaiting = { keyNumber, until };
+    const generation = this.generation;
+    slot.awaitingTimer = setTimeout(
+      () => {
+        slot.awaitingTimer = null;
+        if (generation !== this.generation || this.disposed) return;
+        slot.awaiting = null;
+        this.applyAwaiting(slot);
+        this.publish();
+      },
+      Math.max(0, until - this.now())
+    );
+    this.applyAwaiting(slot);
+  }
+
+  private clearAwaiting(slot: Slot) {
+    if (slot.awaitingTimer) clearTimeout(slot.awaitingTimer);
+    if (slot.awaiting) this.closeAwaitLog(slot);
+    slot.awaitingTimer = null;
+    slot.awaiting = null;
+    this.applyAwaiting(slot);
+  }
+
+  /** Puts the slot's wait for a newer key into its state (or takes it out). */
+  private applyAwaiting(slot: Slot) {
+    const { awaitingKey: _previous, ...rest } = slot.info;
+    slot.info = slot.awaiting
+      ? { ...rest, awaitingKey: { ...slot.awaiting } }
+      : rest;
+  }
+
+  /**
+   * Main stored a message naming a key number above the highest it holds,
+   * or (with a fingerprint) a key it doesn't hold under a number at or below
+   * that. Loads that list again, at most once per group every 3 minutes (a
+   * request inside that window waits for its end), and the admin key only
+   * for an admin. A number at or below the highest here is handed over again
+   * (main started again); nothing more is needed when an entry here holds
+   * that number, or, for a key named by fingerprint, when a current admin's
+   * file here holds that key under that number. Otherwise the list is looked
+   * for every 2 minutes (up to 30 minutes) until a current admin's file holds
+   * the number (or a higher one), or that key under that number: a key held
+   * only in a former admin's kept file isn't the key looked for. At most 16
+   * keys named by fingerprint are looked for per list, the oldest dropped.
    */
   keysNeeded(need: E2eKeysNeeded) {
     if (!this.active()) return;
@@ -550,14 +993,36 @@ export class GroupE2eKeyLoader {
     if (!slot) return;
     const now = this.now();
     const highest = slot.entries[0]?.keyNumber ?? 0;
+    const wantedKey =
+      typeof need.fingerprint === 'string'
+        ? wantedKeyId(need.keyNumber, need.fingerprint)
+        : null;
     if (need.keyNumber <= highest) {
       // Held here but not in main (it started again): hand it over again.
       const generation = this.generation;
       void this.handOver(slot, () => this.slotCurrent(slot, generation));
-      return;
+      // Nothing more for a number an entry here holds, nor for a key named by
+      // fingerprint that a current admin's file here holds. A number below a
+      // former admin's kept key that no entry holds (a new key numbered
+      // there) is looked for too.
+      if (wantedKey !== null) {
+        if (heldByCurrentAdmin(slot.entries, wantedKey)) return;
+      } else if (slot.entries.some((item) => item.keyNumber === need.keyNumber))
+        return;
     }
-    if (need.keyNumber > slot.wanted) slot.wanted = need.keyNumber;
-    if (slot.wantedSince === 0) slot.wantedSince = now;
+    if (wantedKey !== null) {
+      if (!slot.wantedKeys.has(wantedKey)) {
+        slot.wantedKeys.set(wantedKey, now);
+        while (slot.wantedKeys.size > GROUP_KEY_WANTED_FINGERPRINTS_MAX) {
+          const oldest = slot.wantedKeys.keys().next().value;
+          if (oldest === undefined) break;
+          slot.wantedKeys.delete(oldest);
+        }
+      }
+    } else {
+      if (need.keyNumber > slot.wanted) slot.wanted = need.keyNumber;
+      if (slot.wantedSince === 0) slot.wantedSince = now;
+    }
     const last = this.keysNeededAt.get(need.groupId);
     if (last !== undefined && now - last < GROUP_KEY_NEEDED_INTERVAL_MS) {
       const delay = last + GROUP_KEY_NEEDED_INTERVAL_MS - now;
@@ -610,12 +1075,18 @@ export class GroupE2eKeyLoader {
       slot.inMain = false;
       slot.wanted = 0;
       slot.wantedSince = 0;
+      slot.wantedKeys.clear();
+      this.clearAwaiting(slot);
+      slot.awaitedUpTo = 0;
+      slot.awaitLog = [];
     }
     if (this.handoverTimer) clearTimeout(this.handoverTimer);
     this.handoverTimer = null;
     this.handoverTries = 0;
     this.cache.clear();
     this.keysNeededAt.clear();
+    this.noticeReloadAt.clear();
+    if (this.deps.account) dropGroupSendingKeys(this.deps.account);
   }
 
   /** Sign-out or another account: drop everything. */

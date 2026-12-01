@@ -233,7 +233,7 @@ const UNPADDED_BASE64_PATTERN = /^[A-Za-z0-9+/]*$/;
  * alphabet only; `null` where `atob` throws. Hub's key file readers decode
  * `messageKey` with `atob`, so a key list entry gives the same key bytes here.
  */
-function forgivingBase64ToBytes(value: string): Uint8Array | null {
+export function forgivingBase64ToBytes(value: string): Uint8Array | null {
   if (typeof value !== 'string') return null;
   let data = value.replace(ASCII_WHITESPACE, '');
   if (data.length % 4 === 0) {

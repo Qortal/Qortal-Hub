@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from 'react';
+import { Box, Button, Paper, Typography } from '@mui/material';
+import { useTranslation } from 'react-i18next';
+import { useAtomValue } from 'jotai';
+import { getBaseApiReact } from '../../App';
+import { groupKeyPromptHoldsAtom } from '../../atoms/groupE2eKeys';
+import type { GroupKeyStates } from './groupE2eKeyLoader';
+import {
+  groupKeyPromptFor,
+  type GroupKeyPrompt as GroupKeyPromptValue,
+  type GroupKeyPromptCore,
+  type GroupKeyPromptReason,
+} from './groupKeyPrompt';
+import { GroupKeyPublishButton } from './GroupKeyPublishButton';
+import type { GroupKeyScope } from './groupKeyUnion';
+
+/** How often Core's member and admin lists are read while the prompt shows. */
+export const GROUP_KEY_PROMPT_REFRESH_MS = 3 * 60_000;
+
+const REASON_KEYS: Record<
+  GroupKeyPromptReason,
+  Record<GroupKeyScope, string>
+> = {
+  members_waiting: {
+    g: 'group:key_prompt.members_waiting',
+    a: 'group:key_prompt.members_waiting',
+  },
+  someone_left: {
+    g: 'group:key_prompt.someone_left',
+    a: 'group:key_prompt.someone_left',
+  },
+  admins_waiting: {
+    g: 'group:key_prompt.admins_waiting',
+    a: 'group:key_prompt.admins_waiting',
+  },
+  admin_removed: {
+    g: 'group:key_prompt.admin_removed_group',
+    a: 'group:key_prompt.admin_removed_admin',
+  },
+  newest_key_not_current: {
+    g: 'group:key_prompt.newest_key_not_current_group',
+    a: 'group:key_prompt.newest_key_not_current_admin',
+  },
+  // Asked for the group key only.
+  no_key_yet: {
+    g: 'group:key_prompt.no_key_yet',
+    a: 'group:key_prompt.no_key_yet',
+  },
+};
+
+/** Core's members and admins of the group, or null when it didn't answer. */
+const readGroupLists = async (
+  groupId: number
+): Promise<GroupKeyPromptCore | null> => {
+  const read = async (onlyAdmins: boolean) => {
+    const response = await fetch(
+      `${getBaseApiReact()}/groups/members/${groupId}?limit=0${onlyAdmins ? '&onlyAdmins=true' : ''}`
+    );
+    if (!response?.ok) return null;
+    const data = await response.json();
+    return Array.isArray(data?.members) ? data.members : null;
+  };
+  try {
+    const [members, admins] = await Promise.all([read(false), read(true)]);
+    if (!members || !admins) return null;
+    const addresses = (list: { member?: unknown }[]) =>
+      list
+        .map((item) => item?.member)
+        .filter(
+          (address): address is string =>
+            typeof address === 'string' && address.length > 0
+        );
+    const joined = members
+      .map((item: { joined?: unknown }) => Number(item?.joined))
+      .filter((time: number) => Number.isFinite(time));
+    return {
+      members: addresses(members),
+      admins: addresses(admins),
+      ...(joined.length ? { latestJoined: Math.max(...joined) } : {}),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The restored key prompt for an admin of a private group: shown in the
+ * group's chat when the group key or the admin key must be made or updated,
+ * with the fee in its one button. An admin the newest key file doesn't cover
+ * is asked to ask another admin, and so is one without a registered name (a
+ * key update is published under one).
+ */
+export function GroupKeyPrompt({
+  groupId,
+  myAddress,
+  keyState,
+  hasRegisteredName = null,
+}: {
+  groupId: number;
+  myAddress: string;
+  keyState: GroupKeyStates[string] | null;
+  /** Whether this account has a registered name (null: not known yet). */
+  hasRegisteredName?: boolean | null;
+}) {
+  const { t } = useTranslation(['core', 'group']);
+  const holds = useAtomValue(groupKeyPromptHoldsAtom);
+  const [core, setCore] = useState<GroupKeyPromptCore | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const groupRef = useRef(groupId);
+  groupRef.current = groupId;
+
+  const g = keyState?.g;
+  const a = keyState?.a;
+  // Read Core's lists again when the group's keys change.
+  const keysText = JSON.stringify([
+    g?.state,
+    g?.currentKeyNumber,
+    g?.recipients?.length,
+    a?.state,
+    a?.currentKeyNumber,
+    a?.recipients?.length,
+  ]);
+
+  useEffect(() => {
+    setHidden(false);
+    setCore(null);
+  }, [groupId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      const lists = await readGroupLists(groupId);
+      if (cancelled || groupRef.current !== groupId) return;
+      // A failed read keeps what was read before (nothing is shown on none).
+      if (lists) setCore(lists);
+      setNow(Date.now());
+    };
+    void refresh();
+    const timer = setInterval(refresh, GROUP_KEY_PROMPT_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [groupId, keysText]);
+
+  const holdsFor = holds.account === myAddress ? holds.holds : {};
+  // A hold ends by itself: look again when the earliest one runs out.
+  const nextHoldEnd = Object.values(holdsFor)
+    .map((hold) => hold.until)
+    .filter((until) => until > now)
+    .sort((x, y) => x - y)[0];
+  useEffect(() => {
+    if (!nextHoldEnd) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, nextHoldEnd - Date.now()) + 50
+    );
+    return () => clearTimeout(timer);
+  }, [nextHoldEnd]);
+
+  const prompts: { scope: GroupKeyScope; prompt: GroupKeyPromptValue }[] = [];
+  for (const scope of ['g', 'a'] as const) {
+    const prompt = groupKeyPromptFor({
+      scope,
+      group: g,
+      admin: a,
+      core,
+      hold: holdsFor[`${groupId}:${scope}`],
+      now,
+    });
+    if (prompt) prompts.push({ scope, prompt });
+  }
+
+  if (hidden || prompts.length === 0) return null;
+
+  return (
+    <Paper
+      elevation={6}
+      role="status"
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5,
+        maxWidth: 360,
+        p: 2,
+      }}
+    >
+      {prompts.map(({ scope, prompt }) => (
+        <Box
+          key={scope}
+          sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}
+        >
+          {prompt.action === 'ask' ? (
+            <Typography variant="body2">
+              {t(
+                scope === 'a'
+                  ? 'group:key_prompt.ask_another_admin_admin_key'
+                  : 'group:key_prompt.ask_another_admin_group_key',
+                { postProcess: 'capitalizeFirstChar' }
+              )}
+            </Typography>
+          ) : (
+            <>
+              {prompt.reasons.map((reason) => (
+                <Typography key={reason} variant="body2">
+                  {t(REASON_KEYS[reason][scope], {
+                    postProcess: 'capitalizeFirstChar',
+                  })}
+                </Typography>
+              ))}
+              {hasRegisteredName === false ? (
+                <Typography variant="body2">
+                  {t('group:key_prompt.ask_admin_with_name', {
+                    postProcess: 'capitalizeFirstChar',
+                  })}
+                </Typography>
+              ) : (
+                <GroupKeyPublishButton
+                  groupId={groupId}
+                  scope={scope}
+                  kind="update"
+                />
+              )}
+            </>
+          )}
+        </Box>
+      ))}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <Button size="small" onClick={() => setHidden(true)}>
+          {t('core:action.hide', { postProcess: 'capitalizeFirstChar' })}
+        </Button>
+      </Box>
+    </Paper>
+  );
+}

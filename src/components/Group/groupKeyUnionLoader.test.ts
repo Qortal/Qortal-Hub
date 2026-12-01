@@ -26,7 +26,11 @@ import {
   bytesToBase64,
   keyFingerprint,
 } from '../../../electron/src/reticulum-e2e';
-import { KEY_FILE_MAX_CHARS, loadGroupKeyUnion } from './groupKeyUnionLoader';
+import {
+  KEY_FILE_FETCH_CONCURRENCY,
+  KEY_FILE_MAX_CHARS,
+  loadGroupKeyUnion,
+} from './groupKeyUnionLoader';
 
 const GROUP = 5;
 const ID_G = 'symmetric-qchat-group-5';
@@ -328,6 +332,31 @@ describe('what a load reports', () => {
     expect(numbers(result)).toEqual([1]);
   });
 
+  it("another current admin's file not downloading: the newest decides, and the list says it isn't whole", async () => {
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = 'fail';
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(result.partial).toBe(true);
+    expect(numbers(result)).toEqual([1]);
+  });
+
+  it("another current admin's file not sealed for this account is no failed read", async () => {
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['Qother'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(result.partial).toBeUndefined();
+  });
+
   it("the newest file not downloading: couldn't check", async () => {
     search = [publish('Admin One', 300), publish('Admin+Two', 100)];
     files['Admin One/' + ID_G] = 'fail';
@@ -407,7 +436,11 @@ describe('what a load reports', () => {
     );
     expect(reads).toHaveLength(1);
     // The kept files didn't change, so they aren't written again.
-    expect(storeData).toHaveBeenCalledTimes(1);
+    expect(
+      vi
+        .mocked(storeData)
+        .mock.calls.filter(([key]) => key === 'group-key-files-QaccountOne')
+    ).toHaveLength(1);
     // A new version of the file is downloaded.
     search = [publish('Admin One', 200)];
     await load('g', { cache });
@@ -484,5 +517,281 @@ describe('requests that never end or are too large', () => {
     const result = await load();
     expect(result.status).toBe('network');
     expect(decrypt).not.toHaveBeenCalled();
+  });
+});
+
+describe('which keys a current admin holds', () => {
+  it("never makes a former admin's kept key the sending key, though it opens and is kept", async () => {
+    // Ex Admin published key 5 while an admin; this account kept the file.
+    admins = [
+      { member: 'QadminOne', primaryName: 'Admin One' },
+      { member: 'QexAdmin', primaryName: 'Ex Admin' },
+    ];
+    search = [publish('Ex Admin', 300), publish('Admin One', 200)];
+    files['Ex Admin/' + ID_G] = sealed(['QaccountOne'], {
+      '5': { messageKey: messageKey(5) },
+    });
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '4': { messageKey: messageKey(4), recipients: ['QaccountOne'] },
+    });
+    await load();
+    // Ex Admin is demoted: only Admin One's file is a current admin's now.
+    admins = [{ member: 'QadminOne', primaryName: 'Admin One' }];
+    search = [publish('Admin One', 200)];
+    const result = await load();
+    expect(numbers(result)).toEqual([5, 4]);
+    expect(result.entries.map((item) => item.current)).toEqual([false, true]);
+    // The newest entry the prompt compares is the current one.
+    expect(result.recipients).toEqual(['QaccountOne']);
+  });
+
+  it('counts a key as current when a current file holds it, even if a kept copy opened first', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const cache = new Map();
+    await load('g', { cache });
+    const result = await load('g', { cache });
+    expect(result.entries.map((item) => item.current)).toEqual([true]);
+  });
+
+  it("gives the newest current admin's file's own list, unmerged", async () => {
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1), nonce: 'old-nonce' },
+      '2': { messageKey: messageKey(2) },
+    });
+    const result = await load();
+    // The merged entry got the older copy's nonce; the newest file's own
+    // list (what older Hubs hold) didn't.
+    expect(result.entries.find((item) => item.keyNumber === 1).entry).toEqual({
+      messageKey: messageKey(1),
+      nonce: 'old-nonce',
+    });
+    expect(result.newestFileKeys).toEqual({
+      '1': { messageKey: messageKey(1) },
+    });
+  });
+
+  it("gives no newest file's list when the newest file didn't open", async () => {
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['Qother'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    const result = await load();
+    expect(result.status).toBe('not_in_file');
+    expect(result.newestFileKeys).toBeUndefined();
+  });
+});
+
+describe("downloading many admins' files", () => {
+  it('downloads a few at a time, and opens them newest first', async () => {
+    const names = Array.from({ length: 7 }, (_, i) => `Admin ${i + 1}`);
+    admins = names.map((name, i) => ({ member: `Qa${i}`, primaryName: name }));
+    search = names.map((name, i) => publish(name, 100 + i)).reverse();
+    for (const [i, name] of names.entries())
+      files[`${name}/${ID_G}`] = sealed(['QaccountOne'], {
+        [String(i + 1)]: { messageKey: messageKey(i + 1) },
+      });
+    const plain = fetch;
+    let running = 0;
+    let most = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!url.includes('/arbitrary/DOCUMENT_PRIVATE/')) return plain(url);
+        running++;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return plain(url);
+      })
+    );
+    const opened: number[] = [];
+    const open = decrypt.getMockImplementation() as (
+      data: string
+    ) => Promise<{ data: string }>;
+    decrypt.mockImplementation(async (data: string) => {
+      const answer = await open(data);
+      opened.push(Number(Object.keys(JSON.parse(atob(answer.data)))[0]));
+      return answer;
+    });
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(numbers(result)).toEqual([7, 6, 5, 4, 3, 2, 1]);
+    expect(most).toBe(KEY_FILE_FETCH_CONCURRENCY);
+    expect(opened).toEqual([7, 6, 5, 4, 3, 2, 1]);
+  });
+
+  it("names the admins whose files didn't read, and keeps a kept file's failure apart", async () => {
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = 'fail';
+    const result = await load();
+    expect(result).toMatchObject({
+      status: 'ok',
+      partial: true,
+      unreadPublishers: ['Admin+Two'],
+    });
+    expect(result.keptUnread).toBeUndefined();
+  });
+});
+
+describe('when this Hub first saw each key', () => {
+  const seenOf = (result: Awaited<ReturnType<typeof load>>) =>
+    Object.fromEntries(
+      result.entries.map((entry) => [entry.keyNumber, entry.firstSeen])
+    );
+
+  it('gives every key of the first load one number, current and kept alike, and a key a later load brings the next', async () => {
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    expect(seenOf(await load())).toEqual({ 1: 1, 2: 1 });
+    // Admin+Two stops being an admin: key 2 now comes from its kept file,
+    // and Admin One's new file brings key 3, first seen now.
+    admins = [{ member: 'QadminOne', primaryName: 'Admin One' }];
+    search = [publish('Admin One', 300)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '3': { messageKey: messageKey(3) },
+    });
+    const later = await load();
+    expect(later.entries.find((entry) => entry.keyNumber === 2)?.current).toBe(
+      false
+    );
+    expect(seenOf(later)).toEqual({ 3: 2, 2: 1, 1: 1 });
+    // The same keys again: the same numbers.
+    expect(seenOf(await load())).toEqual({ 3: 2, 2: 1, 1: 1 });
+  });
+
+  it('remembers per account and list, by fingerprint: a key sent again under another number is still old', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    await load();
+    search = [publish('Admin One', 200)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+      '3': { messageKey: messageKey(1) },
+    });
+    expect(seenOf(await load())).toEqual({ 3: 1, 2: 2, 1: 1 });
+    // Another account on this PC, and this account's admin key list, start
+    // their own records.
+    state.account = 'QaccountTwo';
+    files['Admin One/' + ID_G] = sealed(['QaccountTwo'], {
+      '2': { messageKey: messageKey(2) },
+    });
+    expect(seenOf(await load())).toEqual({ 2: 1 });
+    expect(storage.get('group-key-seen-QaccountOne')).toEqual({
+      '5:g': {
+        next: 3,
+        seen: expect.any(Object),
+        published: expect.any(Object),
+        at: expect.any(Number),
+      },
+    });
+  });
+
+  it('keeps for each key the earliest file of the load that first brought it, and never changes it', async () => {
+    const firstFilesOf = (result: Awaited<ReturnType<typeof load>>) =>
+      Object.fromEntries(
+        result.entries.map((entry) => [entry.keyNumber, entry.firstPublishedAt])
+      );
+    // Key 1 in both files (times 100 and 200), key 2 only in the newer one.
+    search = [publish('Admin One', 200), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    expect(firstFilesOf(await load())).toEqual({ 2: 200, 1: 100 });
+    // Admin One's newer file sends key 2 again and brings key 3: key 2 keeps
+    // the file that first brought it.
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+      '3': { messageKey: messageKey(3) },
+    });
+    expect(firstFilesOf(await load())).toEqual({ 3: 300, 2: 200, 1: 100 });
+    // The same keys again: the same times.
+    expect(firstFilesOf(await load())).toEqual({ 3: 300, 2: 200, 1: 100 });
+    // Never a key, only fingerprints and times.
+    const stored = storage.get('group-key-seen-QaccountOne') as Record<
+      string,
+      { published: Record<string, number> }
+    >;
+    expect(Object.values(stored['5:g'].published).sort()).toEqual([
+      100, 200, 300,
+    ]);
+    expect(JSON.stringify(stored)).not.toContain(messageKey(1));
+  });
+
+  it("gives a key no first file's time when a file of the load that brought it has none, and none later", async () => {
+    const firstFilesOf = (result: Awaited<ReturnType<typeof load>>) =>
+      Object.fromEntries(
+        result.entries.map((entry) => [entry.keyNumber, entry.firstPublishedAt])
+      );
+    // Admin+Two's file has no publish time in the search.
+    search = [
+      publish('Admin One', 200),
+      { name: 'Admin+Two', identifier: ID_G },
+    ];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    expect(firstFilesOf(await load())).toEqual({
+      2: undefined,
+      1: undefined,
+    });
+    // A later load with known times brings key 3; keys 1 and 2 stay without.
+    search = [publish('Admin One', 300), publish('Admin+Two', 250)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '3': { messageKey: messageKey(3) },
+    });
+    const later = await load();
+    expect(firstFilesOf(later)).toEqual({ 3: 300, 2: undefined, 1: undefined });
+    expect(later.entries.map((entry) => entry.firstSeen)).toEqual([2, 1, 1]);
+  });
+
+  it('records nothing for a load given up because the account changed', async () => {
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    let current = true;
+    const open = decrypt.getMockImplementation() as (
+      data: string
+    ) => Promise<unknown>;
+    decrypt.mockImplementationOnce(async (data: string) => {
+      current = false;
+      return open(data);
+    });
+    await load('g', { isCurrent: () => current });
+    expect(storage.has('group-key-seen-QaccountOne')).toBe(false);
   });
 });

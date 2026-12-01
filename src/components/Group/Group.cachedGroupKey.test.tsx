@@ -253,6 +253,21 @@ describe("the chat widget's stored group key", () => {
     ]);
   });
 
+  it("reads a key file under its publisher's name, encoded for the URL", async () => {
+    const name = 'Ali ce+/?#';
+    mocks.admins.mockResolvedValue({
+      names: [name],
+      addresses: ['QAlice'],
+      both: [{ name, address: 'QAlice' }],
+    });
+    mocks.latest.mockResolvedValue(keyFile(name));
+    stored = null;
+    await widgetKey();
+    expect(keyFileReads()).toEqual([
+      `http://node/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(name)}/${IDENTIFIER}?encoding=base64&rebuild=true`,
+    ]);
+  });
+
   it('is searched for again when it was stored without its file or admin names', async () => {
     stored = { secretKeyData: 'stored-key' };
     await expect(widgetKey()).resolves.toEqual({

@@ -254,6 +254,24 @@ through `src/utils/reticulumOpenedPayload.ts`:
 - An opened payload can't set the envelope's fields, the payload state or the
   chat item's own marks (`reticulumEventEnvelope.ts`).
 
+**Older private-group payloads.** Before `5673f3ca`, private-group messages
+carried an `encryptSingle` payload sealed with the group key (base64 that names
+its key number). Main opens them with the group key list
+(`electron/src/reticulum-chat-legacy-group-payload.ts`, every shape
+`decryptSingle` reads, with and without the entry's `nonce`; the keys with the
+named number first, then the rest) and gives the renderer copy the same fields
+as for an envelope: `opened` with the message's JSON in `openedPayload`;
+`waiting_key` while no group key is held, or while the keys held are all
+numbered below the one the payload names (main then asks the renderer for
+that key, as for an envelope, and shows the message once it comes);
+`unreadable` once a key with that number is held and no key opens it. A
+payload longer than 64 KB (`LEGACY_GROUP_PAYLOAD_MAX_CHARS`) isn't taken for
+this format and stays `plain`. Reading only: nothing is sealed in this
+format. `channel_*` and `category_*` events in it stay `plain`, as before.
+The renderer treats such a payload like an envelope (`isLegacyGroupPayload`
+in `reticulumPayloadState`), so it is never shown as its raw text. Search
+shows its text only to an account on this PC that opened it.
+
 ## How a Hub gets its keys
 
 Keys reach main only from Hub's own window, through four IPC calls
@@ -267,11 +285,20 @@ frame:
   64 hex characters); one with a wrong shape is left out and counted as
   rejected. Keys are taken only for the account registered with
   `setLocalDmAddresses` since the last sign-out, and never while Hub is
-  locked: the renderer sends none then, and main refuses them.
+  locked: the renderer sends none then, and main refuses them. A group key
+  entry may say a current admin's file holds it (`heldByCurrentAdmin: true`,
+  below); main keeps that in memory only, to choose which key a full list
+  lets go.
 - `onKeysNeeded` tells Hub's window that main stored an envelope naming a key
-  number above the highest it holds for that list. Main asks at most once
-  per list every 3 minutes, never while locked, and never for the admin key
-  list of a group the account doesn't admin.
+  number above the highest it holds for that list, or (with `fingerprint`,
+  the envelope's `kf`) a key it doesn't hold under a number at or below that:
+  a current admin's new key can share a number with a former admin's kept
+  key, or sit in a gap below it. Main asks at most once per list every 3
+  minutes for each of the two (limits keyed by group and list, whatever the
+  number or fingerprint, so envelopes naming made-up keys can't make it ask
+  more), never while locked, and never for the admin key list of a group
+  the account doesn't admin. The fingerprint goes to Hub's window only:
+  nothing on the wire, no signed field.
 - `getE2eGroups()` and `markE2eGroup(groupId, reason)` read and set the
   record that a group encrypts (`rchat_e2e_groups`, shared by every account
   and Hub on the PC, never removed). Hub sets it when a group's merged key
@@ -318,6 +345,35 @@ becomes ready.
   key no newer file holds, at most 8 per list). So a key whose only publisher
   stopped being an admin, or that a file published from an older copy lacks,
   isn't lost.
+- Hub also remembers, per account and list, which keys it has seen and when
+  it first saw each (`groupKeySeenStore.ts`): fingerprints only, never a key,
+  and "when" is a count of the loads that brought a new key, never a clock (a
+  clock set wrong and corrected can't make an old key look new). Every load
+  of the list feeds it (chat, Q-Apps, a publish), current and kept files
+  alike, and keys first seen in one load share its number. With each new
+  key it also keeps the publish time of the file that brought it (of that
+  load's files holding the key, the earliest), set once and never changed
+  or filled in later; a key without one (recorded before Hub kept these
+  times, or brought by a file whose time wasn't known) ends no wait. A list
+  at the most keys allowed, each with its time, still fits the account's
+  record. It is kept on this PC only, in the same storage as the kept files,
+  and like them it isn't cleared on sign-out. A key that has a number keeps it
+  (forgotten, it would count as new when sent again). At most 16,384 keys per
+  list, more than an account's kept files can hold together (about 11,000): a
+  load whose new keys would pass it records none of them. At most 1 MiB per
+  account: a write above it first drops the lists of groups a successful read
+  of Core's list says the account isn't in, oldest first, never the list being
+  written (such a group's list starts afresh if the account comes back, as on
+  a first load); when that isn't enough, or Core can't say, the write is
+  skipped. A key a load couldn't record (or whose write failed) gets no
+  number: it ends no wait, and where it is a former admin's key its order is
+  taken as unknown (below). So on a list whose record is full (only files of
+  thousands of keys from an admin of the time get there), or for an account
+  whose own groups fill its record, a wait can last for good on that Hub (an
+  open question for the devs). A Hub's first load sees every key at once, and
+  so does the first load after this record came to a Hub that already kept
+  files: nothing seen in that load counts as newer than anything else seen in
+  it.
 - Every entry is checked (`validGroupKeyEntries`) and kept whole. Entries are
   told apart by number and fingerprint (`groupKeyUnion.ts`): two keys published
   under one number are both kept and reported as a collision, and a key found
@@ -336,23 +392,45 @@ becomes ready.
   group the account is in, and the admin key where it is an admin, and hands
   them to main. It loads a list again every 10 to 15 minutes; every 2
   minutes while, in a group that encrypts (or whose record couldn't be read),
-  the list doesn't cover this account, couldn't be checked or has no file; on
-  a validated key notice (the `qchatGroupKeyNotice` event); and when main
-  names a key number above the highest it holds (at most once per group every
+  the list doesn't cover this account, couldn't be checked, has no file or has
+  no sending key (its keys not loaded again since an unlock, or its newest key
+  held only in a former admin's kept file); on a validated key notice (the
+  `qchatGroupKeyNotice` event); and when main names a key number above the
+  highest it holds, or a key by fingerprint (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2
-  minutes for up to 30 minutes until the key is held). At most 3 loads run at
-  a time. While Hub is locked it loads nothing and holds no opened key; a
+  minutes for up to 30 minutes until a current admin's file holds that number
+  or a higher one, or that key under that number: a former admin's kept key
+  isn't the key looked for; at most 16 keys by fingerprint per list, the
+  oldest dropped). A number or key held here is handed to main again. At
+  most 3 loads run at a time. While Hub is locked it loads nothing and holds
+  no opened key; a
   sign-out or another account drops everything.
-- Each list is handed to main in its own call, at most its 1,024 highest keys
-  (all main keeps). A hand-over main refuses (Reticulum chat starting, the
+- Each list is handed to main whole, in its own call, at most 1,024 keys (all
+  main keeps per list): the keys a current admin's file holds first, each
+  marked so (`heldByCurrentAdmin`), the key that seals chat first of all;
+  then the others (a former admin's kept keys), highest first. A full list
+  in main lets a key the latest hand-over didn't mark go first, lowest number
+  first (a key that hand-over left out counts as unmarked), and never lets a
+  marked key go for an unmarked one. So the key that seals reaches main
+  however many kept keys are above it (it can be numbered below them,
+  below). With more than 1,024 keys in current admins' files, the lowest of
+  them aren't handed over, and main can't open what only they sealed (as
+  before); the key that seals always is. The mark is for main's memory only:
+  it is never put in a key file, an envelope, a signed field or main's
+  database. A load that couldn't check the list (Core or the search didn't
+  answer) and keeps the state found before also keeps the keys handed over
+  before: it opened only the kept files, so handing those over would unmark
+  the key that seals. A hand-over main refuses (Reticulum chat starting, the
   account not registered there yet) is tried again every 15 seconds, 8 times,
   and again when main says it is ready.
 - Key states per list: `loading`, `covered`, `not_covered`, `no_key` (no file,
-  and the group is known not to encrypt; for both lists) and `error` (Core or
-  QDN didn't answer, no admin has a name, a newer key file than the one last
-  read couldn't be read, or no file was found for a group that encrypts or
-  whose record couldn't be read). An error is never taken for "no key". A
-  group key entry with `recipients` records the group as encrypting.
+  and the group is known not to encrypt; for both lists) and `error`: a failed
+  check (Core or QDN didn't answer, no admin has a name, a newer key file than
+  the one last read couldn't be read, or no file was found while the group's
+  record couldn't be read), or `no_file`: every search succeeded and found no
+  file in a group that encrypts (its key is missing, not unchecked). An error
+  is never taken for "no key". A group key entry with `recipients` records
+  the group as encrypting.
 - Requests have time limits (20 s for the admin list and the search, 60 s for
   a download, body included), and a file larger than 16 MiB of base64 isn't
   read. A file whose recipient count doesn't fit its size is refused before
@@ -360,8 +438,207 @@ becomes ready.
   account.
 - The chat gets the selected private group's states (`groupKeyState`). For a
   group that encrypts, a failed check says "Couldn't check the group key"
-  above the chat, with Retry. The old key panel (`groupSectionUsesSecretKey`)
-  still never covers Reticulum chat.
+  above the chat, with Retry; `no_file` doesn't (it isn't a failed check: the
+  admins' key prompt asks for the first key). The old key panel
+  (`groupSectionUsesSecretKey`) still never covers Reticulum chat.
+
+### Adding a key
+
+- Any admin may publish the group key or the admin key: the publish checks
+  with Core that the signed-in account is an admin (`assertSignedInGroupAdmin`,
+  `src/encryption/encryption.ts`); the window's word isn't used.
+- Every publish adds a key (`publishGroupKeyUpdate`,
+  `src/components/Group/groupKeyPublish.ts`): it reads the merged list again
+  right before publishing and carries every key in it, the keys known only
+  from kept files included. A read that fails stops it; it is never taken for
+  "no key yet". So does a file this account kept that didn't open this time
+  (`keptUnread`: its keys would be dropped or numbered over; with no current
+  admin's file the list is then "couldn't check", never "no file"). When a
+  current admin's file other than the newest didn't download or open
+  (`partial`), the list is read once more (only that file is fetched again);
+  if it still doesn't read, the new key goes on what opened and the
+  publisher's name is logged: the newest current admin's file opened, so
+  every key older Hubs read is carried, and a file nobody can fetch can't
+  hold up every key update. Its keys come back into the list (and the next
+  file) once it reads; a number it shares with the new key is a collision
+  (below). Keys only kept files hold (their only publisher stopped being an
+  admin) are a base like any other: a new key goes on top of them.
+- One publish at a time per account, group and list (`busy` otherwise):
+  two at once would read the same list, give two keys one number, and the
+  later file would replace the earlier on QDN. `REENCRYPT_GROUP_KEYS` takes
+  its cooldown before anything is awaited (and gives it back when nothing was
+  published). An admin without a registered name (a key file is published
+  under it) is refused before any member or key is read, and the prompt tells
+  them to ask an admin who has one.
+- Each key is carried exactly as the newest current admin's file holds it (a
+  key only kept files hold, as the newest of them does), so the file older
+  Hubs read keeps every key they read today as it is; a copy from a former
+  admin's kept file never adds or changes a field of a key a current admin's
+  file holds (also when merging for reading). Earlier keys go without their
+  own `recipients`: only the newest key lists them, so the file grows by one
+  entry per update, not by a member list.
+- The new key is numbered one above the highest known and is
+  `{ messageKey, recipients }`: the addresses it is sealed for (every member
+  Core lists and the publisher; for the admin key, every admin Core lists).
+  It never has a `nonce` field. Two keys under one number are both kept: the
+  one a current admin's file holds keeps the number, the other goes above the
+  highest (once: a key already in the list under another number isn't moved
+  again), and the new key above that.
+- When the usual numbering (one above the highest number known, a key moved
+  above the highest included) would pass the highest number allowed
+  (999,999,999) and only a former admin's kept keys hold the numbers at the
+  top, the new key goes above the highest key a current admin's file
+  holds instead (`keyListForPublishAtLimit`): the keys that would be moved
+  (the second key of a shared number), then the new key, each take the next
+  number no known key uses. Kept keys numbered below the new key are carried
+  as usual; the kept keys numbered above it are left out of the new file.
+  They stay in the kept files, so Hubs that kept them still open what they
+  sealed; members whose Hubs never had them can't. The new key then seals on
+  every Hub (below). Where a current admin's own file holds the highest
+  number allowed, nothing is published ("no new key can be added", an open
+  question for the devs); so too where a current admin's key under the top
+  number would have to move past it, and for a list whose only keys are a
+  former admin's, none numbered below the new key (nothing to carry).
+- A first key is made only when every search succeeded and found no key file
+  and this account keeps no key of the list (`no_file`), whatever this PC
+  records about the group: in a group that encrypts, messages wait for a key
+  (sealed events still record a group, and nothing goes out plain because of
+  one), and any admin can make it. A failed or partial read never leads to a
+  first key: a search or admin list that didn't answer, no admin with a
+  registered name, a kept file that didn't open (`keptUnread`) or a newest
+  current admin's file that didn't read all stop the publish, so a first key
+  never goes over a file that may exist. The record isn't read for it.
+- After the publish: a signed Reticulum key notice (`f` a first key, `n` a new
+  one) and, for the group key, the legacy notices as before (`'4001'` for a
+  first key, else the new-key notice sealed with the newest admin file's own
+  list).
+- New data is sealed only with a key a current admin's file holds: the
+  highest one (`sendingEntry`), or, past a former admin's kept key, the one
+  that ended its wait (below; `chatSendingKey`). A key known only from a
+  former admin's kept file opens data and is carried into new files. The
+  loader hands chat's key to `src/lib/reticulum/e2eGroupKeys.ts` after every
+  load whose newest current admin's file opened; when that file isn't sealed
+  for this account (or a newer file couldn't be read) there is no sending
+  key, since an older file's key may already have been replaced.
+- The sending key is withheld while a key only kept files hold (files no
+  current admin publishes) is numbered above every key in the current
+  admins' files (or no current admin's file holds a key at all), or has the
+  highest current key's number and was first seen on this Hub after it, and
+  no current admin's key has ended that wait (`chatSendingKey` in
+  `groupKeyUnion.ts`): the list's state says
+  `sendingKeyWithheld: 'newest_key_not_current'` and the loader sets no
+  sending key (the copy held before is zeroed). Chat seals nothing then,
+  neither with the kept key (a former admin's) nor with the current one (a
+  member the newer key left out may hold it). A current admin's key ends the
+  wait, whatever its number, when no such kept file holds it (by
+  fingerprint, under any number), a current admin's file published after
+  every such kept file holds it (the same time doesn't), and this Hub first
+  saw it after it first saw every withholding kept key (the same load
+  doesn't), in a file published after every such kept file (the file that
+  first brought it here; the same time doesn't). The highest such key
+  seals. So a key this Hub already knew when the kept key came, sent again
+  (a 3.0.x admin's re-encrypt of an older file, an admin publishing his own
+  older keys again under his name), never ends the wait, whether or not the
+  kept file holds it; nor does a key this Hub first saw after the kept key but
+  in a file published before it (an older file of an admin who is an admin
+  again), sent again in a newer file, when this Hub read that older file in
+  the load that first brought the key. Only the files a load read count, and a
+  key's first time never moves later: an older file this Hub didn't read in
+  that load (its download failed then, it isn't sealed for this account, or
+  its publisher published it again under the same name before this Hub read
+  it, which leaves only the newer version to find) gives the key no earlier
+  time, so a newer file sending the key again ends the wait (an open
+  question). Where a first sighting or its file's time isn't known (the record
+  couldn't take the key, or recorded it without a time), the rule is taken the
+  safe way: that key ends nothing, a kept key under the highest current key's
+  number withholds, and while a withholding key's sighting or a withholding
+  file's time isn't known nothing ends the wait. A current
+  admin's file that holds the kept file's top key itself (sent again, as a
+  3.0.x admin's re-encrypt of the then newest file does) makes that key
+  current, so it seals as before (a question for the devs). A later kept
+  file above the new key (its publisher was an admin again, published, and
+  was demoted again) brings the wait back. It is decided where a load named
+  the newest key: an opened list, or `not_covered` with a newer kept file
+  (`newerKeptFile`); a list that couldn't be checked, or a `not_covered` one
+  without a newer kept file (whose newest current file, unreadable here, may
+  hold a higher key), stays as it is. Only admins whose Hub keeps that file
+  know of it, and only they see the prompt (`newest_key_not_current`), while
+  the wait lasts; members get the next PR's wait with "Notify the admins". An
+  admin whose Hub never kept it isn't asked, but its new key ends the wait on
+  members' Hubs too, numbered below the kept key or under the same number
+  (a different key). Two keys under one number are both kept, here and in
+  main, and main opens an event with the key its envelope names (`kf`),
+  trying that number's other keys only after it. An event under such a key
+  that main doesn't hold yet makes main ask for that key by fingerprint
+  (above), so it is looked for every 2 minutes until it comes. The state's
+  `currentKeyNumber` stays the highest key a current admin's file holds (also
+  while withheld, and when a lower-numbered new key seals). A key named only
+  by a notice (`awaitingKey`) never withholds or ends anything. A kept key
+  at the highest number allowed doesn't stop key updates: the new key goes
+  below it and leaves it out (above). `ENCRYPT_QORTAL_GROUP_DATA`
+  keeps sealing with the highest key a current admin's file holds (a
+  question for the devs); its kept list is read again when the loader's
+  `currentKeyNumber` is above the list's key, since no sending key names it
+  then.
+- A validated notice about a key above the highest key a current admin's
+  file holds (`currentKeyNumber`, which can be above the key chat seals with)
+  makes the list's state say so (`awaitingKey`, 2 minutes, or until a current
+  admin's file holds that number), holds the admins' key prompt back for 10
+  minutes, and loads the list (at most once per group every 3 minutes, then
+  every 2 minutes until a current admin's file holds it). A group key notice
+  records the group as encrypting; a first key's (`f`) only once a load finds
+  a key file, so a publish that never lands leaves no record. Notices can't
+  keep a list waiting: each key number is acted on once, only up to 16 above
+  the highest known, a list waits at most 4 minutes in any 10, and a running
+  prompt hold isn't made longer. A key this window published is waited for
+  the same way (the publisher's own notice doesn't come back to it), and its
+  list is loaded at once.
+- The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
+  compares the newest key's `recipients` with Core's members (or admins) as
+  sets; for a key from an older Hub, its sealed-for count, and members who
+  joined after it. It also asks for a new key while chat waits because the
+  newest key known is in a file no current admin publishes any more (its
+  publisher was demoted or left, or their name changed): "the newest group
+  key is no longer published by a current admin". Only admins whose Hub
+  keeps that file see it, and it goes once any current admin's newer key
+  ends the wait. An admin the newest current file doesn't cover is
+  asked to ask another admin, unless a newer file it kept (whose publisher
+  is no longer found) holds the highest key known: that admin holds every key
+  it had and may publish, carrying them all (`newerKeptFile`; keys only the
+  older current file holds, which it can't open, aren't carried, and other
+  Hubs keep merging them from that file). In a group this PC records as
+  encrypting where every search found no group key (state `error`, reason
+  `no_file`, which only a search that succeeded gives, and a failed reload
+  turns into "couldn't check"; or `no_key` when the group was recorded after
+  such a load), any admin is asked to make the first one: "this group is set
+  to encrypt, but it has no group key yet". One click publishes, the fee
+  shown (`GroupKeyPublishButton.tsx`); an admin without a registered name is
+  told to ask an admin who has one, as for every key. A missing admin key
+  isn't asked for here: it is made where it is needed (an admin-only channel
+  or message).
+- Q-Apps: `ENCRYPT_QORTAL_GROUP_DATA` and `DECRYPT_QORTAL_GROUP_DATA` use the
+  merged list (`src/qortal/qappGroupKeys.ts`): one load per list at a time,
+  shared by the requests that come meanwhile, opened files reused by version,
+  a list kept 20 minutes when it loaded as `ok` and a minute otherwise, a
+  number the list still lacked not read again for a minute. Data none of a
+  kept list's keys opens has the list read again once, when it was read a
+  minute ago or more (another admin may have published a key since, also
+  under a number the list holds). Decrypt tries the
+  keys this account holds whatever the list's status (the status is the
+  answer only when none opens the data): every key with the number the data
+  names, then at most the 1,024 highest others (as many as main keeps), the
+  data decoded once and the window given time every few MB tried. Encrypt
+  seals only from an `ok` list. A publish from this Hub drops the Q-Apps'
+  copy of that list, and a newer key the key loader holds (its sending key),
+  knows a current admin's file holds (`currentKeyNumber`, never a former
+  admin's kept `keyNumber`) or waits for (`awaitingKey`) has the list read
+  again before sealing (at most once a minute); while the list still lacks a
+  key the loader waits for, encrypt answers "getting the new group key"
+  until it comes or the wait
+  runs out. An entry that carries a `nonce` (2024 files) is used to seal
+  only as before, from the newest admin file's own list. Q-Apps may not
+  publish under either key file identifier. The group ID is taken as a number however it is
+  written (one list, one `REENCRYPT_GROUP_KEYS` cooldown).
 
 ## Encrypted DMs
 

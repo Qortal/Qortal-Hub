@@ -6,8 +6,10 @@ import {
   getE2eMarkedGroupsResult,
   markE2eGroup,
   sendE2eKeysToMain,
+  sendGroupKeyNotice,
   subscribeE2eKeysNeeded,
   subscribeE2eMainReady,
+  subscribeGroupKeyNotices,
 } from './e2eKeysBridge';
 
 const KEY = `${'A'.repeat(42)}E=`;
@@ -142,6 +144,31 @@ describe('subscribeE2eKeysNeeded', () => {
   });
 });
 
+describe("main's request for a key by its fingerprint", () => {
+  it('passes the fingerprint on, and drops a request whose fingerprint isn’t one', () => {
+    let listener: ((need: unknown) => void) | undefined;
+    setApi({
+      onKeysNeeded: vi.fn((cb) => {
+        listener = cb;
+        return () => {};
+      }),
+    });
+    const cb = vi.fn();
+    subscribeE2eKeysNeeded(cb);
+    const fingerprint = '0123456789abcdef';
+    listener?.({ groupId: 7, scope: 'g', keyNumber: 3, fingerprint, extra: 1 });
+    listener?.({ groupId: 7, scope: 'g', keyNumber: 3, fingerprint: 'ABC' });
+    listener?.({ groupId: 7, scope: 'g', keyNumber: 3, fingerprint: 5 });
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(cb).toHaveBeenCalledWith({
+      groupId: 7,
+      scope: 'g',
+      keyNumber: 3,
+      fingerprint,
+    });
+  });
+});
+
 describe('marked groups', () => {
   it('keeps a failed read apart from an empty list', async () => {
     const getE2eGroups = vi
@@ -204,5 +231,166 @@ describe('subscribeE2eMainReady', () => {
     listener?.({ state: 'ready', revision: 2 });
     listener?.({ state: 'failed', revision: 3 });
     expect(cb).toHaveBeenCalledTimes(1);
+  });
+});
+
+const NOTICE = {
+  groupId: 7,
+  scope: 'g' as const,
+  keyNumber: 3,
+  fingerprint: '0011223344556677',
+  memberCount: 4,
+  kind: 'n' as const,
+};
+
+describe('sendGroupKeyNotice', () => {
+  it('passes only the notice fields to main, and its answer back', async () => {
+    const send = vi.fn(async () => ({
+      success: true,
+      routed: true,
+      direct: 3,
+    }));
+    setApi({ sendGroupKeyNotice: send });
+    await expect(
+      sendGroupKeyNotice({
+        ...NOTICE,
+        signer: 'Qforged',
+        extra: 'x',
+      } as typeof NOTICE)
+    ).resolves.toEqual({ ok: true, routed: true, direct: 3 });
+    expect(send).toHaveBeenCalledWith(NOTICE);
+  });
+
+  it('counts no direct copies from an odd answer, and a routed copy only when main says so', async () => {
+    setApi({
+      sendGroupKeyNotice: vi.fn(async () => ({ success: true, direct: 1.5 })),
+    });
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: true,
+      routed: false,
+      direct: 0,
+    });
+  });
+
+  it('sends nothing while Hub is locked', async () => {
+    const send = vi.fn(async () => ({ success: true }));
+    setApi({ sendGroupKeyNotice: send });
+    getDefaultStore().set(appLockedAtom, true);
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: false,
+      error: 'locked',
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['group', { groupId: 0 }],
+    ['scope', { scope: 'd' }],
+    ['key number', { keyNumber: 1_000_000_000 }],
+    ['fingerprint', { fingerprint: '0011' }],
+    ['upper-case fingerprint', { fingerprint: '00112233445566AA' }],
+    ['member count', { memberCount: -1 }],
+    ['kind', { kind: 'x' }],
+  ])('sends nothing with a bad %s', async (_name, bad) => {
+    const send = vi.fn(async () => ({ success: true }));
+    setApi({ sendGroupKeyNotice: send });
+    await expect(
+      sendGroupKeyNotice({ ...NOTICE, ...bad } as typeof NOTICE)
+    ).resolves.toEqual({ ok: false, error: 'invalid' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("passes main's refusal on, and a failed call as ipc_failed", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: 'not_admin' })
+      .mockResolvedValueOnce({ success: false })
+      .mockRejectedValueOnce(new Error('denied'));
+    setApi({ sendGroupKeyNotice: send });
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: false,
+      error: 'not_admin',
+    });
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: false,
+      error: 'refused',
+    });
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: false,
+      error: 'ipc_failed',
+    });
+  });
+
+  it('answers unavailable without Reticulum chat', async () => {
+    setApi(undefined);
+    await expect(sendGroupKeyNotice(NOTICE)).resolves.toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+  });
+});
+
+describe('subscribeGroupKeyNotices', () => {
+  const subscribe = () => {
+    let listener: ((notice: unknown) => void) | undefined;
+    const off = vi.fn();
+    setApi({
+      onGroupKeyNotice: vi.fn((cb) => {
+        listener = cb;
+        return off;
+      }),
+    });
+    const cb = vi.fn();
+    const unsubscribe = subscribeGroupKeyNotices(cb);
+    return {
+      emit: (notice: unknown) => listener?.(notice),
+      cb,
+      off,
+      unsubscribe,
+    };
+  };
+
+  it('passes a validated notice on, field by field', () => {
+    const { emit, cb, off, unsubscribe } = subscribe();
+    emit({ ...NOTICE, signer: 'QadminTwo', receivedAt: 55, extra: 'x' });
+    expect(cb).toHaveBeenCalledWith({
+      ...NOTICE,
+      signer: 'QadminTwo',
+      receivedAt: 55,
+    });
+    unsubscribe();
+    expect(off).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes nothing on while Hub is locked', () => {
+    const { emit, cb } = subscribe();
+    getDefaultStore().set(appLockedAtom, true);
+    emit({ ...NOTICE, signer: 'QadminTwo', receivedAt: 1 });
+    expect(cb).not.toHaveBeenCalled();
+  });
+
+  it('drops a malformed notice and one without a signer', () => {
+    const { emit, cb } = subscribe();
+    emit({ ...NOTICE, scope: 'x', signer: 'QadminTwo' });
+    emit({ ...NOTICE, keyNumber: 0, signer: 'QadminTwo' });
+    emit({ ...NOTICE, fingerprint: 'zz', signer: 'QadminTwo' });
+    emit({ ...NOTICE });
+    emit({ ...NOTICE, signer: '' });
+    emit({ ...NOTICE, signer: 7 });
+    emit(null);
+    expect(cb).not.toHaveBeenCalled();
+  });
+
+  it('counts an odd receive time as 0', () => {
+    const { emit, cb } = subscribe();
+    emit({ ...NOTICE, signer: 'QadminTwo', receivedAt: 'soon' });
+    expect(cb).toHaveBeenCalledWith(expect.objectContaining({ receivedAt: 0 }));
+  });
+
+  it('is a no-op without Reticulum chat', () => {
+    setApi(undefined);
+    const off = subscribeGroupKeyNotices(vi.fn());
+    expect(typeof off).toBe('function');
+    off();
   });
 });

@@ -195,6 +195,7 @@ import {
 } from './reticulum-chat';
 import {
   registerReticulumChatE2eIpc,
+  reticulumChatGroupKeyNoticeForRenderer,
   reticulumChatKeysNeededForRenderer,
 } from './reticulum-chat-e2e-ipc';
 import { startCallManager, stopCallManager, getCallManager } from './call';
@@ -2948,6 +2949,7 @@ async function startReticulumManagers(): Promise<void> {
     {
       signLocalFields: signReticulumChatControlFields,
       validateGroupMember: validateQortalGroupMember,
+      validateGroupMembers: validateQortalGroupMembers,
       validateGroupAdmin: validateQortalGroupAdmin,
       getVerifiedReticulumPeers: () =>
         getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
@@ -4100,6 +4102,63 @@ async function validateQortalGroupMember(
   }
 }
 
+/**
+ * Core's membership answer for many accounts in one question (the same one
+ * `validateQortalGroupMember` asks for one): true for a member, false for
+ * anyone else it was asked about; null when Core couldn't be asked.
+ */
+async function validateQortalGroupMembers(
+  groupId: number,
+  addresses: string[]
+): Promise<Map<string, boolean> | null> {
+  if (!Number.isInteger(groupId) || groupId <= 0) return null;
+  const normalizedAddresses = [
+    ...new Set(
+      (Array.isArray(addresses) ? addresses : [])
+        .map((address) => (typeof address === 'string' ? address.trim() : ''))
+        .filter(Boolean)
+    ),
+  ];
+  if (normalizedAddresses.length === 0) return new Map();
+  const main = myCapacitorApp.getMainWindow();
+  if (!main || main.isDestroyed()) return null;
+  const payloadJson = JSON.stringify({
+    groupId,
+    addresses: normalizedAddresses,
+  });
+  try {
+    const rows = await main.webContents.executeJavaScript(
+      `(async () => {
+        const payload = ${payloadJson};
+        const rows = await window.sendMessage(
+          'validateGroupMembers',
+          { groupId: payload.groupId, addresses: payload.addresses },
+          10000
+        ).catch(() => '__RETICULUM_VALIDATION_UNAVAILABLE__');
+        if (rows === '__RETICULUM_VALIDATION_UNAVAILABLE__' || !Array.isArray(rows)) {
+          return null;
+        }
+        return rows
+          .filter((item) => item && typeof item === 'object' && item.isMember === true)
+          .map((item) => item.address)
+          .filter((address) => typeof address === 'string');
+      })()`,
+      true
+    );
+    if (!Array.isArray(rows)) return null;
+    const members = new Set(rows);
+    return new Map(
+      normalizedAddresses.map((address) => [address, members.has(address)])
+    );
+  } catch (err) {
+    loggerWarn(
+      '[ReticulumChat] Selected-node group membership validation (batch) failed:',
+      err
+    );
+    return null;
+  }
+}
+
 type PendingGroupAdminValidation = {
   address: string;
   resolve: (isAdmin: boolean) => void;
@@ -4614,6 +4673,8 @@ const reticulumChatResourceSubscribers = new Set<Electron.WebContents>();
 const reticulumChatSilenceSubscribers = new Set<Electron.WebContents>();
 const reticulumChatKeysNeededSubscription =
   createRefcountedSubscriberSet<Electron.WebContents>();
+const reticulumChatGroupKeyNoticeSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumCalendarSubscribers = new Set<Electron.WebContents>();
 const reticulumCalendarReminderSubscribers = new Set<Electron.WebContents>();
 const pendingReticulumCalendarReminders: Array<{
@@ -4810,6 +4871,21 @@ export function attachReticulumChatListeners(
         sendToRenderer(wc, 'reticulumChat:keysNeeded', need) === 'destroyed'
       ) {
         reticulumChatKeysNeededSubscription.drop(wc);
+      }
+    }
+  });
+
+  // Key notices main checked go to Hub's window only; an admin-key notice
+  // only while the account admins that group.
+  manager.on('groupKeyNotice', (payload: unknown) => {
+    const notice = reticulumChatGroupKeyNoticeForRenderer(payload, manager);
+    if (!notice) return;
+    for (const wc of reticulumChatGroupKeyNoticeSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:groupKeyNotice', notice) ===
+        'destroyed'
+      ) {
+        reticulumChatGroupKeyNoticeSubscription.drop(wc);
       }
     }
   });
@@ -5025,6 +5101,8 @@ registerReticulumChatE2eIpc(ipcMain, {
   getManager: () => getReticulumChatManager(),
   accountGeneration: () => reticulumLocalAccountLifecycleGeneration,
   registeredAccountGeneration: () => reticulumE2eKeysAccountGeneration,
+  isChatEnabled: async () =>
+    isReticulumChatEffectivelyEnabled(await readAppSettings()),
 });
 
 ipcMain.on('reticulumChat:keysNeeded:subscribe', (event) => {
@@ -5037,6 +5115,17 @@ ipcMain.on('reticulumChat:keysNeeded:subscribe', (event) => {
 });
 ipcMain.on('reticulumChat:keysNeeded:unsubscribe', (event) => {
   reticulumChatKeysNeededSubscription.unsubscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatGroupKeyNoticeSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:unsubscribe', (event) => {
+  reticulumChatGroupKeyNoticeSubscription.unsubscribe(event.sender);
 });
 
 ipcMain.handle(

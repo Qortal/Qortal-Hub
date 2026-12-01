@@ -26,6 +26,11 @@ import {
   openPayload,
   parseE2eEnvelope,
 } from './reticulum-e2e';
+import {
+  isLegacyGroupPayload,
+  openParsedLegacyGroupPayload,
+  parseLegacyGroupPayload,
+} from './reticulum-chat-legacy-group-payload';
 
 export type ReticulumChatPayloadState =
   | 'plain'
@@ -52,6 +57,13 @@ export type ReticulumChatE2eGroupKeyInput = {
   key: Uint8Array | string;
   /** A 2024 entry's fixed nonce, kept whole for the older format. */
   nonce?: string;
+  /**
+   * A current admin's key file holds this key (the key that seals new data
+   * is always one of them). Set by Hub's window when it hands a list over;
+   * kept in memory only, to choose which key a full list lets go. It is
+   * never sealed, sent, signed or stored.
+   */
+  heldByCurrentAdmin?: boolean;
 };
 
 export type ReticulumChatE2eKeysInput = {
@@ -62,7 +74,7 @@ export type ReticulumChatE2eKeysInput = {
 export type ReticulumChatE2eKeysAdded = {
   /** Conversations that got a key they didn't have. */
   conversations: string[];
-  /** `${groupId}|${scope}` lists that got a key they didn't have. */
+  /** Lists that got a key, or a key's entry nonce, they didn't have. */
   groupScopes: Array<{ groupId: number; scope: E2eGroupScope }>;
   rejected: number;
 };
@@ -72,16 +84,32 @@ type GroupKeyRecord = {
   fingerprint: string;
   key: Uint8Array;
   nonce?: string;
+  /** As the list's latest hand-over said (heldByCurrentAdmin). */
+  heldByCurrentAdmin: boolean;
 };
 
 type OpenedCacheEntry = {
   /** The exact payload string the entry was opened from. */
   payload: string;
-  state: 'opened' | 'unreadable';
+  /** `waiting_key` only for an older payload (with its `keysVersion`). */
+  state: 'opened' | 'unreadable' | 'waiting_key';
   text: string | null;
+  /**
+   * For an older payload no key opened: the group key list's version then.
+   * Keys added since may open it, so the entry counts only while it holds.
+   */
+  keysVersion?: number;
 };
 
+/**
+ * Channel and category settings: older payloads of these stay plain, as on
+ * Hubs without this change, so channel projection doesn't change.
+ */
+const LEGACY_METADATA_EVENT_PREFIXES = ['channel_', 'category_'];
+
 const DEFAULT_MAX_OPENED_ENTRIES = 4_000;
+/** Older payloads read while waiting for their key, kept to show again. */
+const MAX_LEGACY_WAITING_EVENTS = 1_000;
 const DEFAULT_MAX_OPENED_CHARS = 8_000_000;
 const MAX_KEYS_PER_LIST = 1_024;
 const MAX_DM_KEYS = 20_000;
@@ -111,6 +139,52 @@ function keyBytesFrom(value: unknown): Uint8Array | null {
 
 function groupListKey(groupId: number, scope: E2eGroupScope): string {
   return `${groupId}|${scope}`;
+}
+
+/** One key of a list: its number and fingerprint. */
+function recordId(keyNumber: number, fingerprint: string): string {
+  return `${keyNumber}|${fingerprint}`;
+}
+
+/**
+ * The index of the key a full list lets go for a key it doesn't hold, or -1
+ * to refuse that key.
+ *
+ * - Keys no current admin's file holds (as the list's latest hand-over said:
+ *   a key that hand-over left out counts as one of them) go first, lowest
+ *   number first: for a key a current admin's file holds, whatever its
+ *   number; for any other key, only when numbered below it, so the list
+ *   keeps the highest of those.
+ * - Only when every key held is one a current admin's file holds does such
+ *   a key go, the lowest, and only for such a key numbered above it.
+ *
+ * Hub's window hands each list over whole, at most MAX_KEYS_PER_LIST keys,
+ * those a current admin's file holds first and the key that seals first of
+ * all. So when a new key comes to a full list, the list holds a key that
+ * hand-over left out, which goes first: a key a current admin's file holds
+ * is never refused, and the key that seals is never let go. Only a call
+ * handing over more than MAX_KEYS_PER_LIST such keys of one list (Hub's
+ * window never does) keeps the highest of them.
+ */
+function keyToLetGo(
+  list: GroupKeyRecord[],
+  keyNumber: number,
+  heldByCurrentAdmin: boolean
+): number {
+  let other = -1;
+  let lowest = -1;
+  for (let i = 0; i < list.length; i += 1) {
+    const record = list[i];
+    if (!record.heldByCurrentAdmin) {
+      if (other < 0 || record.keyNumber < list[other].keyNumber) other = i;
+    } else if (lowest < 0 || record.keyNumber < list[lowest].keyNumber) {
+      lowest = i;
+    }
+  }
+  if (other >= 0 && (heldByCurrentAdmin || list[other].keyNumber < keyNumber))
+    return other;
+  if (!heldByCurrentAdmin) return -1;
+  return lowest >= 0 && list[lowest].keyNumber < keyNumber ? lowest : -1;
 }
 
 /**
@@ -194,6 +268,15 @@ export class ReticulumChatE2eKeyStore {
   private readonly dmKeys = new Map<string, Uint8Array>();
   private readonly groupKeys = new Map<string, GroupKeyRecord[]>();
   private readonly opened = new Map<string, OpenedCacheEntry>();
+  /** Bumped each time a group key list gets a key. */
+  private readonly groupKeysVersions = new Map<string, number>();
+  /**
+   * Older payloads last read as waiting for their key: event ID to group ID,
+   * oldest first. Envelopes have the database's pending list instead. Kept
+   * when the keys are dropped (it holds no key or text), so what was read
+   * before an account's first keys, or while locked, opens when they come.
+   */
+  private readonly legacyWaiting = new Map<string, number>();
   private openedChars = 0;
   private readonly maxOpenedEntries: number;
   private readonly maxOpenedChars: number;
@@ -217,7 +300,13 @@ export class ReticulumChatE2eKeyStore {
 
   /**
    * Adds keys for `account`. Keys for another account drop the old set first.
-   * Keys are only ever added: old keys stay in the key files.
+   * Keys are only ever added (old keys stay in the key files), except that a
+   * full list (MAX_KEYS_PER_LIST) lets one key go for another (keyToLetGo:
+   * never a key a current admin's file holds for one no such file holds, and
+   * never the key that seals), and a key Hub's window hands over again may
+   * bring its entry's nonce. A list a call hands over takes its word on
+   * which keys a current admin's file holds (`heldByCurrentAdmin`; a key it
+   * leaves out: none).
    */
   addKeys(
     account: string,
@@ -257,7 +346,15 @@ export class ReticulumChatE2eKeyStore {
       added.conversations.push(conversationId);
     }
     const group = Array.isArray(input?.group) ? input.group : [];
-    const addedScopes = new Set<string>();
+    const candidates: Array<{
+      groupId: number;
+      scope: E2eGroupScope;
+      keyNumber: number;
+      fingerprint: string;
+      key: Uint8Array;
+      nonce?: string;
+      heldByCurrentAdmin: boolean;
+    }> = [];
     for (const entry of group) {
       const groupId = entry?.groupId;
       const scope = entry?.scope;
@@ -285,37 +382,105 @@ export class ReticulumChatE2eKeyStore {
         added.rejected += 1;
         continue;
       }
+      const nonce =
+        typeof entry.nonce === 'string' && entry.nonce.length <= 256
+          ? entry.nonce
+          : undefined;
+      candidates.push({
+        groupId,
+        scope,
+        keyNumber,
+        fingerprint,
+        key,
+        ...(nonce !== undefined ? { nonce } : {}),
+        heldByCurrentAdmin: entry.heldByCurrentAdmin === true,
+      });
+    }
+    // Per list, the keys this call hands over and whether a current admin's
+    // file holds each (a key handed over twice: if either says so). Hub's
+    // window hands a list over whole, so before a full list lets a key go,
+    // every key held takes what this call says: one it leaves out counts as
+    // a key no current admin's file holds.
+    const handed = new Map<string, Map<string, boolean>>();
+    for (const candidate of candidates) {
+      const listKey = groupListKey(candidate.groupId, candidate.scope);
+      const keys = handed.get(listKey) ?? new Map<string, boolean>();
+      const id = recordId(candidate.keyNumber, candidate.fingerprint);
+      keys.set(id, keys.get(id) === true || candidate.heldByCurrentAdmin);
+      handed.set(listKey, keys);
+    }
+    for (const [listKey, keys] of handed) {
+      for (const record of this.groupKeys.get(listKey) ?? []) {
+        record.heldByCurrentAdmin =
+          keys.get(recordId(record.keyNumber, record.fingerprint)) === true;
+      }
+    }
+    const addedScopes = new Set<string>();
+    for (const candidate of candidates) {
+      const { groupId, scope, keyNumber, fingerprint, key, nonce } = candidate;
       const listKey = groupListKey(groupId, scope);
       const list = this.groupKeys.get(listKey) ?? [];
-      if (
-        list.some(
-          (record) =>
-            record.fingerprint === fingerprint && record.keyNumber === keyNumber
-        )
-      ) {
+      const existing = list.find(
+        (record) =>
+          record.fingerprint === fingerprint && record.keyNumber === keyNumber
+      );
+      if (existing) {
         key.fill(0);
+        // A 2024 entry's nonce that came after its key (from another file):
+        // older payloads under that key need it.
+        if (existing.nonce === undefined && nonce !== undefined) {
+          existing.nonce = nonce;
+          this.noteGroupKeysChanged(
+            listKey,
+            groupId,
+            scope,
+            added,
+            addedScopes
+          );
+        }
         continue;
       }
+      const heldByCurrentAdmin =
+        handed.get(listKey)?.get(recordId(keyNumber, fingerprint)) === true;
       if (list.length >= MAX_KEYS_PER_LIST) {
-        key.fill(0);
-        added.rejected += 1;
-        continue;
+        const index = keyToLetGo(list, keyNumber, heldByCurrentAdmin);
+        if (index < 0) {
+          key.fill(0);
+          added.rejected += 1;
+          continue;
+        }
+        const [evicted] = list.splice(index, 1);
+        evicted.key.fill(0);
       }
       list.push({
         keyNumber,
         fingerprint,
         key,
-        ...(typeof entry.nonce === 'string' && entry.nonce.length <= 256
-          ? { nonce: entry.nonce }
-          : {}),
+        ...(nonce !== undefined ? { nonce } : {}),
+        heldByCurrentAdmin,
       });
       this.groupKeys.set(listKey, list);
-      if (!addedScopes.has(listKey)) {
-        addedScopes.add(listKey);
-        added.groupScopes.push({ groupId, scope });
-      }
+      this.noteGroupKeysChanged(listKey, groupId, scope, added, addedScopes);
     }
     return added;
+  }
+
+  /** A group key list changed: older payloads are tried with it again. */
+  private noteGroupKeysChanged(
+    listKey: string,
+    groupId: number,
+    scope: E2eGroupScope,
+    added: ReticulumChatE2eKeysAdded,
+    addedScopes: Set<string>
+  ): void {
+    this.groupKeysVersions.set(
+      listKey,
+      (this.groupKeysVersions.get(listKey) ?? 0) + 1
+    );
+    if (!addedScopes.has(listKey)) {
+      addedScopes.add(listKey);
+      added.groupScopes.push({ groupId, scope });
+    }
   }
 
   /** Zeroes and forgets every key and every opened text. */
@@ -326,6 +491,7 @@ export class ReticulumChatE2eKeyStore {
       for (const record of list) record.key.fill(0);
     }
     this.groupKeys.clear();
+    this.groupKeysVersions.clear();
     this.opened.clear();
     this.openedChars = 0;
     this.account = null;
@@ -333,6 +499,19 @@ export class ReticulumChatE2eKeyStore {
 
   hasGroupKeys(groupId: number, scope: E2eGroupScope): boolean {
     return (this.groupKeys.get(groupListKey(groupId, scope))?.length ?? 0) > 0;
+  }
+
+  /** Whether the list holds the key with this number and fingerprint. */
+  holdsGroupKey(
+    groupId: number,
+    scope: E2eGroupScope,
+    keyNumber: number,
+    fingerprint: string
+  ): boolean {
+    return (this.groupKeys.get(groupListKey(groupId, scope)) ?? []).some(
+      (record) =>
+        record.keyNumber === keyNumber && record.fingerprint === fingerprint
+    );
   }
 
   highestGroupKeyNumber(groupId: number, scope: E2eGroupScope): number {
@@ -346,7 +525,9 @@ export class ReticulumChatE2eKeyStore {
 
   /**
    * Opens a group event's payload for `account`. Plain payloads come back as
-   * they are; an envelope opens only with this account's keys.
+   * they are; an envelope opens only with this account's keys, and so does an
+   * older private-group payload (reticulum-chat-legacy-group-payload.ts),
+   * with the group key list.
    */
   openGroupEvent(
     account: string | null | undefined,
@@ -354,7 +535,12 @@ export class ReticulumChatE2eKeyStore {
   ): ReticulumChatOpenedPayload {
     const envelope = groupEventEnvelope(event);
     if (!envelope) {
-      return { state: 'plain', text: String(event?.encryptedPayload ?? '') };
+      return (
+        this.openLegacyGroupEvent(account, event) ?? {
+          state: 'plain',
+          text: String(event?.encryptedPayload ?? ''),
+        }
+      );
     }
     if (!envelopeKindMatches(envelope, 'group')) {
       return { state: 'unreadable', text: null };
@@ -463,6 +649,87 @@ export class ReticulumChatE2eKeyStore {
     }
   }
 
+  /**
+   * An older private-group payload (the `encryptSingle` format from before
+   * end-to-end envelopes), opened with the group key list: null when the
+   * payload isn't one, or when it is channel or category settings. Waiting
+   * while the list doesn't hold the number it names (or no list is held);
+   * unreadable once it does and no key opens it. Keys are tried again when
+   * the list gets more.
+   */
+  private openLegacyGroupEvent(
+    account: string | null | undefined,
+    event: ReticulumChatEvent
+  ): ReticulumChatOpenedPayload | null {
+    const payload = event?.encryptedPayload;
+    if (
+      typeof event?.eventType === 'string' &&
+      LEGACY_METADATA_EVENT_PREFIXES.some((prefix) =>
+        event.eventType.startsWith(prefix)
+      )
+    ) {
+      return null;
+    }
+    // The shape test is remembered; the payload is decoded to open it only.
+    if (!isLegacyGroupPayload(payload)) return null;
+    const waiting = (): ReticulumChatOpenedPayload => {
+      this.noteLegacyWaiting(event);
+      return { state: 'waiting_key', text: null };
+    };
+    if (!isValidGroupId(event.groupId)) {
+      return { state: 'waiting_key', text: null };
+    }
+    if (!account || account !== this.account) return waiting();
+    const listKey = groupListKey(event.groupId, 'g');
+    const list = this.groupKeys.get(listKey) ?? [];
+    if (list.length === 0) return waiting();
+    const keysVersion = this.groupKeysVersions.get(listKey) ?? 0;
+    const cacheKey = groupCacheKey(event);
+    const cached = this.cachedOpen(cacheKey, payload, keysVersion);
+    if (cached) return cached.state === 'waiting_key' ? waiting() : cached;
+    const legacy = parseLegacyGroupPayload(payload);
+    if (!legacy) return null;
+    const text = openParsedLegacyGroupPayload(legacy, list);
+    if (text !== null) {
+      this.legacyWaiting.delete(event.eventId);
+      return this.remember(cacheKey, payload, 'opened', text);
+    }
+    const highest = this.highestGroupKeyNumber(event.groupId, 'g');
+    if (legacy.layers.some((layer) => layer.keyNumber > highest)) {
+      // The key it names isn't held yet: it may still come.
+      this.remember(cacheKey, payload, 'waiting_key', null, keysVersion);
+      return waiting();
+    }
+    this.legacyWaiting.delete(event.eventId);
+    return this.remember(cacheKey, payload, 'unreadable', null, keysVersion);
+  }
+
+  private noteLegacyWaiting(event: ReticulumChatEvent): void {
+    const eventId = event?.eventId;
+    if (typeof eventId !== 'string' || !eventId) return;
+    if (!isValidGroupId(event.groupId)) return;
+    this.legacyWaiting.delete(eventId);
+    this.legacyWaiting.set(eventId, event.groupId);
+    while (this.legacyWaiting.size > MAX_LEGACY_WAITING_EVENTS) {
+      const oldest = this.legacyWaiting.keys().next().value;
+      if (oldest === undefined) break;
+      this.legacyWaiting.delete(oldest);
+    }
+  }
+
+  /**
+   * The older payloads of `groupId` last read as waiting for their key,
+   * forgotten here: open them again (those still waiting are noted again).
+   */
+  takeLegacyWaitingEvents(groupId: number): string[] {
+    const eventIds: string[] = [];
+    for (const [eventId, waitingGroupId] of this.legacyWaiting) {
+      if (waitingGroupId === groupId) eventIds.push(eventId);
+    }
+    for (const eventId of eventIds) this.legacyWaiting.delete(eventId);
+    return eventIds;
+  }
+
   private groupKeyCandidates(
     groupId: number,
     scope: E2eGroupScope,
@@ -481,13 +748,18 @@ export class ReticulumChatE2eKeyStore {
 
   private cachedOpen(
     cacheKey: string,
-    payload: string
+    payload: string,
+    keysVersion?: number
   ): ReticulumChatOpenedPayload | null {
     const entry = this.opened.get(cacheKey);
     if (!entry) return null;
     // Another payload under the same event: open it again (the entry is
     // replaced then), never hand out text opened from a different payload.
     if (entry.payload !== payload) return null;
+    // An older payload no key opened: try again once the list has more keys.
+    if (entry.keysVersion !== undefined && entry.keysVersion !== keysVersion) {
+      return null;
+    }
     // Most recently used last.
     this.opened.delete(cacheKey);
     this.opened.set(cacheKey, entry);
@@ -497,13 +769,19 @@ export class ReticulumChatE2eKeyStore {
   private remember(
     cacheKey: string,
     payload: string,
-    state: 'opened' | 'unreadable',
-    text: string | null
+    state: OpenedCacheEntry['state'],
+    text: string | null,
+    keysVersion?: number
   ): ReticulumChatOpenedPayload {
     this.forget(cacheKey);
     const size = cacheEntrySize(cacheKey, payload, text);
     if (size <= this.maxOpenedChars) {
-      this.opened.set(cacheKey, { payload, state, text });
+      this.opened.set(cacheKey, {
+        payload,
+        state,
+        text,
+        ...(keysVersion !== undefined ? { keysVersion } : {}),
+      });
       this.openedChars += size;
       while (
         this.opened.size > this.maxOpenedEntries ||

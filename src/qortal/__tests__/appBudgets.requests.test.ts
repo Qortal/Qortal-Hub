@@ -1250,15 +1250,6 @@ describe('what a budget never pays for, new or not', () => {
       "a page of Hub's library",
       { service: 'JSON', identifier: 'qhub_app_page_v1_APP' },
     ],
-    [
-      'a group key',
-      {
-        service: 'DOCUMENT_PRIVATE',
-        identifier: 'admins-symmetric-qchat-group-7',
-        encrypt: true,
-        publicKeys: ['k'],
-      },
-    ],
   ])('asks before publishing %s', async (_label, fields) => {
     await expect(
       asksFor(() =>
@@ -1272,6 +1263,59 @@ describe('what a budget never pays for, new or not', () => {
     ).resolves.toBe(1);
     expect(budget().used).toBe('0');
   });
+
+  it.each(['symmetric-qchat-group-7', ' Admins-Symmetric-Qchat-Group-7'])(
+    'refuses a group key file (%j), alone or among several, without asking',
+    async (identifier) => {
+      const fields = {
+        service: 'DOCUMENT_PRIVATE',
+        identifier,
+        encrypt: true,
+        publicKeys: ['k'],
+      };
+      const results: PromiseSettledResult<unknown>[] = [];
+      const record = (request: () => Promise<unknown>) => async () => {
+        const [result] = await Promise.allSettled([request()]);
+        results.push(result);
+      };
+      await expect(
+        asksFor(
+          record(() =>
+            publishQDNResource(
+              { data64: 'QQ==', ...fields },
+              null,
+              true,
+              OPENED_APP
+            )
+          )
+        )
+      ).resolves.toBe(0);
+      await expect(
+        asksFor(
+          record(() =>
+            publishMultipleQDNResources(
+              {
+                resources: [
+                  post('post-1'),
+                  // Under any service, sealed or not.
+                  { service: 'DOCUMENT', identifier, data64: 'QQ==' },
+                ],
+              },
+              null,
+              true,
+              OPENED_APP
+            )
+          )
+        )
+      ).resolves.toBe(0);
+      expect(results.map((result) => result.status)).toEqual([
+        'rejected',
+        'rejected',
+      ]);
+      expect(publishData).not.toHaveBeenCalled();
+      expect(budget().used).toBe('0');
+    }
+  );
 
   it("asks before voting on a rating in Hub's library", async () => {
     await expect(

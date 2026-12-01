@@ -36,6 +36,9 @@ export function makeWorkDir(label = 'qchat-scenario') {
  * @param {string} options.dbPath
  * @param {boolean} [options.canSign]
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupMember]
+ * @param {(groupId: number, addresses: string[]) => Promise<Map<string, boolean> | null>} [options.validateGroupMembers]
+ *   Core asked about many accounts at once, as Hub's setup gives it (key
+ *   notices pick members' Hubs with it). Builds without it ignore it.
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupAdmin]
  * @param {() => number} [options.now]
  * @param {string | object} [options.build] the Hub code to run: a build folder
@@ -45,6 +48,11 @@ export function makeWorkDir(label = 'qchat-scenario') {
  *   `setE2eKeys` takes them (`{ dm, group }`), for the identity's account. The
  *   identity's address becomes the signed-in account first. Only builds that
  *   open envelopes take keys.
+ * @param {Array<{ address: string, presence: string }> | (() => Array<{ address: string, presence: string }>)} [options.leases]
+ *   the account endpoint leases the manager knows (other accounts' Hubs it
+ *   can reach by address, as presence gives them): identities or
+ *   `{ address, presence }`, or a function returning them. Without it the
+ *   manager knows none, as before.
  */
 export function makeManager(options) {
   const {
@@ -53,10 +61,12 @@ export function makeManager(options) {
     dbPath,
     canSign = false,
     validateGroupMember = async () => true,
+    validateGroupMembers,
     validateGroupAdmin = async () => false,
     now = () => Date.now(),
     build,
     e2eKeys,
+    leases,
   } = options;
 
   const managerBuild = resolveBuild(build);
@@ -65,12 +75,14 @@ export function makeManager(options) {
     bridge,
     now,
     validateGroupMember,
+    ...(validateGroupMembers ? { validateGroupMembers } : {}),
     validateGroupAdmin,
     hasGoodOverlayHealth: () => true,
     getVerifiedReticulumPeers: () => [
       { destinationHash: identity.presence, lastSeen: now() },
     ],
     ...(canSign ? { signLocalFields: identity.signLocalFields } : {}),
+    ...(leases ? { getAccountEndpointLeases: leasesFrom(leases, now) } : {}),
   });
 
   // The manager does not expose its identity, and scenarios constantly need to
@@ -98,6 +110,22 @@ export function makeManager(options) {
   if (e2eKeys) giveE2eKeys(manager, e2eKeys);
 
   return manager;
+}
+
+/**
+ * Account endpoint leases as presence hands them to the manager: fresh,
+ * bound to a session, for each `{ address, presence }`.
+ */
+function leasesFrom(leases, now) {
+  return () =>
+    (typeof leases === 'function' ? leases() : leases).map((lease) => ({
+      address: lease.address,
+      destinationHash: lease.presence,
+      sessionId: `scenario-${lease.presence}`,
+      lastSeen: now(),
+      expiresAt: now() + 60_000,
+      verification: 'direct-bound',
+    }));
 }
 
 /**

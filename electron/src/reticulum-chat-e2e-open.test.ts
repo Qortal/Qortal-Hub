@@ -26,7 +26,13 @@ import {
 } from './reticulum-chat-db';
 import { ReticulumChatE2eKeyStore } from './reticulum-chat-e2e-keys';
 import { wireFitsReticulumChat } from './reticulum-wire-size';
-import { keyedMentionHash, mentionKey, sealPayload } from './reticulum-e2e';
+import {
+  bytesToBase64,
+  keyFingerprint,
+  keyedMentionHash,
+  mentionKey,
+  sealPayload,
+} from './reticulum-e2e';
 
 const GROUP_ID = 4242;
 
@@ -177,12 +183,13 @@ function signDmEvent(
   return event;
 }
 
-function makeManager(options: { admin?: boolean } = {}) {
+function makeManager(options: { admin?: boolean; now?: () => number } = {}) {
   const local = identity();
   const manager = new ReticulumChatManager({
     dbPath: tempDbPath(),
     validateGroupMember: async () => true,
     validateGroupAdmin: async () => options.admin === true,
+    ...(options.now ? { now: options.now } : {}),
   });
   manager.setLocalDmAddresses([local.address]);
   manager.setLocalGroupMemberships([
@@ -395,6 +402,122 @@ describe('reticulum chat: opening payloads in main', () => {
     (manager as any).e2eKeysNeededAt.clear();
     (manager as any).noteE2eKeyNeeded(first);
     expect(needed).toHaveLength(1);
+    manager.close();
+  });
+
+  it("asks for a key it doesn't hold under a number it holds, with its fingerprint, at most once per list every 3 minutes", () => {
+    let clock = Date.now();
+    const { manager } = makeManager({ now: () => clock });
+    const author = identity();
+    const needed: unknown[] = [];
+    manager.on('keysNeeded', (payload) => needed.push(payload));
+    expect(
+      manager.setE2eKeys({
+        group: [
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: groupKey(7) },
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 10, key: groupKey(10) },
+        ],
+      }).ok
+    ).toBe(true);
+    let seq = 0;
+    const sealed = (keyNumber: number, fill: number) =>
+      signGroupEvent(author, {
+        authorSeq: ++seq,
+        seal: { scope: 'g', key: groupKey(fill), keyNumber },
+      });
+    // A current admin's new key shares number 1 with the key held.
+    expect(accept(manager, sealed(1, 8))).toBe(true);
+    expect(needed).toEqual([
+      {
+        groupId: GROUP_ID,
+        scope: 'g',
+        keyNumber: 1,
+        fingerprint: keyFingerprint(groupKey(8)),
+      },
+    ]);
+    // Another made-up key, or the same one again, within 3 minutes: no more.
+    expect(accept(manager, sealed(1, 9))).toBe(true);
+    expect(accept(manager, sealed(6, 8))).toBe(true);
+    expect(accept(manager, sealed(1, 8))).toBe(true);
+    expect(needed).toHaveLength(1);
+    // A number above the highest held is asked for on its own limit.
+    expect(accept(manager, sealed(11, 8))).toBe(true);
+    expect(needed).toHaveLength(2);
+    expect(needed[1]).toEqual({ groupId: GROUP_ID, scope: 'g', keyNumber: 11 });
+    // 3 minutes on: a gap below the highest number held, by fingerprint.
+    clock += 3 * 60_000 - 1;
+    expect(accept(manager, sealed(6, 9))).toBe(true);
+    expect(needed).toHaveLength(2);
+    clock += 1;
+    expect(accept(manager, sealed(6, 9))).toBe(true);
+    expect(needed[2]).toEqual({
+      groupId: GROUP_ID,
+      scope: 'g',
+      keyNumber: 6,
+      fingerprint: keyFingerprint(groupKey(9)),
+    });
+    // The key the envelope names, held: nothing to ask for.
+    (manager as any).e2eKeysNeededAt.clear();
+    (manager as any).noteE2eKeyNeeded(sealed(10, 10));
+    expect(needed).toHaveLength(3);
+    // The admin key list: never for a non-admin (an admin's: next test).
+    (manager as any).e2eKeysNeededAt.clear();
+    manager.setE2eKeys({
+      group: [
+        { groupId: GROUP_ID, scope: 'a', keyNumber: 3, key: groupKey(30) },
+      ],
+    });
+    (manager as any).noteE2eKeyNeeded(
+      signGroupEvent(author, {
+        authorSeq: ++seq,
+        seal: { scope: 'a', key: groupKey(31), keyNumber: 3 },
+      })
+    );
+    expect(needed).toHaveLength(3);
+    manager.close();
+  });
+
+  it("asks an admin's window for an admin key it doesn't hold, by fingerprint, under a number it holds or in a gap", () => {
+    let clock = Date.now();
+    const { manager } = makeManager({ admin: true, now: () => clock });
+    const author = identity();
+    const needed: unknown[] = [];
+    manager.on('keysNeeded', (payload) => needed.push(payload));
+    expect(
+      manager.setE2eKeys({
+        group: [
+          { groupId: GROUP_ID, scope: 'a', keyNumber: 1, key: groupKey(20) },
+          { groupId: GROUP_ID, scope: 'a', keyNumber: 3, key: groupKey(30) },
+          { groupId: GROUP_ID, scope: 'a', keyNumber: 10, key: groupKey(40) },
+        ],
+      }).ok
+    ).toBe(true);
+    let seq = 0;
+    const sealed = (keyNumber: number, fill: number) =>
+      signGroupEvent(author, {
+        authorSeq: ++seq,
+        seal: { scope: 'a', key: groupKey(fill), keyNumber },
+      });
+    // Another admin's admin key under number 3, which this Hub holds.
+    expect(accept(manager, sealed(3, 31))).toBe(true);
+    expect(needed).toEqual([
+      {
+        groupId: GROUP_ID,
+        scope: 'a',
+        keyNumber: 3,
+        fingerprint: keyFingerprint(groupKey(31)),
+      },
+    ]);
+    // 3 minutes on: a gap below the highest admin key held.
+    clock += 3 * 60_000;
+    expect(accept(manager, sealed(6, 32))).toBe(true);
+    expect(needed[1]).toEqual({
+      groupId: GROUP_ID,
+      scope: 'a',
+      keyNumber: 6,
+      fingerprint: keyFingerprint(groupKey(32)),
+    });
+    expect(needed).toHaveLength(2);
     manager.close();
   });
 
@@ -1523,3 +1646,195 @@ describe('reticulum chat database: content readers and envelopes', () => {
 function nodeCryptoSha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
+
+/** An older private-group payload, as Hub's `encryptSingle` wrote it. */
+function legacyGroupPayload(
+  keyNumber: number,
+  sealKey: Uint8Array,
+  plaintext: string
+): string {
+  const nonce = nacl.randomBytes(24);
+  const box = nacl.secretbox(
+    new Uint8Array(new TextEncoder().encode(plaintext)),
+    nonce,
+    sealKey
+  );
+  const head = new TextEncoder().encode(
+    String(keyNumber).padStart(10, '0') + '002'
+  );
+  const bytes = new Uint8Array(head.length + nonce.length + box.length);
+  bytes.set(head, 0);
+  bytes.set(nonce, head.length);
+  bytes.set(box, head.length + nonce.length);
+  return bytesToBase64(bytes);
+}
+
+describe('reticulum chat: older private-group payloads waiting for their key', () => {
+  const plaintext = '{"message":"<p>sealed under key 4</p>","version":3}';
+  const keysUpTo = (highest: number) =>
+    Array.from({ length: highest }, (_, i) => ({
+      groupId: GROUP_ID,
+      scope: 'g' as const,
+      keyNumber: i + 1,
+      key: groupKey(20 + i),
+    }));
+
+  it('asks for the key it names and shows it once that key comes', async () => {
+    const { manager } = makeManager();
+    const author = identity();
+    expect(manager.setE2eKeys({ group: keysUpTo(3) }).ok).toBe(true);
+    const needed: unknown[] = [];
+    manager.on('keysNeeded', (payload) => needed.push(payload));
+    const emitted: any[] = [];
+    manager.on('event', (payload: any) => emitted.push(payload.event));
+    const event = signGroupEvent(author, {
+      encryptedPayload: legacyGroupPayload(4, groupKey(9), plaintext),
+    });
+    expect(accept(manager, event)).toBe(true);
+    expect((manager as any).eventForRenderer(event).payloadState).toBe(
+      'waiting_key'
+    );
+    expect(needed).toEqual([{ groupId: GROUP_ID, scope: 'g', keyNumber: 4 }]);
+    manager.setE2eKeys({
+      group: [
+        { groupId: GROUP_ID, scope: 'g', keyNumber: 4, key: groupKey(9) },
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(
+        emitted.find(
+          (rendered) =>
+            rendered.eventId === event.eventId &&
+            rendered.payloadState === 'opened'
+        )?.openedPayload
+      ).toBe(plaintext)
+    );
+    manager.close();
+  });
+
+  it("shows one read before the account's first keys once they come", async () => {
+    const { manager } = makeManager();
+    const author = identity();
+    const emitted: any[] = [];
+    manager.on('event', (payload: any) => emitted.push(payload.event));
+    const event = signGroupEvent(author, {
+      encryptedPayload: legacyGroupPayload(1, groupKey(9), plaintext),
+    });
+    expect(accept(manager, event)).toBe(true);
+    expect((manager as any).eventForRenderer(event).payloadState).toBe(
+      'waiting_key'
+    );
+    manager.setE2eKeys({
+      group: [
+        { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: groupKey(9) },
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(
+        emitted.find(
+          (rendered) =>
+            rendered.eventId === event.eventId &&
+            rendered.payloadState === 'opened'
+        )?.openedPayload
+      ).toBe(plaintext)
+    );
+    manager.close();
+  });
+
+  it("gives an older payload's search snippet only to an account that opens it", async () => {
+    const { manager, local: first } = makeManager();
+    const second = identity();
+    const author = identity();
+    const signIn = (account: Identity | { address: string }) => {
+      manager.setLocalDmAddresses([account.address]);
+      manager.setLocalGroupMemberships([
+        {
+          groupId: GROUP_ID,
+          isAdmin: false,
+          localAddress: account.address,
+        } as any,
+      ]);
+    };
+    const older = signGroupEvent(author, {
+      eventId: 'older-walrus',
+      encryptedPayload: legacyGroupPayload(
+        1,
+        groupKey(9),
+        '{"message":"<p>walrus secret minutes</p>","version":3}'
+      ),
+    });
+    const plain = signGroupEvent(author, {
+      eventId: 'plain-walrus',
+      authorSeq: 2,
+      plaintext: '{"messageText":"walrus plain notes"}',
+    });
+    const search = async (query: string) =>
+      (await manager.searchEvents(query, { groupIds: [GROUP_ID] }))
+        .map((result) => `${result.event.eventId}: ${result.snippet}`)
+        .sort();
+
+    // The first account opens it, so it is indexed by its opened text.
+    expect(
+      manager.setE2eKeys({
+        account: first.address,
+        group: [
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: groupKey(9) },
+        ],
+      }).ok
+    ).toBe(true);
+    expect(accept(manager, older)).toBe(true);
+    expect(accept(manager, plain)).toBe(true);
+    expect(manager.openEventPayload(older).state).toBe('opened');
+    expect((await search('secret'))[0]).toMatch(/^older-walrus: .*secret/);
+
+    // Another account on this PC, with no key: the plain one only.
+    signIn(second);
+    expect(manager.openEventPayload(older).state).toBe('waiting_key');
+    for (const query of ['walrus', '']) {
+      const found = await search(query);
+      expect(found.some((line) => line.startsWith('plain-walrus'))).toBe(true);
+      expect(found.filter((line) => line.startsWith('older-walrus'))).toEqual(
+        []
+      );
+    }
+
+    // With a key that doesn't open it: still nothing of it.
+    expect(
+      manager.setE2eKeys({
+        account: second.address,
+        group: [
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: groupKey(10) },
+        ],
+      }).ok
+    ).toBe(true);
+    expect(manager.openEventPayload(older).state).toBe('unreadable');
+    const found = await search('walrus');
+    expect(found.some((line) => line.startsWith('plain-walrus'))).toBe(true);
+    expect(found.filter((line) => line.startsWith('older-walrus'))).toEqual([]);
+    manager.close();
+  });
+
+  it("shows nothing again for an older payload its new key doesn't open", async () => {
+    const { manager } = makeManager();
+    const author = identity();
+    expect(manager.setE2eKeys({ group: keysUpTo(1) }).ok).toBe(true);
+    const emitted: any[] = [];
+    manager.on('event', (payload: any) => emitted.push(payload.event));
+    const event = signGroupEvent(author, {
+      encryptedPayload: legacyGroupPayload(3, groupKey(9), plaintext),
+    });
+    expect(accept(manager, event)).toBe(true);
+    emitted.length = 0;
+    manager.setE2eKeys({
+      group: [
+        { groupId: GROUP_ID, scope: 'g', keyNumber: 3, key: groupKey(10) },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(emitted.filter((item) => item.eventId === event.eventId)).toEqual(
+      []
+    );
+    expect(manager.openEventPayload(event).state).toBe('unreadable');
+    manager.close();
+  });
+});

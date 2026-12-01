@@ -25,6 +25,12 @@ export type E2eGroupKeyForMain = {
   key: string;
   /** A 2024 entry's nonce, kept whole for the older format. */
   nonce?: string;
+  /**
+   * A current admin's key file holds it (the key that seals among them):
+   * main never lets such a key go for one no such file holds. IPC only: it
+   * is never put in a key file, an envelope or a signed field.
+   */
+  heldByCurrentAdmin?: true;
 };
 
 export type E2eDmKeyForMain = {
@@ -38,6 +44,11 @@ export type E2eKeysNeeded = {
   groupId: number;
   scope: E2eGroupScope;
   keyNumber: number;
+  /**
+   * The key the envelope names, when main holds that number (or a higher
+   * one) but not this key under it.
+   */
+  fingerprint?: string;
 };
 
 export type E2eGroupMarkReason = 'recipients' | 'key_notice';
@@ -47,6 +58,7 @@ export type E2eMarkedGroupsResult =
   | { ok: false; error: string };
 
 const MAX_GROUP_KEY_NUMBER = 999_999_999;
+const FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
 
 function chatApi() {
   return typeof window === 'undefined' ? undefined : window.reticulumChat;
@@ -107,9 +119,11 @@ export async function sendE2eKeysToMain(input: {
 
 /**
  * Calls `cb` when main has stored an envelope that names a key number above
- * the highest it holds for that group's list. Main asks at most once per list
- * every 3 minutes, never while locked, and never for the admin key list of a
- * group this account isn't an admin of. Returns the unsubscribe.
+ * the highest it holds for that group's list, or (with `fingerprint`) a key
+ * it doesn't hold under a number at or below that. Main asks at most once
+ * per list every 3 minutes for each of the two, never while locked, and
+ * never for the admin key list of a group this account isn't an admin of.
+ * Returns the unsubscribe.
  */
 export function subscribeE2eKeysNeeded(
   cb: (need: E2eKeysNeeded) => void
@@ -121,14 +135,23 @@ export function subscribeE2eKeysNeeded(
     const groupId = need?.groupId;
     const scope = need?.scope;
     const keyNumber = need?.keyNumber;
+    const fingerprint = need?.fingerprint;
     if (
       !isGroupId(groupId) ||
       (scope !== 'g' && scope !== 'a') ||
-      !isKeyNumber(keyNumber)
+      !isKeyNumber(keyNumber) ||
+      (fingerprint !== undefined &&
+        (typeof fingerprint !== 'string' ||
+          !FINGERPRINT_PATTERN.test(fingerprint)))
     ) {
       return;
     }
-    cb({ groupId, scope, keyNumber });
+    cb({
+      groupId,
+      scope,
+      keyNumber,
+      ...(typeof fingerprint === 'string' ? { fingerprint } : {}),
+    });
   });
   return typeof unsubscribe === 'function' ? unsubscribe : () => {};
 }
@@ -200,6 +223,114 @@ export function subscribeE2eMainReady(cb: () => void): () => void {
   if (typeof onReadinessChanged !== 'function') return () => {};
   const unsubscribe = onReadinessChanged((status) => {
     if (status?.state === 'ready') cb();
+  });
+  return typeof unsubscribe === 'function' ? unsubscribe : () => {};
+}
+
+export type E2eGroupKeyNoticeKind = 'f' | 'n';
+
+/** What a publishing admin announces: `f` a first key, `n` a new key. */
+export type E2eGroupKeyNoticeInput = {
+  groupId: number;
+  scope: E2eGroupScope;
+  keyNumber: number;
+  /** keyFingerprint() of the new key: 16 lowercase hex. */
+  fingerprint: string;
+  /** How many accounts the new key was sealed for. */
+  memberCount: number;
+  kind: E2eGroupKeyNoticeKind;
+};
+
+/** A notice main has validated: its signer is an admin of the group. */
+export type E2eGroupKeyNotice = E2eGroupKeyNoticeInput & {
+  /** The signing admin's address. */
+  signer: string;
+  receivedAt: number;
+};
+
+const FINGERPRINT_RE = /^[0-9a-f]{16}$/;
+
+function isNoticeShape(value: unknown): value is E2eGroupKeyNoticeInput {
+  const v = value as E2eGroupKeyNoticeInput;
+  return (
+    !!v &&
+    isGroupId(v.groupId) &&
+    (v.scope === 'g' || v.scope === 'a') &&
+    isKeyNumber(v.keyNumber) &&
+    typeof v.fingerprint === 'string' &&
+    FINGERPRINT_RE.test(v.fingerprint) &&
+    Number.isSafeInteger(v.memberCount) &&
+    v.memberCount >= 0 &&
+    (v.kind === 'f' || v.kind === 'n')
+  );
+}
+
+/**
+ * Asks main to sign and send a key notice for a key this account just
+ * published. Resolves `{ ok: true, routed, direct }` once sent, or
+ * `{ ok: false, error }`: `unavailable`, `locked`, `invalid`, or main's
+ * refusal (`not_admin`, `rate_limited`, `not_running`, ...).
+ */
+export async function sendGroupKeyNotice(
+  notice: E2eGroupKeyNoticeInput
+): Promise<{ ok: boolean; error?: string; routed?: boolean; direct?: number }> {
+  const send = chatApi()?.sendGroupKeyNotice;
+  if (typeof send !== 'function') return { ok: false, error: 'unavailable' };
+  if (isHubLocked()) return { ok: false, error: 'locked' };
+  if (!isNoticeShape(notice)) return { ok: false, error: 'invalid' };
+  try {
+    const result = await send({
+      groupId: notice.groupId,
+      scope: notice.scope,
+      keyNumber: notice.keyNumber,
+      fingerprint: notice.fingerprint,
+      memberCount: notice.memberCount,
+      kind: notice.kind,
+    });
+    if (result?.success === true) {
+      return {
+        ok: true,
+        routed: result.routed === true,
+        direct: Number.isSafeInteger(result.direct) ? result.direct : 0,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        typeof result?.error === 'string' && result.error
+          ? result.error
+          : 'refused',
+    };
+  } catch {
+    return { ok: false, error: 'ipc_failed' };
+  }
+}
+
+/**
+ * Calls `cb` for each key notice main has validated (signer an admin of the
+ * group per Core; admin-key notices only when this account is an admin).
+ * Nothing is passed on while Hub is locked. Returns the unsubscribe.
+ */
+export function subscribeGroupKeyNotices(
+  cb: (notice: E2eGroupKeyNotice) => void
+): () => void {
+  const onNotice = chatApi()?.onGroupKeyNotice;
+  if (typeof onNotice !== 'function') return () => {};
+  const unsubscribe = onNotice((notice) => {
+    if (isHubLocked()) return;
+    if (!isNoticeShape(notice)) return;
+    const signer = typeof notice.signer === 'string' ? notice.signer : '';
+    if (!signer) return;
+    cb({
+      groupId: notice.groupId,
+      scope: notice.scope,
+      keyNumber: notice.keyNumber,
+      fingerprint: notice.fingerprint,
+      memberCount: notice.memberCount,
+      kind: notice.kind,
+      signer,
+      receivedAt: Number.isFinite(notice.receivedAt) ? notice.receivedAt : 0,
+    });
   });
   return typeof unsubscribe === 'function' ? unsubscribe : () => {};
 }

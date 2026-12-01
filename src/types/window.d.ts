@@ -925,6 +925,8 @@ declare global {
           fingerprint?: string;
           key: string;
           nonce?: string;
+          /** A current admin's key file holds it (main's memory only). */
+          heldByCurrentAdmin?: boolean;
         }[];
       }) => Promise<{
         success: boolean;
@@ -935,12 +937,16 @@ declare global {
           rejected: number;
         };
       }>;
-      /** Main stored an envelope naming a key number above those it holds. */
+      /**
+       * Main stored an envelope naming a key number above those it holds, or
+       * (with `fingerprint`) a key it doesn't hold under a number at or below.
+       */
       onKeysNeeded: (
         cb: (need: {
           groupId: number;
           scope: 'g' | 'a';
           keyNumber: number;
+          fingerprint?: string;
         }) => void
       ) => () => void;
       /** The groups this PC's database records as encrypting. */
@@ -954,6 +960,36 @@ declare global {
         groupId: number,
         reason: 'recipients' | 'key_notice'
       ) => Promise<{ success: boolean; error?: string }>;
+      /**
+       * Signs and sends a notice that this admin published a group or admin
+       * key (along the group's routes and straight to members' Hubs).
+       */
+      sendGroupKeyNotice: (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        routed?: boolean;
+        direct?: number;
+      }>;
+      /** A key notice whose signer Core lists as an admin of the group. */
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => () => void;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,

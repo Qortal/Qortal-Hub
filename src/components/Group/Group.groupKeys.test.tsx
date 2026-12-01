@@ -16,10 +16,11 @@ import { I18nextProvider } from 'react-i18next';
 // Group draws the whole signed-in window. Everything it only draws is left
 // out here; its own handlers, its member list and the event bus are real. The
 // chat records what Group hands it, and the key loader what Group asks of it.
-const { none, wrap, chat, keys } = vi.hoisted(() => ({
+const { none, wrap, chat, keys, prompt } = vi.hoisted(() => ({
   none: () => null,
   wrap: ({ children }: { children?: ReactNode }) => children ?? null,
   chat: { props: null as null | Record<string, unknown> },
+  prompt: { props: null as null | Record<string, unknown> },
   keys: {
     props: null as null | Record<string, unknown>,
     reload: vi.fn(),
@@ -60,6 +61,12 @@ vi.mock('./useGroupE2eKeyLoader', () => ({
   useGroupE2eKeyLoader: (props: Record<string, unknown>) => {
     keys.props = props;
     return { reload: keys.reload };
+  },
+}));
+vi.mock('./GroupKeyPrompt', () => ({
+  GroupKeyPrompt: (props: Record<string, unknown>) => {
+    prompt.props = props;
+    return null;
   },
 }));
 vi.mock('./groupApi', () => ({
@@ -150,6 +157,7 @@ vi.mock('./Group.styles', () => ({
   CenterBox: wrap,
   ChatContentBox: wrap,
   EncryptionKeyMessageDiv: wrap,
+  FloatingButtonContainerBox: wrap,
   InnerChatBox: wrap,
   MainContentBox: wrap,
   NewChatOverlay: wrap,
@@ -175,6 +183,7 @@ import { lightTheme } from '../../styles/theme-light';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
 import { JoinGroup } from '../GlobalActions/JoinGroup';
 import { Group } from './Group';
+import { getGroupAdmins, getPublishesFromAdmins } from './groupApi';
 
 i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { core: {} } } });
 
@@ -240,6 +249,12 @@ describe("a private group's keys in Reticulum chat", () => {
   beforeEach(() => {
     chat.props = null;
     keys.props = null;
+    prompt.props = null;
+    vi.mocked(getGroupAdmins).mockResolvedValue({
+      names: ['Admin One'],
+      addresses: ['QadminOne'],
+      both: [{ name: 'Admin One', address: 'QadminOne' }],
+    });
     keys.reload.mockReset();
     (window as unknown as { sendMessage: unknown }).sendMessage = vi.fn(
       async () => ({})
@@ -348,6 +363,22 @@ describe("a private group's keys in Reticulum chat", () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('doesn\'t say "couldn\'t check" when the search found no key file in a group that encrypts', async () => {
+    const store = await openPrivateGroup();
+    await setKeyState(store, {
+      state: 'error',
+      errorReason: 'no_file',
+      marked: true,
+    });
+    await waitFor(() =>
+      expect(chat.props?.groupKeyState).toEqual({
+        g: { state: 'error', errorReason: 'no_file', marked: true },
+      })
+    );
+    expect(screen.queryByText(/check_failed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+  });
+
   it("knows the group is private when Core's answer comes after it was opened", async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
@@ -390,5 +421,79 @@ describe("a private group's keys in Reticulum chat", () => {
     });
     expect(chat.props?.groupKeyState).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it("shows an admin the key prompt in the group's chat, with the group's key state", async () => {
+    vi.mocked(getGroupAdmins).mockResolvedValue({
+      names: ['Me'],
+      addresses: [ME],
+      both: [{ name: 'Me', address: ME }],
+    });
+    const store = await openPrivateGroup();
+    const g = {
+      state: 'covered',
+      recipients: [ME],
+      currentKeyNumber: 2,
+      marked: true,
+    };
+    await setKeyState(store, g);
+    await waitFor(() =>
+      expect(prompt.props).toMatchObject({
+        groupId: GROUP,
+        myAddress: ME,
+        keyState: { g },
+      })
+    );
+  });
+
+  it("reads the group key file with Reticulum chat off under its publisher's name, encoded for the URL", async () => {
+    const name = 'Admin One+/?#';
+    vi.mocked(getGroupAdmins).mockResolvedValue({
+      names: [name],
+      addresses: ['QadminOne'],
+      both: [{ name, address: 'QadminOne' }],
+    });
+    vi.mocked(getPublishesFromAdmins).mockResolvedValue({
+      name,
+      identifier: 'symmetric-qchat-group-5',
+      created: 1,
+    } as never);
+    const chatOff = new Proxy(
+      {},
+      {
+        get: (_target, prop) =>
+          prop === 'isEnabled'
+            ? async () => false
+            : prop === 'then'
+              ? undefined
+              : String(prop).startsWith('on')
+                ? () => () => undefined
+                : async () => ({ success: false }),
+      }
+    );
+    (window as unknown as Record<string, unknown>).reticulumChat = chatOff;
+    const store = renderHub();
+    await receiveGroups([{ groupId: GROUP, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+      timeout: 3_000,
+    });
+    const keyFileUrl = `http://node/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(name)}/symmetric-qchat-group-5?encoding=base64&rebuild=true`;
+    await waitFor(
+      () =>
+        expect(
+          vi.mocked(global.fetch).mock.calls.map(([url]) => String(url))
+        ).toContain(keyFileUrl),
+      { timeout: 3_000 }
+    );
+  });
+
+  it("shows no key prompt to a member who isn't an admin", async () => {
+    const store = await openPrivateGroup();
+    await setKeyState(store, { state: 'covered', marked: true });
+    await waitFor(() => expect(chat.props?.groupKeyState).toBeTruthy());
+    expect(prompt.props).toBeNull();
   });
 });

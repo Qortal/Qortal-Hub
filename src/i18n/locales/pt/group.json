@@ -77,16 +77,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Chave secreta dos administradores (ASK)",
-    "create_ask": "Criar chave secreta dos administradores",
-    "create_gsk": "Criar chave secreta do grupo",
-    "create_gsk_confirm": "Criar e publicar a primeira chave secreta do grupo? A chave será encriptada para os membros do grupo. Aplica-se uma taxa de publicação QDN.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Chave secreta do grupo (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "ask_description": "Esta chave cifra o que só os administradores podem ler, como os canais só para administradores.",
+    "ask_title": "Chave dos administradores",
+    "create_ask": "Criar a chave dos administradores",
+    "create_gsk": "Criar a chave do grupo",
+    "create_gsk_confirm": "Criar e publicar a primeira chave do grupo? Ela é cifrada para os membros do grupo. Aplica-se uma taxa de publicação no QDN.",
+    "gsk_description": "Esta chave cifra o que todos os membros do grupo podem ler, como o chat do grupo e os dados compartilhados.",
+    "gsk_description_compact": "Esta chave cifra o que todos os membros do grupo podem ler.",
+    "gsk_title": "Chave do grupo",
+    "publish_ask": "Publicar a chave dos administradores",
+    "publish_gsk": "Publicar a chave do grupo",
+    "publish_gsk_confirm": "Publicar uma nova chave do grupo para os membros atuais? As chaves anteriores ficam no arquivo, então as mensagens anteriores continuam legíveis. Aplica-se uma taxa de publicação no QDN.",
     "published": "Chave secreta publicada. Pode demorar alguns minutos a aparecer."
   },
   "advanced_options": "opções avancadas",
@@ -208,7 +209,8 @@
     "write_not_allowed": "Não podes escrever neste canal"
   },
   "chat_keys": {
-    "check_failed": "não foi possível verificar a chave do grupo."
+    "check_failed": "não foi possível verificar a chave do grupo.",
+    "getting_new_key": "obtendo a nova chave do grupo…"
   },
   "context_menu": {
     "about_group": "Sobre o grupo",
@@ -765,6 +767,29 @@
   "invitees_list": "lista de convites",
   "join_link": "link para entrar no grupo",
   "join_requests": "pedidos de entrada",
+  "key_prompt": {
+    "admin_removed_admin": "um administrador foi removido: crie uma nova chave dos administradores.",
+    "admin_removed_group": "um administrador foi removido: crie uma nova chave do grupo.",
+    "admins_waiting": "novos administradores estão esperando a chave dos administradores.",
+    "ask_admin_with_name": "você precisa de um nome registrado para criar uma nova chave. Peça a um administrador que tenha um.",
+    "ask_another_admin_admin_key": "você ainda não está na chave dos administradores mais recente. Peça a outro administrador para criar uma nova.",
+    "ask_another_admin_group_key": "você ainda não está na chave do grupo mais recente. Peça a outro administrador para criar uma nova.",
+    "members_waiting": "novos membros estão esperando a chave do grupo.",
+    "newest_key_not_current_admin": "a chave dos administradores mais recente não é mais publicada por um administrador atual: crie uma nova chave dos administradores.",
+    "newest_key_not_current_group": "a chave do grupo mais recente não é mais publicada por um administrador atual: crie uma nova chave do grupo.",
+    "no_key_yet": "este grupo está configurado para criptografar, mas ainda não tem uma chave do grupo: crie a chave do grupo.",
+    "someone_left": "alguém saiu do grupo: crie uma nova chave do grupo."
+  },
+  "key_publish": {
+    "create_admin_key": "criar a chave dos administradores",
+    "create_admin_key_fee": "criar a chave dos administradores ({{fee}} QORT)",
+    "turn_on": "ativar a criptografia",
+    "turn_on_fee": "ativar a criptografia ({{fee}} QORT)",
+    "update_admin_key": "atualizar a chave dos administradores",
+    "update_admin_key_fee": "atualizar a chave dos administradores ({{fee}} QORT)",
+    "update_group_key": "atualizar a chave do grupo",
+    "update_group_key_fee": "atualizar a chave do grupo ({{fee}} QORT)"
+  },
   "last_message": "última mensagem",
   "last_message_date": "última mensagem: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -788,8 +813,12 @@
       "group_join": "falha ao entrar no grupo",
       "group_promotion": "erro ao publicar a promoção. Por favor, tente novamente",
       "group_secret_key": "não é possível obter a chave secreta do grupo",
+      "key_not_covered": "você ainda não está na chave mais recente. Peça a outro administrador para criar uma nova.",
+      "key_number_limit": "não é possível adicionar uma nova chave: as chaves deste grupo chegaram ao número de chave mais alto.",
+      "key_publish_busy": "esta chave já está sendo atualizada. Espere terminar.",
       "name_required": "por favor, forneça um nome",
       "no_admin_names": "nenhum administrador deste grupo tem um nome registrado, então ele não tem arquivo de chaves",
+      "not_group_admin": "só um administrador deste grupo pode fazer isso.",
       "notify_admins": "tente notificar um administrador da lista abaixo:",
       "qortals_required": "você precisa de pelo menos {{ quantity }} QORTs para enviar uma mensagem",
       "thread_id": "não foi possível localizar o ID do tópico",
@@ -799,8 +828,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Aceite este pedido para adicioná-los ao grupo.",
-      "add_new_key_option": "Adicionar uma nova chave",
-      "add_new_key_sparingly": "Adicionar uma nova chave deve ser feito com moderação para evitar aumentar o tamanho das chaves do grupo.",
       "admin_only": "somente grupos nos quais você é administrador serão exibidos",
       "already_in_group": "você já está neste grupo!",
       "avatar_publish_fee": "publicar um avatar requer {{ fee }}",
@@ -817,7 +844,6 @@
       "group_key_created": "primeira chave do grupo criada.",
       "group_member_list_changed": "a lista de membros do grupo foi alterada. Por favor, recriptografe a chave secreta.",
       "group_no_secret_key": "não há chave secreta do grupo. Seja o primeiro administrador a publicar uma!",
-      "group_secret_key_no_owner": "a última chave secreta do grupo foi publicada por alguém que não é o proprietário. Como proprietário do grupo, recriptografe a chave como precaução.",
       "invalid_content": "conteúdo, remetente ou timestamp inválido nos dados da reação",
       "invalid_data": "erro ao carregar o conteúdo: dados inválidos",
       "invited_you": "convidou você",

@@ -77,16 +77,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "管理员密钥 (ASK)",
+    "ask_description": "此密钥加密只有管理员能读取的内容，例如仅限管理员的频道。",
+    "ask_title": "管理员密钥",
     "create_ask": "创建管理员密钥",
     "create_gsk": "创建群组密钥",
-    "create_gsk_confirm": "创建并发布群组的第一个密钥？密钥将为群组成员加密。需要支付 QDN 发布费用。",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "群组密钥 (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "create_gsk_confirm": "创建并发布第一个群组密钥？它将为群组成员加密。需支付 QDN 发布费用。",
+    "gsk_description": "此密钥加密所有群组成员都能读取的内容，例如群聊和共享数据。",
+    "gsk_description_compact": "此密钥加密所有群组成员都能读取的内容。",
+    "gsk_title": "群组密钥",
+    "publish_ask": "发布管理员密钥",
+    "publish_gsk": "发布群组密钥",
+    "publish_gsk_confirm": "为当前成员发布新的群组密钥？之前的密钥会保留在文件中，因此之前的消息仍可读取。需支付 QDN 发布费用。",
     "published": "密钥已发布，可能需要几分钟才能显示。"
   },
   "advanced_options": "高级选项",
@@ -208,7 +209,8 @@
     "write_not_allowed": "你无法在此频道发言"
   },
   "chat_keys": {
-    "check_failed": "无法检查群组密钥。"
+    "check_failed": "无法检查群组密钥。",
+    "getting_new_key": "正在获取新的群组密钥…"
   },
   "context_menu": {
     "about_group": "关于群组",
@@ -765,6 +767,29 @@
   "invitees_list": "被邀请者列表",
   "join_link": "加入群组链接",
   "join_requests": "加入请求",
+  "key_prompt": {
+    "admin_removed_admin": "有管理员被移除：请创建新的管理员密钥。",
+    "admin_removed_group": "有管理员被移除：请创建新的群组密钥。",
+    "admins_waiting": "新管理员正在等待管理员密钥。",
+    "ask_admin_with_name": "创建新密钥需要已注册的名称。请让有名称的管理员来创建。",
+    "ask_another_admin_admin_key": "你还不在最新的管理员密钥中。请让其他管理员创建一个新的。",
+    "ask_another_admin_group_key": "你还不在最新的群组密钥中。请让其他管理员创建一个新的。",
+    "members_waiting": "新成员正在等待群组密钥。",
+    "newest_key_not_current_admin": "最新的管理员密钥已不再由现任管理员发布：请创建新的管理员密钥。",
+    "newest_key_not_current_group": "最新的群组密钥已不再由现任管理员发布：请创建新的群组密钥。",
+    "no_key_yet": "此群组已设置为加密，但还没有群组密钥：请创建群组密钥。",
+    "someone_left": "有人离开了群组：请创建新的群组密钥。"
+  },
+  "key_publish": {
+    "create_admin_key": "创建管理员密钥",
+    "create_admin_key_fee": "创建管理员密钥（{{fee}} QORT）",
+    "turn_on": "开启加密",
+    "turn_on_fee": "开启加密（{{fee}} QORT）",
+    "update_admin_key": "更新管理员密钥",
+    "update_admin_key_fee": "更新管理员密钥（{{fee}} QORT）",
+    "update_group_key": "更新群组密钥",
+    "update_group_key_fee": "更新群组密钥（{{fee}} QORT）"
+  },
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -788,8 +813,12 @@
       "group_join": "加入群组失败",
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
+      "key_not_covered": "你还不在最新的密钥中。请让其他管理员创建一个新的。",
+      "key_number_limit": "无法添加新密钥：此群组的密钥已达到最大密钥编号。",
+      "key_publish_busy": "此密钥正在更新中。请等待其完成。",
       "name_required": "请提供名称",
       "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
+      "not_group_admin": "只有此群组的管理员才能执行此操作。",
       "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
@@ -799,8 +828,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "接受此请求以将其加入群组。",
-      "add_new_key_option": "添加新密钥",
-      "add_new_key_sparingly": "请谨慎添加新密钥，以免增大群组密钥规模。",
       "admin_only": "仅显示你为管理员的群组",
       "already_in_group": "你已经在这个群组中！",
       "avatar_publish_fee": "发布头像需支付 {{ fee }}",
@@ -817,7 +844,6 @@
       "group_key_created": "群组初始密钥已创建",
       "group_member_list_changed": "成员列表已变更，请重新加密密钥",
       "group_no_secret_key": "尚无群组密钥，你可以作为管理员发布第一个！",
-      "group_secret_key_no_owner": "最新密钥由非拥有者发布，请作为拥有者重新加密",
       "invalid_content": "反应数据中的内容、发送者或时间戳无效",
       "invalid_data": "加载内容出错：数据无效",
       "invited_you": "邀请了你",

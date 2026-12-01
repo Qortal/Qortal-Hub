@@ -117,6 +117,7 @@
       "recipient_invisible_characters": "Der Empfängername enthält unsichtbare Zeichen",
       "recipient_lookup_failed": "Hub konnte den Namen {{ name }} nicht beim Node abfragen, daher wurde diese Zahlung nicht signiert.",
       "recipient_no_public_key": "dieses Konto hat noch keinen öffentlichen Schlüssel auf der Blockchain, daher kann ihm keine verschlüsselte Nachricht gesendet werden",
+      "reencrypt_cooldown": "für diese Gruppe wurde gerade ein Schlüssel hinzugefügt. Warte {{seconds}} Sekunden, bevor du einen weiteren hinzufügst.",
       "registered_name": "Ein registrierter Name ist für die Veröffentlichung erforderlich",
       "resources_publish": "Einige Ressourcen konnten nicht veröffentlicht werden",
       "retrieve_file": "Datei konnte nicht abgerufen werden",

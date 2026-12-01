@@ -1930,11 +1930,17 @@ try {
           groupId: number;
           scope: 'g' | 'a';
           keyNumber: number;
+          fingerprint?: string;
         }) => void
       ) => {
         const handler = (_event: unknown, payload: unknown) =>
           cb(
-            payload as { groupId: number; scope: 'g' | 'a'; keyNumber: number }
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
           );
         ipcRenderer.on('reticulumChat:keysNeeded', handler);
         ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
@@ -1958,6 +1964,55 @@ try {
           groupId,
           reason
         ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -3183,11 +3238,17 @@ try {
           groupId: number;
           scope: 'g' | 'a';
           keyNumber: number;
+          fingerprint?: string;
         }) => void
       ) => {
         const handler = (_event: unknown, payload: unknown) =>
           cb(
-            payload as { groupId: number; scope: 'g' | 'a'; keyNumber: number }
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
           );
         ipcRenderer.on('reticulumChat:keysNeeded', handler);
         ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
@@ -3211,6 +3272,55 @@ try {
           groupId,
           reason
         ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,

@@ -55,7 +55,6 @@ import {
   saveTempPublish,
   sendChatDirect,
   sendChatGroup,
-  sendChatNotification,
   sendCoin,
   setGroupData,
   updateGroup,
@@ -66,10 +65,11 @@ import {
   decryptGroupEncryption,
   encryptAndPublishSymmetricKeyGroupChat,
   encryptAndPublishSymmetricKeyGroupChatForAdmins,
+  type PublishedGroupKey,
   publishGroupEncryptedResource,
   publishOnQDN,
 } from '../encryption/encryption.ts';
-import { PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY } from '../constants/constants';
+import { sendLegacyGroupKeyNotices } from './groupKeyLegacyNotices';
 import Base58 from '../encryption/Base58.ts';
 import { encryptSingle } from '../qdn/encryption/group-encryption';
 import { errorCode } from '../qdn/encryption/groupKeyFileErrors';
@@ -1722,48 +1722,47 @@ export async function getGroupNotificationTimestampCase(request, event) {
   }
 }
 
+/**
+ * What a key publish answers the window: the publish's own answer, plus the
+ * new key's number, fingerprint and recipient count (for the key notice).
+ */
+const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
+  ...(published.data && typeof published.data === 'object'
+    ? published.data
+    : {}),
+  groupKey: {
+    keyNumber: published.keyNumber,
+    fingerprint: published.fingerprint,
+    memberCount: published.memberCount,
+    first: published.first,
+  },
+});
+
+/**
+ * Publishes the group key file with a new key on `previousData` (the merged
+ * key list, null for a first key). The window's word isn't trusted for who
+ * may: the publish checks with Core that the signed-in account is an admin.
+ */
 export async function encryptAndPublishSymmetricKeyGroupChatCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, isOwner, addKey } = request.payload;
-    let addKeyVar = false;
-    if (isOwner && addKey) {
-      addKeyVar = true;
-    }
-    const { data, numberOfMembers } =
-      await encryptAndPublishSymmetricKeyGroupChat({
-        groupId,
-        previousData,
-        addKey: addKeyVar,
-      });
+    const { groupId, previousData, legacyNoticeKeys } = request.payload;
+    const published = await encryptAndPublishSymmetricKeyGroupChat({
+      groupId,
+      previousData: previousData ?? null,
+    });
     event.source.postMessage(
       {
         requestId: request.requestId,
         action: 'encryptAndPublishSymmetricKeyGroupChat',
-        payload: data,
+        payload: groupKeyPublishPayload(published),
         type: 'backgroundMessageResponse',
       },
       event.origin
     );
-    if (!previousData) {
-      try {
-        sendChatGroup({
-          groupId,
-          typeMessage: undefined,
-          chatReference: undefined,
-          messageText: PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
-        });
-      } catch (error) {
-        // error in sending chat message
-      }
-    }
-    try {
-      sendChatNotification(data, groupId, previousData, numberOfMembers);
-    } catch (error) {
-      // error in sending notification
-    }
+    sendLegacyGroupKeyNotices(groupId, published, legacyNoticeKeys);
   } catch (error) {
     event.source.postMessage(
       {
@@ -1777,24 +1776,23 @@ export async function encryptAndPublishSymmetricKeyGroupChatCase(
   }
 }
 
+/** Publishes the admin key file, sealed for every admin Core lists. */
 export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, admins } = request.payload;
-    const { data, numberOfMembers } =
-      await encryptAndPublishSymmetricKeyGroupChatForAdmins({
-        groupId,
-        previousData,
-        admins,
-      });
+    const { groupId, previousData } = request.payload;
+    const published = await encryptAndPublishSymmetricKeyGroupChatForAdmins({
+      groupId,
+      previousData: previousData ?? null,
+    });
 
     event.source.postMessage(
       {
         requestId: request.requestId,
         action: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-        payload: data,
+        payload: groupKeyPublishPayload(published),
         type: 'backgroundMessageResponse',
       },
       event.origin
@@ -1803,7 +1801,7 @@ export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
     event.source.postMessage(
       {
         requestId: request.requestId,
-        action: 'encryptAndPublishSymmetricKeyGroupChat',
+        action: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
         error: error?.message,
         type: 'backgroundMessageResponse',
       },

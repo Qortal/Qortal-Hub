@@ -8,6 +8,7 @@ import { ReticulumChatManager } from './reticulum-chat';
 import {
   normalizeReticulumChatE2eKeysInput,
   registerReticulumChatE2eIpc,
+  reticulumChatGroupKeyNoticeForRenderer,
   reticulumChatKeysNeededForRenderer,
   RETICULUM_CHAT_E2E_MAX_DM_KEYS_PER_CALL,
   type ReticulumChatE2eIpcDeps,
@@ -76,6 +77,7 @@ function registerWith(
     getManager: () => manager as ReticulumChatE2eIpcManager | null,
     accountGeneration: () => generation,
     registeredAccountGeneration: () => registered,
+    isChatEnabled: () => true,
     ...overrides,
   };
   registerReticulumChatE2eIpc(
@@ -131,6 +133,28 @@ describe('normalizeReticulumChatE2eKeysInput', () => {
         ],
       },
       rejected: 0,
+    });
+  });
+
+  it("copies whether a current admin's file holds a key, and refuses any other value", () => {
+    const entry = { groupId: GROUP_ID, scope: 'g', keyNumber: 2, key: KEY };
+    const result = normalizeReticulumChatE2eKeysInput({
+      group: [
+        { ...entry, heldByCurrentAdmin: true },
+        { ...entry, keyNumber: 3, heldByCurrentAdmin: false },
+        { ...entry, keyNumber: 4, heldByCurrentAdmin: 'yes' },
+        { ...entry, keyNumber: 5, heldByCurrentAdmin: 1 },
+      ],
+    });
+    expect(result).toEqual({
+      value: {
+        dm: [],
+        group: [
+          { ...entry, heldByCurrentAdmin: true },
+          { ...entry, keyNumber: 3 },
+        ],
+      },
+      rejected: 2,
     });
   });
 
@@ -327,6 +351,160 @@ describe('the key IPC handlers', () => {
   });
 });
 
+describe('the key notice IPC handler', () => {
+  const NOTICE = {
+    groupId: GROUP_ID,
+    scope: 'g',
+    keyNumber: 4,
+    fingerprint: '0123456789abcdef',
+    memberCount: 12,
+    kind: 'f',
+  };
+  const manager = (
+    sendGroupKeyNotice: ReticulumChatE2eIpcManager['sendGroupKeyNotice'],
+    locked = false
+  ) => ({ sendGroupKeyNotice, isLocked: () => locked });
+
+  it('refuses a call from anything but the main frame of Hub', async () => {
+    const send = vi.fn(async () => ({
+      ok: true as const,
+      routed: true,
+      direct: 1,
+    }));
+    const { call } = registerWith(manager(send));
+    await expect(
+      call('reticulumChat:sendGroupKeyNotice', { frame: 'q-app' }, NOTICE)
+    ).rejects.toThrow('QAPP_PERMISSION_DENIED');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('hands main exactly the checked fields, and its answer back', async () => {
+    const send = vi.fn(async () => ({
+      ok: true as const,
+      routed: true,
+      direct: 2,
+    }));
+    const { call, hub } = registerWith(manager(send));
+    await expect(
+      call('reticulumChat:sendGroupKeyNotice', hub, {
+        ...NOTICE,
+        publisher: 'injected',
+      })
+    ).resolves.toEqual({ success: true, routed: true, direct: 2 });
+    expect(send).toHaveBeenCalledWith(NOTICE);
+    send.mockResolvedValueOnce({ ok: false, error: 'not_admin' } as any);
+    await expect(
+      call('reticulumChat:sendGroupKeyNotice', hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'not_admin' });
+    send.mockRejectedValueOnce(new Error('boom'));
+    await expect(
+      call('reticulumChat:sendGroupKeyNotice', hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'error' });
+  });
+
+  it('refuses a bad shape, a stopped or switched-off chat, a lock and a signed-out account', async () => {
+    const send = vi.fn(async () => ({
+      ok: true as const,
+      routed: true,
+      direct: 0,
+    }));
+    const valid = registerWith(manager(send));
+    for (const notice of [
+      null,
+      { ...NOTICE, groupId: 0 },
+      { ...NOTICE, scope: 'd' },
+      { ...NOTICE, fingerprint: 'ABC' },
+      { ...NOTICE, kind: 'x' },
+    ]) {
+      await expect(
+        valid.call('reticulumChat:sendGroupKeyNotice', valid.hub, notice)
+      ).resolves.toEqual({ success: false, error: 'invalid' });
+    }
+    const off = registerWith(manager(send), {
+      isChatEnabled: async () => false,
+    });
+    await expect(
+      off.call('reticulumChat:sendGroupKeyNotice', off.hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'not_running' });
+    const failing = registerWith(manager(send), {
+      isChatEnabled: async () => {
+        throw new Error('settings unreadable');
+      },
+    });
+    await expect(
+      failing.call('reticulumChat:sendGroupKeyNotice', failing.hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'not_running' });
+    const stopped = registerWith(null);
+    await expect(
+      stopped.call('reticulumChat:sendGroupKeyNotice', stopped.hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'not_running' });
+    const locked = registerWith(manager(send, true));
+    await expect(
+      locked.call('reticulumChat:sendGroupKeyNotice', locked.hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'locked' });
+    valid.signOut();
+    await expect(
+      valid.call('reticulumChat:sendGroupKeyNotice', valid.hub, NOTICE)
+    ).resolves.toEqual({ success: false, error: 'no_account' });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('key notices for the renderer', () => {
+  const hub = (isAdmin: boolean, locked = false) => ({
+    isLocalGroupAdmin: () => isAdmin,
+    isLocked: () => locked,
+  });
+  const notice = {
+    groupId: GROUP_ID,
+    scope: 'g',
+    keyNumber: 4,
+    fingerprint: '0123456789abcdef',
+    memberCount: 12,
+    kind: 'n',
+    signer: ACCOUNT,
+    receivedAt: 1_000,
+  };
+
+  it('copies a checked notice field by field', () => {
+    expect(
+      reticulumChatGroupKeyNoticeForRenderer(
+        { ...notice, extra: 'dropped' },
+        hub(false)
+      )
+    ).toEqual(notice);
+  });
+
+  it("never passes an admin-key notice to a non-admin's window", () => {
+    const adminKey = { ...notice, scope: 'a' };
+    expect(
+      reticulumChatGroupKeyNoticeForRenderer(adminKey, hub(false))
+    ).toBeNull();
+    expect(reticulumChatGroupKeyNoticeForRenderer(adminKey, hub(true))).toEqual(
+      adminKey
+    );
+  });
+
+  it('passes nothing on while locked, nor a bad shape', () => {
+    expect(
+      reticulumChatGroupKeyNoticeForRenderer(notice, hub(true, true))
+    ).toBeNull();
+    for (const payload of [
+      null,
+      { ...notice, groupId: 0 },
+      { ...notice, keyNumber: 0 },
+      { ...notice, signer: '' },
+      { ...notice, signer: 'not an address' },
+      { ...notice, receivedAt: -1 },
+      { ...notice, kind: 'r' },
+    ]) {
+      expect(
+        reticulumChatGroupKeyNoticeForRenderer(payload, hub(true))
+      ).toBeNull();
+    }
+  });
+});
+
 describe('keysNeeded for the renderer', () => {
   const admin = (isAdmin: boolean, locked = false) => ({
     isLocalGroupAdmin: () => isAdmin,
@@ -340,6 +518,25 @@ describe('keysNeeded for the renderer', () => {
     expect(
       reticulumChatKeysNeededForRenderer({ ...need, scope: 'g' }, admin(false))
     ).toEqual({ ...need, scope: 'g' });
+  });
+
+  it('passes on the fingerprint of the key main lacks, and nothing that isn’t one', () => {
+    const fingerprint = keyFingerprint(keyBytes(8));
+    const need = { groupId: GROUP_ID, scope: 'g', keyNumber: 4, fingerprint };
+    expect(
+      reticulumChatKeysNeededForRenderer(
+        { ...need, openedPayload: 'planted' },
+        admin(false)
+      )
+    ).toEqual(need);
+    for (const bad of ['', 'F'.repeat(16), 'a'.repeat(15), 7]) {
+      expect(
+        reticulumChatKeysNeededForRenderer(
+          { ...need, fingerprint: bad },
+          admin(true)
+        )
+      ).toBeNull();
+    }
   });
 
   it('passes nothing on while locked, nor a bad shape', () => {

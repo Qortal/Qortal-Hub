@@ -77,6 +77,7 @@ import {
 } from './groupE2eKeyLoader';
 import { useGroupE2eKeyLoader } from './useGroupE2eKeyLoader';
 import { GroupKeyCheckFailedBar } from './GroupKeyCheckFailedBar';
+import { GroupKeyPrompt } from './GroupKeyPrompt';
 import { requestQueueMemberNames } from './groupQueues';
 import {
   groupSectionUsesSecretKey,
@@ -195,6 +196,7 @@ import {
   CenterBox,
   ChatContentBox,
   EncryptionKeyMessageDiv,
+  FloatingButtonContainerBox,
   InnerChatBox,
   MainContentBox,
   NewChatOverlay,
@@ -2676,7 +2678,7 @@ export const Group = ({
             );
           }
           const res = await fetch(
-            `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${publish.identifier}?encoding=base64&rebuild=true`
+            `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(String(publish.name))}/${encodeURIComponent(String(publish.identifier))}?encoding=base64&rebuild=true`
           );
           data = await res.text();
         }
@@ -2797,7 +2799,7 @@ export const Group = ({
           });
         }
         const res = await fetch(
-          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${publish.identifier}?encoding=base64&rebuild=true`
+          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(String(publish.name))}/${encodeURIComponent(String(publish.identifier))}?encoding=base64&rebuild=true`
         );
         const data = await res.text();
         const decryptedKey: any = await decryptResource(data, null);
@@ -4913,11 +4915,14 @@ export const Group = ({
   const getNoReticulumGroupSecretKey = useCallback(async () => null, []);
   // A group that encrypts and whose key couldn't be checked says so above its
   // chat, with Retry. In a group that doesn't encrypt nothing waits on the
-  // key, so nothing is shown.
+  // key, so nothing is shown. No key file (`no_file`) comes only from a
+  // search that succeeded: it isn't a failed check (its admins' key prompt
+  // asks for the first key).
   const showGroupKeyCheckFailed =
     isPrivate === true &&
     groupSection === 'chat' &&
     selectedGroupKeyState?.g?.state === 'error' &&
+    selectedGroupKeyState.g.errorReason !== 'no_file' &&
     selectedGroupKeyState.g.marked === true;
   const [groupKeyBarHeight, setGroupKeyBarHeight] = useState(48);
   const retrySelectedGroupKeys = useCallback(() => {
@@ -5471,6 +5476,24 @@ export const Group = ({
                   />
                 </PersistentSectionLayer>
               )}
+              {reticulumChatEnabled &&
+                !!selectedGroup &&
+                isPrivate === true &&
+                groupSection === 'chat' &&
+                canManageReticulumGroup && (
+                  <FloatingButtonContainerBox>
+                    <GroupKeyPrompt
+                      groupId={Number(selectedGroup.groupId)}
+                      myAddress={myAddress}
+                      keyState={selectedGroupKeyState}
+                      hasRegisteredName={
+                        userInfo?.address === myAddress
+                          ? !!userInfo?.name
+                          : null
+                      }
+                    />
+                  </FloatingButtonContainerBox>
+                )}
               {!reticulumChatEnabled && triedToFetchSecretKey && (
                 <PersistentSectionLayer
                   active={

@@ -7,6 +7,7 @@ import {
   readStoredGroupKeyFiles,
   type StoredGroupKeyFile,
 } from './groupKeyFileStore';
+import { noteSeenGroupKeys } from './groupKeySeenStore';
 import {
   filesToKeep,
   mergeGroupKeyFiles,
@@ -51,6 +52,35 @@ export type GroupKeyUnionResult = {
   memberCount?: number;
   /** The newest entry's `recipients`, when it lists them. */
   recipients?: string[];
+  /**
+   * The newest current admin's file's key list as it opened (unmerged), when
+   * it opened: what Hubs that read only the newest file hold.
+   */
+  newestFileKeys?: Record<string, unknown>;
+  /**
+   * A current admin's file other than the newest didn't download or read:
+   * the list may lack its keys. Readers use what opened. A publish reads the
+   * list once more, then goes on from what opened when only such files are
+   * missing (the newest current admin's file opened, so every older Hub's
+   * list is carried over; the new key is numbered above the highest known).
+   */
+  partial?: boolean;
+  /** The publishers of the current admins' files `partial` stands for. */
+  unreadPublishers?: string[];
+  /**
+   * A file this account kept didn't open this time (not because it isn't
+   * sealed for it): its keys may be missing from `entries`. Readers use what
+   * opened; a publish stops, so it never drops or renumbers keys this
+   * account holds. An empty list is then never "no file".
+   */
+  keptUnread?: boolean;
+  /**
+   * With `not_in_file`: the highest key known comes from a file this account
+   * kept that is newer than the newest current admin's file (its publisher
+   * is no longer found among the admins). This account holds every key that
+   * file had, so it can carry them into a new key file.
+   */
+  newerKeptFile?: boolean;
   /** The load was given up because its account or lock state changed. */
   aborted?: boolean;
 };
@@ -75,6 +105,12 @@ export type LoadGroupKeyUnionOptions = {
 
 const KEY_FILE_SEARCH_TIMEOUT_MS = 20_000;
 const KEY_FILE_FETCH_TIMEOUT_MS = 60_000;
+/**
+ * Key files downloaded at the same time. A file the node doesn't hold can
+ * take seconds to come (or not): a few at once keep a group with many admins
+ * from waiting for each in turn. They are still opened one after another.
+ */
+export const KEY_FILE_FETCH_CONCURRENCY = 3;
 /**
  * The largest key file taken (base64 characters). A 1,000-member file is about
  * 65,000; anything far larger isn't read, so a huge upload can't stall Hub.
@@ -132,6 +168,33 @@ const publishTimeOf = (publish: Record<string, unknown>) => {
     (publish.updated as string | number) || (publish.created as string | number)
   ).getTime();
   return Number.isFinite(time) ? time : 0;
+};
+
+/**
+ * For each key (by fingerprint, whatever its number), the publish time of the
+ * earliest file of this load holding it, current or kept: for a key this load
+ * brings first, the file that brought it (the record of keys seen keeps it).
+ * Left out when any of those files' times isn't known.
+ */
+const earliestFileOfEachKey = (
+  entries: GroupKeyUnionEntry[]
+): Map<string, number> => {
+  const times = new Map<string, number[]>();
+  for (const item of entries) {
+    const holders =
+      Array.isArray(item.heldIn) && item.heldIn.length > 0
+        ? item.heldIn
+        : [{ publishedAt: item.publishedAt }];
+    const list = times.get(item.fingerprint) ?? [];
+    for (const holder of holders) list.push(holder.publishedAt);
+    times.set(item.fingerprint, list);
+  }
+  const earliest = new Map<string, number>();
+  for (const [fingerprint, list] of times) {
+    if (list.every((time) => Number.isSafeInteger(time) && time > 0))
+      earliest.set(fingerprint, Math.min(...list));
+  }
+  return earliest;
 };
 
 /** The group's admins' registered names, or null when Core didn't answer. */
@@ -267,7 +330,10 @@ export async function loadGroupKeyUnion(
         };
         const outcome = await openWithCache(meta, async () => file.data);
         if (outcome?.kind === 'opened')
-          opened.push({ file: outcome.file, data: outcome.data });
+          opened.push({
+            file: { ...outcome.file, current: false },
+            data: outcome.data,
+          });
       } catch {
         unopenedStored.push(file);
       }
@@ -275,6 +341,8 @@ export async function loadGroupKeyUnion(
     }
   };
 
+  let newestFileKeys: Record<string, unknown> | undefined;
+  const unreadPublishers: string[] = [];
   const finish = async (
     status: GroupKeyUnionStatus,
     newest?: { publisher: string; publishedAt: number; memberCount?: number }
@@ -282,8 +350,42 @@ export async function loadGroupKeyUnion(
     await openStored();
     if (!isCurrent()) return gaveUp();
     const merged = mergeGroupKeyFiles(opened.map(({ file }) => file));
-    const statusWithKept =
-      status === 'no_file' && merged.entries.length > 0 ? 'ok' : status;
+    // When this Hub first saw each key (groupKeySeenStore.ts): the keys of
+    // every file this load opened, current and kept, with the earliest file
+    // holding each (kept for the keys this load brings first). A key the
+    // record couldn't take has no `firstSeen`; one recorded without a time
+    // has no `firstPublishedAt`.
+    const seen = await noteSeenGroupKeys(
+      account,
+      groupId,
+      scope,
+      merged.entries.map((item) => item.fingerprint),
+      { publishedAt: earliestFileOfEachKey(merged.entries) }
+    ).catch(() => null);
+    if (!isCurrent()) return gaveUp();
+    for (const item of merged.entries) {
+      const sighting = seen?.get(item.fingerprint);
+      if (sighting === undefined) continue;
+      item.firstSeen = sighting.load;
+      if (sighting.publishedAt !== undefined)
+        item.firstPublishedAt = sighting.publishedAt;
+    }
+    const keptUnread = unopenedStored.length > 0;
+    // No current admin's file, but kept keys: they are the list. A kept file
+    // that didn't open may hold keys, so an empty list is then "couldn't
+    // check", never "no file".
+    const statusWithKept: GroupKeyUnionStatus =
+      status === 'no_file' && merged.entries.length > 0
+        ? 'ok'
+        : status === 'no_file' && keptUnread
+          ? 'network'
+          : status;
+    const highest = merged.entries[0];
+    const newerKeptFile =
+      statusWithKept === 'not_in_file' &&
+      !!highest &&
+      highest.current === false &&
+      highest.publishedAt > (newest?.publishedAt ?? Infinity);
     const newestKept = [...opened].sort(
       (a, b) => b.file.publishedAt - a.file.publishedAt
     )[0]?.file;
@@ -319,6 +421,12 @@ export async function loadGroupKeyUnion(
       ...(newestEntryRecipients(merged.entries)
         ? { recipients: newestEntryRecipients(merged.entries) }
         : {}),
+      ...(newestFileKeys ? { newestFileKeys } : {}),
+      ...(unreadPublishers.length > 0
+        ? { partial: true, unreadPublishers: [...unreadPublishers] }
+        : {}),
+      ...(keptUnread ? { keptUnread: true } : {}),
+      ...(newerKeptFile ? { newerKeptFile: true } : {}),
     };
   };
 
@@ -339,11 +447,7 @@ export async function loadGroupKeyUnion(
   if (publishes.length === 0) return finish('no_file');
 
   // Every current admin's file, newest first; the newest decides coverage.
-  let newestStatus: GroupKeyUnionStatus | null = null;
-  let newest:
-    | { publisher: string; publishedAt: number; memberCount?: number }
-    | undefined;
-  for (const publish of publishes) {
+  const metas = publishes.map((publish) => {
     const meta = {
       publisher: String(publish.name),
       identifier,
@@ -356,33 +460,86 @@ export async function loadGroupKeyUnion(
         file.identifier === identifier &&
         file.publishedAt === meta.publishedAt
     );
+    return { meta, keptCopy };
+  });
+  const download = async (meta: {
+    publisher: string;
+    publishedAt: number;
+  }): Promise<string | null> => {
+    try {
+      const text = await fetchWithTimeout(
+        `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(meta.publisher)}/${encodeURIComponent(identifier)}?encoding=base64&rebuild=true`,
+        KEY_FILE_FETCH_TIMEOUT_MS,
+        async (response) => {
+          if (!response.ok) return null;
+          const length = Number(response.headers?.get?.('content-length'));
+          if (Number.isFinite(length) && length > KEY_FILE_MAX_CHARS)
+            return null;
+          return response.text();
+        }
+      );
+      // Too large to be a key file: not read (a failed read, never "not in
+      // the file").
+      if (!text || text.length > KEY_FILE_MAX_CHARS) return null;
+      return text;
+    } catch {
+      return null;
+    }
+  };
+  // The downloads, a few at a time, started in order (newest first); a file
+  // already opened (cached) or kept here isn't downloaded.
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  const downloads = metas.map(({ meta, keptCopy }) => {
+    if (keptCopy) return null;
+    if (
+      cache?.has(
+        `${account}|${meta.publisher}|${meta.identifier}|${meta.publishedAt}`
+      )
+    )
+      return null;
+    return (async () => {
+      if (running >= KEY_FILE_FETCH_CONCURRENCY)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      else running++;
+      try {
+        return isCurrent() ? await download(meta) : null;
+      } finally {
+        const next = waiting.shift();
+        if (next) next();
+        else running--;
+      }
+    })();
+  });
+
+  let newestStatus: GroupKeyUnionStatus | null = null;
+  let newest:
+    | { publisher: string; publishedAt: number; memberCount?: number }
+    | undefined;
+  for (const [index, { meta, keptCopy }] of metas.entries()) {
     let outcome: OpenedKeyFileOutcome | null = null;
     try {
-      outcome = await openWithCache(meta, async () => {
-        if (keptCopy) return keptCopy.data;
-        const text = await fetchWithTimeout(
-          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(meta.publisher)}/${encodeURIComponent(identifier)}?encoding=base64&rebuild=true`,
-          KEY_FILE_FETCH_TIMEOUT_MS,
-          async (response) => {
-            if (!response.ok) return null;
-            const length = Number(response.headers?.get?.('content-length'));
-            if (Number.isFinite(length) && length > KEY_FILE_MAX_CHARS)
-              return null;
-            return response.text();
-          }
-        );
-        // Too large to be a key file: not read (a failed read, never "not in
-        // the file").
-        if (!text || text.length > KEY_FILE_MAX_CHARS) return null;
-        return text;
-      });
+      outcome = await openWithCache(meta, async () =>
+        keptCopy ? keptCopy.data : await (downloads[index] ?? download(meta))
+      );
     } catch {
       outcome = null;
     }
     if (!isCurrent()) return gaveUp();
     if (outcome?.kind === 'opened')
-      opened.push({ file: outcome.file, data: outcome.data });
+      opened.push({
+        file: { ...outcome.file, current: true },
+        data: outcome.data,
+      });
+    else if (outcome === null && newestStatus !== null)
+      unreadPublishers.push(meta.publisher);
     if (newestStatus === null) {
+      if (
+        outcome?.kind === 'opened' &&
+        outcome.file.keys &&
+        typeof outcome.file.keys === 'object'
+      )
+        newestFileKeys = outcome.file.keys as Record<string, unknown>;
       newestStatus =
         outcome === null
           ? 'network'

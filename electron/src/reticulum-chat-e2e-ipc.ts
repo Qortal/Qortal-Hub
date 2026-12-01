@@ -10,12 +10,23 @@
  *   registers again.
  * - Main's requests for keys (`keysNeeded`) go to Hub's window only, and a
  *   request for the admin key list only while the account admins that group.
+ * - A key handed over may say a current admin's file holds it
+ *   (`heldByCurrentAdmin`): main keeps that in memory only, to choose which
+ *   key a full list lets go.
+ * - Key notices: Hub's window asks main to sign and send one for a key file it
+ *   just published (`sendGroupKeyNotice`), and gets the notices main checked
+ *   (`groupKeyNotice`), an admin-key notice only while it admins that group.
  */
 import type {
   ReticulumChatE2eGroupKeyInput,
   ReticulumChatE2eKeysAdded,
   ReticulumChatE2eKeysInput,
 } from './reticulum-chat-e2e-keys';
+import {
+  normalizeReticulumChatGroupKeyNoticeInput,
+  type ReticulumChatGroupKeyNoticeEvent,
+  type ReticulumChatGroupKeyNoticeSendResult,
+} from './reticulum-chat-group-key-notice';
 
 export const RETICULUM_CHAT_E2E_MAX_DM_KEYS_PER_CALL = 2_000;
 export const RETICULUM_CHAT_E2E_MAX_GROUP_KEYS_PER_CALL = 8_192;
@@ -44,6 +55,9 @@ export type ReticulumChatE2eIpcManager = {
   ): { ok: boolean; reason?: string };
   isLocalGroupAdmin(groupId: number): boolean;
   isLocked(): boolean;
+  sendGroupKeyNotice(
+    notice: unknown
+  ): Promise<ReticulumChatGroupKeyNoticeSendResult>;
 };
 
 export type ReticulumChatE2eIpcDeps = {
@@ -54,6 +68,8 @@ export type ReticulumChatE2eIpcDeps = {
   accountGeneration: () => number;
   /** The generation an account was last registered in, or null. */
   registeredAccountGeneration: () => number | null;
+  /** Whether Reticulum chat is on in the settings (notices go only then). */
+  isChatEnabled: () => boolean | Promise<boolean>;
 };
 
 type IpcLike = {
@@ -73,10 +89,22 @@ export type ReticulumChatSetE2eKeysIpcResult = {
   };
 };
 
+export type ReticulumChatSendGroupKeyNoticeIpcResult = {
+  success: boolean;
+  error?: string;
+  routed?: boolean;
+  direct?: number;
+};
+
 export type ReticulumChatKeysNeeded = {
   groupId: number;
   scope: GroupScope;
   keyNumber: number;
+  /**
+   * Set when the number is at or below the highest main holds: the key the
+   * envelope names (its `kf`), which main doesn't hold under that number.
+   */
+  fingerprint?: string;
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -119,7 +147,15 @@ function dmKeyFrom(
 
 function groupKeyFrom(value: unknown): ReticulumChatE2eGroupKeyInput | null {
   if (!isPlainObject(value)) return null;
-  const { groupId, scope, keyNumber, fingerprint, key, nonce } = value;
+  const {
+    groupId,
+    scope,
+    keyNumber,
+    fingerprint,
+    key,
+    nonce,
+    heldByCurrentAdmin,
+  } = value;
   if (
     !isGroupId(groupId) ||
     (scope !== 'g' && scope !== 'a') ||
@@ -141,6 +177,12 @@ function groupKeyFrom(value: unknown): ReticulumChatE2eGroupKeyInput | null {
   ) {
     return null;
   }
+  if (
+    heldByCurrentAdmin !== undefined &&
+    typeof heldByCurrentAdmin !== 'boolean'
+  ) {
+    return null;
+  }
   const copy: ReticulumChatE2eGroupKeyInput = {
     groupId,
     scope,
@@ -149,6 +191,7 @@ function groupKeyFrom(value: unknown): ReticulumChatE2eGroupKeyInput | null {
   };
   if (typeof fingerprint === 'string') copy.fingerprint = fingerprint;
   if (typeof nonce === 'string') copy.nonce = nonce;
+  if (heldByCurrentAdmin === true) copy.heldByCurrentAdmin = true;
   return copy;
 }
 
@@ -203,14 +246,15 @@ export function normalizeReticulumChatE2eKeysInput(input: unknown): {
 /**
  * The keysNeeded request to pass to Hub's window, or null: never while
  * locked, never one with a bad shape, and never one for the admin key list of
- * a group the account doesn't admin.
+ * a group the account doesn't admin. Copied field by field (the fingerprint
+ * only when it is one).
  */
 export function reticulumChatKeysNeededForRenderer(
   payload: unknown,
   manager: Pick<ReticulumChatE2eIpcManager, 'isLocalGroupAdmin' | 'isLocked'>
 ): ReticulumChatKeysNeeded | null {
   if (!isPlainObject(payload) || manager.isLocked()) return null;
-  const { groupId, scope, keyNumber } = payload;
+  const { groupId, scope, keyNumber, fingerprint } = payload;
   if (
     !isGroupId(groupId) ||
     (scope !== 'g' && scope !== 'a') ||
@@ -218,11 +262,56 @@ export function reticulumChatKeysNeededForRenderer(
   ) {
     return null;
   }
+  if (
+    fingerprint !== undefined &&
+    (typeof fingerprint !== 'string' || !FINGERPRINT_PATTERN.test(fingerprint))
+  ) {
+    return null;
+  }
   if (scope === 'a' && !manager.isLocalGroupAdmin(groupId)) return null;
-  return { groupId, scope, keyNumber };
+  return {
+    groupId,
+    scope,
+    keyNumber,
+    ...(typeof fingerprint === 'string' ? { fingerprint } : {}),
+  };
 }
 
-/** Registers the three key IPC handlers on `ipc` (ipcMain in setup.ts). */
+/**
+ * The key notice to pass to Hub's window, or null: never while locked, never
+ * one with a bad shape, and never an admin-key notice for a group the account
+ * doesn't admin. Copied field by field.
+ */
+export function reticulumChatGroupKeyNoticeForRenderer(
+  payload: unknown,
+  manager: Pick<ReticulumChatE2eIpcManager, 'isLocalGroupAdmin' | 'isLocked'>
+): ReticulumChatGroupKeyNoticeEvent | null {
+  if (!isPlainObject(payload) || manager.isLocked()) return null;
+  const notice = normalizeReticulumChatGroupKeyNoticeInput({
+    groupId: payload.groupId,
+    scope: payload.scope,
+    keyNumber: payload.keyNumber,
+    fingerprint: payload.fingerprint,
+    memberCount: payload.memberCount,
+    kind: payload.kind,
+  });
+  const { signer, receivedAt } = payload;
+  if (
+    !notice ||
+    typeof signer !== 'string' ||
+    !ACCOUNT_PATTERN.test(signer) ||
+    !Number.isSafeInteger(receivedAt) ||
+    (receivedAt as number) < 0
+  ) {
+    return null;
+  }
+  if (notice.scope === 'a' && !manager.isLocalGroupAdmin(notice.groupId)) {
+    return null;
+  }
+  return { ...notice, signer, receivedAt: receivedAt as number };
+}
+
+/** Registers the key IPC handlers on `ipc` (ipcMain in setup.ts). */
 export function registerReticulumChatE2eIpc(
   ipc: IpcLike,
   deps: ReticulumChatE2eIpcDeps
@@ -295,4 +384,47 @@ export function registerReticulumChatE2eIpc(
       return { success: false, error: 'write_failed' };
     }
   });
+
+  ipc.handle(
+    'reticulumChat:sendGroupKeyNotice',
+    async (
+      event,
+      notice
+    ): Promise<ReticulumChatSendGroupKeyNoticeIpcResult> => {
+      deps.assertHubMainFrame(event);
+      const input = normalizeReticulumChatGroupKeyNoticeInput(notice);
+      if (!input) return { success: false, error: 'invalid' };
+      let enabled = false;
+      try {
+        enabled = (await deps.isChatEnabled()) === true;
+      } catch {
+        enabled = false;
+      }
+      const manager = deps.getManager();
+      if (!enabled || !manager) {
+        return { success: false, error: 'not_running' };
+      }
+      if (manager.isLocked()) return { success: false, error: 'locked' };
+      if (!accountIsCurrent()) return { success: false, error: 'no_account' };
+      try {
+        const result = await manager.sendGroupKeyNotice(input);
+        if (result?.ok === true) {
+          return {
+            success: true,
+            routed: result.routed === true,
+            direct: Number.isSafeInteger(result.direct) ? result.direct : 0,
+          };
+        }
+        return {
+          success: false,
+          error:
+            result && result.ok === false && typeof result.error === 'string'
+              ? result.error
+              : 'error',
+        };
+      } catch {
+        return { success: false, error: 'error' };
+      }
+    }
+  );
 }

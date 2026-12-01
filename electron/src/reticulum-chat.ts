@@ -72,6 +72,28 @@ import {
   type ReticulumChatPayloadState,
 } from './reticulum-chat-e2e-keys';
 import { parseE2eEnvelope } from './reticulum-e2e';
+import { legacyGroupPayloadKeyNumber } from './reticulum-chat-legacy-group-payload';
+import {
+  buildReticulumChatGroupKeyNoticeSignedFields,
+  normalizeReticulumChatGroupKeyNoticeInput,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECKS_AT_ONCE,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_KIND,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_AGE_MS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_FUTURE_SKEW_MS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_RESEND_MS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX,
+  reticulumChatGroupKeyNoticeSignatureMaterial,
+  reticulumChatGroupKeyNoticeWireBody,
+  type ReticulumChatGroupKeyNoticeEvent,
+  type ReticulumChatGroupKeyNoticeInput,
+  type ReticulumChatGroupKeyNoticeSendResult,
+  type ReticulumChatGroupKeyNoticeWire,
+} from './reticulum-chat-group-key-notice';
 import {
   RETICULUM_CHAT_AUTHOR_TREE_DEPTH,
   buildReticulumChatAuthorTreeSnapshot,
@@ -2288,6 +2310,7 @@ export type ReticulumChatWire =
   | { t: 'RCHAT'; k: 'gkd'; g: number; d: ReticulumChatGroupKeyDigestWire }
   | { t: 'RCHAT'; k: 'gkq'; g: number; q: ReticulumChatGroupKeyRequestWire }
   | { t: 'RCHAT'; k: 'gks'; g: number; w: ReticulumChatGroupKeyResponseWire }
+  | { t: 'RCHAT'; k: 'gkey'; g: number; w: ReticulumChatGroupKeyNoticeWire }
   | {
       t: 'RCHAT';
       k: 'event_batch';
@@ -2503,6 +2526,15 @@ export interface ReticulumChatManagerOptions {
     groupId: number,
     address: string
   ) => Promise<boolean | null>;
+  /**
+   * Core's membership answer for many accounts in one question: true for a
+   * member; null when Core couldn't be asked. Used to pick the Hubs a key
+   * notice goes to directly.
+   */
+  validateGroupMembers?: (
+    groupId: number,
+    addresses: string[]
+  ) => Promise<ReadonlyMap<string, boolean> | null>;
   validateGroupAdmin?: (groupId: number, address: string) => Promise<boolean>;
   getVerifiedReticulumPeers?: () => ReticulumChatVerifiedTransportPeer[];
   getAccountEndpointLeases?: () => ReticulumChatAccountEndpointLease[];
@@ -2994,6 +3026,8 @@ const RETICULUM_CHAT_MEMBER_CACHE_TTL_MS = 5 * 60_000;
 const RETICULUM_CHAT_ADMIN_CACHE_TTL_MS = 30_000;
 const RETICULUM_CHAT_VALIDATION_UNAVAILABLE_RETRY_MS = 10_000;
 const RETICULUM_CHAT_VALIDATION_UNAVAILABLE_MAX = 4_096;
+/** Core's admin answers kept at most (key notices bring any signer here). */
+const RETICULUM_CHAT_ADMIN_VALIDATION_CACHE_MAX = 4_096;
 const RETICULUM_CHAT_METADATA_PROJECTION_RETRY_MS = 30_000;
 const RETICULUM_CHAT_MEMBERSHIP_INITIALIZATION_BATCH_SIZE = 1;
 const RETICULUM_CHAT_MEMBERSHIP_SYNCHRONOUS_GROUP_LIMIT = 8;
@@ -3246,7 +3280,8 @@ type ReticulumChatPeerViolationScope =
   | 'metadata_offer'
   | 'metadata_request'
   | 'event_notice'
-  | 'event_history';
+  | 'event_history'
+  | 'group_key_notice';
 
 type ReticulumChatGroupInterestRoute = {
   reversePeerHash: string;
@@ -7432,6 +7467,7 @@ export class ReticulumChatManager extends EventEmitter {
     groupId: number,
     address: string
   ) => Promise<boolean | null>;
+  private validateGroupMembers?: ReticulumChatManagerOptions['validateGroupMembers'];
   private validateGroupAdmin?: (
     groupId: number,
     address: string
@@ -8215,6 +8251,14 @@ export class ReticulumChatManager extends EventEmitter {
   private readonly e2eKeys = new ReticulumChatE2eKeyStore();
   private e2eLocked = false;
   private readonly e2eKeysNeededAt = new Map<string, number>();
+  /** Key notices handled, by group and signed body (copies through relays). */
+  private readonly recentInboundGroupKeyNotices = new Map<string, number>();
+  /** Per (group, list, key number, fingerprint): last passed to the window. */
+  private readonly groupKeyNoticesEmitted = new Map<string, number>();
+  /** Per (account, group, list, key number): when this Hub last sent one. */
+  private readonly groupKeyNoticesSent = new Map<string, number>();
+  /** Per (account, group, list, key number): a notice being sent now. */
+  private readonly groupKeyNoticesInFlight = new Set<string>();
   private e2eReprocessScheduled = false;
   private e2eReprocessRunning = false;
   private e2eReprocessAgain = false;
@@ -8267,6 +8311,7 @@ export class ReticulumChatManager extends EventEmitter {
     );
     this.signLocalFields = options.signLocalFields;
     this.validateGroupMember = options.validateGroupMember;
+    this.validateGroupMembers = options.validateGroupMembers;
     this.validateGroupAdmin = options.validateGroupAdmin;
     this.getVerifiedReticulumPeers = options.getVerifiedReticulumPeers;
     this.getAccountEndpointLeases = options.getAccountEndpointLeases;
@@ -9002,6 +9047,7 @@ export class ReticulumChatManager extends EventEmitter {
       ReticulumChatManagerOptions,
       | 'signLocalFields'
       | 'validateGroupMember'
+      | 'validateGroupMembers'
       | 'validateGroupAdmin'
       | 'getVerifiedReticulumPeers'
       | 'getAccountEndpointLeases'
@@ -9018,6 +9064,7 @@ export class ReticulumChatManager extends EventEmitter {
       this.validateGroupAdmin !== options.validateGroupAdmin;
     this.signLocalFields = options.signLocalFields;
     this.validateGroupMember = options.validateGroupMember;
+    this.validateGroupMembers = options.validateGroupMembers;
     this.validateGroupAdmin = options.validateGroupAdmin;
     this.getVerifiedReticulumPeers = options.getVerifiedReticulumPeers;
     this.getAccountEndpointLeases = options.getAccountEndpointLeases;
@@ -9066,6 +9113,10 @@ export class ReticulumChatManager extends EventEmitter {
     if (this.e2eBackfillTimer) clearTimeout(this.e2eBackfillTimer);
     this.e2eBackfillTimer = null;
     this.dropE2eKeys();
+    this.recentInboundGroupKeyNotices.clear();
+    this.groupKeyNoticesEmitted.clear();
+    this.groupKeyNoticesSent.clear();
+    this.groupKeyNoticesInFlight.clear();
     if (this.readSyncRetryTimer) clearTimeout(this.readSyncRetryTimer);
     this.readSyncRetryTimer = null;
     this.pendingReadSync.clear();
@@ -11378,6 +11429,9 @@ export class ReticulumChatManager extends EventEmitter {
     if (added.conversations.length > 0 || added.groupScopes.length > 0) {
       this.scheduleE2eReprocess();
     }
+    for (const { groupId, scope } of added.groupScopes) {
+      if (scope === 'g') void this.reopenLegacyGroupEvents(groupId);
+    }
     return {
       ok: true,
       conversations: added.conversations.length,
@@ -11440,6 +11494,420 @@ export class ReticulumChatManager extends EventEmitter {
     }
     this.db.markE2eGroup(groupId, reason, this.now());
     return { ok: true };
+  }
+
+  // -------------------------------------------------------------------------
+  // Key notices (docs/qchat-encryption.md, "Adding a key"): an admin who
+  // published a group's key file tells members' Hubs to fetch it now.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Signs and sends a key notice for a key this account just published: along
+   * the group's routes (retry queue on) and straight to members' Hubs through
+   * their account leases, since Hubs on 3.0.x on a route drop kinds they don't
+   * know. Only for an admin Core lists (fail closed), and once per account,
+   * group, list and key number every RETICULUM_CHAT_GROUP_KEY_NOTICE_RESEND_MS.
+   * Answers once the routed copy went out; the direct copies go on after.
+   */
+  async sendGroupKeyNotice(
+    value: unknown
+  ): Promise<ReticulumChatGroupKeyNoticeSendResult> {
+    const input = normalizeReticulumChatGroupKeyNoticeInput(value);
+    if (!input) return { ok: false, error: 'invalid' };
+    const signer = this.signLocalFields;
+    if (this.isClosed || !this.bridge || !signer) {
+      return { ok: false, error: 'not_running' };
+    }
+    if (this.e2eLocked) return { ok: false, error: 'locked' };
+    const account = this.groupKeyNoticeAccount(input.groupId);
+    if (!account) return { ok: false, error: 'no_account' };
+    const sentKey = `${account}:${input.groupId}:${input.scope}:${input.keyNumber}`;
+    const lastSentAt = this.groupKeyNoticesSent.get(sentKey) ?? 0;
+    if (
+      this.groupKeyNoticesInFlight.has(sentKey) ||
+      (lastSentAt > 0 &&
+        this.now() - lastSentAt < RETICULUM_CHAT_GROUP_KEY_NOTICE_RESEND_MS)
+    ) {
+      return { ok: false, error: 'rate_limited' };
+    }
+    this.groupKeyNoticesInFlight.add(sentKey);
+    try {
+      return await this.deliverGroupKeyNotice(input, account, signer, sentKey);
+    } catch (err) {
+      loggerWarn(
+        `[ReticulumChat] group_key_notice_failed group=${input.groupId}:`,
+        err
+      );
+      return { ok: false, error: 'error' };
+    } finally {
+      this.groupKeyNoticesInFlight.delete(sentKey);
+    }
+  }
+
+  /** The account a notice for `groupId` is signed by: the group's own. */
+  private groupKeyNoticeAccount(groupId: number): string {
+    const groupAccount = this.localGroupIds.has(groupId)
+      ? (this.localGroupAddresses.get(groupId) ?? '')
+      : '';
+    if (groupAccount) return groupAccount;
+    return this.localDmAddresses.size === 1
+      ? [...this.localDmAddresses][0]
+      : '';
+  }
+
+  private async deliverGroupKeyNotice(
+    input: ReticulumChatGroupKeyNoticeInput,
+    account: string,
+    signer: NonNullable<ReticulumChatManagerOptions['signLocalFields']>,
+    sentKey: string
+  ): Promise<ReticulumChatGroupKeyNoticeSendResult> {
+    const signedAt = this.now();
+    // Worst-case widths, so the size check is a true upper bound.
+    const placeholder: Extract<ReticulumChatWire, { k: 'gkey' }> = {
+      t: 'RCHAT',
+      k: 'gkey',
+      g: input.groupId,
+      w: reticulumChatGroupKeyNoticeWireBody(
+        input,
+        signedAt,
+        '1'.repeat(44),
+        '1'.repeat(88)
+      ),
+    };
+    if (!wireFitsReticulumChat(placeholder)) {
+      return { ok: false, error: 'too_large' };
+    }
+    const adminStatus = await this.getCoreGroupAdminStatus(
+      input.groupId,
+      account
+    );
+    if (this.isClosed) return { ok: false, error: 'not_running' };
+    if (this.e2eLocked) return { ok: false, error: 'locked' };
+    if (adminStatus !== 'admin') return { ok: false, error: 'not_admin' };
+    const signed = await signer(
+      buildReticulumChatGroupKeyNoticeSignedFields({
+        ...input,
+        timestamp: signedAt,
+      })
+    ).catch(() => null);
+    if (this.isClosed) return { ok: false, error: 'not_running' };
+    if (
+      !signed?.signature ||
+      !signed.authorPublicKey ||
+      !signed.authorAddress
+    ) {
+      return { ok: false, error: 'error' };
+    }
+    if (signed.authorAddress !== account) {
+      return { ok: false, error: 'no_account' };
+    }
+    const wire: Extract<ReticulumChatWire, { k: 'gkey' }> = {
+      ...placeholder,
+      w: reticulumChatGroupKeyNoticeWireBody(
+        input,
+        signedAt,
+        signed.authorPublicKey,
+        signed.signature
+      ),
+    };
+    if (!wireFitsReticulumChat(wire)) return { ok: false, error: 'too_large' };
+    // Its own copy coming back along a route isn't handled again.
+    this.markRecentOrDuplicate(
+      this.recentInboundGroupKeyNotices,
+      this.groupKeyNoticeDedupeKey(input.groupId, wire.w),
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_AGE_MS +
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_FUTURE_SKEW_MS,
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
+    );
+    const routedResult = await this.sendGroupRoutedControl(
+      input.groupId,
+      wire,
+      {
+        fallbackFanout: true,
+        useRetryQueue: true,
+        context: 'group_key_notice',
+      }
+    );
+    const routed = routedResult.ok === true;
+    const directCopies = this.sendGroupKeyNoticeDirect(input, account, wire);
+    if (routed) {
+      // Members' Hubs are found and reached after this answer, so the
+      // publish that asked for the notice isn't held up by them.
+      this.groupKeyNoticesSent.set(sentKey, this.now());
+      this.trimGroupKeyNoticeMap(this.groupKeyNoticesSent);
+      return { ok: true, routed, direct: 0 };
+    }
+    const direct = await directCopies;
+    if (direct === 0) return { ok: false, error: 'error' };
+    this.groupKeyNoticesSent.set(sentKey, this.now());
+    this.trimGroupKeyNoticeMap(this.groupKeyNoticesSent);
+    return { ok: true, routed, direct };
+  }
+
+  /**
+   * Sends a signed notice straight to members' Hubs, once each: no retry
+   * queue (leases go stale, and the routed copy is retried), one bridge call
+   * for all of them where the bridge can. The number of Hubs it reached;
+   * never throws.
+   */
+  private async sendGroupKeyNoticeDirect(
+    input: ReticulumChatGroupKeyNoticeInput,
+    account: string,
+    wire: Extract<ReticulumChatWire, { k: 'gkey' }>
+  ): Promise<number> {
+    try {
+      const peers = await this.groupKeyNoticeDirectPeers(
+        input.groupId,
+        input.scope,
+        account
+      );
+      if (peers.length === 0 || this.isClosed || !this.bridge) return 0;
+      if (
+        peers.length > 1 &&
+        typeof this.bridge.sendReticulumChatTargetsDetailed === 'function'
+      ) {
+        const batch = await this.bridge.sendReticulumChatTargetsDetailed(
+          peers,
+          wire
+        );
+        return batch.ok === true ? batch.deliveredPeerHashes.length : 0;
+      }
+      let direct = 0;
+      for (const peerHash of peers) {
+        if (this.isClosed) break;
+        const result = await this.sendToPeerOnce(peerHash, wire);
+        if (result.ok === true) direct += 1;
+      }
+      return direct;
+    } catch (err) {
+      loggerWarn(
+        `[ReticulumChat] group_key_notice_direct_failed group=${input.groupId}:`,
+        err
+      );
+      return 0;
+    }
+  }
+
+  /**
+   * Members' Hubs a notice goes to directly: Hubs known by their account
+   * leases whose account Core lists as a member (an admin, for the admin
+   * key), and this account's other Hubs. Newest leases first, bounded. Core is
+   * asked about many accounts at once where it can be (one question per
+   * RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH accounts), else one
+   * by one for fewer. No Core answer, no direct send: the routed copy still
+   * goes.
+   */
+  private async groupKeyNoticeDirectPeers(
+    groupId: number,
+    scope: ReticulumChatGroupKeyNoticeInput['scope'],
+    account: string
+  ): Promise<string[]> {
+    const localPeer = this.localPeerHash();
+    const hashesByAddress = new Map<string, string[]>();
+    const leases = [...this.getAccountEndpointLeasesForRouting()].sort(
+      (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
+    );
+    for (const lease of leases) {
+      const address = String(lease.address || '').trim();
+      const hash = this.normalizeResourcePeerHash(lease.destinationHash);
+      if (!hash || hash === localPeer || !isValidQortalAddress(address)) {
+        continue;
+      }
+      const hashes = hashesByAddress.get(address) ?? [];
+      if (!hashes.includes(hash)) hashes.push(hash);
+      hashesByAddress.set(address, hashes);
+    }
+    const batched = scope === 'a' || Boolean(this.validateGroupMembers);
+    const addresses = [...hashesByAddress.keys()].slice(
+      0,
+      batched
+        ? RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS
+        : RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS
+    );
+    const accepted = new Set<string>();
+    if (addresses.includes(account)) accepted.add(account);
+    const others = addresses.filter((address) => address !== account);
+    const chunk = batched
+      ? RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH
+      : RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECKS_AT_ONCE;
+    for (let start = 0; start < others.length; start += chunk) {
+      if (this.isClosed) return [];
+      const batch = others.slice(start, start + chunk);
+      if (scope === 'a') {
+        // Asked together, these go to Core as one question (setup batches
+        // admin checks per group).
+        const statuses = await Promise.all(
+          batch.map((address) => this.getCoreGroupAdminStatus(groupId, address))
+        );
+        batch.forEach((address, index) => {
+          if (statuses[index] === 'admin') accepted.add(address);
+        });
+      } else if (this.validateGroupMembers) {
+        const members = await this.validateGroupMembers(groupId, batch).catch(
+          () => null
+        );
+        for (const address of batch) {
+          if (members?.get(address) === true) accepted.add(address);
+        }
+      } else if (this.validateGroupMember) {
+        const answers = await Promise.all(
+          batch.map((address) => this.isValidatedGroupMember(groupId, address))
+        );
+        batch.forEach((address, index) => {
+          if (answers[index] === true) accepted.add(address);
+        });
+      }
+    }
+    const peers: string[] = [];
+    for (const address of addresses) {
+      if (accepted.has(address)) {
+        peers.push(...(hashesByAddress.get(address) ?? []));
+      }
+    }
+    return peers.slice(0, RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS);
+  }
+
+  /** Route-independent: the same notice through two relays is one notice. */
+  private groupKeyNoticeDedupeKey(
+    groupId: number,
+    wire: ReticulumChatGroupKeyNoticeWire
+  ): string {
+    return `${groupId}:${this.hashControlPayload({
+      g: groupId,
+      w: [wire.s, wire.kn, wire.kf, wire.mc, wire.y, wire.n, wire.p, wire.z],
+    })}`;
+  }
+
+  private trimGroupKeyNoticeMap(map: Map<string, number>): void {
+    while (map.size > RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX) {
+      const oldest = map.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  /**
+   * A key notice arrived. Its signature is checked off the main thread, and
+   * Core must list its signer as an admin of the group (cached) before it is
+   * passed on along the group's routes or acted on. Acted on only for a group
+   * this Hub's account is in, and an admin-key notice only for its admins:
+   * `groupKeyNotice` goes to Hub's window (one per key every few minutes),
+   * which fetches the new key file.
+   */
+  private async handleGroupKeyNotice(
+    groupId: number,
+    wire: Record<string, unknown>,
+    peerHash: string
+  ): Promise<void> {
+    const material = reticulumChatGroupKeyNoticeSignatureMaterial(
+      groupId,
+      wire.w,
+      this.now()
+    );
+    if (!material) return;
+    const { notice } = material;
+    const inbound = this.routePeerHash(peerHash);
+    const actsHere = (): boolean =>
+      this.localGroupIds.has(groupId) &&
+      Boolean(this.localGroupAddresses.get(groupId)) &&
+      (notice.scope === 'g' || this.localGroupAdminIds.has(groupId));
+    const hasNextHops = (): boolean =>
+      Boolean(inbound) &&
+      this.getGroupInterestNextHops(groupId, [inbound as string]).length > 0;
+    if (!actsHere() && !hasNextHops()) return;
+    // Before the signature is checked, anyone can send one: charged to the
+    // Hub it came from only (no allowance shared with other senders), so a
+    // neighbour sending junk uses up its own allowance, not the group's.
+    const verificationAdmission = this.inboundVerificationAdmission.admit({
+      trafficClass: 'sync',
+      immediatePeer: peerHash,
+      scope: `group:${groupId}:keys:${inbound ?? peerHash}`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!verificationAdmission.allowed) return;
+    const verified = await this.verifyControlSignatureOffMain(material);
+    if (verified === false) {
+      this.notePeerViolation(peerHash, 'bad_group_key_notice');
+      return;
+    }
+    // Null is local verification pressure: the notice is dropped, not the peer.
+    if (verified !== true || this.isClosed) return;
+    // Any keypair signs validly: the signer and the Hub it came from are
+    // charged before Core is asked; the group's shared allowance only once
+    // Core lists the signer as an admin.
+    const admission = this.inboundAdmission.admit({
+      trafficClass: 'sync',
+      account: material.authorAddress,
+      device: inbound ?? peerHash,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!admission.allowed) return;
+    const dedupeKey = this.groupKeyNoticeDedupeKey(groupId, material.wire);
+    if (
+      this.markRecentOrDuplicate(
+        this.recentInboundGroupKeyNotices,
+        dedupeKey,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_AGE_MS +
+          RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_FUTURE_SKEW_MS,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
+      )
+    ) {
+      return;
+    }
+    const signerStatus = await this.getCoreGroupAdminStatus(
+      groupId,
+      material.authorAddress
+    );
+    if (this.isClosed) return;
+    if (signerStatus !== 'admin') {
+      // Core couldn't be asked: a later copy may try again.
+      if (signerStatus === 'unknown') {
+        this.recentInboundGroupKeyNotices.delete(dedupeKey);
+      }
+      return;
+    }
+    const groupAdmission = this.inboundAdmission.admit({
+      trafficClass: 'sync',
+      scope: `group:${groupId}:keys`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!groupAdmission.allowed) {
+      // A later copy may try again.
+      this.recentInboundGroupKeyNotices.delete(dedupeKey);
+      return;
+    }
+    if (hasNextHops()) {
+      // Rebuilt from the checked fields: nothing else rides along.
+      void this.forwardGroupControlToInterestRoutes(
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_KIND,
+        groupId,
+        { t: 'RCHAT', k: 'gkey', g: groupId, w: material.wire },
+        peerHash
+      );
+    }
+    // While locked, Hub holds and fetches no keys: it loads them at unlock.
+    if (!actsHere() || this.e2eLocked) return;
+    if (
+      this.markRecentOrDuplicate(
+        this.groupKeyNoticesEmitted,
+        `${groupId}:${notice.scope}:${notice.keyNumber}:${notice.fingerprint}`,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
+      )
+    ) {
+      return;
+    }
+    const event: ReticulumChatGroupKeyNoticeEvent = {
+      groupId,
+      scope: notice.scope,
+      keyNumber: notice.keyNumber,
+      fingerprint: notice.fingerprint,
+      memberCount: notice.memberCount,
+      kind: notice.kind,
+      signer: notice.signer,
+      receivedAt: this.now(),
+    };
+    this.emit('groupKeyNotice', event);
   }
 
   /**
@@ -11512,6 +11980,12 @@ export class ReticulumChatManager extends EventEmitter {
     return this.openGroupEventPayload(event);
   }
 
+  /** Plain, or opened with the signed-in account's keys. */
+  private isGroupPayloadReadableHere(event: ReticulumChatEvent): boolean {
+    const { state } = this.groupPayloadForRenderer(event);
+    return state === 'plain' || state === 'opened';
+  }
+
   private static rendererPayloadFields(
     opened: ReticulumChatOpenedPayload
   ): ReticulumChatRendererPayloadFields {
@@ -11537,34 +12011,99 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   /**
-   * Asks Hub's window for keys when a stored envelope names a key number
-   * above the highest held, at most once per group list every 3 minutes, and
-   * never while locked or for the admin key of a non-admin.
+   * Asks Hub's window for keys when a stored envelope, or an older
+   * private-group payload (group key list), names a key number above the
+   * highest held; at most once per group list every 3 minutes (map key
+   * `<group>|<list>`), and never while locked or for the admin key of a
+   * non-admin.
+   *
+   * Also when an envelope names a number at or below the highest held but a
+   * key this list doesn't hold under it (its `kf`): a current admin's new
+   * key can share a number with a former admin's kept key, or sit in a gap
+   * below it. That request carries the fingerprint, to Hub's window only. It
+   * has its own limit, once per group list every 3 minutes whatever the
+   * number or fingerprint (map key `<group>|<list>|kf`): envelopes naming
+   * made-up keys can't make more requests than that, and can't hold back the
+   * request above.
    */
   private noteE2eKeyNeeded(event: ReticulumChatEvent): void {
     if (this.e2eLocked || this.localDmAddresses.size === 0) return;
     const envelope = parseE2eEnvelope(event.encryptedPayload);
-    if (!envelope || (envelope.s !== 'g' && envelope.s !== 'a')) return;
-    if (envelope.s === 'a' && !this.localGroupAdminIds.has(event.groupId)) {
+    let scope: 'g' | 'a';
+    let keyNumber: unknown;
+    let fingerprint: string | undefined;
+    if (envelope) {
+      if (envelope.s !== 'g' && envelope.s !== 'a') return;
+      scope = envelope.s;
+      keyNumber = envelope.kn;
+      fingerprint = envelope.kf;
+    } else {
+      keyNumber = legacyGroupPayloadKeyNumber(event.encryptedPayload);
+      if (keyNumber === null) return;
+      scope = 'g';
+    }
+    if (scope === 'a' && !this.localGroupAdminIds.has(event.groupId)) {
       return;
     }
+    if (typeof keyNumber !== 'number') return;
+    const above =
+      keyNumber > this.e2eKeys.highestGroupKeyNumber(event.groupId, scope);
     if (
-      typeof envelope.kn !== 'number' ||
-      envelope.kn <=
-        this.e2eKeys.highestGroupKeyNumber(event.groupId, envelope.s)
+      !above &&
+      (fingerprint === undefined ||
+        this.e2eKeys.holdsGroupKey(
+          event.groupId,
+          scope,
+          keyNumber,
+          fingerprint
+        ))
     ) {
       return;
     }
-    const key = `${event.groupId}|${envelope.s}`;
+    const key = above
+      ? `${event.groupId}|${scope}`
+      : `${event.groupId}|${scope}|kf`;
     const now = this.now();
     const last = this.e2eKeysNeededAt.get(key) ?? 0;
     if (now - last < RETICULUM_CHAT_E2E_KEYS_NEEDED_INTERVAL_MS) return;
     this.e2eKeysNeededAt.set(key, now);
     this.emit('keysNeeded', {
       groupId: event.groupId,
-      scope: envelope.s,
-      keyNumber: envelope.kn,
+      scope,
+      keyNumber,
+      ...(above ? {} : { fingerprint }),
     });
+  }
+
+  /**
+   * Older private-group payloads of `groupId` read while waiting for their
+   * key, opened again now that its group key list got a key: those that
+   * open go to Hub's window again, as envelopes from the pending list do.
+   * They aren't in the database's pending list (its columns are the
+   * envelope's), so search text and mentions stay as they were stored.
+   */
+  private async reopenLegacyGroupEvents(groupId: number): Promise<void> {
+    const eventIds = this.e2eKeys.takeLegacyWaitingEvents(groupId);
+    for (let i = 0; i < eventIds.length; i += 1) {
+      // Never inside the call that handed in the keys; then in batches.
+      if (i % RETICULUM_CHAT_E2E_REPROCESS_BATCH === 0) {
+        await this.yieldEventPageImportTurn();
+      }
+      if (this.isClosed || !this.e2eAccount()) return;
+      const event = this.db.getEvent(eventIds[i]);
+      if (
+        !event ||
+        event.groupId !== groupId ||
+        this.db.isEventPayloadScrubbed(event.eventId)
+      ) {
+        continue;
+      }
+      if (this.openGroupEventPayload(event).state !== 'opened') continue;
+      this.emitSummaryChanged(groupId, event);
+      if (this.localGroupIds.has(groupId)) {
+        this.emitGroupEventIfVisible(event);
+      }
+    }
   }
 
   /** Backfill after another instance's notification, coalesced. */
@@ -15906,10 +16445,10 @@ export class ReticulumChatManager extends EventEmitter {
             (result) =>
               readableIds.has(result.event.eventId) &&
               canReadChannel(result.event.channelId) &&
-              // An encrypted message's snippet only for an account that opens
-              // it here (the index is shared by every account on this PC).
-              (!parseE2eEnvelope(result.event.encryptedPayload) ||
-                this.groupPayloadForRenderer(result.event).state === 'opened')
+              // An encrypted message's snippet (an envelope, or an older
+              // private-group payload) only for an account that opens it
+              // here: the index is shared by every account on this PC.
+              this.isGroupPayloadReadableHere(result.event)
           )
           .map((result) => ({
             ...result,
@@ -19727,6 +20266,12 @@ export class ReticulumChatManager extends EventEmitter {
         const groupId = Number(wire.g);
         if (!Number.isInteger(groupId) || groupId <= 0) return;
         void this.handleGroupKeyResponse(groupId, wire.w, peerHash);
+        return;
+      }
+      case 'gkey': {
+        const groupId = Number(wire.g);
+        if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+        void this.handleGroupKeyNotice(groupId, wire, peerHash);
         return;
       }
       case 'identity_req': {
@@ -28390,6 +28935,7 @@ export class ReticulumChatManager extends EventEmitter {
       return 'metadata_offer';
     }
     if (reason === 'bad_event_notice_v3') return 'event_notice';
+    if (reason === 'bad_group_key_notice') return 'group_key_notice';
     return 'event_history';
   }
 
@@ -28408,6 +28954,8 @@ export class ReticulumChatManager extends EventEmitter {
       case 'event_batch':
       case 'event_page_offer':
         return 'event_history';
+      case 'gkey':
+        return 'group_key_notice';
       default:
         return null;
     }
@@ -30109,6 +30657,30 @@ export class ReticulumChatManager extends EventEmitter {
     }
     if (!this.validateGroupAdmin)
       return this.localGroupIds.has(groupId) ? 'admin' : 'not_admin';
+    return this.getCoreValidatedGroupAdminStatus(groupId, normalizedAddress);
+  }
+
+  /**
+   * Core's answer (cached) to whether `address` is an admin of the group,
+   * never the window's own flag for its account: `unknown` without a
+   * validator or when Core can't be asked.
+   */
+  private async getCoreGroupAdminStatus(
+    groupId: number,
+    address: string
+  ): Promise<ReticulumChatAdminValidationStatus> {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return 'not_admin';
+    if (typeof address !== 'string') return 'not_admin';
+    const normalizedAddress = address.trim();
+    if (!normalizedAddress) return 'not_admin';
+    return this.getCoreValidatedGroupAdminStatus(groupId, normalizedAddress);
+  }
+
+  private async getCoreValidatedGroupAdminStatus(
+    groupId: number,
+    normalizedAddress: string
+  ): Promise<ReticulumChatAdminValidationStatus> {
+    if (!this.validateGroupAdmin) return 'unknown';
     const cacheKey = `${groupId}:${normalizedAddress}`;
     const cached = this.groupAdminValidationCache.get(cacheKey);
     const now = this.now();
@@ -30146,7 +30718,7 @@ export class ReticulumChatManager extends EventEmitter {
         loggerLog(
           `[ReticulumChat] group_admin_validation_resolved group=${groupId} address=${normalizedAddress} status=${isAdmin ? 'admin' : 'not_admin'}`
         );
-        this.groupAdminValidationCache.set(cacheKey, {
+        this.rememberGroupAdminValidation(cacheKey, {
           isAdmin,
           expiresAt: this.now() + RETICULUM_CHAT_ADMIN_CACHE_TTL_MS,
         });
@@ -30160,6 +30732,29 @@ export class ReticulumChatManager extends EventEmitter {
       if (this.groupAdminValidationInflight.get(cacheKey) === validation) {
         this.groupAdminValidationInflight.delete(cacheKey);
       }
+    }
+  }
+
+  /**
+   * Keeps Core's answer, within RETICULUM_CHAT_ADMIN_VALIDATION_CACHE_MAX:
+   * expired answers go first, then the oldest.
+   */
+  private rememberGroupAdminValidation(
+    cacheKey: string,
+    entry: { isAdmin: boolean; expiresAt: number }
+  ): void {
+    const cache = this.groupAdminValidationCache;
+    cache.delete(cacheKey);
+    cache.set(cacheKey, entry);
+    if (cache.size <= RETICULUM_CHAT_ADMIN_VALIDATION_CACHE_MAX) return;
+    const now = this.now();
+    for (const [key, cached] of cache) {
+      if (cached.expiresAt <= now) cache.delete(key);
+    }
+    while (cache.size > RETICULUM_CHAT_ADMIN_VALIDATION_CACHE_MAX) {
+      const oldest = cache.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
     }
   }
 
@@ -45447,6 +46042,7 @@ export class ReticulumChatManager extends EventEmitter {
       case 'gkd':
       case 'gkq':
       case 'gks':
+      case 'gkey':
       case 'event_page_offer':
       case 'event_batch':
       case 'rf':
@@ -46067,6 +46663,7 @@ export function startReticulumChatManager(
     ReticulumChatManagerOptions,
     | 'signLocalFields'
     | 'validateGroupMember'
+    | 'validateGroupMembers'
     | 'validateGroupAdmin'
     | 'getVerifiedReticulumPeers'
     | 'getAccountEndpointLeases'
@@ -46084,6 +46681,7 @@ export function startReticulumChatManager(
     dbPath,
     signLocalFields: options.signLocalFields,
     validateGroupMember: options.validateGroupMember,
+    validateGroupMembers: options.validateGroupMembers,
     validateGroupAdmin: options.validateGroupAdmin,
     getVerifiedReticulumPeers: options.getVerifiedReticulumPeers,
     getAccountEndpointLeases: options.getAccountEndpointLeases,
