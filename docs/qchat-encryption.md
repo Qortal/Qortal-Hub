@@ -170,6 +170,90 @@ server or relay can check who wrote an event without the key, and a changed
 ciphertext breaks the signature. No hash or signature of the plaintext is
 published.
 
+## How a Hub opens envelopes
+
+The main process opens envelopes; the renderer seals them (it holds the
+account's keys) and hands main copies of the keys it needs.
+
+- **Keys** (`electron/src/reticulum-chat-e2e-keys.ts`): DM conversation keys
+  and each group's key list and admin key list, for the signed-in account
+  only, in memory only. They are zeroed when Hub locks, the account signs out
+  or another account signs in, and none are taken while Hub is locked
+  (`reticulumChat:setLocked`). An envelope is looked up only in the list its
+  scope names, by fingerprint first and key number second.
+- **Opened text** is kept in a bounded cache, never on a stored event:
+  stored events are served and sent whole. An entry is found by the event's
+  kind and every signed field the key derivation reads, and is returned only
+  for the exact payload it was opened from. Events from other Hubs and from
+  the renderer are cut to their signed fields before they are stored or
+  shown. Keys handed in as base64 are copied out of Node's buffer pool and
+  the pooled bytes zeroed (best effort: strings can't be zeroed).
+- **What the renderer gets**: every copy of an event main hands the renderer
+  carries two local fields, `payloadState` (`plain`, `opened`, `waiting_key`
+  or `unreadable`) and, when opened, `openedPayload` (the payload string as it
+  was before sealing).
+- **Waiting for a key**: an envelope that doesn't open is stored as it is and
+  listed in `rchat_e2e_pending`. Nothing is worked out from it meanwhile (no
+  search text, mentions, file references or "has files"; channel settings are
+  parked). When its key comes, it is processed again.
+- **Shared database**: every Hub instance on a PC shares the chat database,
+  older versions included. An updated Hub marks the rows it looks at
+  (`e2e_scope`: the envelope's scope, or `-`), so the pass after another
+  instance's notification sees only rows written since. It keeps what it
+  worked out from opened text in `rchat_e2e_derived`, and puts it back at
+  start and after another instance's notification, since older versions
+  reset it from the raw envelope. Those rows go with their message (expiry,
+  delete, pruning), and rows whose message an older version removed are
+  dropped at the next pass. The database holds opened text for the accounts
+  on that PC (search index, `rchat_e2e_derived`): an updated Hub shows a
+  snippet only to an account that opens the event, but a 3.0.x Hub on the
+  same PC searches without that check.
+- **Admins only**: scope `a` is the readable signal. Such events are served,
+  imported and put in digests only for admins, and an account that isn't an
+  admin never sees one in its history, counts or summaries, even when another
+  account on the PC stored it. An edit, reaction, delete or reply whose target
+  is held as scope `a` is served only to admins too. A channel whose newest
+  admin settings have scope `a` is admins-only, even for a member without the
+  admin key (`rchat_e2e_channel_flags`). Refusals caused only by this are
+  quiet (older Hubs can't see the scope and serve these events to anyone): no
+  violation, and a window that can't be verified because of one is none
+  either. A refusal because of the author (scope `a` from a non-admin) gets
+  the rejected-event marker; one because this account isn't an admin only
+  takes the event out of the gap list, so it comes once the account is one.
+  When an admin check can't be made, the event is tried again later.
+- **Mentions**: an encrypted message's mentioned addresses are checked against
+  the keyed hashes when it opens, and recorded as mentions then.
+- **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;
+  `expiresInMs` stands in for the channel's expiry only while this Hub doesn't
+  know the channel's settings, and channel expiry changes reach envelopes as
+  they reach plain messages. When a known channel's newest settings wait for
+  their key, their clear `expiryDurationMs` (0 = none) is the channel's
+  expiry meanwhile.
+- **Snapshots**: channels and categories whose newest settings are envelopes
+  are left out of the v3 snapshots a Hub builds, and a v3 snapshot never
+  replaces one this Hub holds as an envelope.
+- **Hello**: Hubs that open envelopes advertise the optional feature `e2`.
+
+In the renderer, every reader of a payload (the group and DM chat, reactions,
+notifications, the DM OS notification, search results, Q-Land chat) reads it
+through `src/utils/reticulumOpenedPayload.ts`:
+
+- A payload that isn't an envelope is read as it is, whatever the copy says;
+  an envelope is read only from `openedPayload`, and never shown as text when
+  it isn't open.
+- A message waiting for its key shows "Waiting for the key to show this
+  message", or "This message can't be opened", and can't be edited. Edits and
+  reactions wait until they open; deletes need only their signed target.
+- A copy with a new `payloadState` or `openedPayload` replaces the one the
+  chat holds, and the message is shown again in its place.
+- Channel and category settings are applied by main from its own stored copy
+  (`applyChannelMetadata` takes only the event ID). Search text and mentions
+  of envelopes are worked out by main when they open; it refuses the
+  renderer's for them.
+- A DM notification for a DM main hasn't opened says "New encrypted message".
+- An opened payload can't set the envelope's fields, the payload state or the
+  chat item's own marks (`reticulumEventEnvelope.ts`).
+
 ## What stays readable
 
 | Field                                              | Why                                                    |

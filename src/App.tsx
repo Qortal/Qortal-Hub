@@ -482,6 +482,15 @@ function App() {
     }
   }, [extState, setIsAppLocked, setIsIdle]);
 
+  // Main drops its Q-Chat keys and opened messages while Hub is locked, and
+  // takes keys again once it is unlocked.
+  useEffect(() => {
+    if (!isMainWindow) return;
+    void window.reticulumChat
+      ?.setLocked?.(extState === 'authenticated' && isAppLocked)
+      .catch(() => undefined);
+  }, [extState, isAppLocked]);
+
   useEffect(() => {
     if (extState !== 'authenticated' || !isMainWindow || isAppLocked) return;
     const controller = new AbortController();

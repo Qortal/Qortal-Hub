@@ -886,6 +886,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Selle manuse salvestamiseks pole kettal piisavalt ruumi",
+    "cannot_open": "Seda sõnumit ei saa avada",
     "delete_shortcut": "Kustuta (Shift+Del)",
     "download_failed": "Allalaadimine ebaõnnestus",
     "file_attachment": "Failimanus",
@@ -905,7 +906,8 @@
     "replying_to_you": "Vastab sulle",
     "try_again": "Proovi uuesti",
     "unencrypted": "Krüpteerimata",
-    "verification_failed": "Kontrollimine ebaõnnestus"
+    "verification_failed": "Kontrollimine ebaõnnestus",
+    "waiting_for_key": "Ootan võtit, et seda sõnumit näidata"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

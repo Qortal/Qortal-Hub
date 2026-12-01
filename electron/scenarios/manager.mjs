@@ -41,6 +41,10 @@ export function makeWorkDir(label = 'qchat-scenario') {
  * @param {string | object} [options.build] the Hub code to run: a build folder
  *   laid out like `electron/build`, or what `loadBuild` returned (such as
  *   `ctx.legacyBuild`). Default: this checkout's `electron/build`.
+ * @param {object} [options.e2eKeys] keys to hand the manager, as
+ *   `setE2eKeys` takes them (`{ dm, group }`), for the identity's account. The
+ *   identity's address becomes the signed-in account first. Only builds that
+ *   open envelopes take keys.
  */
 export function makeManager(options) {
   const {
@@ -52,6 +56,7 @@ export function makeManager(options) {
     validateGroupAdmin = async () => false,
     now = () => Date.now(),
     build,
+    e2eKeys,
   } = options;
 
   const managerBuild = resolveBuild(build);
@@ -90,8 +95,28 @@ export function makeManager(options) {
     enumerable: false,
     configurable: true,
   });
+  if (e2eKeys) giveE2eKeys(manager, e2eKeys);
 
   return manager;
+}
+
+/**
+ * Sign the manager's identity in (its DM address) and hand it keys, as Hub's
+ * window does through `reticulumChat:setE2eKeys`. Throws when refused.
+ */
+export function giveE2eKeys(manager, keys) {
+  if (typeof manager.setE2eKeys !== 'function') {
+    throw new Error("this build doesn't open envelopes (no setE2eKeys)");
+  }
+  const address = manager.scenarioIdentity.address;
+  if (!manager.localDmAddresses?.has?.(address)) {
+    manager.setLocalDmAddresses([address]);
+  }
+  const result = manager.setE2eKeys({ account: address, ...keys });
+  if (!result?.ok) {
+    throw new Error(`setE2eKeys refused: ${result?.reason ?? 'unknown'}`);
+  }
+  return result;
 }
 
 /**

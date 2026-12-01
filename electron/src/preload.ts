@@ -1891,6 +1891,14 @@ try {
           success: boolean;
           error?: string;
         }>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -2349,7 +2357,7 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string, payload?: unknown) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
           eventId,
@@ -3087,6 +3095,14 @@ try {
           success: boolean;
           error?: string;
         }>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -3532,7 +3548,7 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string, payload?: unknown) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
           eventId,

@@ -886,6 +886,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Spazio su disco insufficiente per salvare questo allegato",
+    "cannot_open": "Questo messaggio non può essere aperto",
     "delete_shortcut": "Elimina (Maiusc+Canc)",
     "download_failed": "Download non riuscito",
     "file_attachment": "Allegato file",
@@ -905,7 +906,8 @@
     "replying_to_you": "Ti sta rispondendo",
     "try_again": "Riprova",
     "unencrypted": "Non cifrato",
-    "verification_failed": "Verifica non riuscita"
+    "verification_failed": "Verifica non riuscita",
+    "waiting_for_key": "In attesa della chiave per mostrare questo messaggio"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

@@ -62,7 +62,15 @@ import {
   type ReticulumChatSilenceScope,
   type ReticulumPublicGroupActivitySummary,
   type ReticulumDmExpiryPreference,
+  type ReticulumChatE2ePendingRow,
 } from './reticulum-chat-db';
+import {
+  ReticulumChatE2eKeyStore,
+  type ReticulumChatE2eKeysInput,
+  type ReticulumChatOpenedPayload,
+  type ReticulumChatPayloadState,
+} from './reticulum-chat-e2e-keys';
+import { parseE2eEnvelope } from './reticulum-e2e';
 import {
   RETICULUM_CHAT_AUTHOR_TREE_DEPTH,
   buildReticulumChatAuthorTreeSnapshot,
@@ -231,6 +239,102 @@ export interface ReticulumDmEvent {
   readByOwner?: true;
   /** Local database projection; derived from the signed payload, never trusted from wire input. */
   expiresAt?: number | null;
+}
+
+/**
+ * Local fields on every renderer copy of an event, set by main at each exit
+ * and never signed, stored or sent: the opened text of an envelope, and the
+ * payload's state.
+ */
+export type ReticulumChatRendererPayloadFields = {
+  openedPayload?: string;
+  payloadState?: ReticulumChatPayloadState;
+};
+
+export type ReticulumChatSetE2eKeysResult = {
+  ok: boolean;
+  reason?: 'closed' | 'locked' | 'no_account';
+  conversations: number;
+  groups: number;
+  rejected: number;
+};
+
+const RETICULUM_CHAT_EVENT_WIRE_FIELDS = [
+  'eventId',
+  'groupId',
+  'channelId',
+  'authorAddress',
+  'authorPublicKey',
+  'authorStreamId',
+  'authorSeq',
+  'timestamp',
+  'eventType',
+  'targetEventId',
+  'replyToEventId',
+  'encryptedPayload',
+  'payloadHash',
+  'mentionAddressHashes',
+  'mentionTargets',
+  'signature',
+] as const satisfies ReadonlyArray<keyof ReticulumChatEvent>;
+
+const RETICULUM_DM_EVENT_WIRE_FIELDS = [
+  'eventId',
+  'conversationId',
+  'senderAddress',
+  'recipientAddress',
+  'senderPublicKey',
+  'senderStreamId',
+  'senderSeq',
+  'timestamp',
+  'eventType',
+  'targetEventId',
+  'replyToEventId',
+  'payload',
+  'payloadHash',
+  'signature',
+  'legacySignature',
+] as const satisfies ReadonlyArray<keyof ReticulumDmEvent>;
+
+function pickFields<T>(candidate: unknown, fields: ReadonlyArray<string>): T {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return candidate as T;
+  }
+  const source = candidate as Record<string, unknown>;
+  const picked: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(source, field)) {
+      picked[field] = source[field];
+    }
+  }
+  return picked as T;
+}
+
+/** How an import treats an event refused only for admins-only encryption. */
+type ReticulumChatE2eRefusal =
+  | 'accept'
+  | 'refuse_author'
+  | 'refuse_reader'
+  | 'retry';
+
+/**
+ * A group event cut to its signed wire fields. Events from other Hubs and
+ * from the renderer go through this before they are stored, so a local field
+ * such as `openedPayload` can never be stored, served or sent.
+ */
+export function pickWireFields(candidate: unknown): ReticulumChatEvent {
+  return pickFields<ReticulumChatEvent>(
+    candidate,
+    RETICULUM_CHAT_EVENT_WIRE_FIELDS
+  );
+}
+
+/** A DM event cut to its signed wire fields (see pickWireFields). */
+export function pickDirectWireFields(candidate: unknown): ReticulumDmEvent {
+  return pickFields<ReticulumDmEvent>(
+    candidate,
+    RETICULUM_DM_EVENT_WIRE_FIELDS
+  );
 }
 
 export interface ReticulumLandChatMessage {
@@ -1070,7 +1174,9 @@ export type ReticulumChatProtocolFeature =
   | 'calendar_v1'
   | 'linked_event_v1'
   | 'linked_author_range_v1'
-  | 'am1';
+  | 'am1'
+  // Opens end-to-end envelopes and knows their scopes (docs/qchat-encryption.md).
+  | 'e2';
 
 type ReticulumChatPeerFeatureSupport = 'supported' | 'unsupported' | 'unknown';
 
@@ -2397,6 +2503,9 @@ export interface ReticulumChatManagerOptions {
 const RETICULUM_CHAT_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 const RETICULUM_CHAT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
 const RETICULUM_CHAT_MAX_MENTION_ADDRESS_HASHES = 32;
+const RETICULUM_CHAT_E2E_KEYS_NEEDED_INTERVAL_MS = 3 * 60_000;
+const RETICULUM_CHAT_E2E_REPROCESS_BATCH = 100;
+const RETICULUM_CHAT_E2E_BACKFILL_DELAY_MS = 250;
 const RETICULUM_CHAT_CONTROL_MAX_AGE_MS = 2 * 60_000;
 const RETICULUM_CHAT_CONTROL_MAX_FUTURE_SKEW_MS = 30_000;
 const RETICULUM_CHAT_TYPING_TTL_MS = 8_000;
@@ -2432,6 +2541,7 @@ const RETICULUM_CHAT_PROTOCOL_FEATURES: ReticulumChatProtocolFeature[] = [
   'linked_event_v1',
   'linked_author_range_v1',
   'am1',
+  'e2',
   ...(!isDisabledRelayCache ? ['relay_cache' as const] : []),
   ...(!isDisableReticulumGroupKeys ? ['group_keys' as const] : []),
 ];
@@ -2444,6 +2554,7 @@ const RETICULUM_CHAT_OPTIONAL_PROTOCOL_FEATURES =
     'call_history_v1',
     'calendar_v1',
     'am1',
+    'e2',
   ]);
 const RETICULUM_CHAT_MAX_FEED_PAGE_EVENTS = 100;
 const RETICULUM_CHAT_SEARCH_NETWORK_WAIT_MS = 2_000;
@@ -2954,7 +3065,15 @@ const RETICULUM_CHAT_RELAY_QUERY_DEBOUNCE_MS = 30_000;
 const RETICULUM_CHAT_RELAY_DIGEST_PAGE_SIZE = 8;
 
 type ReticulumChatAdminValidationStatus = 'admin' | 'not_admin' | 'unknown';
-type ReticulumChatMetadataProjectionResult = 'applied' | 'skipped' | 'deferred';
+/**
+ * `waiting_key`: an envelope whose key isn't here. It is parked until the key
+ * comes, off the retry ladder, and never fails a metadata flush.
+ */
+type ReticulumChatMetadataProjectionResult =
+  | 'applied'
+  | 'skipped'
+  | 'deferred'
+  | 'waiting_key';
 type ReticulumChatMetadataSnapshotState =
   | 'missing_snapshot'
   | 'snapshot_current'
@@ -3919,15 +4038,6 @@ function hasPrivilegedReticulumMentionTarget(
 ): boolean {
   return normalizeReticulumChatMentionTargets(event.mentionTargets, event).some(
     (target) => target.type === 'here' || target.type === 'everyone'
-  );
-}
-
-function requiresPrivilegedReticulumMentionAuthorization(
-  event: ReticulumChatEvent
-): boolean {
-  return (
-    hasPrivilegedReticulumMentionTarget(event) ||
-    reticulumChatPayloadHasPrivilegedMention(event.encryptedPayload)
   );
 }
 
@@ -8031,6 +8141,15 @@ export class ReticulumChatManager extends EventEmitter {
   private readSyncReplayPending = false;
   /** Invalidates account-bound async work when the authenticated user logs out. */
   private localAccountGeneration = 0;
+  private readonly e2eKeys = new ReticulumChatE2eKeyStore();
+  private e2eLocked = false;
+  private readonly e2eKeysNeededAt = new Map<string, number>();
+  private e2eReprocessScheduled = false;
+  private e2eReprocessRunning = false;
+  private e2eReprocessAgain = false;
+  private e2eBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Channel settings envelopes waiting for their key (never on the retry ladder). */
+  private readonly parkedChannelMetadataEventIds = new Set<string>();
   private recentDmRequests = new Map<string, number>();
   private recentDmDiscoveryKeys = new Map<string, number>();
   private dmProbeRoutes = new Map<string, ReticulumDmProbeRoute>();
@@ -8084,6 +8203,11 @@ export class ReticulumChatManager extends EventEmitter {
     this.resourceStore = options.resourceStore ?? null;
     this.bridge = options.bridge ?? null;
     this.db = new ReticulumChatDatabase(this.dbPath);
+    this.db.setPayloadOpener({
+      openGroupEvent: (event) => this.openGroupEventPayload(event),
+      groupMentionHash: (event, address) =>
+        this.e2eKeys.groupMentionHash(this.e2eAccount(), event, address),
+    });
     this.db.maintainRejectedEventMarkers(
       this.now(),
       RETICULUM_CHAT_REJECTED_EVENT_RETENTION_MS
@@ -8868,6 +8992,9 @@ export class ReticulumChatManager extends EventEmitter {
 
   close(): void {
     this.isClosed = true;
+    if (this.e2eBackfillTimer) clearTimeout(this.e2eBackfillTimer);
+    this.e2eBackfillTimer = null;
+    this.dropE2eKeys();
     if (this.readSyncRetryTimer) clearTimeout(this.readSyncRetryTimer);
     this.readSyncRetryTimer = null;
     this.pendingReadSync.clear();
@@ -10007,6 +10134,8 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   private clearLocalAccountRuntimeState(): void {
+    // Sign-out and account switch: the keys belong to the old account.
+    this.dropE2eKeys();
     if (this.readSyncRetryTimer) clearTimeout(this.readSyncRetryTimer);
     this.readSyncRetryTimer = null;
     this.readSyncRetryDelayMs = RETICULUM_CHAT_READ_SYNC_RETRY_INITIAL_MS;
@@ -10488,7 +10617,7 @@ export class ReticulumChatManager extends EventEmitter {
     myAddress: string,
     peerAddress: string,
     limit = 100
-  ): ReticulumDmEvent[] {
+  ): Array<ReticulumDmEvent & ReticulumChatRendererPayloadFields> {
     const conversationId = reticulumDmConversationId(myAddress, peerAddress);
     const excludedSenders = this.isAuthorSilenced(
       myAddress,
@@ -10498,7 +10627,9 @@ export class ReticulumChatManager extends EventEmitter {
     )
       ? [peerAddress]
       : [];
-    return this.db.getDirectHistory(conversationId, limit, excludedSenders);
+    return this.db
+      .getDirectHistory(conversationId, limit, excludedSenders)
+      .map((event) => this.directEventForRenderer(event));
   }
 
   private scheduleNextDirectExpiry(): void {
@@ -11061,6 +11192,346 @@ export class ReticulumChatManager extends EventEmitter {
 
   private peerSupportsCalendar(peerHash: string): boolean {
     return this.peerFeatureSupport(peerHash, 'calendar_v1') === 'supported';
+  }
+
+  /**
+   * Whether an immediate neighbour opens end-to-end envelopes. Known per
+   * overlay neighbour, not per account.
+   */
+  peerSupportsE2e(peerHash: string): boolean {
+    return this.peerFeatureSupport(peerHash, 'e2') === 'supported';
+  }
+
+  // -------------------------------------------------------------------------
+  // End-to-end envelopes (docs/qchat-encryption.md)
+  //
+  // Keys come from Hub's own window, for the signed-in account, and live in
+  // memory only. Opened text lives in the key store's cache, never on a
+  // stored event; it reaches the renderer only as the local `openedPayload`
+  // field of a renderer copy, set explicitly at every exit.
+  // -------------------------------------------------------------------------
+
+  /** The account main holds keys for, while it is the signed-in one. */
+  private e2eAccount(): string | null {
+    if (this.e2eLocked) return null;
+    const account = this.e2eKeys.keyAccount;
+    return account && this.localDmAddresses.has(account) ? account : null;
+  }
+
+  /**
+   * Adds keys handed in by Hub's own window: DM conversation keys and the
+   * group and admin key lists. Refused while Hub is locked or signed out.
+   * Stored envelopes the new keys open are processed again.
+   */
+  setE2eKeys(
+    input: ReticulumChatE2eKeysInput & { account?: string }
+  ): ReticulumChatSetE2eKeysResult {
+    const refused = (
+      reason: 'closed' | 'locked' | 'no_account'
+    ): ReticulumChatSetE2eKeysResult => ({
+      ok: false,
+      reason,
+      conversations: 0,
+      groups: 0,
+      rejected: 0,
+    });
+    if (this.isClosed) return refused('closed');
+    if (this.e2eLocked) return refused('locked');
+    const requested =
+      typeof input?.account === 'string' ? input.account.trim() : '';
+    const account =
+      requested ||
+      (this.localDmAddresses.size === 1 ? [...this.localDmAddresses][0] : '');
+    if (!account || !this.localDmAddresses.has(account)) {
+      return refused('no_account');
+    }
+    const added = this.e2eKeys.addKeys(account, input);
+    if (added.conversations.length > 0 || added.groupScopes.length > 0) {
+      this.scheduleE2eReprocess();
+    }
+    return {
+      ok: true,
+      conversations: added.conversations.length,
+      groups: added.groupScopes.length,
+      rejected: added.rejected,
+    };
+  }
+
+  /** Zeroes and forgets every key and every opened text. */
+  dropE2eKeys(): void {
+    this.e2eKeys.drop();
+    this.e2eKeysNeededAt.clear();
+  }
+
+  /**
+   * Hub's lock state. While locked, main holds no keys or opened text, takes
+   * none, and asks for none.
+   */
+  setLocked(locked: boolean): void {
+    this.e2eLocked = locked === true;
+    if (this.e2eLocked) this.dropE2eKeys();
+  }
+
+  isLocked(): boolean {
+    return this.e2eLocked;
+  }
+
+  /**
+   * Opens a stored event's payload with the keys held for the signed-in
+   * account: `plain`, `opened`, `waiting_key` or `unreadable`.
+   */
+  openEventPayload(
+    event: ReticulumChatEvent | ReticulumDmEvent
+  ): ReticulumChatOpenedPayload {
+    if (event && typeof event === 'object' && 'conversationId' in event) {
+      return this.openDirectEventPayload(event as ReticulumDmEvent);
+    }
+    return this.openGroupEventPayload(event as ReticulumChatEvent);
+  }
+
+  private openGroupEventPayload(
+    event: ReticulumChatEvent
+  ): ReticulumChatOpenedPayload {
+    return this.e2eKeys.openGroupEvent(this.e2eAccount(), event);
+  }
+
+  private openDirectEventPayload(
+    event: ReticulumDmEvent
+  ): ReticulumChatOpenedPayload {
+    return this.e2eKeys.openDirectEvent(this.e2eAccount(), event);
+  }
+
+  /** The payload text to read, or null for an envelope that isn't open. */
+  private readableGroupEventPayload(event: ReticulumChatEvent): string | null {
+    const opened = this.openGroupEventPayload(event);
+    return opened.state === 'plain' || opened.state === 'opened'
+      ? opened.text
+      : null;
+  }
+
+  private readableDirectEventPayload(event: ReticulumDmEvent): string | null {
+    const opened = this.openDirectEventPayload(event);
+    return opened.state === 'plain' || opened.state === 'opened'
+      ? opened.text
+      : null;
+  }
+
+  /**
+   * Whether @here / @everyone in `event` needs the author's admin check. The
+   * readable targets always count; the payload counts once it can be read,
+   * and is checked again when an envelope opens.
+   */
+  private eventRequiresPrivilegedAuthorization(
+    event: ReticulumChatEvent
+  ): boolean {
+    if (hasPrivilegedReticulumMentionTarget(event)) return true;
+    const text = this.readableGroupEventPayload(event);
+    return text !== null && reticulumChatPayloadHasPrivilegedMention(text);
+  }
+
+  /**
+   * A projection row keeps the root's ID with the current edit's payload:
+   * open it as the current event, with that event's own ID and type.
+   */
+  private groupPayloadForRenderer(
+    event: ReticulumChatEvent
+  ): ReticulumChatOpenedPayload {
+    const currentEventId = this.db.getCurrentProjectedEventId(event.eventId);
+    if (currentEventId && currentEventId !== event.eventId) {
+      const current = this.db.getEvent(currentEventId);
+      if (current && current.encryptedPayload === event.encryptedPayload) {
+        return this.openGroupEventPayload(current);
+      }
+    }
+    return this.openGroupEventPayload(event);
+  }
+
+  private static rendererPayloadFields(
+    opened: ReticulumChatOpenedPayload
+  ): ReticulumChatRendererPayloadFields {
+    return {
+      openedPayload:
+        opened.state === 'opened' && typeof opened.text === 'string'
+          ? opened.text
+          : undefined,
+      payloadState: opened.state,
+    };
+  }
+
+  /** The renderer's copy of a DM: wire fields plus local fields only. */
+  private directEventForRenderer<T extends ReticulumDmEvent>(
+    event: T
+  ): T & ReticulumChatRendererPayloadFields {
+    return {
+      ...event,
+      ...ReticulumChatManager.rendererPayloadFields(
+        this.openDirectEventPayload(event)
+      ),
+    };
+  }
+
+  /**
+   * Asks Hub's window for keys when a stored envelope names a key number
+   * above the highest held, at most once per group list every 3 minutes, and
+   * never while locked or for the admin key of a non-admin.
+   */
+  private noteE2eKeyNeeded(event: ReticulumChatEvent): void {
+    if (this.e2eLocked || this.localDmAddresses.size === 0) return;
+    const envelope = parseE2eEnvelope(event.encryptedPayload);
+    if (!envelope || (envelope.s !== 'g' && envelope.s !== 'a')) return;
+    if (envelope.s === 'a' && !this.localGroupAdminIds.has(event.groupId)) {
+      return;
+    }
+    if (
+      typeof envelope.kn !== 'number' ||
+      envelope.kn <=
+        this.e2eKeys.highestGroupKeyNumber(event.groupId, envelope.s)
+    ) {
+      return;
+    }
+    const key = `${event.groupId}|${envelope.s}`;
+    const now = this.now();
+    const last = this.e2eKeysNeededAt.get(key) ?? 0;
+    if (now - last < RETICULUM_CHAT_E2E_KEYS_NEEDED_INTERVAL_MS) return;
+    this.e2eKeysNeededAt.set(key, now);
+    this.emit('keysNeeded', {
+      groupId: event.groupId,
+      scope: envelope.s,
+      keyNumber: envelope.kn,
+    });
+  }
+
+  /** Backfill after another instance's notification, coalesced. */
+  private scheduleE2eBackfill(): void {
+    if (this.isClosed || this.e2eBackfillTimer) return;
+    this.e2eBackfillTimer = setTimeout(() => {
+      this.e2eBackfillTimer = null;
+      if (this.isClosed) return;
+      try {
+        const { marked } = this.db.backfillE2eRows();
+        if (marked > 0) this.scheduleE2eReprocess();
+      } catch (error) {
+        loggerWarn('[ReticulumChat] e2e_backfill_failed', error);
+      }
+    }, RETICULUM_CHAT_E2E_BACKFILL_DELAY_MS);
+    this.e2eBackfillTimer.unref?.();
+  }
+
+  private scheduleE2eReprocess(): void {
+    if (this.isClosed) return;
+    if (this.e2eReprocessRunning) {
+      this.e2eReprocessAgain = true;
+      return;
+    }
+    if (this.e2eReprocessScheduled) return;
+    this.e2eReprocessScheduled = true;
+    setTimeout(() => {
+      this.e2eReprocessScheduled = false;
+      void this.runE2eReprocess();
+    }, 0);
+  }
+
+  /**
+   * Processes stored envelopes that were waiting for a key, in batches from
+   * the database (every Hub instance on this PC shares the waiting list).
+   */
+  async runE2eReprocess(): Promise<number> {
+    if (this.isClosed || this.e2eReprocessRunning) {
+      this.e2eReprocessAgain = true;
+      return 0;
+    }
+    this.e2eReprocessRunning = true;
+    let processed = 0;
+    try {
+      do {
+        this.e2eReprocessAgain = false;
+        let cursor = '';
+        for (;;) {
+          if (this.isClosed || !this.e2eAccount()) return processed;
+          const rows = this.db.listE2ePending(
+            RETICULUM_CHAT_E2E_REPROCESS_BATCH,
+            cursor
+          );
+          if (rows.length === 0) break;
+          for (const row of rows) {
+            cursor = row.event_id;
+            if (this.reprocessE2ePendingRow(row)) processed += 1;
+          }
+          await this.yieldEventPageImportTurn();
+        }
+      } while (this.e2eReprocessAgain && !this.isClosed);
+    } finally {
+      this.e2eReprocessRunning = false;
+    }
+    return processed;
+  }
+
+  private reprocessE2ePendingRow(row: ReticulumChatE2ePendingRow): boolean {
+    if (row.kind === 'dm') {
+      const event = this.db.getDirectEvent(row.event_id);
+      if (!event || !parseE2eEnvelope(event.payload)) {
+        this.db.deleteE2ePending(row.event_id);
+        return false;
+      }
+      const opened = this.openDirectEventPayload(event);
+      if (opened.state === 'unreadable') {
+        this.db.deleteE2ePending(row.event_id);
+        return false;
+      }
+      if (opened.state !== 'opened') return false;
+      this.db.deleteE2ePending(row.event_id);
+      this.syncDirectResourceReferences(
+        event,
+        this.db.isOwnDirectEvent(event.eventId)
+      );
+      this.emitDirectEventIfVisible(event);
+      return true;
+    }
+    const event = this.db.getEvent(row.event_id);
+    if (
+      !event ||
+      this.db.isEventPayloadScrubbed(row.event_id) ||
+      !parseE2eEnvelope(event.encryptedPayload)
+    ) {
+      this.db.deleteE2ePending(row.event_id);
+      return false;
+    }
+    const opened = this.openGroupEventPayload(event);
+    if (opened.state === 'unreadable') {
+      this.db.deleteE2ePending(row.event_id);
+      return false;
+    }
+    if (opened.state !== 'opened') return false;
+    this.applyOpenedGroupEvent(event);
+    return true;
+  }
+
+  /** Everything a stored group event skipped while its key was missing. */
+  private applyOpenedGroupEvent(event: ReticulumChatEvent): void {
+    this.processOpenedGroupEvent(event);
+    this.emitSummaryChanged(event.groupId, event);
+    if (this.localGroupIds.has(event.groupId)) {
+      this.emitGroupEventIfVisible(event);
+    }
+  }
+
+  private processOpenedGroupEvent(event: ReticulumChatEvent): void {
+    this.db.reprocessOpenedGroupEvent(event.eventId);
+    this.db.deleteE2ePending(event.eventId);
+    this.syncGroupResourceReferences(event, this.db.isOwnEvent(event.eventId));
+    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) {
+      this.channelMetadataProjectionAttemptedIds.delete(event.eventId);
+      this.parkedChannelMetadataEventIds.delete(event.eventId);
+      this.queueChannelMetadataProjection(event);
+    }
+    if (
+      this.eventRequiresPrivilegedAuthorization(event) &&
+      this.db.getPrivilegedMentionStatus(event.eventId) !== 1
+    ) {
+      this.schedulePrivilegedMentionValidationRetry(event, 0);
+    }
+    this.invalidateGroupDigestSnapshot(event.groupId);
+    this.db.invalidateChatSummaryCache(event.groupId, event.channelId);
   }
 
   private peerFeatureSupport(
@@ -12174,6 +12645,21 @@ export class ReticulumChatManager extends EventEmitter {
     myAddress: string,
     peerAddress?: string
   ): ReticulumDmSummary[] {
+    return this.getDirectSummariesFromDb(myAddress, peerAddress).map(
+      (summary) =>
+        summary.lastEvent
+          ? {
+              ...summary,
+              lastEvent: this.directEventForRenderer(summary.lastEvent),
+            }
+          : summary
+    );
+  }
+
+  private getDirectSummariesFromDb(
+    myAddress: string,
+    peerAddress?: string
+  ): ReticulumDmSummary[] {
     const summaries = this.db.getDirectSummaries(myAddress, peerAddress);
     const callSummaries = this.db
       .getDirectCallSummaries(myAddress)
@@ -12254,8 +12740,9 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   async publishDirectEvent(
-    event: ReticulumDmEvent
+    rendererEvent: ReticulumDmEvent
   ): Promise<ReticulumSendResult> {
+    const event = pickDirectWireFields(rendererEvent);
     const now = this.now();
     if (
       !validateReticulumDmEventShape(event, now) ||
@@ -12529,7 +13016,11 @@ export class ReticulumChatManager extends EventEmitter {
       this.activeChannelSubscriptions.delete(groupId);
   }
 
-  async publishEvent(event: ReticulumChatEvent): Promise<ReticulumSendResult> {
+  async publishEvent(
+    rendererEvent: ReticulumChatEvent
+  ): Promise<ReticulumSendResult> {
+    // The renderer's object may carry local fields: keep the signed ones only.
+    const event = pickWireFields(rendererEvent);
     if (!Number.isInteger(event?.groupId) || event.groupId <= 0) {
       return {
         ok: false,
@@ -12576,7 +13067,34 @@ export class ReticulumChatManager extends EventEmitter {
       };
     }
     this.localGroupIds.add(event.groupId);
-    if (requiresPrivilegedReticulumMentionAuthorization(event)) {
+    const scopeA = ReticulumChatManager.isAdminScopeEvent(event);
+    if (
+      [event.targetEventId, event.replyToEventId].some(
+        (targetId) =>
+          !!targetId &&
+          !scopeA &&
+          ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
+      )
+    ) {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error:
+          'Cannot publish Reticulum chat event: an admins-only message needs an admins-only reply',
+      };
+    }
+    if (
+      scopeA &&
+      !(await this.isValidatedGroupAdmin(event.groupId, event.authorAddress))
+    ) {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error:
+          'Cannot publish Reticulum chat event: only admins can send admins-only events',
+      };
+    }
+    if (this.eventRequiresPrivilegedAuthorization(event)) {
       const adminStatus = this.validateGroupAdmin
         ? await this.getValidatedGroupAdminStatus(
             event.groupId,
@@ -14432,6 +14950,7 @@ export class ReticulumChatManager extends EventEmitter {
     ).filter(
       (event) =>
         canReadChannel(event.channelId) &&
+        this.localMayReadEventScope(event) &&
         (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) ||
           !silencedAuthorSet.has(event.authorAddress))
     );
@@ -14478,7 +14997,10 @@ export class ReticulumChatManager extends EventEmitter {
       options,
       silencedAuthors
     )
-      .filter((event) => canReadChannel(event.channelId))
+      .filter(
+        (event) =>
+          canReadChannel(event.channelId) && this.localMayReadEventScope(event)
+      )
       .map((event) => this.eventForRenderer(event));
     const reactionEvents = this.db
       .getReactionEventsForTargets(
@@ -14487,7 +15009,10 @@ export class ReticulumChatManager extends EventEmitter {
         channelId,
         silencedAuthors
       )
-      .filter((event) => canReadChannel(event.channelId))
+      .filter(
+        (event) =>
+          canReadChannel(event.channelId) && this.localMayReadEventScope(event)
+      )
       .map((event) => this.eventForRenderer(event));
     const events = [...messageEvents, ...reactionEvents].sort(
       (left, right) =>
@@ -14573,7 +15098,8 @@ export class ReticulumChatManager extends EventEmitter {
     return this.db.getDiscussionIndex(
       groupId,
       normalizedChannelId,
-      this.activeSilencedAuthors(localAddress, 'group', String(groupId))
+      this.activeSilencedAuthors(localAddress, 'group', String(groupId)),
+      !this.localGroupAdminIds.has(groupId)
     );
   }
 
@@ -14594,32 +15120,53 @@ export class ReticulumChatManager extends EventEmitter {
         eventId,
         this.activeSilencedAuthors(localAddress, 'group', String(groupId))
       )
+      .filter((event) => this.localMayReadEventScope(event))
       .map((event) => this.eventForRenderer(event));
   }
 
   private eventForRenderer(
     event: ReticulumChatEvent,
     includeReadState = false
-  ): ReticulumChatEvent & {
-    expiresAt: number | null;
-    directMentionAuthorized?: true;
-    privilegedMentionAuthorized?: true;
-    replyTargetDeleted?: true;
-    readByOwner?: true;
-  } {
+  ): ReticulumChatEvent &
+    ReticulumChatRendererPayloadFields & {
+      expiresAt: number | null;
+      directMentionAuthorized?: true;
+      privilegedMentionAuthorized?: true;
+      replyTargetDeleted?: true;
+      readByOwner?: true;
+    } {
     const authorizationEventId =
       this.db.getCurrentProjectedEventId(event.eventId) || event.eventId;
+    const opened = this.groupPayloadForRenderer(event);
+    const readablePayload =
+      opened.state === 'plain' || opened.state === 'opened'
+        ? opened.text
+        : null;
+    const requiresPrivilegedAuthorization =
+      hasPrivilegedReticulumMentionTarget(event) ||
+      (readablePayload !== null &&
+        reticulumChatPayloadHasPrivilegedMention(readablePayload));
     const privilegedMentionAuthorized =
-      requiresPrivilegedReticulumMentionAuthorization(event) &&
+      requiresPrivilegedAuthorization &&
       this.db.getPrivilegedMentionStatus(authorizationEventId) === 1;
     const localAddress = this.localGroupAddresses.get(event.groupId) || '';
+    // Encrypted events carry keyed mention hashes: use the rows resolved when
+    // the event opened, and only for an account that opens it.
+    const mentionsLocalAddress = parseE2eEnvelope(event.encryptedPayload)
+      ? opened.state === 'opened' &&
+        this.db.hasResolvedMention(
+          event.eventType === 'edit' && event.targetEventId
+            ? event.targetEventId
+            : event.eventId,
+          localAddress
+        )
+      : event.mentionAddressHashes
+          .slice(0, RETICULUM_CHAT_MAX_MENTION_ADDRESS_HASHES)
+          .includes(hashReticulumChatMentionAddress(localAddress));
     const directMentionAuthorized =
       !!localAddress &&
-      (!requiresPrivilegedReticulumMentionAuthorization(event) ||
-        privilegedMentionAuthorized) &&
-      event.mentionAddressHashes
-        .slice(0, RETICULUM_CHAT_MAX_MENTION_ADDRESS_HASHES)
-        .includes(hashReticulumChatMentionAddress(localAddress));
+      (!requiresPrivilegedAuthorization || privilegedMentionAuthorized) &&
+      mentionsLocalAddress;
     const replyTargetDeleted =
       !!event.replyToEventId &&
       this.db.isEventPayloadScrubbed(event.replyToEventId);
@@ -14646,6 +15193,7 @@ export class ReticulumChatManager extends EventEmitter {
     };
     return {
       ...rendererEvent,
+      ...ReticulumChatManager.rendererPayloadFields(opened),
       expiresAt,
       ...(directMentionAuthorized
         ? { directMentionAuthorized: true as const }
@@ -14671,6 +15219,7 @@ export class ReticulumChatManager extends EventEmitter {
 
   private emitGroupEventIfVisible(event: ReticulumChatEvent): void {
     if (this.groupEventIsSilenced(event)) return;
+    if (!this.localMayReadEventScope(event)) return;
     this.emit('event', { event: this.eventForRenderer(event, true) });
   }
 
@@ -14696,7 +15245,7 @@ export class ReticulumChatManager extends EventEmitter {
 
   private emitDirectEventIfVisible(event: ReticulumDmEvent): void {
     if (this.directEventIsSilenced(event)) return;
-    this.emit('directEvent', { event });
+    this.emit('directEvent', { event: this.directEventForRenderer(event) });
   }
 
   private normalizeHistoryReadOptions(
@@ -14963,27 +15512,46 @@ export class ReticulumChatManager extends EventEmitter {
       groupId,
       Math.max(1, Math.min(500, limit))
     );
-    if (this.localGroupAdminIds.has(groupId)) return events;
+    if (this.localGroupAdminIds.has(groupId)) {
+      return events.map((event) => this.groupEventWithPayloadFields(event));
+    }
     const visibleChannels = new Set(
       this.getChannels(groupId, true).map((channel) => channel.channelId)
     );
     const visibleCategories = new Set(
       this.getCategories(groupId).map((category) => category.categoryId)
     );
-    return events.filter((event) => {
-      let payload: unknown;
-      try {
-        payload = JSON.parse(event.encryptedPayload);
-      } catch {
-        return false;
-      }
-      const key = this.metadataEntityKey(event, payload);
-      if (!key) return false;
-      const [entityType, entityId] = key.split(':', 2);
-      return entityType === 'channel'
-        ? visibleChannels.has(entityId)
-        : visibleCategories.has(entityId);
-    });
+    return events
+      .filter((event) => {
+        // Read opened: an envelope that isn't open here isn't shown.
+        const text = this.readableGroupEventPayload(event);
+        if (text === null) return false;
+        let payload: unknown;
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          return false;
+        }
+        const key = this.metadataEntityKey(event, payload);
+        if (!key) return false;
+        const [entityType, entityId] = key.split(':', 2);
+        return entityType === 'channel'
+          ? visibleChannels.has(entityId)
+          : visibleCategories.has(entityId);
+      })
+      .map((event) => this.groupEventWithPayloadFields(event));
+  }
+
+  /** A group event with only the local payload fields added. */
+  private groupEventWithPayloadFields(
+    event: ReticulumChatEvent
+  ): ReticulumChatEvent & ReticulumChatRendererPayloadFields {
+    return {
+      ...event,
+      ...ReticulumChatManager.rendererPayloadFields(
+        this.groupPayloadForRenderer(event)
+      ),
+    };
   }
 
   getSyncState(groupId: number): Record<string, number> {
@@ -14996,7 +15564,10 @@ export class ReticulumChatManager extends EventEmitter {
     onlineSince = 0
   ): ReticulumGroupChatSummary[] {
     return this.db
-      .getChatSummaries(myAddress, onlineSince)
+      .getChatSummaries(myAddress, onlineSince, {
+        // Admins-only events count only for admins (shared database).
+        hideAdminScope: (groupId) => !this.localGroupAdminIds.has(groupId),
+      })
       .filter((summary) => this.localGroupIds.has(summary.groupId))
       .map((summary) => {
         const canReadChannel = this.localChannelReadPredicate(summary.groupId);
@@ -15019,10 +15590,20 @@ export class ReticulumChatManager extends EventEmitter {
           (total, channel) => total + channel.mentionCount,
           0
         );
+        const rendererChannels = channels.map((channel) =>
+          channel.lastEvent
+            ? {
+                ...channel,
+                lastEvent: this.groupEventWithPayloadFields(channel.lastEvent),
+              }
+            : channel
+        );
         return {
           ...summary,
-          channels,
-          lastEvent: latest.lastEvent,
+          channels: rendererChannels,
+          lastEvent: latest.lastEvent
+            ? this.groupEventWithPayloadFields(latest.lastEvent)
+            : latest.lastEvent,
           updatedAt: latest.updatedAt,
           unreadCount,
           replyCount,
@@ -15144,7 +15725,11 @@ export class ReticulumChatManager extends EventEmitter {
           .filter(
             (result) =>
               readableIds.has(result.event.eventId) &&
-              canReadChannel(result.event.channelId)
+              canReadChannel(result.event.channelId) &&
+              // An encrypted message's snippet only for an account that opens
+              // it here (the index is shared by every account on this PC).
+              (!parseE2eEnvelope(result.event.encryptedPayload) ||
+                this.groupPayloadForRenderer(result.event).state === 'opened')
           )
           .map((result) => ({
             ...result,
@@ -15332,7 +15917,10 @@ export class ReticulumChatManager extends EventEmitter {
         channelId,
         silencedAuthors
       )
-      .filter((event) => canReadChannel(event.channelId))
+      .filter(
+        (event) =>
+          canReadChannel(event.channelId) && this.localMayReadEventScope(event)
+      )
       .map((event) => this.eventForRenderer(event));
     const events = [...selectedMessages, ...reactionEvents].sort(
       (left, right) =>
@@ -20427,11 +21015,11 @@ export class ReticulumChatManager extends EventEmitter {
       ? event.recipientAddress
       : event.senderAddress;
     this.emit('directEvent', {
-      event: {
+      event: this.directEventForRenderer({
         ...event,
         localDeliveryStatus: 'sent',
         localDeliveryUpdatedAt: this.now(),
-      },
+      }),
     });
     this.emit('directSummaryChanged', {
       conversationId: event.conversationId,
@@ -23906,7 +24494,135 @@ export class ReticulumChatManager extends EventEmitter {
       return false;
     }
     const channel = this.db.getChannel(groupId, normalizedChannelId);
-    return channel?.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS;
+    return (
+      channel?.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS ||
+      // Known without the admin key: the newest admin settings had scope `a`.
+      this.db.isE2eChannelAdminOnly(groupId, normalizedChannelId)
+    );
+  }
+
+  /** An event only admins may read: an envelope with scope `a`. */
+  private static isAdminScopeEvent(
+    event: ReticulumChatEvent | null | undefined
+  ): boolean {
+    return parseE2eEnvelope(event?.encryptedPayload)?.s === 'a';
+  }
+
+  /**
+   * Whether the signed-in account may see this event in its own views:
+   * admins-only events (scope `a`) only when it administers the group. The
+   * database is shared, so another account or an older version may have
+   * stored them.
+   */
+  /**
+   * Served only to admins: an admins-only event, or one whose target or
+   * reply parent this Hub holds as admins-only (an edit, reaction, delete or
+   * reply that came before the rule could see its target).
+   */
+  private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
+    if (ReticulumChatManager.isAdminScopeEvent(event)) return true;
+    for (const targetId of [event.targetEventId, event.replyToEventId]) {
+      if (
+        targetId &&
+        ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private localMayReadEventScope(event: ReticulumChatEvent): boolean {
+    return (
+      this.localGroupAdminIds.has(event.groupId) ||
+      !ReticulumChatManager.isAdminScopeEvent(event)
+    );
+  }
+
+  /**
+   * Refusals caused only by admins-only encryption, which Hubs on 3.0.x can't
+   * see and so serve to anyone: scope `a` from a non-admin or for a non-admin
+   * here, a targeted event whose target is admins-only but which isn't, and
+   * an admins-only flag that came from an envelope. These are dropped
+   * quietly: never counted as a peer's violation.
+   * - `refuse_author`: the event itself is wrong for every reader (scope `a`
+   *   from a non-admin, a non-`a` event on an admins-only target): recorded
+   *   with the rejected-event marker, as a non-member's event is.
+   * - `refuse_reader`: only this Hub's account may not read it now. No
+   *   marker (the shared database outlives roles and accounts): the author's
+   *   sequence is cleared from the gaps instead.
+   * - `retry`: an admin check couldn't be made; deferred like an unknown
+   *   membership.
+   */
+  private async e2eOnlyRefusal(
+    event: ReticulumChatEvent
+  ): Promise<ReticulumChatE2eRefusal> {
+    const scopeA = ReticulumChatManager.isAdminScopeEvent(event);
+    for (const targetId of [event.targetEventId, event.replyToEventId]) {
+      if (!targetId) continue;
+      if (
+        !scopeA &&
+        ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
+      ) {
+        return 'refuse_author';
+      }
+    }
+    if (scopeA) {
+      const authorStatus = await this.getValidatedGroupAdminStatus(
+        event.groupId,
+        event.authorAddress
+      );
+      if (authorStatus === 'unknown') return 'retry';
+      if (authorStatus !== 'admin') return 'refuse_author';
+    }
+    // Channel settings reach every member: they carry the admins-only signal.
+    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return 'accept';
+    const channelId = normalizeReticulumChatChannelId(event.channelId);
+    const adminPlainSettings =
+      this.db.getChannel(event.groupId, channelId)?.readMode ===
+        RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS &&
+      !this.db.isE2eChannelAdminOnly(event.groupId, channelId);
+    if (adminPlainSettings) return 'accept'; // every version sees these
+    if (scopeA || this.db.isE2eChannelAdminOnly(event.groupId, channelId)) {
+      if (this.localGroupAdminIds.has(event.groupId)) return 'accept';
+      const localAddress = this.localGroupAddresses.get(event.groupId);
+      if (!localAddress) return 'refuse_reader';
+      const localStatus = await this.getValidatedGroupAdminStatus(
+        event.groupId,
+        localAddress
+      );
+      if (localStatus === 'unknown') return 'retry';
+      return localStatus === 'admin' ? 'accept' : 'refuse_reader';
+    }
+    return 'accept';
+  }
+
+  /**
+   * Handles an e2e-only refusal at import, quietly. `refuse_author` gets the
+   * rejected-event marker; `refuse_reader` only clears the author's sequence
+   * from the gaps and drops the queued pull; `retry` is deferred like an
+   * unknown membership.
+   */
+  private handleE2eOnlyRefusal(
+    event: ReticulumChatEvent,
+    refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>,
+    sourcePeerHash: string,
+    digestFingerprint = ''
+  ): void {
+    if (refusal === 'retry') {
+      this.deferEventForMembershipValidation(
+        event,
+        sourcePeerHash,
+        digestFingerprint
+      );
+      return;
+    }
+    if (refusal === 'refuse_author') {
+      this.markAuthoritativeRejectedEvent(event, digestFingerprint);
+      return;
+    }
+    this.db.clearMissingRangesForRejectedEvent(event);
+    this.cancelRejectedEventRepair(event.groupId, event.eventId);
   }
 
   private async canRequesterReadChannel(
@@ -23926,6 +24642,12 @@ export class ReticulumChatManager extends EventEmitter {
     requesterAddress?: string
   ): Promise<boolean> {
     if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return true;
+    if (this.isAdminScopeForServing(event)) {
+      const normalizedAddress =
+        typeof requesterAddress === 'string' ? requesterAddress.trim() : '';
+      if (!normalizedAddress) return false;
+      return this.isValidatedGroupAdmin(event.groupId, normalizedAddress);
+    }
     return this.canRequesterReadChannel(
       event.groupId,
       normalizeReticulumChatChannelId(event.channelId),
@@ -23938,7 +24660,12 @@ export class ReticulumChatManager extends EventEmitter {
   ): Promise<boolean> {
     if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return true;
     const channelId = normalizeReticulumChatChannelId(event.channelId);
-    if (!this.isChannelAdminPrivate(event.groupId, channelId)) return true;
+    if (
+      !this.isChannelAdminPrivate(event.groupId, channelId) &&
+      !ReticulumChatManager.isAdminScopeEvent(event)
+    ) {
+      return true;
+    }
     if (this.localGroupAdminIds.has(event.groupId)) return true;
     const localAddress = this.localGroupAddresses.get(event.groupId);
     if (!localAddress) return false;
@@ -23952,6 +24679,7 @@ export class ReticulumChatManager extends EventEmitter {
   ): Promise<ReticulumChatEvent[]> {
     if (events.length === 0) return events;
     const adminPrivateChannels = new Set<string>();
+    const adminScopeEvents = new Set<ReticulumChatEvent>();
     for (const event of events) {
       if (
         event.groupId !== groupId ||
@@ -23963,8 +24691,11 @@ export class ReticulumChatManager extends EventEmitter {
       if (this.isChannelAdminPrivate(groupId, channelId)) {
         adminPrivateChannels.add(channelId);
       }
+      if (this.isAdminScopeForServing(event)) adminScopeEvents.add(event);
     }
-    if (adminPrivateChannels.size === 0) return events;
+    if (adminPrivateChannels.size === 0 && adminScopeEvents.size === 0) {
+      return events;
+    }
     const normalizedAddress =
       typeof requesterAddress === 'string' ? requesterAddress.trim() : '';
     const requesterIsAdmin = normalizedAddress
@@ -23978,8 +24709,11 @@ export class ReticulumChatManager extends EventEmitter {
       ) {
         return true;
       }
-      return !adminPrivateChannels.has(
-        normalizeReticulumChatChannelId(event.channelId)
+      return (
+        !adminScopeEvents.has(event) &&
+        !adminPrivateChannels.has(
+          normalizeReticulumChatChannelId(event.channelId)
+        )
       );
     });
   }
@@ -24407,6 +25141,10 @@ export class ReticulumChatManager extends EventEmitter {
     let insertedCount = 0;
     let rejectedNonMemberCount = 0;
     let deferredMembershipCount = 0;
+    // Refused only because this account may not read admins-only events:
+    // the peer's window hash covers them, so the window can't be verified,
+    // and that is no violation.
+    let e2eReaderRefusedCount = 0;
     for (const candidate of incomingEvents) {
       if (
         !candidate ||
@@ -24414,7 +25152,9 @@ export class ReticulumChatManager extends EventEmitter {
         Array.isArray(candidate)
       )
         continue;
-      const event = candidate as ReticulumChatEvent;
+      // Only the signed wire fields go on: a peer's extra keys (names,
+      // local fields) never reach storage or the renderer.
+      const event = pickWireFields(candidate as ReticulumChatEvent);
       if (
         event.groupId !== groupId ||
         (priority === 'metadata' &&
@@ -24467,6 +25207,20 @@ export class ReticulumChatManager extends EventEmitter {
         );
         continue;
       }
+      const e2eRefusal = await this.e2eOnlyRefusal(event);
+      if (e2eRefusal !== 'accept') {
+        // Quiet: an older Hub serves these because it can't see the scope.
+        if (e2eRefusal === 'refuse_author') rejectedNonMemberCount += 1;
+        else if (e2eRefusal === 'retry') deferredMembershipCount += 1;
+        else e2eReaderRefusedCount += 1;
+        this.handleE2eOnlyRefusal(
+          event,
+          e2eRefusal,
+          peerHash,
+          pendingDigestRepair?.fingerprint ?? ''
+        );
+        continue;
+      }
       if (!(await this.canAcceptEventForChannelWritePolicy(event))) {
         this.notePeerViolation(peerHash, 'event_batch_channel_write_forbidden');
         continue;
@@ -24504,6 +25258,7 @@ export class ReticulumChatManager extends EventEmitter {
       !allChannels &&
       rejectedNonMemberCount === 0 &&
       deferredMembershipCount === 0 &&
+      e2eReaderRefusedCount === 0 &&
       start &&
       end &&
       typeof batch.wh === 'string' &&
@@ -24521,6 +25276,7 @@ export class ReticulumChatManager extends EventEmitter {
       !allChannels &&
       rejectedNonMemberCount === 0 &&
       deferredMembershipCount === 0 &&
+      e2eReaderRefusedCount === 0 &&
       validWindowEvents.length > 0
     ) {
       this.notePeerViolation(peerHash, 'event_batch_window_hash_mismatch');
@@ -27539,7 +28295,8 @@ export class ReticulumChatManager extends EventEmitter {
   ): boolean | Promise<boolean> {
     const now = this.now();
     if (!validateReticulumChatEventShape(candidate, now, context)) return false;
-    const event = candidate;
+    // Only the signed wire fields are stored (local fields never are).
+    const event = pickWireFields(candidate);
     if (!this.localGroupIds.has(event.groupId)) return false;
     if (!verifyReticulumChatEvent(event)) return false;
     return this.acceptValidatedEvent(event, ownEvent);
@@ -27565,7 +28322,7 @@ export class ReticulumChatManager extends EventEmitter {
   ): boolean {
     const now = this.now();
     if (!validateReticulumDmEventShape(candidate, now)) return false;
-    const event = candidate;
+    const event = pickDirectWireFields(candidate);
     if (!this.acceptsDirectConversation(event)) return false;
     if (!verifyReticulumDmEvent(event)) return false;
     if (
@@ -27590,6 +28347,12 @@ export class ReticulumChatManager extends EventEmitter {
       }
       this.scheduleNextDirectExpiry();
       const storedEvent = this.db.getDirectEvent(event.eventId) ?? event;
+      if (parseE2eEnvelope(storedEvent.payload)) {
+        this.db.recordDirectEnvelope(
+          storedEvent,
+          this.openDirectEventPayload(storedEvent).state === 'waiting_key'
+        );
+      }
       this.syncDirectResourceReferences(storedEvent, ownEvent);
       const emittedEvent: ReticulumDmEvent = {
         ...storedEvent,
@@ -27619,12 +28382,13 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   private acceptValidatedEvent(
-    event: ReticulumChatEvent,
+    candidate: ReticulumChatEvent,
     ownEvent: boolean,
     options: { emitSummary?: boolean } = {}
   ): boolean {
+    const event = pickWireFields(candidate);
     if (this.db.hasEvent(event.eventId)) return false;
-    if (requiresPrivilegedReticulumMentionAuthorization(event)) {
+    if (this.eventRequiresPrivilegedAuthorization(event)) {
       if (ownEvent) {
         // publishEvent already completed the authoritative admin check before
         // reaching this point, so the local echo must not regress to pending.
@@ -27652,6 +28416,9 @@ export class ReticulumChatManager extends EventEmitter {
     if (inserted) {
       if (privilegedMentionStatus === 2) {
         this.schedulePrivilegedMentionValidationRetry(event, 0);
+      }
+      if (this.openGroupEventPayload(event).state === 'waiting_key') {
+        this.noteE2eKeyNeeded(event);
       }
       this.syncGroupResourceReferences(event, ownEvent);
       this.invalidateGroupDigestSnapshot(event.groupId);
@@ -27684,7 +28451,7 @@ export class ReticulumChatManager extends EventEmitter {
   private async privilegedMentionStatusForEvent(
     event: ReticulumChatEvent
   ): Promise<0 | 1 | 2> {
-    if (!requiresPrivilegedReticulumMentionAuthorization(event)) return 0;
+    if (!this.eventRequiresPrivilegedAuthorization(event)) return 0;
     if (!this.validateGroupAdmin) return 2;
     const status = await this.getValidatedGroupAdminStatus(
       event.groupId,
@@ -27764,10 +28531,27 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
+  /**
+   * Applies a stored settings event. The settings are read from the stored
+   * event itself (opened here when it is an envelope), never from what the
+   * renderer passes: `_rendererPayload` can't be checked against the signed
+   * hash once the payload is an envelope. An event that doesn't open here
+   * isn't applied.
+   */
   async applyChannelMetadataEvent(
     eventId: string,
-    payload: unknown
+    _rendererPayload?: unknown
   ): Promise<boolean> {
+    const event = this.db.getEvent(eventId);
+    if (!event) return false;
+    const text = this.readableGroupEventPayload(event);
+    if (text === null) return false;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      return false;
+    }
     return (
       (await this.applyChannelMetadataEventForProjection(eventId, payload)) ===
       'applied'
@@ -27804,13 +28588,19 @@ export class ReticulumChatManager extends EventEmitter {
       return 'skipped';
     }
     if (event.eventType.startsWith('channel_')) {
-      const entityKey = this.metadataEntityKey(event, payload);
+      // An envelope names its channel in the signed channelId: rebuild that
+      // channel even while the settings can't be read here.
+      const entityKey =
+        payload === null && parseE2eEnvelope(event.encryptedPayload)
+          ? `channel:${normalizeReticulumChatChannelId(event.channelId)}`
+          : this.metadataEntityKey(event, payload);
       const channelId = entityKey?.startsWith('channel:')
         ? entityKey.slice('channel:'.length)
         : '';
       if (channelId)
         return this.rebuildChannelMetadataProjection(event.groupId, channelId);
     }
+    if (payload === null) return 'waiting_key';
     if (await this.isSupersededChannelMetadataEvent(event, payload)) {
       return 'applied';
     }
@@ -28074,6 +28864,12 @@ export class ReticulumChatManager extends EventEmitter {
       const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
       const cached = decisions.get(normalizedChannelId);
       if (cached != null) return cached;
+      // Admins-only by an envelope's scope: not readable for a non-admin, even
+      // without a channel row.
+      if (this.db.isE2eChannelAdminOnly(groupId, normalizedChannelId)) {
+        decisions.set(normalizedChannelId, false);
+        return false;
+      }
       const channel = this.db.getChannel(groupId, normalizedChannelId);
       if (!channel) {
         if (
@@ -28213,6 +29009,8 @@ export class ReticulumChatManager extends EventEmitter {
         const result = await this.tryApplyPublicChannelMetadata(event);
         if (result === 'deferred') {
           this.scheduleChannelMetadataProjectionRetry(event.eventId);
+        } else if (result === 'waiting_key') {
+          this.parkChannelMetadataEvent(eventId);
         } else {
           this.channelMetadataProjectionAttemptedIds.add(eventId);
         }
@@ -28245,6 +29043,12 @@ export class ReticulumChatManager extends EventEmitter {
           this.scheduleChannelMetadataProjectionRetry(event.eventId);
           return false;
         }
+        if (result === 'waiting_key') {
+          // Parked until its key comes: never fails the flush.
+          this.parkChannelMetadataEvent(event.eventId);
+          await this.yieldEventPageImportTurn();
+          continue;
+        }
         this.channelMetadataProjectionAttemptedIds.add(event.eventId);
         await this.yieldEventPageImportTurn();
       }
@@ -28257,15 +29061,38 @@ export class ReticulumChatManager extends EventEmitter {
     event: ReticulumChatEvent
   ): Promise<ReticulumChatMetadataProjectionResult> {
     if (!CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return 'skipped';
+    const opened = this.openGroupEventPayload(event);
+    if (opened.state === 'unreadable') return 'skipped';
+    if (opened.state === 'waiting_key') {
+      // Never handed to the settings parser. A channel's admin-only signal
+      // (the envelope's scope) still applies, inside the projection.
+      if (event.eventType.startsWith('channel_')) {
+        const result = await this.applyChannelMetadataEventForProjection(
+          event.eventId,
+          null
+        );
+        return result === 'deferred' ? 'deferred' : 'waiting_key';
+      }
+      return 'waiting_key';
+    }
     try {
       return await this.applyChannelMetadataEventForProjection(
         event.eventId,
-        JSON.parse(event.encryptedPayload)
+        JSON.parse(opened.text ?? '')
       );
     } catch {
       // Invalid or legacy-encrypted metadata cannot be projected without a parsed payload.
       return 'skipped';
     }
+  }
+
+  private parkChannelMetadataEvent(eventId: string): void {
+    this.parkedChannelMetadataEventIds.add(eventId);
+    this.channelMetadataProjectionAttemptedIds.add(eventId);
+    const timer = this.channelMetadataProjectionRetryTimers.get(eventId);
+    if (timer) clearTimeout(timer);
+    this.channelMetadataProjectionRetryTimers.delete(eventId);
+    this.channelMetadataProjectionRetryAttempts.delete(eventId);
   }
 
   private metadataProjectionRetryBackoffMs(attempt: number): number {
@@ -28389,9 +29216,11 @@ export class ReticulumChatManager extends EventEmitter {
       for (const newerEvent of page) {
         scanned += 1;
         cursor = this.eventCursor(newerEvent);
+        const newerText = this.readableGroupEventPayload(newerEvent);
+        if (newerText === null) continue;
         let newerPayload: unknown;
         try {
-          newerPayload = JSON.parse(newerEvent.encryptedPayload);
+          newerPayload = JSON.parse(newerText);
         } catch {
           continue;
         }
@@ -28436,19 +29265,42 @@ export class ReticulumChatManager extends EventEmitter {
       }
     };
     const adminStatuses = new Map<string, ReticulumChatAdminValidationStatus>();
+    // The newest admin-authored channel_create / channel_update decides the
+    // admin-only flag: scope `a` sets it, a `g` envelope clears it, plain
+    // settings decide by their read mode (docs/qchat-encryption.md).
+    let settingsHead: { eventId: string; scope: 'g' | 'a' | 'plain' } | null =
+      null;
+    let waitingForKey = false;
+    // The clear expiry of the newest waiting channel_create/update envelope
+    // (the channel's expiry, 0 for none), applied without its key.
+    let waitingSettingsExpiry: {
+      eventId: string;
+      expiryDurationMs: number | undefined;
+    } | null = null;
     let scanned = 0;
     for (const event of events) {
       scanned += 1;
       if (scanned % 50 === 0) await this.yieldEventPageImportTurn();
-      let payload: unknown;
-      try {
-        payload = JSON.parse(event.encryptedPayload);
-      } catch {
-        continue;
-      }
-      if (
-        this.metadataEntityKey(event, payload) !==
-        `channel:${normalizedChannelId}`
+      const envelope = parseE2eEnvelope(event.encryptedPayload);
+      const text = this.readableGroupEventPayload(event);
+      let payload: unknown = null;
+      if (text !== null) {
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          continue;
+        }
+        if (
+          this.metadataEntityKey(event, payload) !==
+          `channel:${normalizedChannelId}`
+        ) {
+          continue;
+        }
+      } else if (
+        !envelope ||
+        normalizeReticulumChatChannelId(event.channelId) !==
+          normalizedChannelId ||
+        this.openGroupEventPayload(event).state !== 'waiting_key'
       ) {
         continue;
       }
@@ -28469,6 +29321,29 @@ export class ReticulumChatManager extends EventEmitter {
         this.channelMetadataSkippedByAuthor.add(
           this.channelMetadataSkippedKey(event.groupId, event.authorAddress)
         );
+        continue;
+      }
+      if (
+        event.eventType === 'channel_create' ||
+        event.eventType === 'channel_update'
+      ) {
+        settingsHead = {
+          eventId: event.eventId,
+          scope: envelope?.s === 'a' ? 'a' : envelope ? 'g' : 'plain',
+        };
+      }
+      if (text === null) {
+        // Parked until its key comes; its scope already counted above.
+        waitingForKey = true;
+        if (
+          event.eventType === 'channel_create' ||
+          event.eventType === 'channel_update'
+        ) {
+          waitingSettingsExpiry = {
+            eventId: event.eventId,
+            expiryDurationMs: envelope?.expiryDurationMs,
+          };
+        }
         continue;
       }
       if (
@@ -28508,6 +29383,63 @@ export class ReticulumChatManager extends EventEmitter {
       revision = nextRevision;
       projectedEventIds.push(event.eventId);
     }
+    const adminOnlyFromEnvelope =
+      settingsHead?.scope === 'a' &&
+      !isReticulumChatBuiltInChannelId(normalizedChannelId);
+    if (settingsHead && settingsHead.scope !== 'plain') {
+      this.db.setE2eChannelFlag(groupId, normalizedChannelId, {
+        adminOnly: adminOnlyFromEnvelope,
+        headEventId: settingsHead.eventId,
+        headScope: settingsHead.scope,
+      });
+    } else if (settingsHead) {
+      this.db.setE2eChannelFlag(groupId, normalizedChannelId, null);
+    }
+    if (channel && settingsHead && settingsHead.scope !== 'plain') {
+      channel = {
+        ...channel,
+        readMode: adminOnlyFromEnvelope
+          ? RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
+          : RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS,
+      };
+    }
+    // The newest settings wait for their key: their clear expiry is the
+    // channel's expiry, which messages here follow meanwhile (as Hubs that
+    // can't read the settings do).
+    const headWaitingExpiry =
+      settingsHead &&
+      waitingSettingsExpiry?.eventId === settingsHead.eventId &&
+      waitingSettingsExpiry.expiryDurationMs !== undefined
+        ? waitingSettingsExpiry.expiryDurationMs === 0
+          ? null
+          : (normalizeReticulumChatChannelExpiryDurationMs(
+              normalizedChannelId,
+              waitingSettingsExpiry.expiryDurationMs
+            ) ?? null)
+        : undefined;
+    const withWaitingExpiry = (
+      base: ReticulumGroupChannel
+    ): ReticulumGroupChannel => {
+      if (headWaitingExpiry === undefined) return base;
+      const next = { ...base };
+      if (headWaitingExpiry === null) delete next.expiryDurationMs;
+      else next.expiryDurationMs = headWaitingExpiry;
+      return next;
+    };
+    if (channel) channel = withWaitingExpiry(channel);
+    if ((!channel || !revision) && waitingForKey) {
+      if (
+        !channel &&
+        previousChannel &&
+        headWaitingExpiry !== undefined &&
+        (previousChannel.expiryDurationMs ?? null) !== headWaitingExpiry
+      ) {
+        this.db.upsertChannel(withWaitingExpiry(previousChannel));
+        this.enqueueChannelExpiryReconciliation(groupId, normalizedChannelId);
+      }
+      this.invalidateGroupDigestSnapshot(groupId);
+      return 'waiting_key';
+    }
     if (!channel || !revision) return 'deferred';
     const currentRecord = this.db.getMetadataEntityRevisionRecord(
       groupId,
@@ -28518,10 +29450,17 @@ export class ReticulumChatManager extends EventEmitter {
     const revisionHeadComparison = currentRevision
       ? compareMetadataEntityRevisionHeads(revision, currentRevision)
       : 1;
+    // A head this Hub holds as an envelope is never left to a snapshot: v3
+    // snapshots can't carry its settings, and opening it re-projects it.
+    const headIsEnvelope = !!parseE2eEnvelope(
+      this.db.getEvent(revision.eventId)?.encryptedPayload
+    );
     if (
       currentRevision &&
       (revisionHeadComparison < 0 ||
-        (revisionHeadComparison === 0 && currentRecord?.source === 'snapshot'))
+        (revisionHeadComparison === 0 &&
+          currentRecord?.source === 'snapshot' &&
+          !headIsEnvelope))
     ) {
       completeProjectedEvents();
       return 'applied';
@@ -29193,8 +30132,17 @@ export class ReticulumChatManager extends EventEmitter {
       if (!eventId) return true;
       const event = this.db.getEvent(eventId);
       if (!event || event.groupId !== groupId) return false;
+      // Another instance, maybe an older version, stored this: mark envelopes
+      // it left unmarked and put back what it reset from the raw envelope.
+      this.scheduleE2eBackfill();
       if (
-        requiresPrivilegedReticulumMentionAuthorization(event) &&
+        parseE2eEnvelope(event.encryptedPayload) &&
+        this.openGroupEventPayload(event).state === 'opened'
+      ) {
+        this.processOpenedGroupEvent(event);
+      }
+      if (
+        this.eventRequiresPrivilegedAuthorization(event) &&
         this.db.getPrivilegedMentionStatus(event.eventId) === 2
       ) {
         this.schedulePrivilegedMentionValidationRetry(event, 0);
@@ -30272,7 +31220,10 @@ export class ReticulumChatManager extends EventEmitter {
               ),
             }
           : revision;
-      });
+      })
+      // Encrypted settings stay out of v3 snapshots: they would carry the
+      // settings (and a hash of them) in the clear.
+      .filter((revision) => !this.db.isEventHeldAsEnvelope(revision.eventId));
     const activeRevisionKeys = new Set(
       revisions
         .filter((revision) => !revision.deleted)
@@ -33598,9 +34549,12 @@ export class ReticulumChatManager extends EventEmitter {
       if (event.groupId !== groupId) return;
       if (
         !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
-        adminPrivateChannels.has(
+        (adminPrivateChannels.has(
           normalizeReticulumChatChannelId(event.channelId)
-        )
+        ) ||
+          // Admins-only by encryption: scope `a`, or a channel flagged so.
+          ReticulumChatManager.isAdminScopeEvent(event) ||
+          this.db.isE2eChannelAdminOnly(groupId, event.channelId))
       ) {
         return;
       }
@@ -36961,7 +37915,8 @@ export class ReticulumChatManager extends EventEmitter {
     if (event.eventType === 'attachment_manifest') return false;
     if (
       !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
-      this.isChannelAdminPrivate(event.groupId, event.channelId)
+      (this.isChannelAdminPrivate(event.groupId, event.channelId) ||
+        ReticulumChatManager.isAdminScopeEvent(event))
     ) {
       return false;
     }
@@ -38517,7 +39472,10 @@ export class ReticulumChatManager extends EventEmitter {
       event.eventType !== 'attachment_manifest'
     )
       return;
-    const payload = this.resourceManifestsFromPayload(event.encryptedPayload);
+    // Read opened: an envelope that isn't open here records nothing yet.
+    const readablePayload = this.readableGroupEventPayload(event);
+    if (readablePayload === null) return;
+    const payload = this.resourceManifestsFromPayload(readablePayload);
     if (!payload) return;
     const referenceEventId =
       event.eventType === 'edit' ? event.targetEventId : event.eventId;
@@ -38592,7 +39550,9 @@ export class ReticulumChatManager extends EventEmitter {
         return;
       }
     }
-    const payload = this.resourceManifestsFromPayload(event.payload);
+    const readablePayload = this.readableDirectEventPayload(event);
+    if (readablePayload === null) return;
+    const payload = this.resourceManifestsFromPayload(readablePayload);
     if (!payload) return;
     const referenceEventId =
       event.eventType === 'edit' ? event.targetEventId : event.eventId;
@@ -40096,9 +41056,30 @@ export class ReticulumChatManager extends EventEmitter {
       let skippedKnownCount = 0;
       let processedSinceYield = 0;
       let invalidPageAborted = false;
+      // Refused only because this account may not read admins-only events:
+      // the window can't be verified then, and that is no violation.
+      let e2eReaderRefusedCount = 0;
       const reachedProtocolRejectionLimit = (): boolean =>
         rejectedInvalidCount + rejectedOutOfBoundsCount >=
         RETICULUM_CHAT_EVENT_PAGE_MAX_PROTOCOL_REJECTIONS;
+      const isOutOfPageBounds = (event: ReticulumChatEvent): boolean => {
+        const eventAuthorStreamId = normalizeReticulumChatAuthorStreamId(
+          event.authorStreamId
+        );
+        return (
+          event.groupId !== offer.groupId ||
+          (offer.priority === 'metadata' &&
+            !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) ||
+          (!!repairRange &&
+            (event.authorAddress !== repairRange.a ||
+              eventAuthorStreamId !== repairRange.s ||
+              event.authorSeq < repairRange.from ||
+              event.authorSeq > repairRange.to)) ||
+          (offer.channelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
+            normalizeReticulumChatChannelId(event.channelId) !==
+              offer.channelId)
+        );
+      };
       for (const candidate of page.events) {
         if (
           !candidate ||
@@ -40136,10 +41117,45 @@ export class ReticulumChatManager extends EventEmitter {
           }
           continue;
         }
+        let e2eOnlyRefusal: {
+          event: ReticulumChatEvent;
+          refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>;
+        } | null = null;
         const acceptedEvent = await this.acceptableInboundEventResource(
           candidate,
-          sourcePeerHash
+          sourcePeerHash,
+          (event, refusal) => {
+            e2eOnlyRefusal = { event, refusal };
+          }
         );
+        if (!acceptedEvent && e2eOnlyRefusal) {
+          const refused = e2eOnlyRefusal as {
+            event: ReticulumChatEvent;
+            refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>;
+          };
+          // The page's own bounds come first: an event outside them counts
+          // against the peer whatever its scope.
+          if (isOutOfPageBounds(refused.event)) {
+            rejectedOutOfBoundsCount += 1;
+            this.notePeerViolation(sourcePeerHash, 'event_page_out_of_bounds');
+            if (reachedProtocolRejectionLimit()) {
+              invalidPageAborted = true;
+              break;
+            }
+            continue;
+          }
+          // Quiet: an older Hub serves these because it can't see the scope.
+          if (refused.refusal === 'refuse_author') rejectedNonMemberCount += 1;
+          else if (refused.refusal === 'retry') deferredMembershipCount += 1;
+          else e2eReaderRefusedCount += 1;
+          this.handleE2eOnlyRefusal(
+            refused.event,
+            refused.refusal,
+            sourcePeerHash,
+            offer.digestRepairFingerprint
+          );
+          continue;
+        }
         if (!acceptedEvent) {
           rejectedInvalidCount += 1;
           this.notePeerViolation(sourcePeerHash, 'event_page_invalid_event');
@@ -40150,22 +41166,7 @@ export class ReticulumChatManager extends EventEmitter {
           continue;
         }
         const event = acceptedEvent;
-        const eventAuthorStreamId = normalizeReticulumChatAuthorStreamId(
-          event.authorStreamId
-        );
-        if (
-          event.groupId !== offer.groupId ||
-          (offer.priority === 'metadata' &&
-            !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) ||
-          (repairRange &&
-            (event.authorAddress !== repairRange.a ||
-              eventAuthorStreamId !== repairRange.s ||
-              event.authorSeq < repairRange.from ||
-              event.authorSeq > repairRange.to)) ||
-          (offer.channelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
-            normalizeReticulumChatChannelId(event.channelId) !==
-              offer.channelId)
-        ) {
+        if (isOutOfPageBounds(event)) {
           rejectedOutOfBoundsCount += 1;
           this.notePeerViolation(sourcePeerHash, 'event_page_out_of_bounds');
           if (reachedProtocolRejectionLimit()) {
@@ -40292,6 +41293,7 @@ export class ReticulumChatManager extends EventEmitter {
         rejectedOutOfBoundsCount === 0 &&
         rejectedNonMemberCount === 0 &&
         deferredMembershipCount === 0 &&
+        e2eReaderRefusedCount === 0 &&
         offer.channelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
         start &&
         end &&
@@ -40313,6 +41315,7 @@ export class ReticulumChatManager extends EventEmitter {
         rejectedOutOfBoundsCount === 0 &&
         rejectedNonMemberCount === 0 &&
         deferredMembershipCount === 0 &&
+        e2eReaderRefusedCount === 0 &&
         validWindowEvents.length > 0
       ) {
         this.notePeerViolation(
@@ -40648,10 +41651,53 @@ export class ReticulumChatManager extends EventEmitter {
         );
         return;
       }
+      let e2eOnlyRefusal: {
+        event: ReticulumChatEvent;
+        refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>;
+      } | null = null;
       const acceptedEvent = await this.acceptableInboundEventResource(
         parsed,
-        offer.sourcePeerHash || payload.peerPresenceHash || ''
+        offer.sourcePeerHash || payload.peerPresenceHash || '',
+        (event, refusal) => {
+          e2eOnlyRefusal = { event, refusal };
+        }
       );
+      if (!acceptedEvent && e2eOnlyRefusal) {
+        const refused = e2eOnlyRefusal as {
+          event: ReticulumChatEvent;
+          refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>;
+        };
+        if (
+          refused.event.groupId !== offer.groupId ||
+          refused.event.eventId !== offer.eventId ||
+          (offer.payloadHash &&
+            refused.event.payloadHash.toLowerCase() !==
+              offer.payloadHash.toLowerCase())
+        ) {
+          this.retryEventPullAfterResourceFailure(
+            offer,
+            'event_request_mismatch'
+          );
+          return;
+        }
+        // Quiet; a `retry` keeps the queued pull and comes again later.
+        const digestFingerprint =
+          this.pendingEventPulls.get(
+            this.eventPullKey(offer.groupId, offer.eventId)
+          )?.digestFingerprint ?? '';
+        if (refused.refusal !== 'retry') {
+          this.pendingEventPulls.delete(
+            this.eventPullKey(offer.groupId, offer.eventId)
+          );
+        }
+        this.handleE2eOnlyRefusal(
+          refused.event,
+          refused.refusal,
+          offer.sourcePeerHash || payload.peerPresenceHash || '',
+          digestFingerprint
+        );
+        return;
+      }
       if (!acceptedEvent) {
         this.retryEventPullAfterResourceFailure(
           offer,
@@ -40703,7 +41749,7 @@ export class ReticulumChatManager extends EventEmitter {
         this.markAuthoritativeRejectedEvent(candidate, digestFingerprint);
         return;
       }
-      const event = parsed as ReticulumChatEvent;
+      const event = candidate;
       if (!(await this.canAcceptEventForChannelWritePolicy(event))) {
         this.notePeerViolation(
           offer.sourcePeerHash || payload.peerPresenceHash || '',
@@ -40790,7 +41836,11 @@ export class ReticulumChatManager extends EventEmitter {
 
   private async acceptableInboundEventResource(
     candidate: unknown,
-    sourcePeerHash = ''
+    sourcePeerHash = '',
+    onE2eOnlyRefusal?: (
+      event: ReticulumChatEvent,
+      refusal: Exclude<ReticulumChatE2eRefusal, 'accept'>
+    ) => void
   ): Promise<ReticulumChatEvent | null> {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate))
       return null;
@@ -40817,9 +41867,15 @@ export class ReticulumChatManager extends EventEmitter {
     if (!this.localGroupIds.has(event.groupId))
       return reject('local_not_member');
     if (!verifyReticulumChatEvent(event)) return reject('invalid_signature');
-    if (!(await this.canLocalUserReadEvent(event)))
+    const wireEvent = pickWireFields(event);
+    const e2eRefusal = await this.e2eOnlyRefusal(wireEvent);
+    if (e2eRefusal !== 'accept') {
+      onE2eOnlyRefusal?.(wireEvent, e2eRefusal);
+      return null;
+    }
+    if (!(await this.canLocalUserReadEvent(wireEvent)))
       return reject('channel_read_forbidden');
-    return event;
+    return wireEvent;
   }
 
   private canStoreRelayEventResource(
