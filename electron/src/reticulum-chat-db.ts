@@ -16627,6 +16627,75 @@ export class ReticulumChatDatabase {
     );
   }
 
+  /** A channel's stored admin-only flag row (`setE2eChannelFlag`), if any. */
+  getE2eChannelFlag(
+    groupId: number,
+    channelId: string
+  ): { adminOnly: boolean; headEventId: string; headScope: 'g' | 'a' } | null {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0 || !normalizedChannelId)
+      return null;
+    const row = this.e2eStatement(
+      `SELECT admin_only, head_event_id, head_scope FROM rchat_e2e_channel_flags
+       WHERE group_id = ? AND channel_id = ? LIMIT 1`
+    ).get(groupId, normalizedChannelId) as
+      | { admin_only?: number; head_event_id?: unknown; head_scope?: unknown }
+      | undefined;
+    if (
+      typeof row?.head_event_id !== 'string' ||
+      !row.head_event_id ||
+      (row.head_scope !== 'g' && row.head_scope !== 'a')
+    ) {
+      return null;
+    }
+    return {
+      adminOnly: Number(row.admin_only) === 1,
+      headEventId: row.head_event_id,
+      headScope: row.head_scope,
+    };
+  }
+
+  /**
+   * Where, by whom and when a group event this Hub stored was signed, from
+   * its header, which stays when the event leaves the cache.
+   */
+  getStoredEventHeader(eventId: string): {
+    groupId: number;
+    channelId: string;
+    authorAddress: string;
+    timestamp: number;
+  } | null {
+    if (typeof eventId !== 'string' || !eventId) return null;
+    const row = this.e2eStatement(
+      `SELECT group_id, channel_id, author_address, timestamp
+       FROM rchat_event_headers WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as
+      | {
+          group_id?: unknown;
+          channel_id?: unknown;
+          author_address?: unknown;
+          timestamp?: unknown;
+        }
+      | undefined;
+    const groupId = Number(row?.group_id);
+    const timestamp = Number(row?.timestamp);
+    if (
+      !Number.isSafeInteger(groupId) ||
+      !Number.isFinite(timestamp) ||
+      typeof row?.channel_id !== 'string' ||
+      typeof row.author_address !== 'string' ||
+      !row.author_address
+    ) {
+      return null;
+    }
+    return {
+      groupId,
+      channelId: normalizeReticulumChatChannelId(row.channel_id),
+      authorAddress: row.author_address,
+      timestamp,
+    };
+  }
+
   private migrateE2eSealedMetadataSchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS rchat_e2e_sealed_metadata (
@@ -16731,9 +16800,9 @@ export class ReticulumChatDatabase {
   /**
    * `channel:<id>` / `category:<id>` of every entity a v3 snapshot may
    * neither carry nor replace (docs/qchat-encryption.md, "Snapshots"): those
-   * in `getE2eSealedMetadataKeys`, and every channel whose newest admin
-   * settings event is an envelope (its flag row), opened here or not. Such
-   * entities sync from their events only.
+   * in `getE2eSealedMetadataKeys`, and every channel whose admins-only flag
+   * an envelope decides (its flag row), opened here or not. Such entities
+   * sync from their events only.
    */
   getE2eSnapshotExcludedKeys(groupId: number): Set<string> {
     const keys = this.getE2eSealedMetadataKeys(groupId);

@@ -216,15 +216,21 @@ account's keys) and hands main copies of the keys it needs.
   reply of one must have scope `a` itself; a plain delete is taken, whether
   it comes before or after its target (it has nothing to read, and GO and
   older Hubs send only plain deletes). A channel whose newest admin settings
-  have scope `a` is admins-only, even for a member without the admin key
-  (`rchat_e2e_channel_flags`). Refusals caused only by this are quiet (older
-  Hubs can't see the scope and serve these events to anyone): no violation,
-  and a window that can't be verified because of one is none either. A
-  refusal because of the author (scope `a` from a non-admin, a plain edit,
-  reaction or reply of an admins-only event) gets the rejected-event marker;
-  one because this account isn't an admin only takes the event out of the
-  gap list, so it comes once the account is one.
-  When an admin check can't be made, the event is tried again later.
+  envelope has scope `a` is admins-only, even for a member without the admin
+  key (`rchat_e2e_channel_flags`). Later plain settings keep it so (an admin
+  whose Hub can't open the `a` settings, GO or 3.0.x, sends its stale read
+  mode with any change), also once the `a` settings have left the cache: the
+  flag row names them, and while their author is still an admin, their header
+  (kept on eviction) places them among the settings events still held.
+  Settings sealed with the group key (`g`) open it again. Refusals caused
+  only by this are quiet (older Hubs can't see the scope and serve these
+  events to anyone): no violation, and a window that can't be verified
+  because of one is none either. A refusal because of
+  the author (scope `a` from a non-admin, a plain edit, reaction or reply of
+  an admins-only event) gets the rejected-event marker; one because this
+  account isn't an admin only takes the event out of the gap list, so it
+  comes once the account is one. When an admin check can't be made, the
+  event is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
 - **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;
@@ -245,8 +251,8 @@ account's keys) and hands main copies of the keys it needs.
   sealed built-in channel goes in as its default row, without a revision:
   Hubs apply only rows with a revision, so nothing changes where it arrives,
   and members keep listing it. A v3 snapshot never replaces a channel or
-  category this Hub records as sealed, or a channel whose newest settings
-  event is an envelope (`rchat_e2e_channel_flags`), whatever head it names,
+  category this Hub records as sealed, or a channel whose admins-only flag
+  an envelope decides (`rchat_e2e_channel_flags`), whatever head it names,
   and a rebuild gives such a channel back to its events. A settings envelope
   still waiting for its key counts as sealed too: the channel is left out of
   the snapshot, and the snapshot is still built. A snapshot leaving such a

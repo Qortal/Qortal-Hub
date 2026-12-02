@@ -29377,11 +29377,45 @@ export class ReticulumChatManager extends EventEmitter {
       }
     };
     const adminStatuses = new Map<string, ReticulumChatAdminValidationStatus>();
-    // The newest admin-authored channel_create / channel_update decides the
-    // admin-only flag: scope `a` sets it, a `g` envelope clears it, plain
-    // settings decide by their read mode (docs/qchat-encryption.md).
+    // The newest admin-authored channel_create / channel_update.
     let settingsHead: { eventId: string; scope: 'g' | 'a' | 'plain' } | null =
       null;
+    // The one that decides the admin-only flag: scope `a` sets it, a `g`
+    // envelope clears it, plain settings decide by their read mode, except
+    // after scope `a`: a Hub that can't open those settings (GO, 3.0.x)
+    // sends its stale read mode with any change, so they keep the flag
+    // (docs/qchat-encryption.md).
+    let flagHead: typeof settingsHead = null;
+    // Settings with scope `a` that decided the flag here and have left the
+    // cache since (non-own events are evicted; their header stays): they
+    // count in their place among the events, so plain settings after them
+    // still keep the channel admins-only and only a newer settings envelope
+    // decides again.
+    let evictedFlagHead: { eventId: string; timestamp: number } | null = null;
+    const storedFlag = this.db.getE2eChannelFlag(groupId, normalizedChannelId);
+    if (
+      storedFlag?.headScope === 'a' &&
+      !this.db.hasEvent(storedFlag.headEventId)
+    ) {
+      const header = this.db.getStoredEventHeader(storedFlag.headEventId);
+      if (
+        header?.groupId === groupId &&
+        header.channelId === normalizedChannelId
+      ) {
+        const adminStatus = await this.getValidatedGroupAdminStatus(
+          groupId,
+          header.authorAddress
+        );
+        adminStatuses.set(header.authorAddress, adminStatus);
+        if (this.isClosed || adminStatus === 'unknown') return 'deferred';
+        if (adminStatus === 'admin') {
+          evictedFlagHead = {
+            eventId: storedFlag.headEventId,
+            timestamp: header.timestamp,
+          };
+        }
+      }
+    }
     let waitingForKey = false;
     // An admin's settings envelope for this channel, opened or waiting.
     let sealedEventId = '';
@@ -29395,6 +29429,15 @@ export class ReticulumChatManager extends EventEmitter {
     for (const event of events) {
       scanned += 1;
       if (scanned % 50 === 0) await this.yieldEventPageImportTurn();
+      if (
+        evictedFlagHead &&
+        (event.timestamp > evictedFlagHead.timestamp ||
+          (event.timestamp === evictedFlagHead.timestamp &&
+            event.eventId.localeCompare(evictedFlagHead.eventId) > 0))
+      ) {
+        flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+        evictedFlagHead = null;
+      }
       const envelope = parseE2eEnvelope(event.encryptedPayload);
       const text = this.readableGroupEventPayload(event);
       let payload: unknown = null;
@@ -29446,6 +29489,9 @@ export class ReticulumChatManager extends EventEmitter {
           eventId: event.eventId,
           scope: envelope?.s === 'a' ? 'a' : envelope ? 'g' : 'plain',
         };
+        if (settingsHead.scope !== 'plain' || flagHead?.scope !== 'a') {
+          flagHead = settingsHead;
+        }
       }
       if (text === null) {
         // Parked until its key comes; its scope already counted above.
@@ -29498,6 +29544,9 @@ export class ReticulumChatManager extends EventEmitter {
       revision = nextRevision;
       projectedEventIds.push(event.eventId);
     }
+    if (evictedFlagHead) {
+      flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+    }
     // Settings from an envelope, opened or waiting for their key, are in (or
     // will be in) this channel's state: v3 snapshots leave it out from here
     // on and never replace it, even once the event is gone, and its stored
@@ -29511,18 +29560,18 @@ export class ReticulumChatManager extends EventEmitter {
       );
     }
     const adminOnlyFromEnvelope =
-      settingsHead?.scope === 'a' &&
+      flagHead?.scope === 'a' &&
       !isReticulumChatBuiltInChannelId(normalizedChannelId);
-    if (settingsHead && settingsHead.scope !== 'plain') {
+    if (flagHead && flagHead.scope !== 'plain') {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, {
         adminOnly: adminOnlyFromEnvelope,
-        headEventId: settingsHead.eventId,
-        headScope: settingsHead.scope,
+        headEventId: flagHead.eventId,
+        headScope: flagHead.scope,
       });
-    } else if (settingsHead) {
+    } else if (flagHead) {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, null);
     }
-    if (channel && settingsHead && settingsHead.scope !== 'plain') {
+    if (channel && flagHead && flagHead.scope !== 'plain') {
       channel = {
         ...channel,
         readMode: adminOnlyFromEnvelope

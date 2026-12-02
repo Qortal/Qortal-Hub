@@ -12,6 +12,9 @@
  *   that key, whatever read mode its sealed settings name).
  * - A non-admin's scope-`a` settings never set it.
  * - An admin's own v3 snapshot leaves a channel with an envelope head out.
+ * - Once the `a` settings that made a channel admins-only have left the cache,
+ *   an older admin's plain save (its stale read mode) still keeps it so;
+ *   newer settings under the group key still open it.
  */
 
 import { join } from 'node:path';
@@ -222,6 +225,121 @@ export default {
         throw new Error('channel created by a non-admin');
       }
       return 'ignored';
+    });
+
+    // A channel made admins only by `a` settings that later leave the cache
+    // (events this Hub didn't publish go first when it is full): an older
+    // admin's plain save after that still keeps it so.
+    const arrive = async (manager, event, from) => {
+      await ctx.deliverEventDirect(manager, event, from);
+      await manager.applyChannelMetadataEvent(event.eventId);
+      await manager.flushChannelMetadataProjectionForGroup(GROUP);
+    };
+    const board = (eventId, offset, authorSeq, fields) =>
+      ctx.signEvent(alice, ctx.chat, {
+        eventId,
+        groupId: GROUP,
+        channelId: 'ch-board',
+        eventType: authorSeq === 3 ? 'channel_create' : 'channel_update',
+        timestamp: now - 1_000 + offset,
+        authorSeq,
+        ...fields,
+      });
+    const boardCreate = board('e2e-board-create', 100, 3, {
+      encryptedPayload: settings('ch-board', 'Board', 'members'),
+    });
+    // Under the group key, older than the `a` settings: it stays cached.
+    const boardRenamed = board('e2e-board-renamed', 200, 4, {
+      seal: {
+        scope: 'g',
+        key: groupKey,
+        plaintext: settings('ch-board', 'Team board', 'members'),
+        expiryDurationMs: 0,
+      },
+    });
+    const boardToAdmins = board('e2e-board-to-admins', 300, 5, {
+      seal: {
+        scope: 'a',
+        key: adminKey,
+        plaintext: settings('ch-board', 'Board only', 'admins'),
+        expiryDurationMs: 0,
+      },
+    });
+    for (const manager of [bobManager, carolManager]) {
+      for (const event of [boardCreate, boardRenamed, boardToAdmins]) {
+        await arrive(manager, event, alice);
+      }
+      manager.db.deleteCachedEvent(boardToAdmins.eventId);
+    }
+    await ctx.check('the `a` settings made it admins only, then left', () => {
+      for (const [label, manager] of [
+        ['admin', bobManager],
+        ['member', carolManager],
+      ]) {
+        if (!manager.isChannelAdminPrivate(GROUP, 'ch-board')) {
+          throw new Error(`not admins-only for the ${label}`);
+        }
+        if (manager.db.hasEvent(boardToAdmins.eventId)) {
+          throw new Error(`still cached for the ${label}`);
+        }
+      }
+      return 'admins-only, evicted';
+    });
+
+    // An admin whose Hub can't open `a` sends its stale read mode.
+    const boardOlderSave = board('e2e-board-older-save', 400, 6, {
+      encryptedPayload: settings('ch-board', 'Team board', 'members'),
+    });
+    for (const manager of [bobManager, carolManager]) {
+      await arrive(manager, boardOlderSave, alice);
+    }
+    await ctx.check(
+      "an older admin's plain save keeps it admins only after the `a` settings left",
+      () => {
+        for (const [label, manager] of [
+          ['admin', bobManager],
+          ['member', carolManager],
+        ]) {
+          if (!manager.isChannelAdminPrivate(GROUP, 'ch-board')) {
+            throw new Error(`open to members on the ${label}'s Hub`);
+          }
+        }
+        const channel = bobManager.db.getChannel(GROUP, 'ch-board');
+        if (channel?.readMode !== 'admins') {
+          throw new Error(`admin's row ${JSON.stringify(channel)}`);
+        }
+        if (
+          carolManager
+            .getChannels(GROUP)
+            .some((item) => item.channelId === 'ch-board')
+        ) {
+          throw new Error("listed on the member's Hub");
+        }
+        return 'admins-only for both';
+      }
+    );
+
+    const boardReopen = board('e2e-board-reopen', 500, 7, {
+      seal: {
+        scope: 'g',
+        key: groupKey,
+        plaintext: settings('ch-board', 'Team board', 'members'),
+        expiryDurationMs: 0,
+      },
+    });
+    for (const manager of [bobManager, carolManager]) {
+      await arrive(manager, boardReopen, alice);
+    }
+    await ctx.check('newer settings under the group key still open it', () => {
+      for (const [label, manager] of [
+        ['admin', bobManager],
+        ['member', carolManager],
+      ]) {
+        if (manager.isChannelAdminPrivate(GROUP, 'ch-board')) {
+          throw new Error(`still admins-only for the ${label}`);
+        }
+      }
+      return 'open again';
     });
   },
 };

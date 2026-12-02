@@ -577,6 +577,147 @@ describe('reticulum chat: opening payloads in main', () => {
     manager.close();
   });
 
+  it("keeps a channel an `a` envelope made admins only so after an older admin's plain settings save", async () => {
+    const alice = identity(); // admin, updated Hub
+    const olderAdmin = identity(); // admin on a Hub that can't open `a`
+    const carol = identity(); // member, updated Hub
+    const admins = new Set([alice.address, olderAdmin.address]);
+    const groupSecret = groupKey(11);
+    const adminSecret = groupKey(12);
+    const hub = (who: Identity, scopes: Array<'g' | 'a'>) => {
+      const manager = new ReticulumChatManager({
+        dbPath: tempDbPath(),
+        validateGroupMember: async () => true,
+        validateGroupAdmin: async (_groupId, address) => admins.has(address),
+      });
+      manager.setLocalDmAddresses([who.address]);
+      manager.setLocalGroupMemberships([
+        {
+          groupId: GROUP_ID,
+          isAdmin: admins.has(who.address),
+          localAddress: who.address,
+        },
+      ] as any);
+      expect(
+        manager.setE2eKeys({
+          group: scopes.map((scope) => ({
+            groupId: GROUP_ID,
+            scope,
+            keyNumber: 1,
+            key: scope === 'a' ? adminSecret : groupSecret,
+          })),
+        }).ok
+      ).toBe(true);
+      return manager;
+    };
+    const aliceHub = hub(alice, ['g', 'a']);
+    const carolHub = hub(carol, ['g']);
+    const DAY = 24 * 60 * 60 * 1000;
+    const base = Date.now() - 60_000;
+    const settings = (
+      name: string,
+      mode: 'members' | 'admins',
+      extra: Record<string, unknown> = {}
+    ) =>
+      JSON.stringify({
+        channelId: 'board',
+        categoryId: '',
+        name,
+        position: 3,
+        writeMode: mode,
+        readMode: mode,
+        ...extra,
+      });
+    const deliver = async (
+      manager: ReticulumChatManager,
+      event: ReticulumChatEvent
+    ) => {
+      expect((manager as any).db.insertEvent(event, false)).toBe(true);
+      await manager.applyChannelMetadataEvent(event.eventId);
+      await (manager as any).flushChannelMetadataProjectionForGroup(GROUP_ID);
+    };
+    const listed = (manager: ReticulumChatManager) =>
+      manager.getChannels(GROUP_ID).map((channel) => channel.channelId);
+    const create = signGroupEvent(alice, {
+      eventId: 'board-create',
+      authorSeq: 1,
+      timestamp: base,
+      channelId: 'board',
+      eventType: 'channel_create',
+      plaintext: settings('Team room', 'members'),
+    });
+    const toAdmins = signGroupEvent(alice, {
+      eventId: 'board-to-admins',
+      authorSeq: 2,
+      timestamp: base + 1_000,
+      channelId: 'board',
+      eventType: 'channel_update',
+      plaintext: settings('Board only', 'admins', { expiryDurationMs: 0 }),
+      seal: { scope: 'a', key: adminSecret, expiryDurationMs: 0 },
+    });
+    for (const manager of [aliceHub, carolHub]) {
+      await deliver(manager, create);
+      await deliver(manager, toAdmins);
+    }
+    expect(
+      aliceHub.getChannels(GROUP_ID).find((item) => item.channelId === 'board')
+        ?.readMode
+    ).toBe('admins');
+    expect(listed(carolHub)).not.toContain('board');
+
+    // The older admin's Hub still reads it as a members channel named "Team
+    // room"; its settings dialog saves a longer expiry with that read mode.
+    const olderSave = signGroupEvent(olderAdmin, {
+      eventId: 'board-older-save',
+      authorSeq: 1,
+      timestamp: base + 2_000,
+      channelId: 'board',
+      eventType: 'channel_update',
+      plaintext: settings('Team room', 'members', {
+        expiryDurationMs: 7 * DAY,
+      }),
+    });
+    for (const manager of [aliceHub, carolHub]) {
+      await deliver(manager, olderSave);
+      expect((manager as any).db.getChannel(GROUP_ID, 'board')?.readMode).toBe(
+        'admins'
+      );
+    }
+    expect(
+      aliceHub.getChannels(GROUP_ID).find((item) => item.channelId === 'board')
+    ).toMatchObject({
+      name: 'Team room',
+      readMode: 'admins',
+      expiryDurationMs: 7 * DAY,
+    });
+    expect(listed(carolHub)).not.toContain('board');
+    expect(
+      (carolHub as any).db.getChannel(GROUP_ID, 'board')?.expiryDurationMs
+    ).toBe(7 * DAY);
+
+    // An updated admin's settings under the group key open it again.
+    const reopen = signGroupEvent(alice, {
+      eventId: 'board-reopen',
+      authorSeq: 3,
+      timestamp: base + 3_000,
+      channelId: 'board',
+      eventType: 'channel_update',
+      plaintext: settings('Team room', 'members', {
+        expiryDurationMs: 7 * DAY,
+      }),
+      seal: { scope: 'g', key: groupSecret, expiryDurationMs: 7 * DAY },
+    });
+    for (const manager of [aliceHub, carolHub]) {
+      await deliver(manager, reopen);
+      expect((manager as any).db.getChannel(GROUP_ID, 'board')?.readMode).toBe(
+        'members'
+      );
+    }
+    expect(listed(carolHub)).toContain('board');
+    aliceHub.close();
+    carolHub.close();
+  });
+
   it('applies category settings from the stored event, never the renderer copy', async () => {
     const { manager } = makeManager({ admin: true });
     const author = identity();
