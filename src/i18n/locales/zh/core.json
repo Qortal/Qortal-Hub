@@ -25,7 +25,7 @@
     "tooltip_send_disabled": "这是您自己的资料。"
   },
   "account_names": {
-    "apps_note": "向 Hub 询问你名称的 Q-App 会得到这里选择的名称。任何人都能看出这些名称属于同一个账户。",
+    "apps_note": "你在 Q-Chat 的新消息，以及向 Hub 询问你名称的 Q-App，都会使用这里选择的名称。任何人都能看出这些名称属于同一个账户。",
     "apps_use_earlier_name": "一些已打开的 Q-App 仍在使用你之前选择的名称。",
     "list": "你的名称",
     "load_failed": "无法加载你的名称。",

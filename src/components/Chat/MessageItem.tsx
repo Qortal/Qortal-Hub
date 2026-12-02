@@ -105,6 +105,7 @@ import { ReticulumRoleBadge } from './ReticulumRoleBadge';
 import { createReticulumImageRequestGate } from './reticulumImageRequestGate';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
+import { useMessageSentAs } from './sentAsName';
 
 const QCHAT_FILE_TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
 const RETICULUM_FILE_UNAVAILABLE_TIMEOUT_MS = 12_000;
@@ -375,7 +376,7 @@ export const MessageItemComponent = ({
   isTemp,
   isUpdating,
   lastSignature,
-  message,
+  message: rawMessage,
   myAddress,
   onEdit,
   onDelete,
@@ -387,7 +388,7 @@ export const MessageItemComponent = ({
   secretKeyObject,
   onSeen,
   reactions,
-  reply,
+  reply: rawReply,
   replyIndex,
   replyExpiredMeta,
   reticulumChatEnabled = false,
@@ -404,6 +405,9 @@ export const MessageItemComponent = ({
   reticulumMemberRolesReady = true,
   scrollToItem,
 }: MessageItemProps) => {
+  // Sent as another of the sender's names: shown once Core confirms it.
+  const message = useMessageSentAs(rawMessage);
+  const reply = useMessageSentAs(rawReply);
   const { getIndividualUserInfo } = useContext(QORTAL_APP_CONTEXT);
   const highlightOwnReticulumMessages = useAtomValue(
     reticulumHighlightOwnMessagesAtom

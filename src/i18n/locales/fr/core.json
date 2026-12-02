@@ -25,7 +25,7 @@
     "tooltip_send_disabled": "Ceci est votre propre profil."
   },
   "account_names": {
-    "apps_note": "Les Q-Apps qui demandent votre nom à Hub reçoivent celui choisi ici. Tout le monde peut voir que ces noms appartiennent à un même compte.",
+    "apps_note": "Vos nouveaux messages Q-Chat, et les Q-Apps qui demandent votre nom à Hub, utilisent celui choisi ici. Tout le monde peut voir que ces noms appartiennent à un même compte.",
     "apps_use_earlier_name": "Certaines Q-Apps ouvertes utilisent encore le nom choisi auparavant.",
     "list": "vos noms",
     "load_failed": "Impossible de charger vos noms.",

@@ -217,6 +217,7 @@ import {
   saveReticulumMessageExpiryPreference,
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
+import { sentAsNamePayload } from './sentAsName';
 
 type PendingReticulumResourceFile = {
   filePath?: string;
@@ -5328,6 +5329,7 @@ export const ChatGroup = ({
           isEdited: false,
           messageText: draft.messageText,
           ...messageExpiryPayload,
+          ...sentAsNamePayload(myAddress, myName),
           version: 3,
         });
         const result = await publishReticulumGroupChatEvent({
@@ -6653,6 +6655,10 @@ export const ChatGroup = ({
         const mentionTargets = resolveMentionTargets(htmlContent || '');
         const mentionedAddressHashes =
           await buildMentionAddressHashes(mentionedAddresses);
+        // An edit keeps the name its message was sent as.
+        const sentAs: { asName?: string } = chatReference
+          ? {}
+          : sentAsNamePayload(myAddress, myName);
         const otherData = {
           repliedTo,
           ...(onEditMessage?.decryptedData || {}),
@@ -6665,6 +6671,7 @@ export const ChatGroup = ({
           mentionedAddresses,
           mentionTargets,
           ...publicData,
+          ...sentAs,
         };
         const objectMessage = {
           ...(otherData || {}),
@@ -6702,7 +6709,7 @@ export const ChatGroup = ({
           message: {
             text: htmlContent,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: sentAs.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },

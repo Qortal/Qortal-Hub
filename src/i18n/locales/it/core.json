@@ -25,7 +25,7 @@
     "tooltip_send_disabled": "Questo è il tuo profilo."
   },
   "account_names": {
-    "apps_note": "Le Q-App che chiedono il tuo nome a Hub ricevono quello scelto qui. Chiunque può vedere che questi nomi appartengono a un solo account.",
+    "apps_note": "I tuoi nuovi messaggi Q-Chat, e le Q-App che chiedono il tuo nome a Hub, usano quello scelto qui. Chiunque può vedere che questi nomi appartengono a un solo account.",
     "apps_use_earlier_name": "Alcune Q-App aperte usano ancora il nome scelto prima.",
     "list": "i tuoi nomi",
     "load_failed": "Impossibile caricare i tuoi nomi.",

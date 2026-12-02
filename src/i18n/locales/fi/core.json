@@ -25,7 +25,7 @@
     "tooltip_send_disabled": "Tämä on oma profiilisi."
   },
   "account_names": {
-    "apps_note": "Q-Appit, jotka kysyvät nimeäsi Hubilta, saavat tässä valitun nimen. Kuka tahansa näkee, että nämä nimet kuuluvat samaan tiliin.",
+    "apps_note": "Uudet Q-Chat-viestisi ja Q-Appit, jotka kysyvät nimeäsi Hubilta, käyttävät tässä valittua nimeä. Kuka tahansa näkee, että nämä nimet kuuluvat samaan tiliin.",
     "apps_use_earlier_name": "Jotkin avoimet Q-Appit käyttävät yhä aiemmin valitsemaasi nimeä.",
     "list": "nimesi",
     "load_failed": "Nimiäsi ei voitu ladata.",
