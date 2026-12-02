@@ -1115,7 +1115,7 @@
   "thread_posts": "uudet ketjun julkaisut",
   "whats_new": {
     "close": "Sulje uutuudet",
-    "closing_note": "Tämä on uuden Q-Chatin alku. Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
+    "closing_note": "Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
     "comparison": {
       "aria_label": "Vanhan Q-Chatin ja Reticulum Q-Chatin vertailu",
       "body": "Vanha Q-Chat loi hajautetun sosiaalisen viestinnän Qortalin sisälle. Reticulum-versio rakentaa tuon saavutuksen päälle verkon ja käyttöliittymän, jotka on suunniteltu nopeampaan ja vuorovaikutteisempaan päivittäiseen keskusteluun.",
@@ -1124,17 +1124,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Yhteisöjen löytäminen",
-        "legacy": "Jäsenmäärä ja vakiintuneet ryhmätiedot",
-        "reticulum": "Haku, käytännölliset suodattimet, esikatselut ja Group Score"
+        "legacy": "Haku nimen perusteella, jäsenmäärä ja ryhmän tiedot",
+        "reticulum": "Haku nimen ja kuvauksen perusteella, Avoin/Yksityinen-suodatin, lajittelu ja Group Score"
       },
       "live": {
         "area": "Reaaliaikainen viestintä",
-        "legacy": "Keskittyy pysyvään tekstikeskusteluun",
-        "reticulum": "Teksti, maininnat, yksityiskeskustelu, puhelut ja lähiääni"
+        "legacy": "Tekstikeskustelu vastauksineen, reaktioineen ja kuvineen",
+        "reticulum": "Teksti, @here- ja @everyone-maininnat, puhelut ja lähiääni QortalLandissa"
       },
       "organization": {
         "area": "Organisointi",
-        "legacy": "Ryhmä, joka keskittyy yleensä yhteen keskusteluun",
+        "legacy": "Yksi keskustelu ryhmää kohden sekä tiedotteet ja foorumiketjut",
         "reticulum": "Kanavat ja kategoriat saman ryhmän sisällä"
       },
       "title": "Vanhasta Q-Chatista Reticulum Q-Chatiin",
@@ -1144,18 +1144,9 @@
         "reticulum": "Nopeat, reaaliaikaiset Reticulum-keskustelut"
       }
     },
-    "gallery": {
-      "legacy_caption": "Vanha Q-Chat (2022)",
-      "legacy_heart_aria": "Vanhan Q-Chatin juhlistaminen",
-      "legacy_placeholder_aria": "Vanhan Q-Chatin kuvan paikkamerkki",
-      "legacy_placeholder_text": "Vanhan käyttöliittymän kuva tulossa pian",
-      "reticulum_alt": "Reticulum Q-Chatin käyttöliittymä vuonna 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Reticulum Q-Chatin juhlistaminen"
-    },
     "highlights": {
       "calls": {
-        "description": "Aloita kahdenkeskisiä ja ryhmäpuheluita poistumatta Q-Chatista. Ryhmäpuheluihin mahtuu jopa seitsemän henkilöä, ja ne alkavat kompaktissa näkymässä, jonka voi laajentaa milloin tahansa.",
+        "description": "Aloita kahdenkeskisiä ja ryhmäpuheluita poistumatta Q-Chatista. Ryhmäpuheluihin mahtuu jopa 15 henkilöä, ja ne alkavat kompaktissa näkymässä, jonka voi laajentaa milloin tahansa.",
         "title": "Puhelut, jotka eivät ole tiellä"
       },
       "channels": {
@@ -1163,25 +1154,25 @@
         "title": "Yksi yhteisö, monta keskustelua"
       },
       "discovery": {
-        "description": "Uusi Group Score kokoaa omistukset, aktiivisuuden, historian ja yhteisön koon yhdeksi selkeäksi pistemääräksi välillä 0–100 ja auttaa aktiivisia julkisia ryhmiä erottumaan ryhmähaussa ja kutsuissa.",
+        "description": "Group Score kokoaa jäsenten QORT-omistukset, aktiivisuuden, historian ja yhteisön koon yhdeksi pistemääräksi välillä 0–100, jotta näet yhdellä silmäyksellä, paljonko QORTia ryhmän jäsenillä on ja mitkä ryhmät ovat aktiivisia, vakiintuneita ja suuria. Se näkyy Etsi ryhmiä -näkymässä, chatissa jaetuissa ryhmän kutsulinkeissä ja Tietoja ryhmästä -näkymässä.",
         "title": "Löydä yhteisöt taustatietojen kanssa"
       },
       "expiry": {
-        "description": "Valitse, kuinka kauan viestit säilyvät, 24 tunnista viikkoon, tai säilytä ne ilman vanhenemista. Vastaukset, maininnat, liitteet, muokkaus ja monipuolisemmat viestityökalut helpottavat arjen keskustelua.",
+        "description": "Valitse, kuinka kauan viestit säilyvät, yhdestä päivästä kuukauteen, tai säilytä ne ilman vanhenemista. Vastaukset, maininnat, liitteet, muokkaus ja monipuolisemmat viestityökalut helpottavat arjen keskustelua.",
         "title": "Viestit sinun ehdoillasi"
       },
       "network": {
-        "description": "Q-Chat käyttää nyt Reticulumia reaaliaikaisiin keskusteluihin pitäen Qortal-identiteetit ja ryhmäjäsenyyden keskiössä. Viestit tuntuvat välittömiltä, luotettavilta ja Hubiin kuuluvilta.",
+        "description": "Q-Chat käyttää nyt Reticulumia reaaliaikaisiin keskusteluihin pitäen Qortal-identiteetit ja ryhmäjäsenyyden keskiössä. Viestit allekirjoitetaan ja tallennetaan ensin laitteellesi, ja väliin jääneet viestit tulevat muilta verkossa olevilta jäseniltä, kun yhdistät uudelleen.",
         "title": "Nopeampi keskusteluverkko"
       },
       "qortalland": {
-        "description": "Astu uuteen jaettuun sosiaaliseen tilaan, jossa voit tavata muita jäseniä, käyttää tunnelmia ja lähiääntä sekä haastaa muita shakkiin, tammeen tai Qonnect Fouriin, kaiken oman yhteisösi sisältä.",
-        "title": "Esittelyssä QortalLand"
+        "description": "Astu jaettuun sosiaaliseen tilaan, jossa voit tavata muita jäseniä, käyttää mielialoja ja lähiääntä sekä haastaa muita shakkiin, tammeen tai Qonnect Fouriin, kaiken oman yhteisösi sisältä.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Kohokohdat",
-    "intro_body": "Tämä julkaisu yhdistää Qortalin yhteisöidentiteetin Reticulumin nopeuteen. Se on merkittävä kehitysaskel Q-Chatille: nopeampi käyttää, helpompi järjestää ja rakennettu monipuolisempaan yhdessäoloon.",
-    "intro_title": "Uusi perusta Qortal-keskusteluille",
+    "intro_body": "Q-Chat yhdistää Qortalin yhteisöidentiteetin Reticulumin vertaisverkkoon: viestit kulkevat Hubista Hubiin ilman, että jokainen viesti vaatii työtodisteen tai lohkoketjutapahtuman. Se on nopeampi käyttää, helpompi järjestää ja rakennettu monipuolisempaan yhdessäoloon.",
+    "intro_title": "Perusta Qortal-keskusteluille",
     "title": "Mitä uutta Q-Chatissa",
     "version": "Versio {{version}}"
   }
