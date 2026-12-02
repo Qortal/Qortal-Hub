@@ -7219,9 +7219,10 @@ export const ChatGroup = ({
           attachments: reticulumAttachments,
           images,
         });
-        // The parts read as one message: once the queue gives up on one, it
-        // and the rest are not sent after the gap but go back into the
-        // composer (or this channel's draft) to be sent again.
+        // The parts read as one message: once the queue gives up on one, or
+        // drops them at sign-out, what did not go out is not sent after the
+        // gap but goes back into the composer (or this channel's draft) to be
+        // sent again.
         const queuedSends = guardQueuedMessageParts(
           builtParts.map((builtPart) => async () => {
             const {

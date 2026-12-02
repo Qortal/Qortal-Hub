@@ -246,4 +246,31 @@ describe('MessageQueueProvider after the queue is cleared', () => {
     });
     expect(first).toHaveBeenCalledTimes(3);
   });
+
+  it('tells every message it drops, also the one still being sent', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = deferred();
+    const first = vi.fn(() => out.promise);
+    const second = vi.fn(async () => ({ clearQueueOnSuccess: true }));
+    const dropped = [vi.fn(), vi.fn()];
+    const { result } = renderQueue();
+
+    queue(result, first, 'first', 'g1', dropped[0]);
+    queue(result, second, 'second', 'g1', dropped[1]);
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.clearStatesMessageQueueProvider();
+    });
+
+    expect(dropped[0]).toHaveBeenCalledTimes(1);
+    expect(dropped[1]).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      out.reject(new Error('offline'));
+      await new Promise((done) => setTimeout(done, 1000));
+    });
+    // Neither is sent or tried again, nor told a second time.
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(dropped[0]).toHaveBeenCalledTimes(1);
+  });
 });

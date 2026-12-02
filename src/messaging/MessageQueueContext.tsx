@@ -22,14 +22,19 @@ export const MessageQueueProvider = ({ children }) => {
 
   const clearStatesMessageQueueProvider = useCallback(() => {
     setQueueChats({});
+    // Nothing queued is sent or tried again: each message is told, also the
+    // one still being sent.
+    const dropped = messageQueueRef.current;
     messageQueueRef.current = [];
+    dropped.forEach((message) => message.onAbandoned?.());
   }, []);
 
   // Promise-based lock to prevent concurrent executions
   const processingPromiseRef = useRef(Promise.resolve());
 
   // Function to add a message to the queue. `onAbandoned` runs when the
-  // queue gives up on the message (queuedMessageParts).
+  // queue gives up on the message, or drops it when it is cleared
+  // (queuedMessageParts).
   const addToQueue = useCallback(
     (sendMessageFunc, messageObj, type, groupDirectId, onAbandoned?) => {
       const tempId = uid.rnd();

@@ -9,9 +9,13 @@ import { darkTheme } from '../../styles/theme-dark';
 // A real i18n instance, so `t` keeps its identity between renders.
 import '../../i18n/i18n';
 import { MAX_SIZE_MESSAGE } from '../../constants/constants';
-import { MessageQueueProvider } from '../../messaging/MessageQueueContext';
+import {
+  MessageQueueProvider,
+  useMessageQueue,
+} from '../../messaging/MessageQueueContext';
 import { getDefaultStore } from 'jotai';
 import { balanceAtom } from '../../atoms/global';
+import { getChatDraft, groupChannelDraftKey } from '../../utils/chatDrafts';
 import { ChatGroup } from './ChatGroup';
 
 // A text over the size limit, sent from ChatGroup's composer the way Group
@@ -30,6 +34,10 @@ const captured = vi.hoisted(() => ({
   publishCalls: 0,
   // How long the node takes to answer each publish.
   publishDelayMs: 0,
+  // Holds the nth publish (1-based) until released; none by default.
+  holds: {} as Record<number, Promise<void>>,
+  // The message queue, as Group reads it (its sign-out clears it).
+  queue: null as any,
   // Off for an on-chain group.
   reticulumEnabled: true,
   // The CHAT texts an on-chain group sent, in order.
@@ -92,6 +100,8 @@ vi.mock('../../hooks/useReticulumGroupChat', () => {
     openAroundEvent: noop,
     publishEvent: async (event: unknown) => {
       captured.publishCalls += 1;
+      const hold = captured.holds[captured.publishCalls];
+      if (hold) await hold;
       if (captured.publishDelayMs) {
         await new Promise((done) => setTimeout(done, captured.publishDelayMs));
       }
@@ -253,6 +263,8 @@ beforeEach(() => {
   captured.accepts = null;
   captured.publishCalls = 0;
   captured.publishDelayMs = 0;
+  captured.holds = {};
+  captured.queue = null;
   captured.reticulumEnabled = true;
   captured.chatTexts = [];
   captured.keyLoad = null;
@@ -288,6 +300,11 @@ afterEach(() => {
   delete (window as any).sendMessage;
 });
 
+function QueueProbe() {
+  captured.queue = useMessageQueue();
+  return null;
+}
+
 const show = (props: Record<string, unknown> = {}) => {
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -295,6 +312,7 @@ const show = (props: Record<string, unknown> = {}) => {
   root.render(
     <ThemeProvider theme={darkTheme}>
       <MessageQueueProvider>
+        <QueueProbe />
         <ChatGroup
           {...({
             myAddress: ME,
@@ -433,6 +451,34 @@ describe('ChatGroup: a text over the size limit', () => {
     expect(sent).toEqual(words.slice(0, sent.length));
     expect(wordsOf(captured.editor.getJSON())).toEqual(
       words.slice(sent.length)
+    );
+  }, 15000);
+
+  it('keeps the rest of the text when the queue is cleared at sign-out', async () => {
+    let releaseFirst!: () => void;
+    captured.holds[1] = new Promise<void>((done) => {
+      releaseFirst = done;
+    });
+    await showReady();
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.editor.isEmpty);
+    await waitUntil(() => captured.publishCalls === 1);
+
+    // Signing out clears the message queue while the first part is out.
+    captured.queue.clearStatesMessageQueueProvider();
+    releaseFirst();
+    const draft = () =>
+      wordsOfHtml(getChatDraft(ME, groupChannelDraftKey(101, 'general')));
+    await waitUntil(() => !captured.editor.isEmpty || draft().length > 0, 3000);
+
+    expect(captured.published).toHaveLength(1);
+    const sent = sentDocs().flatMap(wordsOf);
+    expect(sent).toEqual(ALL_WORDS.slice(0, sent.length));
+    // The rest waits in the composer, or in the channel's draft.
+    const inComposer = wordsOf(captured.editor.getJSON());
+    expect(inComposer.length ? inComposer : draft()).toEqual(
+      ALL_WORDS.slice(sent.length)
     );
   }, 15000);
 

@@ -126,6 +126,67 @@ describe('guardQueuedMessageParts', () => {
     );
   });
 
+  describe('when the queue is cleared (sign-out)', () => {
+    it('keeps what did not go out once the part still out went through', async () => {
+      let release!: () => void;
+      const held = new Promise<void>((done) => {
+        release = done;
+      });
+      const sends = [0, 1, 2].map((index) =>
+        vi.fn(async () => {
+          if (index === 0) await held;
+          return {};
+        })
+      );
+      const keepUnsent = vi.fn();
+      const queue = queueParts(sends, keepUnsent);
+      await waitFor(() => expect(sends[0]).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        queue.current.clearStatesMessageQueueProvider();
+      });
+      expect(keepUnsent).not.toHaveBeenCalled();
+      await act(async () => {
+        release();
+      });
+
+      await waitFor(() =>
+        expect(keepUnsent).toHaveBeenCalledExactlyOnceWith(1)
+      );
+      expect(sends.map((send) => send.mock.calls.length)).toEqual([1, 0, 0]);
+    });
+
+    it('keeps the part that was waiting to be tried again, and the rest', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const sends = [0, 1].map((index) =>
+        vi.fn(async () => {
+          if (index === 0) throw new Error('offline');
+          return {};
+        })
+      );
+      const keepUnsent = vi.fn();
+      const queue = queueParts(sends, keepUnsent);
+      await waitFor(() =>
+        expect(rowStatuses(queue.current.queueChats)).toEqual({
+          'part-0': 'failed',
+          'part-1': 'pending',
+        })
+      );
+
+      act(() => {
+        queue.current.clearStatesMessageQueueProvider();
+      });
+
+      expect(keepUnsent).toHaveBeenCalledExactlyOnceWith(0);
+      // Not tried again once the wait between attempts is over.
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 1000));
+      });
+      expect(sends.map((send) => send.mock.calls.length)).toEqual([1, 0]);
+      expect(keepUnsent).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('leaves a message that was not split as it is', () => {
     const send = vi.fn(async () => ({}));
     expect(guardQueuedMessageParts([send], null)).toEqual([{ send }]);
