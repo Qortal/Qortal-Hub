@@ -61,10 +61,13 @@ type OpenedKeyFileOutcome =
 
 /**
  * Files already opened, by account and file version, so a reload downloads
- * only what changed. It holds opened keys: its owner clears it on lock,
- * sign-out and account switch.
+ * only what changed (nor again a version too large to be a key file). It
+ * holds opened keys: its owner clears it on lock, sign-out and account switch.
  */
-export type GroupKeyFileCache = Map<string, OpenedKeyFileOutcome>;
+export type GroupKeyFileCache = Map<
+  string,
+  OpenedKeyFileOutcome | { kind: 'too_large' }
+>;
 
 export type LoadGroupKeyUnionOptions = {
   account: string;
@@ -80,6 +83,42 @@ const KEY_FILE_FETCH_TIMEOUT_MS = 60_000;
  * 65,000; anything far larger isn't read, so a huge upload can't stall Hub.
  */
 export const KEY_FILE_MAX_CHARS = 16 * 1024 * 1024;
+
+/** A file larger than KEY_FILE_MAX_CHARS: not read. */
+const TOO_LARGE = Symbol('too large');
+
+/**
+ * Reads a key file's text, and stops downloading it as soon as it passes
+ * KEY_FILE_MAX_CHARS. Core sends base64 with no length (compressed when it
+ * can), so the text is counted as it comes.
+ */
+const readKeyFileText = async (
+  response: Response
+): Promise<string | typeof TOO_LARGE> => {
+  const length = Number(response.headers?.get?.('content-length'));
+  if (Number.isFinite(length) && length > KEY_FILE_MAX_CHARS) {
+    await response.body?.cancel().catch(() => undefined);
+    return TOO_LARGE;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let chars = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    const part = done
+      ? decoder.decode()
+      : decoder.decode(value, { stream: true });
+    parts.push(part);
+    chars += part.length;
+    if (chars > KEY_FILE_MAX_CHARS) {
+      await reader.cancel().catch(() => undefined);
+      return TOO_LARGE;
+    }
+    if (done) return parts.join('');
+  }
+};
 
 /**
  * Fetches and reads one answer, with one time limit for both: a node that
@@ -233,12 +272,18 @@ export async function loadGroupKeyUnion(
 
   const openWithCache = async (
     meta: { publisher: string; identifier: string; publishedAt: number },
-    getData: () => Promise<string | null>
+    getData: () => Promise<string | typeof TOO_LARGE | null>
   ): Promise<OpenedKeyFileOutcome | null> => {
     const cacheKey = `${account}|${meta.publisher}|${meta.identifier}|${meta.publishedAt}`;
     const cached = cache?.get(cacheKey);
-    if (cached) return cached;
+    // A version too large to be a key file isn't downloaded again; it stays
+    // a failed read, never "not in the file".
+    if (cached) return cached.kind === 'too_large' ? null : cached;
     const data = await getData();
+    if (data === TOO_LARGE) {
+      if (isCurrent()) cache?.set(cacheKey, { kind: 'too_large' });
+      return null;
+    }
     if (!data) return null;
     const outcome = await openKeyFileData(data, meta);
     if (isCurrent()) cache?.set(cacheKey, outcome);
@@ -360,21 +405,13 @@ export async function loadGroupKeyUnion(
     try {
       outcome = await openWithCache(meta, async () => {
         if (keptCopy) return keptCopy.data;
-        const text = await fetchWithTimeout(
+        // Too large to be a key file: not read past the limit (a failed
+        // read, never "not in the file").
+        return fetchWithTimeout(
           `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(meta.publisher)}/${encodeURIComponent(identifier)}?encoding=base64&rebuild=true`,
           KEY_FILE_FETCH_TIMEOUT_MS,
-          async (response) => {
-            if (!response.ok) return null;
-            const length = Number(response.headers?.get?.('content-length'));
-            if (Number.isFinite(length) && length > KEY_FILE_MAX_CHARS)
-              return null;
-            return response.text();
-          }
+          async (response) => (response.ok ? readKeyFileText(response) : null)
         );
-        // Too large to be a key file: not read (a failed read, never "not in
-        // the file").
-        if (!text || text.length > KEY_FILE_MAX_CHARS) return null;
-        return text;
       });
     } catch {
       outcome = null;

@@ -464,11 +464,7 @@ describe('requests that never end or are too large', () => {
       'fetch',
       vi.fn((url: string) =>
         url.includes('/arbitrary/DOCUMENT_PRIVATE/')
-          ? Promise.resolve({
-              ok: true,
-              headers: new Headers(),
-              text: () => new Promise<string>(() => undefined),
-            } as unknown as Response)
+          ? Promise.resolve(new Response(new ReadableStream<Uint8Array>()))
           : realFetch(url)
       )
     );
@@ -485,4 +481,92 @@ describe('requests that never end or are too large', () => {
     expect(result.status).toBe('network');
     expect(decrypt).not.toHaveBeenCalled();
   });
+
+  // A key file sent the way Core sends `?encoding=base64`: in pieces, as they
+  // are read, with no length (or, compressed, the compressed length).
+  const PIECE = 1024 * 1024;
+  const serveKeyFileOf = (size: number, headers: Record<string, string>) => {
+    const sent = { bytes: 0, cancelled: false };
+    const piece = new TextEncoder().encode('A'.repeat(PIECE));
+    const realFetch = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (!url.includes('/arbitrary/DOCUMENT_PRIVATE/'))
+          return realFetch(url);
+        fetched.push(url);
+        let bytes = 0;
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (bytes >= size) {
+                controller.close();
+                return;
+              }
+              const next = piece.subarray(0, Math.min(PIECE, size - bytes));
+              bytes += next.length;
+              sent.bytes += next.length;
+              controller.enqueue(next);
+            },
+            cancel() {
+              sent.cancelled = true;
+            },
+          },
+          { highWaterMark: 0 }
+        );
+        return Promise.resolve(new Response(body, { headers }));
+      })
+    );
+    return sent;
+  };
+
+  it.each<{ how: string; headers: Record<string, string> }>([
+    { how: 'with no length', headers: {} },
+    {
+      how: 'compressed, with a smaller length',
+      headers: { 'content-length': String(PIECE) },
+    },
+  ])(
+    'a file larger than the limit sent $how is not downloaded past the limit',
+    async ({ headers }) => {
+      search = [publish('Admin One', 200)];
+      const sent = serveKeyFileOf(40 * PIECE, headers);
+      const result = await load();
+      expect(result.status).toBe('network');
+      expect(decrypt).not.toHaveBeenCalled();
+      expect(sent.bytes).toBeLessThanOrEqual(KEY_FILE_MAX_CHARS + PIECE);
+      expect(sent.cancelled).toBe(true);
+    },
+    60_000
+  );
+
+  it('a file version larger than the limit is not downloaded again', async () => {
+    search = [publish('Admin One', 200)];
+    serveKeyFileOf(KEY_FILE_MAX_CHARS + PIECE, {});
+    const downloads = () =>
+      fetched.filter((url) => url.includes('/arbitrary/DOCUMENT_PRIVATE/'));
+    const cache = new Map();
+    expect((await load('g', { cache })).status).toBe('network');
+    // Still "couldn't check", without a second download.
+    expect((await load('g', { cache })).status).toBe('network');
+    expect(downloads()).toHaveLength(1);
+    // A new version of the file is downloaded.
+    search = [publish('Admin One', 300)];
+    expect((await load('g', { cache })).status).toBe('network');
+    expect(downloads()).toHaveLength(2);
+  }, 60_000);
+
+  it('a file of exactly the limit, sent in pieces, is read whole', async () => {
+    search = [publish('Admin One', 200)];
+    const sent = serveKeyFileOf(KEY_FILE_MAX_CHARS, {});
+    decrypt.mockImplementationOnce(async () => ({
+      data: btoa(JSON.stringify({ '1': { messageKey: messageKey(1) } })),
+      count: 1,
+    }));
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(numbers(result)).toEqual([1]);
+    expect(decrypt.mock.calls[0][0]).toHaveLength(KEY_FILE_MAX_CHARS);
+    expect(sent.cancelled).toBe(false);
+  }, 60_000);
 });
