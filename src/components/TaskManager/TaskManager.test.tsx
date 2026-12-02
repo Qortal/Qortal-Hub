@@ -163,6 +163,12 @@ const openWindow = () => {
   return screen.getByRole('dialog', { name: 'Ongoing transactions' });
 };
 
+/** A press outside counts once the open window has settled (a tick). */
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
 /** The bar's button, whatever its state says. */
 const barButton = () =>
   screen.getByRole('button', { name: /^Ongoing transactions/ });
@@ -782,17 +788,75 @@ describe('opening', () => {
     expect(openWindow()).toBeTruthy();
   });
 
-  it('stays open when Hub is used elsewhere', () => {
+  it('closes on a press anywhere else in Hub, which stays usable beside it', async () => {
     renderTasks([nameRecord]);
     const dialog = openWindow();
-    fireEvent.mouseDown(document.body);
-    fireEvent.click(document.body);
-    expect(screen.getByRole('dialog')).toBe(dialog);
+    await settle();
+    expect(dialog.contains(document.activeElement)).toBe(true);
     // Beside Hub, not over it: the rest stays usable and readable.
-    expect(
-      screen.getByRole('button', { name: /^Ongoing transactions/ })
-    ).toBeTruthy();
     expect(document.querySelector('[aria-hidden="true"] button')).toBeNull();
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(barButton()).toBeTruthy();
+    // The keyboard isn't pulled back to the button.
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('stays open on a press inside it, and its button still closes and opens it', async () => {
+    node.txs = { [SIG_NAME]: 'hang' };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    await settle();
+    const row = rowButton(dialog, 'Registering name Publisher');
+    fireEvent.pointerDown(row);
+    fireEvent.click(row);
+    const details = within(dialog).getByRole('region');
+    fireEvent.pointerDown(details);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    fireEvent.pointerDown(barButton());
+    fireEvent.click(barButton());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.pointerDown(barButton());
+    fireEvent.click(barButton());
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    await settle();
+    fireEvent.pointerDown(barButton());
+    fireEvent.click(barButton());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Hub shows a Q-App in a webview; an iframe is the same to the window.
+  it.each(['webview', 'iframe'])(
+    'closes on a click in a Q-App (%s)',
+    async (tag) => {
+      renderTasks([nameRecord]);
+      openWindow();
+      const frame = document.createElement(tag);
+      frame.tabIndex = 0;
+      document.body.appendChild(frame);
+      try {
+        frame.focus();
+        expect(document.activeElement).toBe(frame);
+        fireEvent.blur(window);
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        // The Q-App keeps the keyboard.
+        expect(document.activeElement).toBe(frame);
+      } finally {
+        frame.remove();
+      }
+    }
+  );
+
+  it('stays open when Hub itself loses focus to another program', async () => {
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    fireEvent.blur(window);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(screen.getByRole('dialog')).toBe(dialog);
   });
 
   it('closes on Escape', async () => {

@@ -1,4 +1,5 @@
 import {
+  ClickAwayListener,
   IconButton,
   Paper,
   Popper,
@@ -75,7 +76,7 @@ export const TaskManager = ({
   const [txList, setTxList] = useAtom(txListAtom);
   const [userInfo] = useAtom(userInfoAtom);
   // The window: beside Hub, not over it. Only the button opens it; a new
-  // task never does.
+  // task never does. A click anywhere else in Hub closes it.
   const [windowOpen, setWindowOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   // The keyboard goes into the window as it opens, so Escape closes it.
@@ -142,6 +143,35 @@ export const TaskManager = ({
     showWindow(false);
     buttonRef.current?.focus();
   };
+  // Closed by a click elsewhere, the keyboard stays where the click put it.
+  const handleClickAway = () => {
+    showWindow(false);
+  };
+  const clickAwayRef = useRef(handleClickAway);
+  clickAwayRef.current = handleClickAway;
+
+  // A click in a Q-App (its webview, or an iframe) reaches Hub only as
+  // Hub's page losing focus to it.
+  useEffect(() => {
+    if (!popoverOpen) return;
+    let timer: number | undefined;
+    const onBlur = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const focused = document.activeElement;
+        if (
+          focused instanceof HTMLIFrameElement ||
+          focused?.tagName === 'WEBVIEW'
+        )
+          clickAwayRef.current();
+      }, 0);
+    };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      window.clearTimeout(timer);
+    };
+  }, [popoverOpen]);
 
   /**
    * A sent transaction (useSentTransactions) is done once it is in a block,
@@ -558,40 +588,50 @@ export const TaskManager = ({
         // Under Hub's dialogs and its lock screen, over the page.
         sx={{ zIndex: theme.zIndex.modal - 1 }}
       >
-        <Paper
-          aria-label={t('core:message.generic.ongoing_transactions', {
-            postProcess: 'capitalizeFirstChar',
-          })}
-          elevation={0}
-          ref={windowRef}
-          role="dialog"
-          tabIndex={-1}
-          sx={{
-            ...windowPaperSx(theme),
-            display: 'flex',
-            flexDirection: 'column',
-            maxHeight: 'min(560px, 75vh)',
-            maxWidth: 'calc(100vw - 16px)',
-            outline: 'none',
-            overflow: 'hidden',
-            width: 'min(400px, calc(100vw - 16px))',
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            // Only this window: Hub's own Escape (leaving Home's editing)
-            // doesn't hear it.
-            event.stopPropagation();
-            handleClosePopover();
+        {/* A press anywhere else in Hub closes it; its button toggles it. */}
+        <ClickAwayListener
+          mouseEvent="onPointerDown"
+          touchEvent={false}
+          onClickAway={(event) => {
+            if (buttonRef.current?.contains(event.target as Node)) return;
+            handleClickAway();
           }}
         >
-          <TransactionsPanel
-            height={chain.height}
-            reads={chain.reads}
-            txList={txList}
-            onClose={handleClosePopover}
-            onRetry={chain.refresh}
-          />
-        </Paper>
+          <Paper
+            aria-label={t('core:message.generic.ongoing_transactions', {
+              postProcess: 'capitalizeFirstChar',
+            })}
+            elevation={0}
+            ref={windowRef}
+            role="dialog"
+            tabIndex={-1}
+            sx={{
+              ...windowPaperSx(theme),
+              display: 'flex',
+              flexDirection: 'column',
+              maxHeight: 'min(560px, 75vh)',
+              maxWidth: 'calc(100vw - 16px)',
+              outline: 'none',
+              overflow: 'hidden',
+              width: 'min(400px, calc(100vw - 16px))',
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              // Only this window: Hub's own Escape (leaving Home's editing)
+              // doesn't hear it.
+              event.stopPropagation();
+              handleClosePopover();
+            }}
+          >
+            <TransactionsPanel
+              height={chain.height}
+              reads={chain.reads}
+              txList={txList}
+              onClose={handleClosePopover}
+              onRetry={chain.refresh}
+            />
+          </Paper>
+        </ClickAwayListener>
       </Popper>
     </>
   );
