@@ -1291,6 +1291,66 @@ describe("admins' own sync between their Hubs", () => {
     ).toBe(true);
     expect(atAlice.currentAdminSyncPeers(GROUP_ID)).toContain(carol.presence);
   });
+
+  it("keeps an admin's Hub in admins' sync while Core can't say, and drops it once Core says no or no bound lease names it", async () => {
+    const { alice, carol, admins, hub } = twoHubs();
+    const atAlice = hub(alice).manager as any;
+    const range = { a: alice.address, s: 'e'.repeat(32), from: 1, to: 1 };
+    hub(alice).db.recordAdminAuthorStream(GROUP_ID, range.a, range.s, 'event');
+    admins.add(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(await atAlice.isAdminHubPeer(GROUP_ID, carol.presence)).toBe(true);
+    atAlice.noteAdminSyncPeer(GROUP_ID, carol.presence);
+    // Core can't be asked (syncing, restarting): her Hub is left out of the
+    // candidates until Core confirms it again, but not dropped.
+    const askCore = atAlice.validateGroupAdmin;
+    atAlice.validateGroupAdmin = async () => {
+      throw new Error('Core is syncing');
+    };
+    atAlice.groupAdminValidationCache.clear();
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    await settle(300);
+    expect(atAlice.currentAdminSyncPeers(GROUP_ID)).toContain(carol.presence);
+    atAlice.validateGroupAdmin = askCore;
+    atAlice.groupAdminValidationUnavailableUntil.clear();
+    expect(
+      await waitFor(() =>
+        atAlice
+          .getAuthorGapRepairCandidates(GROUP_ID, range)
+          .includes(carol.presence)
+      )
+    ).toBe(true);
+    // Core says she isn't an admin: dropped.
+    admins.delete(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    expect(
+      await waitFor(
+        () => !atAlice.currentAdminSyncPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+    // An admin again, and then no bound lease names her Hub: dropped.
+    admins.add(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(await atAlice.isAdminHubPeer(GROUP_ID, carol.presence)).toBe(true);
+    atAlice.noteAdminSyncPeer(GROUP_ID, carol.presence);
+    const leases = atAlice.getAccountEndpointLeasesForRouting.bind(atAlice);
+    atAlice.getAccountEndpointLeasesForRouting = () =>
+      leases().filter((lease: any) => lease.address !== carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    expect(
+      await waitFor(
+        () => !atAlice.currentAdminSyncPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+  });
 });
 
 // What differed on real Hubs (live test, 2026-12-02): a member made an admin

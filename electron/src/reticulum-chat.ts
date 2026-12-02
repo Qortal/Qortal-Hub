@@ -37965,11 +37965,18 @@ export class ReticulumChatManager extends EventEmitter {
     });
   }
 
+  /**
+   * Asks Core about a Hub that took part in admins' own sync: dropped once
+   * Core says its accounts aren't admins, or no bound lease names it any
+   * more. While Core can't say, it stays (left out of the candidates until
+   * Core confirms it).
+   */
   private async recheckAdminSyncPeer(
     groupId: number,
     peer: string
   ): Promise<void> {
-    if (await this.isAdminHubPeer(groupId, peer)) return;
+    const status = await this.adminHubPeerStatus(groupId, peer);
+    if (status === 'admin' || status === 'unknown') return;
     this.adminSyncPeers.get(groupId)?.delete(peer);
   }
 
@@ -38055,6 +38062,19 @@ export class ReticulumChatManager extends EventEmitter {
     groupId: number,
     peer: string
   ): Promise<boolean> {
+    return (await this.adminHubPeerStatus(groupId, peer)) === 'admin';
+  }
+
+  /**
+   * What Core says of the accounts bound leases name for a Hub: `admin` when
+   * one of them administers the group, `not_admin` when none does,
+   * `unknown` when Core couldn't say for one, `no_lease` when no bound lease
+   * names the Hub.
+   */
+  private async adminHubPeerStatus(
+    groupId: number,
+    peer: string
+  ): Promise<ReticulumChatAdminValidationStatus | 'no_lease'> {
     const addresses = [
       ...new Set(
         this.boundAccountEndpointLeases()
@@ -38066,11 +38086,14 @@ export class ReticulumChatManager extends EventEmitter {
           .filter((address) => isValidQortalAddress(address))
       ),
     ].slice(0, 4);
+    if (addresses.length === 0) return 'no_lease';
+    let unknown = false;
     for (const address of addresses) {
-      if ((await this.getCoreGroupAdminStatus(groupId, address)) === 'admin')
-        return true;
+      const status = await this.getCoreGroupAdminStatus(groupId, address);
+      if (status === 'admin') return 'admin';
+      if (status === 'unknown') unknown = true;
     }
-    return false;
+    return unknown ? 'unknown' : 'not_admin';
   }
 
   /** Sends one wire straight to each Hub, once; how many took it. */
