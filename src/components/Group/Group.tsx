@@ -1690,6 +1690,10 @@ export const Group = ({
           getGroupNotificationStore,
           globalNotifFormRef.current
         );
+        // Reading each group's settings takes a while. Whatever superseded
+        // this refresh (Reticulum chat turned off, a newer refresh) writes the
+        // badge itself, and this number is stale by then.
+        if (refreshWasSuperseded()) return true;
         void window.reticulumChat?.updateMentionBadge?.(totalBadge);
         return true;
       } catch (error) {
