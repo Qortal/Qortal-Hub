@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} persone chiedono di unirsi a {{group}}",
     "many_asked_while_away_one": "{{count}} persona ha chiesto di unirsi a {{group}} mentre eri via",
     "many_asked_while_away_other": "{{count}} persone hanno chiesto di unirsi a {{group}} mentre eri via",
-    "waiting_for_key": "{{name}} aspetta la chiave del gruppo in {{group}}"
+    "waiting_for_key": "{{name}} aspetta la chiave del gruppo in {{group}}. Puoi creare una nuova chiave nel pannello di amministrazione del gruppo."
   },
   "action": {
     "add_promotion": "aggiungi promozione",
@@ -111,6 +111,60 @@
     "maximum": "ritardo massimo del blocco",
     "minimum": "ritardo del blocco minimo"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Un canale che solo gli amministratori possono leggere richiede prima la chiave degli amministratori.",
+    "admins_only_off": "Invia questo messaggio solo agli amministratori del gruppo",
+    "admins_only_on": "Solo amministratori: solo gli amministratori del gruppo vedranno questo messaggio. Fai clic per inviarlo a tutti.",
+    "admins_only_toggle": "Solo amministratori",
+    "composer_admins_only": "Messaggio agli amministratori (solo gli amministratori lo vedranno)",
+    "seal_failed": "Non è stato possibile cifrarlo, quindi non è stato inviato.",
+    "send_wait": {
+      "awaiting_key": "La nuova chiave del gruppo non è arrivata in tempo, quindi non è stato inviato nulla.",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi non è stato inviato nulla.",
+      "checking": "Hub sta ancora ottenendo la chiave del gruppo, quindi non è stato inviato nulla. Riprova tra un momento.",
+      "locked": "Hub è bloccato. Sbloccalo per inviare questo.",
+      "newest_key_not_current": "La chiave più recente non è più pubblicata da un amministratore attuale, quindi non è stato inviato nulla. Un amministratore attuale deve creare una nuova chiave nel pannello di amministrazione del gruppo.",
+      "no_admin_key": "Non hai ancora la chiave degli amministratori, quindi non è stato inviato nulla.",
+      "no_file": "La chiave del gruppo non è stata trovata, quindi non è stato inviato nulla.",
+      "not_covered": "Potrai inviare qui quando un amministratore ti avrà aggiunto alla chiave del gruppo. Non è stato inviato nulla.",
+      "privacy_unknown": "Hub sta ancora verificando se questo gruppo è privato, quindi non è stato inviato nulla."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "solo amministratori",
+    "admins_only_tooltip": "Solo gli amministratori del gruppo possono leggerlo",
+    "find_groups_encrypted": "Gruppo privato, crittografia end-to-end",
+    "header": {
+      "encrypted": "Crittografia end-to-end",
+      "encrypted_tooltip": "I messaggi di questo gruppo vengono crittografati sul tuo dispositivo. Solo i suoi membri possono leggerli. Foto e file non vengono ancora crittografati.",
+      "no_file": "Ancora nessuna chiave del gruppo",
+      "no_file_tooltip": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono inviare messaggi finché un amministratore non la crea.",
+      "not_covered": "In attesa della chiave del gruppo",
+      "not_covered_tooltip": "La chiave del gruppo più recente non ti include ancora, quindi qui non puoi inviare messaggi finché un amministratore non ti aggiunge.",
+      "not_encrypted_yet": "Non ancora crittografato",
+      "not_encrypted_yet_tooltip": "I messaggi di questo gruppo non sono ancora crittografati. Un amministratore può attivare la crittografia."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Questo messaggio è stato inviato senza crittografia."
+    },
+    "not_covered": "Potrai leggere e scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
+    "notice": {
+      "awaiting_key": "Recupero della nuova chiave del gruppo…",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi qui non si possono ancora inviare messaggi.",
+      "checking": "Verifica della chiave del gruppo…",
+      "locked": "Hub è bloccato. Sbloccalo per inviare messaggi qui.",
+      "newest_key_not_current_admin": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave del gruppo per inviare messaggi qui.",
+      "newest_key_not_current_admin_key": "La chiave degli amministratori più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave degli amministratori per inviare messaggi solo per amministratori.",
+      "newest_key_not_current_member": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale, quindi qui non si possono inviare messaggi finché un amministratore attuale non crea una nuova chiave nel pannello di amministrazione del gruppo.",
+      "no_admin_key_ask": "I messaggi solo per amministratori richiedono la chiave degli amministratori. Un altro amministratore può aggiungerti.",
+      "no_admin_key_create": "I messaggi solo per amministratori richiedono una chiave degli amministratori, e questo gruppo non ne ha ancora una.",
+      "no_admin_key_member": "Solo gli amministratori del gruppo possono inviare messaggi solo per amministratori.",
+      "no_file": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Puoi creare la chiave del gruppo o cercarla di nuovo.",
+      "no_file_member": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Un amministratore deve crearla.",
+      "not_covered": "Potrai scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
+      "privacy_unknown": "Verifica se questo gruppo è privato…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "Quest'area è disponibile per gli amministratori del gruppo.",
     "admins_only_access": "Solo gli amministratori e il proprietario del gruppo possono accedere.",
@@ -189,6 +243,7 @@
     "leave_call": "Esci dalla chiamata",
     "load_channels_failed": "Impossibile completare il caricamento dei canali della chat Reticulum",
     "message_placeholder": "Messaggio al canale...",
+    "no_longer_member": "Non sei più membro di questo gruppo, quindi non puoi inviare messaggi qui.",
     "no_results": "Nessun risultato",
     "no_users_hidden": "Nessun utente nascosto",
     "not_specified": "Non specificato",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "impossibile verificare la chiave del gruppo.",
+    "getting_new_admin_key": "recupero della nuova chiave degli amministratori…",
     "getting_new_key": "recupero della nuova chiave del gruppo…"
   },
   "context_menu": {
@@ -547,7 +603,6 @@
     "close_preview": "Chiudi l'anteprima del gruppo",
     "copied": "Copiato",
     "copy_owner_address": "Copia l'indirizzo del proprietario",
-    "encrypted_group": "Gruppo cifrato con Reticulum",
     "filter_open": "Aperto",
     "filter_private": "Privato",
     "join_error": "Impossibile unirsi a questo gruppo. Riprova.",
@@ -1089,6 +1144,26 @@
       "title": "Benvenuto in Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Questo messaggio non è stato crittografato, quindi non è stato inviato.",
+      "send_failed": "Impossibile inviare questo messaggio. Riprova.",
+      "too_large": "Questo messaggio è troppo lungo."
+    },
+    "waiting": {
+      "awaiting_key": "Recupero della nuova chiave del gruppo…",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi non si può ancora inviare nulla.",
+      "checking": "Recupero della chiave del gruppo…",
+      "locked": "Hub è bloccato. Sbloccalo per inviare messaggi.",
+      "newest_key_not_current": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale, quindi non si può inviare nulla finché un amministratore attuale non crea una nuova chiave nel pannello di amministrazione del gruppo.",
+      "newest_key_not_current_admin": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave del gruppo per inviare qui.",
+      "no_admin_key": "La chiave degli amministratori non è ancora disponibile, quindi non si può inviare nulla.",
+      "no_file": "La chiave del gruppo non è stata trovata, quindi non si può ancora inviare nulla. Puoi creare la chiave del gruppo.",
+      "no_file_member": "La chiave del gruppo non è stata trovata, quindi non si può ancora inviare nulla. Un amministratore deve crearla.",
+      "not_covered": "Potrai chattare qui quando un amministratore ti aggiungerà alla chiave del gruppo.",
+      "privacy_unknown": "Verifica in corso che questo gruppo sia privato…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} azione",
     "actions_badge_other": "{{count}} azioni",
@@ -1224,6 +1299,12 @@
       "discovery": {
         "description": "Il nuovo Group Score riunisce partecipazioni, attività, cronologia e dimensione della community in un unico punteggio chiaro da 0 a 100, aiutando i gruppi pubblici attivi a distinguersi nella ricerca dei gruppi e negli inviti.",
         "title": "Scopri le community con il giusto contesto"
+      },
+      "encryption": {
+        "description": "I messaggi diretti e i gruppi privati ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un messaggio diretto passa alla crittografia quando l'Hub dell'altra persona può leggere i messaggi crittografati, e un gruppo privato quando un amministratore attiva la crittografia. Foto e file non sono ancora crittografati.",
+        "description_dm_only": "I messaggi diretti ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un messaggio diretto passa alla crittografia quando l'Hub dell'altra persona può leggere i messaggi crittografati. Foto e file non sono ancora crittografati.",
+        "description_group_only": "I gruppi privati ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un gruppo privato passa alla crittografia quando un amministratore la attiva. Foto e file non sono ancora crittografati.",
+        "title": "Conversazioni private, crittografate"
       },
       "expiry": {
         "description": "Scegli per quanto tempo conservare i messaggi, da 24 ore a una settimana, oppure mantienili senza scadenza. Risposte, menzioni, allegati, modifica e strumenti di messaggio più ricchi rendono più semplice la chat di ogni giorno.",

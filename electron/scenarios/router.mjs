@@ -45,6 +45,24 @@ export const REQUIRED_BRIDGE_SURFACE = [
 ];
 
 /**
+ * Resource requests the reader starts: it opens the link with the signed
+ * request in `authMessage`, and the provider registers the bytes under the
+ * reader's transfer id only then (the real bridge calls the provider
+ * manager's `authorizeResource`). Every one of these is matched by that id.
+ * Only history pages were modelled at first, so a second event from one
+ * author (fetched by a linked event request after its notice) and an
+ * author's manifest never arrived over this transport.
+ */
+const REQUESTER_INITIATED_AUTH_TYPES = new Set([
+  'RETICULUM_CHAT_HISTORY_PAGE_REQUEST',
+  'RETICULUM_CHAT_LINKED_EVENT_REQUEST',
+  'RETICULUM_CHAT_AUTHOR_MANIFEST_REQUEST',
+  'RETICULUM_CHAT_LINKED_AUTHOR_RANGE_REQUEST',
+  'RETICULUM_CHAT_DM_PAGE_REQUEST',
+  'RETICULUM_QORTAL_LAND_CHAT_REQUEST',
+]);
+
+/**
  * By default every Hub is every other Hub's overlay neighbour. A scenario
  * that needs a path through relays declares links with `link(a, b)`: from
  * then on a fanout reaches only a Hub's linked neighbours. A send to one
@@ -82,6 +100,7 @@ export function createRouter() {
     resourceOffers: 0,
     resourceReceived: 0,
     historyPageRequests: 0,
+    requesterInitiated: 0,
     dropped: 0,
   };
 
@@ -250,9 +269,12 @@ export function createRouter() {
       // wire kind here was silently ignored, so the provider never registered
       // anything and every page request failed `unknown-resource`.
       const authType = String(payload?.authMessage?.type || '');
-      const pageRequest = authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST';
+      const pageRequest = REQUESTER_INITIATED_AUTH_TYPES.has(authType);
       if (pageRequest) {
-        stats.historyPageRequests += 1;
+        stats.requesterInitiated += 1;
+        if (authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST') {
+          stats.historyPageRequests += 1;
+        }
         const providerManager = managersByPresence.get(
           String(payload?.peerPresenceHash || '').toLowerCase()
         );

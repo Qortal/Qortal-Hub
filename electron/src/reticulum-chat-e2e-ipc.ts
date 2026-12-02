@@ -49,6 +49,8 @@ export type ReticulumChatE2eIpcManager = {
     added?: ReticulumChatE2eKeysAdded;
   };
   getE2eGroupIds(): number[];
+  /** The same groups, and whether sealed events of each were stored here. */
+  getE2eGroupRecords?(): Array<{ groupId: number; envelopeStored: boolean }>;
   markE2eGroup(
     groupId: number,
     reason: MarkReason
@@ -356,7 +358,19 @@ export function registerReticulumChatE2eIpc(
       return { success: false, groupIds: [], error: 'not_running' };
     }
     try {
-      return { success: true, groupIds: manager.getE2eGroupIds() };
+      // One read for both lists. A manager without the records (none in this
+      // build) answers the IDs alone: the flag is then unknown.
+      if (typeof manager.getE2eGroupRecords !== 'function') {
+        return { success: true, groupIds: manager.getE2eGroupIds() };
+      }
+      const records = manager.getE2eGroupRecords();
+      return {
+        success: true,
+        groupIds: records.map((record) => record.groupId),
+        envelopeStoredGroupIds: records
+          .filter((record) => record.envelopeStored)
+          .map((record) => record.groupId),
+      };
     } catch {
       return { success: false, groupIds: [], error: 'read_failed' };
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildReticulumEditReference,
   buildReticulumInitialHistoryState,
   reticulumHistoryEnvelopeNeedsRefresh,
   reticulumPayloadStateNeedsRefresh,
@@ -380,5 +381,53 @@ describe('reticulumPayloadStateNeedsRefresh', () => {
     );
     expect(reticulumPayloadStateNeedsRefresh('opened', 'opened')).toBe(false);
     expect(reticulumPayloadStateNeedsRefresh(undefined, 'opened')).toBe(false);
+  });
+});
+
+describe('buildReticulumEditReference', () => {
+  it('keeps the edit\'s own payload state and "Not encrypted" mark, never the payload\'s', () => {
+    const edit = message('edit-1', {
+      eventType: 'edit',
+      chatReference: 'message-1',
+      reticulumChat: true,
+      reticulumPayloadState: 'plain',
+      isNotEncrypted: true,
+      decryptedData: {
+        messageText: 'changed',
+        // A payload can't set either.
+        reticulumPayloadState: 'opened',
+        isNotEncrypted: false,
+      },
+    });
+    expect(buildReticulumEditReference(edit)).toMatchObject({
+      messageText: 'changed',
+      reticulumPayloadState: 'plain',
+      isNotEncrypted: true,
+    });
+    const sealed = buildReticulumEditReference({
+      ...edit,
+      reticulumPayloadState: 'opened',
+      isNotEncrypted: false,
+    });
+    expect(sealed).toMatchObject({
+      reticulumPayloadState: 'opened',
+      isNotEncrypted: false,
+    });
+  });
+
+  it('leaves both out when the chat set neither', () => {
+    const reference = buildReticulumEditReference(
+      message('edit-2', {
+        eventType: 'edit',
+        reticulumPayloadState: 'forged',
+        decryptedData: {
+          messageText: 'x',
+          reticulumPayloadState: 'plain',
+          isNotEncrypted: true,
+        },
+      })
+    );
+    expect(reference).not.toHaveProperty('reticulumPayloadState');
+    expect(reference).not.toHaveProperty('isNotEncrypted');
   });
 });

@@ -12,6 +12,8 @@ import {
   type GroupKeyPromptReason,
 } from './groupKeyPrompt';
 import { GroupKeyPublishButton } from './GroupKeyPublishButton';
+import { NotifyAdminsButton } from './NotifyAdminsButton';
+import { useMemberGroupName } from '../Chat/groupE2eUi';
 import type { GroupKeyScope } from './groupKeyUnion';
 
 /** How often Core's member and admin lists are read while the prompt shows. */
@@ -104,6 +106,7 @@ export function GroupKeyPrompt({
 }) {
   const { t } = useTranslation(['core', 'group']);
   const holds = useAtomValue(groupKeyPromptHoldsAtom);
+  const groupName = useMemberGroupName(groupId);
   const [core, setCore] = useState<GroupKeyPromptCore | null>(null);
   const [hidden, setHidden] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -173,6 +176,11 @@ export function GroupKeyPrompt({
   }
 
   if (hidden || prompts.length === 0) return null;
+  // "Ask another admin" comes with "Notify the admins" (the `r` note,
+  // one per group and reason): once, however many keys it is about.
+  const notifyScope = prompts.find(
+    ({ prompt }) => prompt.action === 'ask'
+  )?.scope;
 
   return (
     <Paper
@@ -192,14 +200,23 @@ export function GroupKeyPrompt({
           sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}
         >
           {prompt.action === 'ask' ? (
-            <Typography variant="body2">
-              {t(
-                scope === 'a'
-                  ? 'group:key_prompt.ask_another_admin_admin_key'
-                  : 'group:key_prompt.ask_another_admin_group_key',
-                { postProcess: 'capitalizeFirstChar' }
+            <>
+              <Typography variant="body2">
+                {t(
+                  scope === 'a'
+                    ? 'group:key_prompt.ask_another_admin_admin_key'
+                    : 'group:key_prompt.ask_another_admin_group_key',
+                  { postProcess: 'capitalizeFirstChar' }
+                )}
+              </Typography>
+              {scope === notifyScope && (
+                <NotifyAdminsButton
+                  groupId={groupId}
+                  groupName={groupName}
+                  reason="r"
+                />
               )}
-            </Typography>
+            </>
           ) : (
             <>
               {prompt.reasons.map((reason) => (

@@ -61,7 +61,11 @@ const difference = (from: string[], minus: string[]) => {
   return from.filter((item) => !other.has(item));
 };
 
-const holdActive = (
+/**
+ * Whether a hold still runs: its time hasn't ended, and the list's key is
+ * still below the number it waits for. The publish button reads it too.
+ */
+export const holdActive = (
   hold: GroupKeyPromptHold | undefined,
   info: GroupKeyStateInfo,
   now: number

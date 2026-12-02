@@ -11,6 +11,7 @@
  * tests): it then does nothing and answers `unavailable`, `[]` or `false`.
  * While Hub is locked nothing is sent and no request for keys is passed on.
  */
+import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
 import { isHubLocked } from '../../atoms/presence';
 
 export type E2eGroupScope = 'g' | 'a';
@@ -54,7 +55,15 @@ export type E2eKeysNeeded = {
 export type E2eGroupMarkReason = 'recipients' | 'key_notice';
 
 export type E2eMarkedGroupsResult =
-  | { ok: true; groupIds: number[] }
+  | {
+      ok: true;
+      groupIds: number[];
+      /**
+       * The recorded groups whose sealed events this PC stored (absent when
+       * main didn't say: unknown).
+       */
+      envelopeStoredGroupIds?: number[];
+    }
   | { ok: false; error: string };
 
 const MAX_GROUP_KEY_NUMBER = 999_999_999;
@@ -159,7 +168,8 @@ export function subscribeE2eKeysNeeded(
 /**
  * The groups this PC's database records as encrypting, keeping a failed read
  * apart from an empty list. Use this where "not marked" would lead to a
- * different action than "couldn't check".
+ * different action than "couldn't check". `envelopeStoredGroupIds` lists
+ * those whose sealed events were stored here (main's `envelope_stored`).
  */
 export async function getE2eMarkedGroupsResult(): Promise<E2eMarkedGroupsResult> {
   const getE2eGroups = chatApi()?.getE2eGroups;
@@ -177,7 +187,15 @@ export async function getE2eMarkedGroupsResult(): Promise<E2eMarkedGroupsResult>
             : 'refused',
       };
     }
-    return { ok: true, groupIds: result.groupIds.filter(isGroupId) };
+    const groupIds = result.groupIds.filter(isGroupId);
+    const stored = (result as { envelopeStoredGroupIds?: unknown })
+      .envelopeStoredGroupIds;
+    if (!Array.isArray(stored)) return { ok: true, groupIds };
+    return {
+      ok: true,
+      groupIds,
+      envelopeStoredGroupIds: stored.filter(isGroupId),
+    };
   } catch {
     return { ok: false, error: 'ipc_failed' };
   }
@@ -211,6 +229,31 @@ export async function markE2eGroup(
   } catch {
     return false;
   }
+}
+
+/**
+ * Calls `cb` with the group's ID for each group event main hands the window
+ * whose payload is a group envelope (scope `g` or `a`, the canonical form
+ * main checks): main recorded that group as `envelope_stored` when it stored
+ * the event. Returns the unsubscribe.
+ */
+export function subscribeGroupEnvelopeEvents(
+  cb: (groupId: number) => void
+): () => void {
+  const onEvent = chatApi()?.onEvent;
+  if (typeof onEvent !== 'function') return () => {};
+  const unsubscribe = onEvent((payload) => {
+    const event = payload?.event as
+      | { groupId?: unknown; encryptedPayload?: unknown }
+      | undefined;
+    const groupId = event?.groupId;
+    if (!isGroupId(groupId)) return;
+    const text = event.encryptedPayload;
+    if (typeof text !== 'string' || !text.startsWith('{"e2e":1,')) return;
+    const scope = parseE2eEnvelope(text)?.s;
+    if (scope === 'g' || scope === 'a') cb(groupId);
+  });
+  return typeof unsubscribe === 'function' ? unsubscribe : () => {};
 }
 
 /**

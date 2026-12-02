@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} Personen möchten {{group}} beitreten",
     "many_asked_while_away_one": "{{count}} Person hat während deiner Abwesenheit angefragt, {{group}} beizutreten",
     "many_asked_while_away_other": "{{count}} Personen haben während deiner Abwesenheit angefragt, {{group}} beizutreten",
-    "waiting_for_key": "{{name}} wartet in {{group}} auf den Gruppenschlüssel"
+    "waiting_for_key": "{{name}} wartet in {{group}} auf den Gruppenschlüssel. Du kannst im Admin-Bereich der Gruppe einen neuen Schlüssel erstellen."
   },
   "action": {
     "add_promotion": "Promotion hinzufügen",
@@ -111,6 +111,60 @@
     "maximum": "Maximale Blockverzögerung",
     "minimum": "Minimale Blockverzögerung"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Ein Kanal, den nur Admins lesen können, braucht zuerst den Admin-Schlüssel.",
+    "admins_only_off": "Diese Nachricht nur an die Admins der Gruppe senden",
+    "admins_only_on": "Nur Admins: Nur die Admins der Gruppe sehen diese Nachricht. Klicke, um sie an alle zu senden.",
+    "admins_only_toggle": "Nur Admins",
+    "composer_admins_only": "Nachricht an die Admins (nur Admins sehen sie)",
+    "seal_failed": "Das konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
+    "send_wait": {
+      "awaiting_key": "Der neue Gruppenschlüssel kam nicht rechtzeitig an, daher wurde nichts gesendet.",
+      "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher wurde nichts gesendet.",
+      "checking": "Hub holt noch den Gruppenschlüssel, daher wurde nichts gesendet. Versuche es gleich noch einmal.",
+      "locked": "Hub ist gesperrt. Entsperre ihn, um das zu senden.",
+      "newest_key_not_current": "Der neueste Schlüssel wird von keinem aktuellen Admin mehr veröffentlicht, daher wurde nichts gesendet. Ein aktueller Admin muss im Admin-Bereich der Gruppe einen neuen Schlüssel erstellen.",
+      "no_admin_key": "Du hast den Admin-Schlüssel noch nicht, daher wurde nichts gesendet.",
+      "no_file": "Der Gruppenschlüssel wurde nicht gefunden, daher wurde nichts gesendet.",
+      "not_covered": "Du kannst hier senden, sobald ein Admin dich zum Gruppenschlüssel hinzufügt. Es wurde nichts gesendet.",
+      "privacy_unknown": "Hub prüft noch, ob diese Gruppe privat ist, daher wurde nichts gesendet."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "nur Admins",
+    "admins_only_tooltip": "Nur die Admins der Gruppe können das lesen",
+    "find_groups_encrypted": "Private Gruppe, Ende-zu-Ende-verschlüsselt",
+    "header": {
+      "encrypted": "Ende-zu-Ende-verschlüsselt",
+      "encrypted_tooltip": "Nachrichten in dieser Gruppe werden auf deinem Gerät verschlüsselt. Nur ihre Mitglieder können sie lesen. Fotos und Dateien werden noch nicht verschlüsselt.",
+      "no_file": "Noch kein Gruppenschlüssel",
+      "no_file_tooltip": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier keine Nachrichten gesendet werden, bis ein Admin ihn erstellt.",
+      "not_covered": "Warte auf den Gruppenschlüssel",
+      "not_covered_tooltip": "Der neueste Gruppenschlüssel enthält dich noch nicht, daher kannst du hier keine Nachrichten senden, bis ein Admin dich hinzufügt.",
+      "not_encrypted_yet": "Noch nicht verschlüsselt",
+      "not_encrypted_yet_tooltip": "Nachrichten in dieser Gruppe sind noch nicht verschlüsselt. Ein Admin kann die Verschlüsselung einschalten."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Diese Nachricht wurde ohne Verschlüsselung gesendet."
+    },
+    "not_covered": "Du kannst hier lesen und schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
+    "notice": {
+      "awaiting_key": "Der neue Gruppenschlüssel wird geholt…",
+      "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher können hier noch keine Nachrichten gesendet werden.",
+      "checking": "Gruppenschlüssel wird geprüft…",
+      "locked": "Hub ist gesperrt. Entsperre ihn, um hier Nachrichten zu senden.",
+      "newest_key_not_current_admin": "Der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht. Erstelle einen neuen Gruppenschlüssel, um hier Nachrichten zu senden.",
+      "newest_key_not_current_admin_key": "Der neueste Admin-Schlüssel wird von keinem aktuellen Admin mehr veröffentlicht. Erstelle einen neuen Admin-Schlüssel, um Nachrichten nur für Admins zu senden.",
+      "newest_key_not_current_member": "Der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht, daher können hier keine Nachrichten gesendet werden, bis ein aktueller Admin im Admin-Bereich der Gruppe einen neuen Schlüssel erstellt.",
+      "no_admin_key_ask": "Nachrichten nur für Admins brauchen den Admin-Schlüssel. Ein anderer Admin kann dich hinzufügen.",
+      "no_admin_key_create": "Nachrichten nur für Admins brauchen einen Admin-Schlüssel, und diese Gruppe hat noch keinen.",
+      "no_admin_key_member": "Nur die Admins der Gruppe können Nachrichten nur für Admins senden.",
+      "no_file": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Du kannst den Gruppenschlüssel erstellen oder erneut danach suchen.",
+      "no_file_member": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Ein Admin muss ihn erstellen.",
+      "not_covered": "Du kannst hier schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
+      "privacy_unknown": "Es wird geprüft, ob diese Gruppe privat ist…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "Dieser Bereich steht Gruppenadmins zur Verfügung.",
     "admins_only_access": "Nur Admins und der Gruppeneigentümer haben Zugriff.",
@@ -189,6 +243,7 @@
     "leave_call": "Anruf verlassen",
     "load_channels_failed": "Reticulum-Chatkanäle konnten nicht vollständig geladen werden",
     "message_placeholder": "Nachricht an den Kanal...",
+    "no_longer_member": "Du bist kein Mitglied dieser Gruppe mehr und kannst hier keine Nachrichten senden.",
     "no_results": "Keine Ergebnisse",
     "no_users_hidden": "Keine Nutzer ausgeblendet",
     "not_specified": "Nicht angegeben",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "der Gruppenschlüssel konnte nicht geprüft werden.",
+    "getting_new_admin_key": "der neue Admin-Schlüssel wird geholt…",
     "getting_new_key": "der neue Gruppenschlüssel wird geholt…"
   },
   "context_menu": {
@@ -547,7 +603,6 @@
     "close_preview": "Gruppenvorschau schließen",
     "copied": "Kopiert",
     "copy_owner_address": "Adresse des Eigentümers kopieren",
-    "encrypted_group": "Reticulum-verschlüsselte Gruppe",
     "filter_open": "Offen",
     "filter_private": "Privat",
     "join_error": "Beitritt zu dieser Gruppe nicht möglich. Bitte versuche es erneut.",
@@ -1089,6 +1144,26 @@
       "title": "Willkommen bei Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Diese Nachricht konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
+      "send_failed": "Diese Nachricht konnte nicht gesendet werden. Versuche es erneut.",
+      "too_large": "Diese Nachricht ist zu lang."
+    },
+    "waiting": {
+      "awaiting_key": "Der neue Gruppenschlüssel wird geladen…",
+      "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher kann noch nichts gesendet werden.",
+      "checking": "Der Gruppenschlüssel wird geladen…",
+      "locked": "Hub ist gesperrt. Entsperre ihn, um Nachrichten zu senden.",
+      "newest_key_not_current": "Der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht, daher kann nichts gesendet werden, bis ein aktueller Admin im Admin-Bereich der Gruppe einen neuen Schlüssel erstellt.",
+      "newest_key_not_current_admin": "Der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht. Erstelle einen neuen Gruppenschlüssel, um hier zu senden.",
+      "no_admin_key": "Der Admin-Schlüssel ist noch nicht verfügbar, daher kann nichts gesendet werden.",
+      "no_file": "Der Gruppenschlüssel wurde nicht gefunden, daher kann noch nichts gesendet werden. Du kannst den Gruppenschlüssel erstellen.",
+      "no_file_member": "Der Gruppenschlüssel wurde nicht gefunden, daher kann noch nichts gesendet werden. Ein Admin muss ihn erstellen.",
+      "not_covered": "Du kannst hier chatten, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
+      "privacy_unknown": "Es wird geprüft, ob diese Gruppe privat ist…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} aktion",
     "actions_badge_other": "{{count}} aktionen",
@@ -1224,6 +1299,12 @@
       "discovery": {
         "description": "Der neue Group Score fasst Bestände, Aktivität, Historie und Community-Größe zu einem klaren Wert von 0–100 zusammen und hilft aktiven öffentlichen Gruppen, in der Gruppensuche und in Einladungen hervorzustechen.",
         "title": "Communitys mit Kontext entdecken"
+      },
+      "encryption": {
+        "description": "Direktnachrichten und private Gruppen können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine Direktnachricht wechselt um, sobald der Hub der anderen Person verschlüsselte Nachrichten lesen kann, und eine private Gruppe, sobald ein Admin die Verschlüsselung einschaltet. Fotos und Dateien sind noch nicht verschlüsselt.",
+        "description_dm_only": "Direktnachrichten können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine Direktnachricht wechselt um, sobald der Hub der anderen Person verschlüsselte Nachrichten lesen kann. Fotos und Dateien sind noch nicht verschlüsselt.",
+        "description_group_only": "Private Gruppen können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine private Gruppe wechselt um, sobald ein Admin die Verschlüsselung einschaltet. Fotos und Dateien sind noch nicht verschlüsselt.",
+        "title": "Private Unterhaltungen, verschlüsselt"
       },
       "expiry": {
         "description": "Wähle, wie lange Nachrichten erhalten bleiben – von 24 Stunden bis zu einer Woche – oder behalte sie ohne Ablauf. Antworten, Erwähnungen, Anhänge, Bearbeiten und umfangreichere Nachrichtenwerkzeuge erleichtern den Alltag im Chat.",

@@ -9,6 +9,8 @@ import {
   reticulumGroupPayloadText,
   reticulumPayloadState,
 } from '../../utils/reticulumOpenedPayload';
+import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
+import { groupEnvelopeScopeOf } from './groupE2eScope';
 
 // ChatGroup's own conversion callback, lifted out of the component as
 // ChatGroup.blockIsolation.test.ts does, so the test runs the code that ships
@@ -53,7 +55,15 @@ const callbackOf = (
 const SEALED =
   '{"e2e":1,"s":"g","kn":1,"kf":"0123456789abcdef","n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA=="}';
 
-const converter = () => {
+const converter = ({
+  groupEncrypts = true,
+  isAdmin = false,
+  accessReady = true,
+}: {
+  groupEncrypts?: boolean;
+  isAdmin?: boolean;
+  accessReady?: boolean;
+} = {}) => {
   const applyChannelMetadata = vi.fn(async () => ({ success: true }));
   const refreshReticulumChannels = vi.fn(async () => true);
   const initializer = declarationOf('convertReticulumEventToChatItem')
@@ -65,8 +75,11 @@ const converter = () => {
     {
       appliedReticulumChannelMetadataEventIdsRef: { current: new Set() },
       DEFAULT_RETICULUM_CHANNEL_ID: 'general',
+      groupE2eEncryptsRef: { current: groupEncrypts },
+      groupEnvelopeScopeOf,
       isPrivate: true,
-      isReticulumChannelAdmin: false,
+      isReticulumChannelAdmin: isAdmin,
+      reticulumChannelAccessReady: accessReady,
       isReticulumHiddenAuthor: () => false,
       mergeReticulumPayloadWithVerifiedEnvelope,
       myAddress: 'Qreader',
@@ -76,6 +89,7 @@ const converter = () => {
           .trim()
           .toLowerCase(),
       normalizeReticulumChatHtmlContent,
+      parseE2eEnvelope,
       refreshReticulumChannels,
       reticulumAllChannelsForSelectedGroup: [],
       RETICULUM_CHANNEL_READ_MODE_ADMINS: 'admins',
@@ -140,14 +154,92 @@ describe('ChatGroup reading end-to-end envelopes', () => {
     }
   });
 
-  it('marks a plain message as not encrypted', async () => {
+  it('marks a plain message as not encrypted in a group that encrypts', async () => {
     const { convert } = converter();
     const item = await convert(groupEvent());
     expect(item).toMatchObject({
       text: '<p>plain text</p>',
       reticulumPayloadState: 'plain',
+      payloadState: 'plain',
+      e2eScope: null,
       isNotEncrypted: true,
     });
+    // A group that doesn't encrypt (yet): plain is all there is, no mark.
+    const quiet = await converter({ groupEncrypts: false }).convert(
+      groupEvent()
+    );
+    expect(quiet).toMatchObject({ isNotEncrypted: false });
+  });
+
+  it("carries the envelope's scope and the payload state on each item", async () => {
+    const { convert } = converter({ isAdmin: true });
+    const adminsOnly = SEALED.replace('"s":"g"', '"s":"a"');
+    const opened = await convert(
+      groupEvent({
+        encryptedPayload: adminsOnly,
+        payloadState: 'opened',
+        openedPayload: JSON.stringify({
+          messageText: '<p>admins</p>',
+          // A payload can't make itself look admins only or plain.
+          e2eScope: 'g',
+          payloadState: 'plain',
+        }),
+      })
+    );
+    expect(opened).toMatchObject({
+      e2eScope: 'a',
+      payloadState: 'opened',
+      isNotEncrypted: false,
+    });
+    const waiting = await convert(
+      groupEvent({ encryptedPayload: adminsOnly, payloadState: 'waiting_key' })
+    );
+    expect(waiting).toMatchObject({
+      e2eScope: 'a',
+      payloadState: 'waiting_key',
+    });
+    const forged = await convert(
+      groupEvent({
+        encryptedPayload: JSON.stringify({
+          messageText: 'plain',
+          e2eScope: 'a',
+        }),
+      })
+    );
+    expect(forged).toMatchObject({ e2eScope: null, payloadState: 'plain' });
+  });
+
+  it("keeps admins-only messages out of a non-admin's chat", async () => {
+    const { convert } = converter({ isAdmin: false });
+    const adminsOnly = SEALED.replace('"s":"g"', '"s":"a"');
+    for (const payloadState of ['opened', 'waiting_key']) {
+      expect(
+        await convert(
+          groupEvent({
+            encryptedPayload: adminsOnly,
+            payloadState,
+            openedPayload:
+              payloadState === 'opened' ? '{"messageText":"x"}' : undefined,
+          })
+        )
+      ).toBeNull();
+    }
+    // Before the admin status is known nothing is dropped: an admin's own
+    // would not come back (a converted event isn't converted again).
+    expect(
+      await converter({ isAdmin: false, accessReady: false }).convert(
+        groupEvent({
+          encryptedPayload: adminsOnly,
+          payloadState: 'waiting_key',
+        })
+      )
+    ).toMatchObject({ e2eScope: 'a' });
+    // The group key's messages still show.
+    expect(
+      await convert(
+        groupEvent({ encryptedPayload: SEALED, payloadState: 'waiting_key' })
+      )
+    ).toMatchObject({ e2eScope: 'g' });
   });
 
   it('applies a delete without its key, and waits with edits and reactions', async () => {

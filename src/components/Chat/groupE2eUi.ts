@@ -1,0 +1,153 @@
+import { useAtomValue } from 'jotai';
+import { memberGroupsAtom, userInfoAtom } from '../../atoms/global';
+import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
+import type { GroupKeyStateInfo } from '../Group/groupE2eKeyLoader';
+import { groupComposerE2eState, type GroupSendPreview } from './groupE2eSend';
+import type { GroupSendScope, GroupSendWaitReason } from './groupE2eSendPolicy';
+
+/**
+ * Small readers shared by the group encryption notices
+ * (docs/qchat-encryption.md, "Encrypted group messages").
+ */
+
+/** The name of one of the account's groups, '' when it isn't listed. */
+export function useMemberGroupName(groupId: number): string {
+  const memberGroups = useAtomValue(memberGroupsAtom) as unknown;
+  if (!Array.isArray(memberGroups)) return '';
+  const group = memberGroups.find(
+    (item) => Number(item?.groupId) === Number(groupId)
+  );
+  return typeof group?.groupName === 'string' ? group.groupName : '';
+}
+
+/** The signed-in account's key states of one group (none for another account). */
+export function useGroupKeyStatePair(groupId: number): {
+  g?: GroupKeyStateInfo;
+  a?: GroupKeyStateInfo;
+} | null {
+  const account = useAtomValue(userInfoAtom)?.address ?? '';
+  const keyStates = useAtomValue(groupE2eKeyStatesAtom);
+  if (!account || keyStates?.account !== account) return null;
+  return keyStates.states?.[String(groupId)] ?? null;
+}
+
+/**
+ * Whether the signed-in account has a registered name: a key file is
+ * published under one, so an admin without one can't make a key (the
+ * publish refuses) and is asked to ask an admin who has one, as the key
+ * prompt does. Null while the account's info isn't in.
+ */
+export function useHasRegisteredName(): boolean | null {
+  const userInfo = useAtomValue(userInfoAtom);
+  if (typeof userInfo?.address !== 'string' || !userInfo.address) return null;
+  return !!userInfo.name;
+}
+
+/**
+ * Whether an admin may create the group's admin key: the group key covers
+ * them (they hold its newest key) and no admin key file was found. An admin
+ * the admin key doesn't cover, or whose check failed, can't start a new one.
+ */
+export function canCreateAdminKey(
+  pair: { g?: GroupKeyStateInfo; a?: GroupKeyStateInfo } | null
+): boolean {
+  if (pair?.g?.state !== 'covered') return false;
+  const a = pair.a;
+  if (!a) return false;
+  return (
+    a.state === 'no_key' || (a.state === 'error' && a.errorReason === 'no_file')
+  );
+}
+
+/**
+ * Whether an admin may put a new key on top of this list (the key publish
+ * allows it): the newest current admin's file holds them, or a newer file
+ * they kept holds every key they need to carry over. Elsewhere another admin
+ * must, and the admin is asked to notify them.
+ */
+export function canPublishNewKey(info: GroupKeyStateInfo | undefined): boolean {
+  if (!info) return false;
+  return (
+    info.state === 'covered' ||
+    (info.state === 'not_covered' && info.newerKeptFile === true)
+  );
+}
+
+/**
+ * The key list a send waiting with `newest_key_not_current` waits on: the
+ * scope given, else the list whose state says so (the group key first).
+ */
+export function withheldKeyScope(
+  pair: { g?: GroupKeyStateInfo; a?: GroupKeyStateInfo } | null,
+  scope?: GroupSendScope
+): GroupSendScope {
+  if (scope === 'g' || scope === 'a') return scope;
+  if (pair?.g?.sendingKeyWithheld === 'newest_key_not_current') return 'g';
+  if (pair?.a?.sendingKeyWithheld === 'newest_key_not_current') return 'a';
+  return 'g';
+}
+
+/** A thread reply's encryption state, for the thread dialog's reply box. */
+export type ThreadReplyE2e = {
+  groupId: number;
+  isAdmin: boolean;
+  /** Why a reply would wait now (null: it wouldn't). */
+  waitReason: GroupSendWaitReason | null;
+  /** The not-covered panel stands in for the reply box (switch on). */
+  showsNotCoveredPanel: boolean;
+  /** Sending is refused (the draft stays): any wait but a newer key's. */
+  sendBlocked: boolean;
+  /** The reply is sealed with the admin key: only admins will read it. */
+  adminsOnly: boolean;
+  /** The key list the reply goes with (`g`, or `a` under an admins-only root). */
+  scope?: GroupSendScope;
+  /** Loads the group's keys again (Retry). */
+  onRetry?: () => void;
+};
+
+/**
+ * What the thread dialog shows about encryption, from the preview of a reply
+ * in its root's scope (the caller works it out as the reply's send does): the
+ * same rules as the chat's composer (groupComposerE2eState), so a wait shows
+ * its notice with the one action that helps, a member the group key leaves
+ * out sees the not-covered panel, and an admins-only reply says so.
+ */
+export function threadReplyE2eState(input: {
+  preview: GroupSendPreview | null | undefined;
+  sendSwitchOn: boolean;
+  /** Whether the group encrypts (groupEncrypts; null: can't be told). */
+  encrypts?: boolean | null;
+  groupId: number;
+  isAdmin: boolean;
+  /** The reply's key list (for the action of a wait on one list). */
+  scope?: GroupSendScope;
+  onRetry?: () => void;
+}): ThreadReplyE2e {
+  const preview: GroupSendPreview = input?.preview ?? { mode: 'plain' };
+  const composer = groupComposerE2eState({
+    sendSwitchOn: input?.sendSwitchOn === true,
+    reticulumChatEnabled: true,
+    isAdmin: input?.isAdmin === true,
+    isPrivate: null,
+    encrypts:
+      input?.encrypts === true || input?.encrypts === false
+        ? input.encrypts
+        : null,
+    adminKeyCreatable: false,
+    channelAdminsOnly: false,
+    composer: preview,
+    admin: { mode: 'plain' },
+  });
+  return {
+    groupId: Number(input?.groupId),
+    isAdmin: input?.isAdmin === true,
+    waitReason: composer.waitReason,
+    showsNotCoveredPanel: composer.showsNotCoveredPanel,
+    sendBlocked: composer.sendBlocked,
+    adminsOnly: preview.mode === 'seal' && preview.scope === 'a',
+    ...(input?.scope === 'g' || input?.scope === 'a'
+      ? { scope: input.scope }
+      : {}),
+    ...(input?.onRetry ? { onRetry: input.onRetry } : {}),
+  };
+}

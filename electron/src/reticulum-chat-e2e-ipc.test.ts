@@ -287,6 +287,40 @@ describe('the key IPC handlers', () => {
     });
   });
 
+  it('answers which recorded groups hold sealed events stored here, from one read', () => {
+    const getE2eGroupIds = vi.fn(() => [5, 7, 9]);
+    const getE2eGroupRecords = vi.fn(() => [
+      { groupId: 5, envelopeStored: false },
+      { groupId: 7, envelopeStored: true },
+      { groupId: 9, envelopeStored: false },
+    ]);
+    const { call, hub } = registerWith({ getE2eGroupIds, getE2eGroupRecords });
+    expect(call('reticulumChat:getE2eGroups', hub)).toEqual({
+      success: true,
+      groupIds: [5, 7, 9],
+      envelopeStoredGroupIds: [7],
+    });
+    expect(getE2eGroupRecords).toHaveBeenCalledTimes(1);
+    expect(getE2eGroupIds).not.toHaveBeenCalled();
+    // A manager without the records answers the IDs alone (flag unknown).
+    const older = registerWith({ getE2eGroupIds });
+    expect(older.call('reticulumChat:getE2eGroups', older.hub)).toEqual({
+      success: true,
+      groupIds: [5, 7, 9],
+    });
+    const failing = registerWith({
+      getE2eGroupIds,
+      getE2eGroupRecords: vi.fn(() => {
+        throw new Error('db');
+      }),
+    });
+    expect(failing.call('reticulumChat:getE2eGroups', failing.hub)).toEqual({
+      success: false,
+      groupIds: [],
+      error: 'read_failed',
+    });
+  });
+
   it("pass main's refusals on, and say when nothing runs", () => {
     const manager = {
       setE2eKeys: vi.fn(() => ({ ok: false, reason: 'locked' })),

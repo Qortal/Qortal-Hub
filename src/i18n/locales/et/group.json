@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} inimest paluvad liituda rühmaga {{group}}",
     "many_asked_while_away_one": "{{count}} inimene palus sinu äraolekul liituda rühmaga {{group}}",
     "many_asked_while_away_other": "{{count}} inimest palusid sinu äraolekul liituda rühmaga {{group}}",
-    "waiting_for_key": "{{name}} ootab rühmas {{group}} rühma võtit"
+    "waiting_for_key": "{{name}} ootab rühmas {{group}} rühma võtit. Saad luua uue võtme rühma administraatori paneelil."
   },
   "action": {
     "add_promotion": "Soovita oma rühma",
@@ -111,6 +111,60 @@
     "maximum": "maksimaalne ploki viivitus",
     "minimum": "minimaalne ploki viivitus"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Kanal, mida saavad lugeda ainult administraatorid, vajab enne administraatorite võtit.",
+    "admins_only_off": "Saada see sõnum ainult rühma administraatoritele",
+    "admins_only_on": "Ainult administraatoritele: seda sõnumit näevad ainult rühma administraatorid. Klõpsa, et saata see kõigile.",
+    "admins_only_toggle": "Ainult administraatoritele",
+    "composer_admins_only": "Sõnum administraatoritele (näevad ainult administraatorid)",
+    "seal_failed": "Seda ei õnnestunud krüpteerida, seega seda ei saadetud.",
+    "send_wait": {
+      "awaiting_key": "Uus rühmavõti ei jõudnud õigel ajal kohale, seega midagi ei saadetud.",
+      "check_failed": "Rühmavõtit ei õnnestunud kontrollida, seega midagi ei saadetud.",
+      "checking": "Hub hangib veel rühmavõtit, seega midagi ei saadetud. Proovi hetke pärast uuesti.",
+      "locked": "Hub on lukus. Ava see, et seda saata.",
+      "newest_key_not_current": "Uusimat võtit ei avalda enam ükski praegune administraator, seega midagi ei saadetud. Praegune administraator peab looma rühma administraatori paneelil uue võtme.",
+      "no_admin_key": "Sul pole veel administraatorite võtit, seega midagi ei saadetud.",
+      "no_file": "Rühmavõtit ei leitud, seega midagi ei saadetud.",
+      "not_covered": "Saad siin saata, kui mõni administraator lisab sind rühmavõtmesse. Midagi ei saadetud.",
+      "privacy_unknown": "Hub kontrollib veel, kas see rühm on privaatne, seega midagi ei saadetud."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "ainult administraatoritele",
+    "admins_only_tooltip": "Seda saavad lugeda ainult rühma administraatorid",
+    "find_groups_encrypted": "Privaatne grupp, otspunktkrüpteeritud",
+    "header": {
+      "encrypted": "Otspunktkrüpteeritud",
+      "encrypted_tooltip": "Selle rühma sõnumid krüpteeritakse sinu seadmes. Neid saavad lugeda ainult rühma liikmed. Fotosid ja faile veel ei krüpteerita.",
+      "no_file": "Rühma võtit veel pole",
+      "no_file_tooltip": "Selle rühma võtit ei leitud, seega ei saa siin sõnumeid saata enne, kui administraator selle loob.",
+      "not_covered": "Ootan rühma võtit",
+      "not_covered_tooltip": "Uusim rühma võti ei sisalda sind veel, seega ei saa sa siin sõnumeid saata enne, kui administraator sind lisab.",
+      "not_encrypted_yet": "Veel krüpteerimata",
+      "not_encrypted_yet_tooltip": "Selle rühma sõnumeid veel ei krüpteerita. Administraator saab krüpteerimise sisse lülitada."
+    },
+    "message": {
+      "not_encrypted_tooltip": "See sõnum saadeti krüpteerimata."
+    },
+    "not_covered": "Saad siin lugeda ja kirjutada, kui administraator lisab sind rühma võtmesse.",
+    "notice": {
+      "awaiting_key": "Uue rühma võtme hankimine…",
+      "check_failed": "Rühma võtit ei õnnestunud kontrollida, seega ei saa siin veel sõnumeid saata.",
+      "checking": "Rühma võtme kontrollimine…",
+      "locked": "Hub on lukus. Ava see, et siin sõnumeid saata.",
+      "newest_key_not_current_admin": "Uusimat rühma võtit ei avalda enam ükski praegune administraator. Loo uus rühma võti, et siin sõnumeid saata.",
+      "newest_key_not_current_admin_key": "Uusimat administraatorite võtit ei avalda enam ükski praegune administraator. Loo uus administraatorite võti, et saata ainult administraatoritele mõeldud sõnumeid.",
+      "newest_key_not_current_member": "Uusimat rühma võtit ei avalda enam ükski praegune administraator, seega ei saa siin sõnumeid saata enne, kui praegune administraator loob rühma administraatori paneelil uue võtme.",
+      "no_admin_key_ask": "Ainult administraatoritele mõeldud sõnumid vajavad administraatorite võtit. Mõni teine administraator saab sind sinna lisada.",
+      "no_admin_key_create": "Ainult administraatoritele mõeldud sõnumid vajavad administraatorite võtit, aga sellel rühmal seda veel pole.",
+      "no_admin_key_member": "Ainult administraatoritele mõeldud sõnumeid saavad saata ainult rühma administraatorid.",
+      "no_file": "Selle rühma võtit ei leitud, seega ei saa siin veel sõnumeid saata. Saad rühma võtme luua või seda uuesti otsida.",
+      "no_file_member": "Selle rühma võtit ei leitud, seega ei saa siin veel sõnumeid saata. Administraator peab selle looma.",
+      "not_covered": "Saad siin kirjutada, kui administraator lisab sind rühma võtmesse.",
+      "privacy_unknown": "Kontrollin, kas see rühm on privaatne…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "See ala on saadaval grupi administraatoritele.",
     "admins_only_access": "Juurdepääs on ainult administraatoritel ja rühma omanikul.",
@@ -189,6 +243,7 @@
     "leave_call": "Lahku kõnest",
     "load_channels_failed": "Reticulumi vestluskanalite laadimist ei õnnestunud lõpetada",
     "message_placeholder": "Sõnum kanalile...",
+    "no_longer_member": "Sa ei ole enam selle rühma liige, seega ei saa sa siia sõnumeid saata.",
     "no_results": "Tulemusi pole",
     "no_users_hidden": "Peidetud kasutajaid pole",
     "not_specified": "Määramata",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "rühma võtit ei õnnestunud kontrollida.",
+    "getting_new_admin_key": "uue administraatorite võtme hankimine…",
     "getting_new_key": "uue grupi võtme hankimine…"
   },
   "context_menu": {
@@ -547,7 +603,6 @@
     "close_preview": "Sulge grupi eelvaade",
     "copied": "Kopeeritud",
     "copy_owner_address": "Kopeeri omaniku aadress",
-    "encrypted_group": "Reticulumiga krüpteeritud grupp",
     "filter_open": "Avatud",
     "filter_private": "Privaatne",
     "join_error": "Selle grupiga ei õnnestunud liituda. Palun proovi uuesti.",
@@ -1089,6 +1144,26 @@
       "title": "Tere tulemast Qortal Hubi"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Seda sõnumit ei õnnestunud krüpteerida, seega seda ei saadetud.",
+      "send_failed": "Seda sõnumit ei õnnestunud saata. Proovi uuesti.",
+      "too_large": "See sõnum on liiga pikk."
+    },
+    "waiting": {
+      "awaiting_key": "Hangin rühma uut võtit…",
+      "check_failed": "Rühma võtit ei õnnestunud kontrollida, seega ei saa veel midagi saata.",
+      "checking": "Hangin rühma võtit…",
+      "locked": "Hub on lukus. Ava see, et sõnumeid saata.",
+      "newest_key_not_current": "Uusimat rühma võtit ei avalda enam ükski praegune admin, seega ei saa midagi saata enne, kui praegune admin loob rühma administraatori paneelil uue võtme.",
+      "newest_key_not_current_admin": "Uusimat rühma võtit ei avalda enam ükski praegune admin. Loo uus rühma võti, et siin saata.",
+      "no_admin_key": "Adminivõti pole veel saadaval, seega ei saa midagi saata.",
+      "no_file": "Rühma võtit ei leitud, seega ei saa veel midagi saata. Saad rühma võtme luua.",
+      "no_file_member": "Rühma võtit ei leitud, seega ei saa veel midagi saata. Admin peab selle looma.",
+      "not_covered": "Saad siin vestelda, kui admin lisab sind rühma võtmesse.",
+      "privacy_unknown": "Kontrollin, kas see rühm on privaatne…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} toiming",
     "actions_badge_other": "{{count}} toimingut",
@@ -1224,6 +1299,12 @@
       "discovery": {
         "description": "Uus Group Score koondab osalused, aktiivsuse, ajaloo ja kogukonna suuruse üheks selgeks skooriks vahemikus 0–100, aidates aktiivsetel avalikel gruppidel gruppide otsingus ja kutsetes silma paista.",
         "title": "Avasta kogukondi koos kontekstiga"
+      },
+      "encryption": {
+        "description": "Otsesõnumeid ja privaatseid rühmi saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Otsesõnumid lähevad krüpteerimisele üle, kui teise inimese Hub suudab krüpteeritud sõnumeid lugeda, ja privaatne rühm siis, kui administraator selle sisse lülitab. Fotosid ja faile veel ei krüpteerita.",
+        "description_dm_only": "Otsesõnumeid saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Otsesõnumid lähevad krüpteerimisele üle, kui teise inimese Hub suudab krüpteeritud sõnumeid lugeda. Fotosid ja faile veel ei krüpteerita.",
+        "description_group_only": "Privaatseid rühmi saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Privaatne rühm läheb krüpteerimisele üle, kui administraator selle sisse lülitab. Fotosid ja faile veel ei krüpteerita.",
+        "title": "Privaatsed vestlused, krüpteeritud"
       },
       "expiry": {
         "description": "Vali, kui kaua sõnumid alles jäävad, 24 tunnist ühe nädalani, või hoia neid aegumiseta. Vastused, mainimised, manused, muutmine ja rikkalikumad sõnumitööriistad teevad igapäevase vestluse lihtsamaks.",

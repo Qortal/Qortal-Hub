@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} people ask to join {{group}}",
     "many_asked_while_away_one": "{{count}} person asked to join {{group}} while you were away",
     "many_asked_while_away_other": "{{count}} people asked to join {{group}} while you were away",
-    "waiting_for_key": "{{name}} is waiting for the group key in {{group}}"
+    "waiting_for_key": "{{name}} is waiting for the group key in {{group}}. You can make a new key in the group's admin panel."
   },
   "action": {
     "add_promotion": "add promotion",
@@ -111,6 +111,60 @@
     "maximum": "maximum Block delay",
     "minimum": "minimum Block delay"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "A channel only admins can read needs the admin key first.",
+    "admins_only_off": "Send this message to the group's admins only",
+    "admins_only_on": "Admins only: only the group's admins will see this message. Click to send it to everyone.",
+    "admins_only_toggle": "Admins only",
+    "composer_admins_only": "Message the admins (only admins will see it)",
+    "seal_failed": "This couldn't be encrypted, so it wasn't sent.",
+    "send_wait": {
+      "awaiting_key": "The new group key didn't arrive in time, so nothing was sent.",
+      "check_failed": "Couldn't check the group key, so nothing was sent.",
+      "checking": "Hub is still getting the group key, so nothing was sent. Try again in a moment.",
+      "locked": "Hub is locked. Unlock it to send this.",
+      "newest_key_not_current": "The newest key is no longer published by a current admin, so nothing was sent. A current admin needs to make a new key in the group's admin panel.",
+      "no_admin_key": "You don't have the admin key yet, so nothing was sent.",
+      "no_file": "The group key wasn't found, so nothing was sent.",
+      "not_covered": "You'll be able to send here once an admin adds you to the group key. Nothing was sent.",
+      "privacy_unknown": "Hub is still checking whether this group is private, so nothing was sent."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "admins only",
+    "admins_only_tooltip": "Only the group's admins can read this",
+    "find_groups_encrypted": "Private group, end-to-end encrypted",
+    "header": {
+      "encrypted": "End-to-end encrypted",
+      "encrypted_tooltip": "Messages in this group are encrypted on your device. Only its members can read them. Photos and files aren't encrypted yet.",
+      "no_file": "No group key yet",
+      "no_file_tooltip": "This group's key wasn't found, so messages can't be sent here until an admin makes it.",
+      "not_covered": "Waiting for the group key",
+      "not_covered_tooltip": "The newest group key doesn't include you yet, so you can't send messages here until an admin adds you.",
+      "not_encrypted_yet": "Not encrypted yet",
+      "not_encrypted_yet_tooltip": "Messages in this group aren't encrypted yet. An admin can turn encryption on."
+    },
+    "message": {
+      "not_encrypted_tooltip": "This message was sent without encryption."
+    },
+    "not_covered": "You'll be able to read and write here once an admin adds you to the group key.",
+    "notice": {
+      "awaiting_key": "Getting the new group key…",
+      "check_failed": "Couldn't check the group key, so messages can't be sent here yet.",
+      "checking": "Checking the group key…",
+      "locked": "Hub is locked. Unlock it to send messages here.",
+      "newest_key_not_current_admin": "The newest group key is no longer published by a current admin. Make a new group key to send messages here.",
+      "newest_key_not_current_admin_key": "The newest admin key is no longer published by a current admin. Make a new admin key to send admins-only messages.",
+      "newest_key_not_current_member": "The newest group key is no longer published by a current admin, so messages can't be sent here until a current admin makes a new key in the group's admin panel.",
+      "no_admin_key_ask": "Admins-only messages need the admin key. Another admin can add you to it.",
+      "no_admin_key_create": "Admins-only messages need an admin key, and this group doesn't have one yet.",
+      "no_admin_key_member": "Only the group's admins can send admins-only messages.",
+      "no_file": "This group's key wasn't found, so messages can't be sent here yet. You can make the group key, or look for it again.",
+      "no_file_member": "This group's key wasn't found, so messages can't be sent here yet. An admin needs to make it.",
+      "not_covered": "You'll be able to write here once an admin adds you to the group key.",
+      "privacy_unknown": "Checking whether this group is private…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "This area is available to group admins.",
     "admins_only_access": "Only admins and the group owner can access.",
@@ -189,6 +243,7 @@
     "leave_call": "Leave Call",
     "load_channels_failed": "Unable to finish loading Reticulum chat channels",
     "message_placeholder": "Message channel...",
+    "no_longer_member": "You're no longer a member of this group, so you can't send messages here.",
     "no_results": "No results",
     "no_users_hidden": "No users hidden",
     "not_specified": "Not specified",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "couldn't check the group key.",
+    "getting_new_admin_key": "getting the new admin key…",
     "getting_new_key": "getting the new group key…"
   },
   "context_menu": {
@@ -554,7 +610,6 @@
     "close_preview": "Close group preview",
     "copied": "Copied",
     "copy_owner_address": "Copy owner address",
-    "encrypted_group": "Reticulum Encrypted Group",
     "filter_all": "All",
     "filter_open": "Open",
     "filter_private": "Private",
@@ -1097,6 +1152,26 @@
       "title": "Welcome to Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "This message couldn't be encrypted, so it wasn't sent.",
+      "send_failed": "Couldn't send this message. Try again.",
+      "too_large": "This message is too long."
+    },
+    "waiting": {
+      "awaiting_key": "Getting the new group key…",
+      "check_failed": "Couldn't check the group key, so nothing can be sent yet.",
+      "checking": "Getting the group key…",
+      "locked": "Hub is locked. Unlock it to send messages.",
+      "newest_key_not_current": "The newest group key is no longer published by a current admin, so nothing can be sent until a current admin makes a new key in the group's admin panel.",
+      "newest_key_not_current_admin": "The newest group key is no longer published by a current admin. Make a new group key to send here.",
+      "no_admin_key": "The admin key isn't available yet, so nothing can be sent.",
+      "no_file": "The group key wasn't found, so nothing can be sent yet. You can make the group key.",
+      "no_file_member": "The group key wasn't found, so nothing can be sent yet. An admin needs to make it.",
+      "not_covered": "You'll be able to chat here once an admin adds you to the group key.",
+      "privacy_unknown": "Checking whether this group is private…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} action",
     "actions_badge_other": "{{count}} actions",
@@ -1232,6 +1307,12 @@
       "discovery": {
         "description": "The new Group Score brings holdings, activity, history, and community size into one clear 0–100 score, helping active public groups stand out in Find Groups and invitations.",
         "title": "Discover communities with context"
+      },
+      "encryption": {
+        "description": "DMs and private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages, and a private group once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_only": "DMs can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages. Photos and files aren't encrypted yet.",
+        "description_group_only": "Private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
+        "title": "Private conversations, encrypted"
       },
       "expiry": {
         "description": "Choose how long messages should remain, from 24 hours to one week, or keep them with no expiry. Replies, mentions, attachments, editing, and richer message tools make everyday chat easier.",

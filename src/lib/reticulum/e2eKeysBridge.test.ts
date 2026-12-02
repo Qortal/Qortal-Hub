@@ -1,5 +1,9 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  bytesToBase64,
+  serializeE2eEnvelope,
+} from '../../../electron/src/reticulum-e2e';
 import { appLockedAtom } from '../../atoms/presence';
 import {
   getE2eMarkedGroups,
@@ -9,6 +13,7 @@ import {
   sendGroupKeyNotice,
   subscribeE2eKeysNeeded,
   subscribeE2eMainReady,
+  subscribeGroupEnvelopeEvents,
   subscribeGroupKeyNotices,
 } from './e2eKeysBridge';
 
@@ -196,6 +201,34 @@ describe('marked groups', () => {
     });
   });
 
+  it('passes on which recorded groups hold sealed events stored here', async () => {
+    const getE2eGroups = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        groupIds: [7, 12],
+        envelopeStoredGroupIds: [12, 0, 'x', 3.5],
+      })
+      .mockResolvedValueOnce({ success: true, groupIds: [7] })
+      .mockResolvedValueOnce({
+        success: true,
+        groupIds: [7, 12],
+        envelopeStoredGroupIds: [12],
+      });
+    setApi({ getE2eGroups });
+    await expect(getE2eMarkedGroupsResult()).resolves.toEqual({
+      ok: true,
+      groupIds: [7, 12],
+      envelopeStoredGroupIds: [12],
+    });
+    // A main that doesn't say leaves it unknown: no list, not an empty one.
+    const silent = await getE2eMarkedGroupsResult();
+    expect(silent).toEqual({ ok: true, groupIds: [7] });
+    expect('envelopeStoredGroupIds' in silent).toBe(false);
+    // The older read keeps its contract: the IDs alone.
+    await expect(getE2eMarkedGroups()).resolves.toEqual([7, 12]);
+  });
+
   it('getE2eMarkedGroups answers [] when the read fails', async () => {
     setApi({ getE2eGroups: vi.fn().mockRejectedValue(new Error('gone')) });
     await expect(getE2eMarkedGroups()).resolves.toEqual([]);
@@ -231,6 +264,49 @@ describe('subscribeE2eMainReady', () => {
     listener?.({ state: 'ready', revision: 2 });
     listener?.({ state: 'failed', revision: 3 });
     expect(cb).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('subscribeGroupEnvelopeEvents', () => {
+  const envelope = (scope: 'g' | 'a' | 'd') =>
+    serializeE2eEnvelope({
+      e2e: 1,
+      s: scope,
+      ...(scope === 'd' ? {} : { kn: 2, kf: '0123456789abcdef' }),
+      n: bytesToBase64(new Uint8Array(24).fill(3)),
+      c: bytesToBase64(new Uint8Array(40).fill(4)),
+    } as never);
+
+  it('passes on the group of each group envelope main hands the window, nothing else', () => {
+    let listener: ((payload: unknown) => void) | undefined;
+    const unsubscribe = vi.fn();
+    setApi({
+      onEvent: vi.fn((cb) => {
+        listener = cb;
+        return unsubscribe;
+      }),
+    });
+    const cb = vi.fn();
+    const off = subscribeGroupEnvelopeEvents(cb);
+    listener?.({ event: { groupId: 7, encryptedPayload: envelope('g') } });
+    listener?.({ event: { groupId: 8, encryptedPayload: envelope('a') } });
+    // A DM envelope, a plain payload, a near-miss, a bad group: nothing.
+    listener?.({ event: { groupId: 9, encryptedPayload: envelope('d') } });
+    listener?.({ event: { groupId: 9, encryptedPayload: '{"text":"hi"}' } });
+    listener?.({
+      event: { groupId: 9, encryptedPayload: `${envelope('g')} ` },
+    });
+    listener?.({ event: { groupId: 0, encryptedPayload: envelope('g') } });
+    listener?.({ event: { groupId: '7', encryptedPayload: envelope('g') } });
+    listener?.({});
+    expect(cb.mock.calls).toEqual([[7], [8]]);
+    off();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a no-op without Reticulum chat', () => {
+    setApi(undefined);
+    expect(subscribeGroupEnvelopeEvents(vi.fn())).toBeTypeOf('function');
   });
 });
 

@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} personas piden unirse a {{group}}",
     "many_asked_while_away_one": "{{count}} persona pidió unirse a {{group}} mientras no estabas",
     "many_asked_while_away_other": "{{count}} personas pidieron unirse a {{group}} mientras no estabas",
-    "waiting_for_key": "{{name}} espera la clave del grupo en {{group}}"
+    "waiting_for_key": "{{name}} espera la clave del grupo en {{group}}. Puedes crear una clave nueva en el panel de administración del grupo."
   },
   "action": {
     "add_promotion": "añadir promoción",
@@ -111,6 +111,60 @@
     "maximum": "retraso máximo de bloque",
     "minimum": "retraso mínimo de bloque"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Un canal que solo pueden leer los admins necesita primero la clave de admins.",
+    "admins_only_off": "Enviar este mensaje solo a los admins del grupo",
+    "admins_only_on": "Solo admins: solo los admins del grupo verán este mensaje. Haz clic para enviarlo a todos.",
+    "admins_only_toggle": "Solo admins",
+    "composer_admins_only": "Mensaje a los admins (solo los admins lo verán)",
+    "seal_failed": "No se pudo cifrar, así que no se envió.",
+    "send_wait": {
+      "awaiting_key": "La nueva clave del grupo no llegó a tiempo, así que no se envió nada.",
+      "check_failed": "No se pudo comprobar la clave del grupo, así que no se envió nada.",
+      "checking": "Hub aún está obteniendo la clave del grupo, así que no se envió nada. Inténtalo de nuevo en un momento.",
+      "locked": "Hub está bloqueado. Desbloquéalo para enviar esto.",
+      "newest_key_not_current": "Ningún admin actual publica ya la clave más reciente, así que no se envió nada. Un admin actual tiene que crear una clave nueva en el panel de administración del grupo.",
+      "no_admin_key": "Aún no tienes la clave de admins, así que no se envió nada.",
+      "no_file": "No se encontró la clave del grupo, así que no se envió nada.",
+      "not_covered": "Podrás enviar aquí cuando un admin te añada a la clave del grupo. No se envió nada.",
+      "privacy_unknown": "Hub aún está comprobando si este grupo es privado, así que no se envió nada."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "solo admins",
+    "admins_only_tooltip": "Solo los admins del grupo pueden leer esto",
+    "find_groups_encrypted": "Grupo privado, cifrado de extremo a extremo",
+    "header": {
+      "encrypted": "Cifrado de extremo a extremo",
+      "encrypted_tooltip": "Los mensajes de este grupo se cifran en tu dispositivo. Solo sus miembros pueden leerlos. Las fotos y los archivos aún no se cifran.",
+      "no_file": "Aún sin clave del grupo",
+      "no_file_tooltip": "No se encontró la clave de este grupo, así que no se pueden enviar mensajes aquí hasta que un admin la cree.",
+      "not_covered": "Esperando la clave del grupo",
+      "not_covered_tooltip": "La clave del grupo más reciente aún no te incluye, así que no puedes enviar mensajes aquí hasta que un admin te añada.",
+      "not_encrypted_yet": "Aún sin cifrar",
+      "not_encrypted_yet_tooltip": "Los mensajes de este grupo aún no están cifrados. Un admin puede activar el cifrado."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Este mensaje se envió sin cifrar."
+    },
+    "not_covered": "Podrás leer y escribir aquí cuando un admin te añada a la clave del grupo.",
+    "notice": {
+      "awaiting_key": "Obteniendo la nueva clave del grupo…",
+      "check_failed": "No se pudo comprobar la clave del grupo, así que aún no se pueden enviar mensajes aquí.",
+      "checking": "Comprobando la clave del grupo…",
+      "locked": "Hub está bloqueado. Desbloquéalo para enviar mensajes aquí.",
+      "newest_key_not_current_admin": "Ningún admin actual publica ya la clave del grupo más reciente. Crea una nueva clave del grupo para enviar mensajes aquí.",
+      "newest_key_not_current_admin_key": "Ningún admin actual publica ya la clave de admins más reciente. Crea una nueva clave de admins para enviar mensajes solo para admins.",
+      "newest_key_not_current_member": "Ningún admin actual publica ya la clave del grupo más reciente, así que no se pueden enviar mensajes aquí hasta que un admin actual cree una clave nueva en el panel de administración del grupo.",
+      "no_admin_key_ask": "Los mensajes solo para admins necesitan la clave de admins. Otro admin puede añadirte a ella.",
+      "no_admin_key_create": "Los mensajes solo para admins necesitan una clave de admins, y este grupo aún no tiene ninguna.",
+      "no_admin_key_member": "Solo los admins del grupo pueden enviar mensajes solo para admins.",
+      "no_file": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Puedes crear la clave del grupo o volver a buscarla.",
+      "no_file_member": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Un admin tiene que crearla.",
+      "not_covered": "Podrás escribir aquí cuando un admin te añada a la clave del grupo.",
+      "privacy_unknown": "Comprobando si este grupo es privado…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "Esta área está disponible para los administradores del grupo.",
     "admins_only_access": "Solo los administradores y el propietario del grupo pueden acceder.",
@@ -189,6 +243,7 @@
     "leave_call": "Salir de la llamada",
     "load_channels_failed": "No se pudieron cargar por completo los canales de chat de Reticulum",
     "message_placeholder": "Mensaje al canal...",
+    "no_longer_member": "Ya no eres miembro de este grupo, así que no puedes enviar mensajes aquí.",
     "no_results": "Sin resultados",
     "no_users_hidden": "No hay usuarios ocultos",
     "not_specified": "No especificado",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "no se pudo comprobar la clave del grupo.",
+    "getting_new_admin_key": "obteniendo la nueva clave de admins…",
     "getting_new_key": "obteniendo la nueva clave del grupo…"
   },
   "context_menu": {
@@ -547,7 +603,6 @@
     "close_preview": "Cerrar la vista previa del grupo",
     "copied": "Copiado",
     "copy_owner_address": "Copiar la dirección del propietario",
-    "encrypted_group": "Grupo cifrado con Reticulum",
     "filter_open": "Abierto",
     "filter_private": "Privado",
     "join_error": "No se pudo unir a este grupo. Inténtalo de nuevo.",
@@ -1089,6 +1144,26 @@
       "title": "Te damos la bienvenida a Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Este mensaje no se pudo cifrar, así que no se envió.",
+      "send_failed": "No se pudo enviar este mensaje. Inténtalo de nuevo.",
+      "too_large": "Este mensaje es demasiado largo."
+    },
+    "waiting": {
+      "awaiting_key": "Obteniendo la nueva clave del grupo…",
+      "check_failed": "No se pudo comprobar la clave del grupo, así que aún no se puede enviar nada.",
+      "checking": "Obteniendo la clave del grupo…",
+      "locked": "Hub está bloqueado. Desbloquéalo para enviar mensajes.",
+      "newest_key_not_current": "Ningún administrador actual publica ya la clave del grupo más reciente, así que no se puede enviar nada hasta que un administrador actual cree una clave nueva en el panel de administración del grupo.",
+      "newest_key_not_current_admin": "Ningún administrador actual publica ya la clave del grupo más reciente. Crea una nueva clave del grupo para enviar aquí.",
+      "no_admin_key": "La clave de los administradores aún no está disponible, así que no se puede enviar nada.",
+      "no_file": "No se encontró la clave del grupo, así que aún no se puede enviar nada. Puedes crear la clave del grupo.",
+      "no_file_member": "No se encontró la clave del grupo, así que aún no se puede enviar nada. Un administrador tiene que crearla.",
+      "not_covered": "Podrás chatear aquí cuando un administrador te añada a la clave del grupo.",
+      "privacy_unknown": "Comprobando si este grupo es privado…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} acción",
     "actions_badge_other": "{{count}} acciones",
@@ -1224,6 +1299,12 @@
       "discovery": {
         "description": "El nuevo Group Score reúne participaciones, actividad, historial y tamaño de la comunidad en una puntuación clara de 0 a 100, ayudando a que los grupos públicos activos destaquen en la búsqueda de grupos y en las invitaciones.",
         "title": "Descubre comunidades con contexto"
+      },
+      "encryption": {
+        "description": "Los mensajes directos y los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados, y un grupo privado cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "description_dm_only": "Los mensajes directos ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados. Las fotos y los archivos aún no se cifran.",
+        "description_group_only": "Los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un grupo privado pasa a cifrarse cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "title": "Conversaciones privadas, cifradas"
       },
       "expiry": {
         "description": "Elige cuánto tiempo deben conservarse los mensajes, desde 24 horas hasta una semana, o mantenlos sin caducidad. Respuestas, menciones, adjuntos, edición y herramientas de mensaje más completas facilitan el chat diario.",

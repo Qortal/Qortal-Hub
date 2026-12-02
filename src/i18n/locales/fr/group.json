@@ -12,7 +12,7 @@
     "many_ask_to_join_other": "{{count}} personnes demandent à rejoindre {{group}}",
     "many_asked_while_away_one": "{{count}} personne a demandé à rejoindre {{group}} pendant votre absence",
     "many_asked_while_away_other": "{{count}} personnes ont demandé à rejoindre {{group}} pendant votre absence",
-    "waiting_for_key": "{{name}} attend la clé du groupe dans {{group}}"
+    "waiting_for_key": "{{name}} attend la clé du groupe dans {{group}}. Vous pouvez créer une nouvelle clé dans le panneau d'administration du groupe."
   },
   "action": {
     "add_promotion": "ajouter une promotion",
@@ -111,6 +111,60 @@
     "maximum": "délai maximum de bloc",
     "minimum": "délai minimum de bloc"
   },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Un canal que seuls les admins peuvent lire nécessite d'abord la clé des admins.",
+    "admins_only_off": "Envoyer ce message aux admins du groupe uniquement",
+    "admins_only_on": "Admins uniquement : seuls les admins du groupe verront ce message. Cliquez pour l'envoyer à tout le monde.",
+    "admins_only_toggle": "Admins uniquement",
+    "composer_admins_only": "Message aux admins (seuls les admins le verront)",
+    "seal_failed": "Impossible de chiffrer ceci, il n'a donc pas été envoyé.",
+    "send_wait": {
+      "awaiting_key": "La nouvelle clé du groupe n'est pas arrivée à temps, rien n'a donc été envoyé.",
+      "check_failed": "Impossible de vérifier la clé du groupe, rien n'a donc été envoyé.",
+      "checking": "Hub récupère encore la clé du groupe, rien n'a donc été envoyé. Réessayez dans un instant.",
+      "locked": "Hub est verrouillé. Déverrouillez-le pour envoyer ceci.",
+      "newest_key_not_current": "La clé la plus récente n'est plus publiée par un admin actuel, rien n'a donc été envoyé. Un admin actuel doit créer une nouvelle clé dans le panneau d'administration du groupe.",
+      "no_admin_key": "Vous n'avez pas encore la clé des admins, rien n'a donc été envoyé.",
+      "no_file": "La clé du groupe est introuvable, rien n'a donc été envoyé.",
+      "not_covered": "Vous pourrez envoyer ici dès qu'un admin vous aura ajouté à la clé du groupe. Rien n'a été envoyé.",
+      "privacy_unknown": "Hub vérifie encore si ce groupe est privé, rien n'a donc été envoyé."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "admins uniquement",
+    "admins_only_tooltip": "Seuls les admins du groupe peuvent lire ceci",
+    "find_groups_encrypted": "Groupe privé, chiffré de bout en bout",
+    "header": {
+      "encrypted": "Chiffré de bout en bout",
+      "encrypted_tooltip": "Les messages de ce groupe sont chiffrés sur votre appareil. Seuls ses membres peuvent les lire. Les photos et les fichiers ne sont pas encore chiffrés.",
+      "no_file": "Pas encore de clé du groupe",
+      "no_file_tooltip": "La clé de ce groupe est introuvable, les messages ne peuvent donc pas être envoyés ici tant qu'un admin ne l'a pas créée.",
+      "not_covered": "En attente de la clé du groupe",
+      "not_covered_tooltip": "La clé du groupe la plus récente ne vous inclut pas encore : vous ne pouvez pas envoyer de messages ici tant qu'un admin ne vous a pas ajouté.",
+      "not_encrypted_yet": "Pas encore chiffré",
+      "not_encrypted_yet_tooltip": "Les messages de ce groupe ne sont pas encore chiffrés. Un admin peut activer le chiffrement."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Ce message a été envoyé sans chiffrement."
+    },
+    "not_covered": "Vous pourrez lire et écrire ici dès qu'un admin vous aura ajouté à la clé du groupe.",
+    "notice": {
+      "awaiting_key": "Récupération de la nouvelle clé du groupe…",
+      "check_failed": "Impossible de vérifier la clé du groupe, les messages ne peuvent donc pas encore être envoyés ici.",
+      "checking": "Vérification de la clé du groupe…",
+      "locked": "Hub est verrouillé. Déverrouillez-le pour envoyer des messages ici.",
+      "newest_key_not_current_admin": "La clé du groupe la plus récente n'est plus publiée par un admin actuel. Créez une nouvelle clé du groupe pour envoyer des messages ici.",
+      "newest_key_not_current_admin_key": "La clé des admins la plus récente n'est plus publiée par un admin actuel. Créez une nouvelle clé des admins pour envoyer des messages réservés aux admins.",
+      "newest_key_not_current_member": "La clé du groupe la plus récente n'est plus publiée par un admin actuel, les messages ne peuvent donc pas être envoyés ici tant qu'un admin actuel n'a pas créé une nouvelle clé dans le panneau d'administration du groupe.",
+      "no_admin_key_ask": "Les messages réservés aux admins nécessitent la clé des admins. Un autre admin peut vous y ajouter.",
+      "no_admin_key_create": "Les messages réservés aux admins nécessitent une clé des admins, et ce groupe n'en a pas encore.",
+      "no_admin_key_member": "Seuls les admins du groupe peuvent envoyer des messages réservés aux admins.",
+      "no_file": "La clé de ce groupe est introuvable, les messages ne peuvent donc pas encore être envoyés ici. Vous pouvez créer la clé du groupe ou la chercher à nouveau.",
+      "no_file_member": "La clé de ce groupe est introuvable, les messages ne peuvent donc pas encore être envoyés ici. Un admin doit la créer.",
+      "not_covered": "Vous pourrez écrire ici dès qu'un admin vous aura ajouté à la clé du groupe.",
+      "privacy_unknown": "Vérification du caractère privé de ce groupe…"
+    }
+  },
   "chat_group": {
     "admins_area_only": "Cet espace est réservé aux administrateurs du groupe.",
     "admins_only_access": "Seuls les administrateurs et le propriétaire du groupe y ont accès.",
@@ -189,6 +243,7 @@
     "leave_call": "Quitter l'appel",
     "load_channels_failed": "Impossible de charger entièrement les canaux de chat Reticulum",
     "message_placeholder": "Message au canal...",
+    "no_longer_member": "Vous n'êtes plus membre de ce groupe, vous ne pouvez donc pas envoyer de messages ici.",
     "no_results": "Aucun résultat",
     "no_users_hidden": "Aucun utilisateur masqué",
     "not_specified": "Non spécifié",
@@ -221,6 +276,7 @@
   },
   "chat_keys": {
     "check_failed": "impossible de vérifier la clé du groupe.",
+    "getting_new_admin_key": "récupération de la nouvelle clé des admins…",
     "getting_new_key": "récupération de la nouvelle clé du groupe…"
   },
   "context_menu": {
@@ -547,7 +603,6 @@
     "close_preview": "Fermer l'aperçu du groupe",
     "copied": "Copié",
     "copy_owner_address": "Copier l'adresse du propriétaire",
-    "encrypted_group": "Groupe chiffré Reticulum",
     "filter_open": "Ouvert",
     "filter_private": "Privé",
     "join_error": "Impossible de rejoindre ce groupe. Veuillez réessayer.",
@@ -1089,6 +1144,26 @@
       "title": "Bienvenue dans Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Ce message n'a pas pu être chiffré, il n'a donc pas été envoyé.",
+      "send_failed": "Impossible d'envoyer ce message. Réessayez.",
+      "too_large": "Ce message est trop long."
+    },
+    "waiting": {
+      "awaiting_key": "Récupération de la nouvelle clé du groupe…",
+      "check_failed": "Impossible de vérifier la clé du groupe, rien ne peut donc encore être envoyé.",
+      "checking": "Récupération de la clé du groupe…",
+      "locked": "Hub est verrouillé. Déverrouillez-le pour envoyer des messages.",
+      "newest_key_not_current": "La clé du groupe la plus récente n'est plus publiée par un administrateur actuel, rien ne peut donc être envoyé tant qu'un administrateur actuel n'a pas créé une nouvelle clé dans le panneau d'administration du groupe.",
+      "newest_key_not_current_admin": "La clé du groupe la plus récente n'est plus publiée par un administrateur actuel. Créez une nouvelle clé du groupe pour envoyer ici.",
+      "no_admin_key": "La clé des administrateurs n'est pas encore disponible, rien ne peut donc être envoyé.",
+      "no_file": "La clé du groupe est introuvable, rien ne peut donc encore être envoyé. Vous pouvez créer la clé du groupe.",
+      "no_file_member": "La clé du groupe est introuvable, rien ne peut donc encore être envoyé. Un administrateur doit la créer.",
+      "not_covered": "Vous pourrez discuter ici dès qu'un administrateur vous aura ajouté à la clé du groupe.",
+      "privacy_unknown": "Vérification du caractère privé de ce groupe…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} action",
     "actions_badge_other": "{{count}} actions",
@@ -1224,6 +1299,12 @@
       "discovery": {
         "description": "Le nouveau Group Score réunit les avoirs, l'activité, l'historique et la taille de la communauté en un score clair de 0 à 100, aidant les groupes publics actifs à se démarquer dans la recherche de groupes et les invitations.",
         "title": "Découvrir les communautés avec du contexte"
+      },
+      "encryption": {
+        "description": "Les messages privés et les groupes privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un message privé passe au chiffrement dès que le Hub de l'autre personne peut lire les messages chiffrés, et un groupe privé dès qu'un admin active le chiffrement. Les photos et les fichiers ne sont pas encore chiffrés.",
+        "description_dm_only": "Les messages privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un message privé passe au chiffrement dès que le Hub de l'autre personne peut lire les messages chiffrés. Les photos et les fichiers ne sont pas encore chiffrés.",
+        "description_group_only": "Les groupes privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un groupe privé passe au chiffrement dès qu'un admin l'active. Les photos et les fichiers ne sont pas encore chiffrés.",
+        "title": "Conversations privées, chiffrées"
       },
       "expiry": {
         "description": "Choisissez la durée de conservation des messages, de 24 heures à une semaine, ou conservez-les sans expiration. Réponses, mentions, pièces jointes, modification et outils de message enrichis facilitent le chat au quotidien.",

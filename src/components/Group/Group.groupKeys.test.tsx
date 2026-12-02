@@ -182,6 +182,7 @@ import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import { lightTheme } from '../../styles/theme-light';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
 import { JoinGroup } from '../GlobalActions/JoinGroup';
+import { decideGroupSend } from '../Chat/groupE2eSendPolicy';
 import { Group } from './Group';
 import { getGroupAdmins, getPublishesFromAdmins } from './groupApi';
 
@@ -339,18 +340,31 @@ describe("a private group's keys in Reticulum chat", () => {
     }
   );
 
-  it("says when the key of a group that encrypts couldn't be checked, with Retry", async () => {
-    const store = await openPrivateGroup();
-    await setKeyState(store, {
-      state: 'error',
-      errorReason: 'network',
-      marked: true,
-    });
-    const bar = await screen.findByRole('status');
-    expect(bar.textContent).toMatch(/check_failed/);
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    expect(keys.reload).toHaveBeenCalledWith(GROUP);
-  });
+  it.each([
+    ["couldn't be checked", { errorReason: 'network', envelopeStored: true }],
+    ['has no key file', { errorReason: 'no_file', envelopeStored: true }],
+    [
+      "has no key file, recorded only from a key (doesn't encrypt with the switch off)",
+      { errorReason: 'no_file', envelopeStored: false },
+    ],
+  ])(
+    "leaves a group's key that %s to the chat's composer notice: no bar above the chat, and the chat's Retry loads the keys again",
+    async (_, over) => {
+      const store = await openPrivateGroup();
+      await setKeyState(store, { state: 'error', marked: true, ...over });
+      await waitFor(() =>
+        expect(chat.props?.groupKeyState).toMatchObject({
+          g: { state: 'error', ...over },
+        })
+      );
+      // The chat's composer notice says it once (with Retry), and only
+      // where a send would wait: nothing else is drawn above the chat.
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByText(/check_failed/)).toBeNull();
+      (chat.props?.onRetryGroupKeys as () => void)();
+      expect(keys.reload).toHaveBeenCalledWith(GROUP);
+    }
+  );
 
   it("says nothing about a failed check in a group that doesn't encrypt", async () => {
     const store = await openPrivateGroup();
@@ -407,6 +421,52 @@ describe("a private group's keys in Reticulum chat", () => {
       release();
     });
     await waitFor(() => expect(chat.props?.isPrivate).toBe(true));
+  });
+
+  it("hands the chat the group's record while its privacy isn't known yet: a group whose sealed events were stored here waits, never plain", async () => {
+    const answer = global.fetch;
+    // Core's list of the account's groups doesn't come.
+    global.fetch = vi.fn(async (url: string) =>
+      String(url).includes(`/groups/member/${ME}`) &&
+      !String(url).includes('adminOnly')
+        ? new Response('no', { status: 503 })
+        : answer(url)
+    ) as unknown as typeof fetch;
+    const store = renderHub();
+    await receiveGroups([{ groupId: GROUP, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+      timeout: 3_000,
+    });
+    await waitFor(() => expect(chat.props).toBeTruthy());
+    // No private group is known, so no key list loads: only the record.
+    expect(keys.props?.groups).toEqual([]);
+    const record = {
+      state: 'loading',
+      recordOnly: true,
+      marked: true,
+      envelopeStored: true,
+    };
+    await setKeyState(store, record);
+    await waitFor(() =>
+      expect(chat.props?.groupKeyState).toEqual({ g: record })
+    );
+    expect(chat.props?.isPrivate).toBeNull();
+    // What the chat decides with it (the send switch off, as shipped).
+    expect(
+      decideGroupSend({
+        sendSwitchOn: false,
+        isPrivate: chat.props?.isPrivate as null,
+        keyState: chat.props?.groupKeyState as never,
+        wantScope: 'g',
+        account: ME,
+        groupId: GROUP,
+        locked: false,
+        now: Date.now(),
+      })
+    ).toEqual({ mode: 'wait', reason: 'privacy_unknown' });
   });
 
   it("ignores another account's key states", async () => {

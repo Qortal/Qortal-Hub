@@ -949,10 +949,14 @@ declare global {
           fingerprint?: string;
         }) => void
       ) => () => void;
-      /** The groups this PC's database records as encrypting. */
+      /**
+       * The groups this PC's database records as encrypting, and those whose
+       * sealed events were stored here.
+       */
       getE2eGroups: () => Promise<{
         success: boolean;
         groupIds: number[];
+        envelopeStoredGroupIds?: number[];
         error?: string;
       }>;
       /** Records that a group encrypts (never removed). */

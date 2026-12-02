@@ -15,6 +15,8 @@ import {
   reticulumGroupPayloadText,
   reticulumPayloadState,
 } from '../../utils/reticulumOpenedPayload';
+import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
+import { groupEnvelopeScopeOf } from './groupE2eScope';
 
 // ChatGroup's own conversion callback, lifted out of the component as
 // ChatGroup.blockIsolation.test.ts does, so the test runs the code that ships
@@ -52,8 +54,13 @@ const converter = () => {
     {
       appliedReticulumChannelMetadataEventIdsRef: { current: new Set() },
       DEFAULT_RETICULUM_CHANNEL_ID: 'general',
+      // The conversion reads the group's sending state and the envelope's
+      // scope; an older payload is no envelope, so neither changes it.
+      groupE2eEncryptsRef: { current: true },
+      groupEnvelopeScopeOf,
       isPrivate: true,
       isReticulumChannelAdmin: false,
+      reticulumChannelAccessReady: true,
       isReticulumHiddenAuthor: () => false,
       mergeReticulumPayloadWithVerifiedEnvelope,
       myAddress: 'Qreader',
@@ -63,6 +70,7 @@ const converter = () => {
           .trim()
           .toLowerCase(),
       normalizeReticulumChatHtmlContent,
+      parseE2eEnvelope,
       refreshReticulumChannels,
       reticulumAllChannelsForSelectedGroup: [],
       RETICULUM_CHANNEL_READ_MODE_ADMINS: 'admins',

@@ -19,6 +19,7 @@ const RETICULUM_RESERVED_RENDERER_FIELDS = new Set([
   'decryptedData',
   'directMentionAuthorized',
   'e2e',
+  'e2eScope',
   'eventId',
   'eventType',
   'expiresAt',

@@ -1,18 +1,25 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Button } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { QORTAL_APP_CONTEXT, pauseAllQueues, resumeAllQueues } from '../../App';
 import { getFee } from '../../background/background.ts';
 import {
   infoSnackGlobalAtom,
   openSnackGlobalAtom,
   txListAtom,
+  userInfoAtom,
 } from '../../atoms/global';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyPromptHoldsAtom,
+} from '../../atoms/groupE2eKeys';
+import type { GroupKeyStateInfo } from './groupE2eKeyLoader';
 import {
   groupKeyPublishFailureKey,
   publishGroupKeyUpdate,
 } from './groupKeyPublish';
+import { holdActive } from './groupKeyPrompt';
 
 export type GroupKeyPublishKind = 'turn_on' | 'update' | 'create_admin_key';
 
@@ -42,6 +49,8 @@ const LABELS = {
   ],
 } as const;
 
+const NO_STATE: GroupKeyStateInfo = { state: 'loading', marked: null };
+
 const labelsFor = (kind: GroupKeyPublishKind, scope: 'g' | 'a') =>
   kind === 'update'
     ? LABELS[scope === 'a' ? 'update_a' : 'update_g']
@@ -53,7 +62,11 @@ const labelsFor = (kind: GroupKeyPublishKind, scope: 'g' | 'a') =>
  * It runs the publish action (the merged key list read again, a new key on
  * top, the notices), shows its progress and errors, and records the publish
  * in the task list. When the fee couldn't be read, the usual fee confirmation
- * asks first.
+ * asks first. While a newer key of this list is on its way (a key this window
+ * just published, or one another admin's notice named: the prompt's hold),
+ * it offers nothing and says "Getting the new group key…" (or admin key):
+ * the new file may not be loaded here yet, and publishing again would pay
+ * for another key.
  */
 export function GroupKeyPublishButton({
   groupId,
@@ -76,6 +89,31 @@ export function GroupKeyPublishButton({
   onPublishedRef.current = onPublished;
   const publishScope =
     kind === 'turn_on' ? 'g' : kind === 'create_admin_key' ? 'a' : scope;
+  const account = useAtomValue(userInfoAtom)?.address ?? '';
+  const holds = useAtomValue(groupKeyPromptHoldsAtom);
+  const keyStates = useAtomValue(groupE2eKeyStatesAtom);
+  const hold =
+    account && holds?.account === account
+      ? holds.holds?.[`${groupId}:${publishScope}`]
+      : undefined;
+  const listState =
+    account && keyStates?.account === account
+      ? keyStates.states?.[String(groupId)]?.[publishScope]
+      : undefined;
+  const [, setClock] = useState(0);
+  const held = holdActive(hold, listState ?? NO_STATE, Date.now());
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  // The hold ends by itself: look again then.
+  const holdUntil = held ? hold.until : 0;
+  useEffect(() => {
+    if (!holdUntil) return undefined;
+    const timer = setTimeout(
+      () => setClock((tick) => tick + 1),
+      Math.min(Math.max(0, holdUntil - Date.now()) + 50, 2 ** 31 - 1)
+    );
+    return () => clearTimeout(timer);
+  }, [holdUntil]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -102,7 +140,7 @@ export function GroupKeyPublishButton({
   );
 
   const publish = useCallback(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || heldRef.current) return;
     busyRef.current = true;
     setPublishing(true);
     let paused = false;
@@ -181,12 +219,19 @@ export function GroupKeyPublishButton({
       variant="contained"
       size={size}
       loading={publishing}
-      disabled={disabled || publishing}
+      disabled={disabled || publishing || held}
       onClick={() => void publish()}
     >
-      {fee
-        ? t(labelWithFee, { fee, postProcess: 'capitalizeFirstChar' })
-        : t(label, { postProcess: 'capitalizeFirstChar' })}
+      {held && !publishing
+        ? t(
+            publishScope === 'a'
+              ? 'group:chat_keys.getting_new_admin_key'
+              : 'group:chat_keys.getting_new_key',
+            { postProcess: 'capitalizeFirstChar' }
+          )
+        : fee
+          ? t(labelWithFee, { fee, postProcess: 'capitalizeFirstChar' })
+          : t(label, { postProcess: 'capitalizeFirstChar' })}
     </Button>
   );
 }

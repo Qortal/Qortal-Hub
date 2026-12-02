@@ -1953,6 +1953,7 @@ try {
         ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
           success: boolean;
           groupIds: number[];
+          envelopeStoredGroupIds?: number[];
           error?: string;
         }>,
       markE2eGroup: async (
@@ -3261,6 +3262,7 @@ try {
         ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
           success: boolean;
           groupIds: number[];
+          envelopeStoredGroupIds?: number[];
           error?: string;
         }>,
       markE2eGroup: async (

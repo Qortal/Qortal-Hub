@@ -75,7 +75,6 @@ import {
   type GroupKeyStates,
 } from './groupE2eKeyLoader';
 import { useGroupE2eKeyLoader } from './useGroupE2eKeyLoader';
-import { GroupKeyCheckFailedBar } from './GroupKeyCheckFailedBar';
 import { GroupKeyPrompt } from './GroupKeyPrompt';
 import { requestQueueMemberNames } from './groupQueues';
 import {
@@ -4909,18 +4908,9 @@ export const Group = ({
     setNewChat(false);
   }, []);
   const getNoReticulumGroupSecretKey = useCallback(async () => null, []);
-  // A group that encrypts and whose key couldn't be checked says so above its
-  // chat, with Retry. In a group that doesn't encrypt nothing waits on the
-  // key, so nothing is shown. No key file (`no_file`) comes only from a
-  // search that succeeded: it isn't a failed check (its admins' key prompt
-  // asks for the first key).
-  const showGroupKeyCheckFailed =
-    isPrivate === true &&
-    groupSection === 'chat' &&
-    selectedGroupKeyState?.g?.state === 'error' &&
-    selectedGroupKeyState.g.errorReason !== 'no_file' &&
-    selectedGroupKeyState.g.marked === true;
-  const [groupKeyBarHeight, setGroupKeyBarHeight] = useState(48);
+  // A key that couldn't be checked, or a key file that wasn't found, in a
+  // group that encrypts is said by the chat's composer notice, with Retry
+  // (GroupE2eComposerNotice): once, and only where a send would wait.
   const retrySelectedGroupKeys = useCallback(() => {
     const groupId = Number(selectedGroup?.groupId);
     if (Number.isSafeInteger(groupId) && groupId > 0) reloadGroupKeys(groupId);
@@ -5379,19 +5369,8 @@ export const Group = ({
                 mr: 0,
               }}
             >
-              {reticulumChatEnabled &&
-                !!selectedGroup &&
-                showGroupKeyCheckFailed && (
-                  <GroupKeyCheckFailedBar
-                    onRetry={retrySelectedGroupKeys}
-                    onHeight={setGroupKeyBarHeight}
-                  />
-                )}
               {reticulumChatEnabled && !!selectedGroup && (
-                <PersistentSectionLayer
-                  active={groupSection === 'chat'}
-                  topOffset={showGroupKeyCheckFailed ? groupKeyBarHeight : 0}
-                >
+                <PersistentSectionLayer active={groupSection === 'chat'}>
                   <ReticulumChatGroup
                     myAddress={myAddress}
                     adminsWithNames={adminsWithNames}
@@ -5459,7 +5438,14 @@ export const Group = ({
                     reticulumCalendarTarget={reticulumCalendarTarget}
                     onReticulumCalendarOpenChange={setReticulumCalendarOpen}
                     isGroupOwner={groupOwner?.owner === myAddress}
-                    groupKeyState={isPrivate ? selectedGroupKeyState : null}
+                    // Also while the group's privacy isn't known yet: the
+                    // state then carries main's record alone, so a group
+                    // whose sealed events were stored here waits, never
+                    // plain.
+                    groupKeyState={
+                      isPrivate === false ? null : selectedGroupKeyState
+                    }
+                    onRetryGroupKeys={retrySelectedGroupKeys}
                   />
                 </PersistentSectionLayer>
               )}
@@ -5768,6 +5754,8 @@ export const Group = ({
                       isActive={
                         isGroupContentVisible && groupSection === 'land'
                       }
+                      isAdmin={canManageReticulumGroup}
+                      onRetryGroupKeys={retrySelectedGroupKeys}
                     />
                   </Suspense>
                 </PersistentSectionLayer>

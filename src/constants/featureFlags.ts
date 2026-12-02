@@ -13,3 +13,13 @@ export const isDisabledLegacy = true;
 export type QchatE2eDmSendMode = 'off' | 'when_ready' | 'always';
 
 export const qchatE2eDmSend: QchatE2eDmSendMode = 'off';
+
+/**
+ * Whether Hub starts encrypting a private group's Q-Chat
+ * (docs/qchat-encryption.md, "Encrypted group messages"): with it on, a
+ * private group encrypts once an updated Hub published a key for it, and its
+ * admins see "Turn on encryption". With it off, no group starts encrypting,
+ * but a group whose sealed events this PC stored keeps encrypting: never
+ * plain. Reading is never switched off.
+ */
+export const qchatE2eGroupSend: boolean = false;

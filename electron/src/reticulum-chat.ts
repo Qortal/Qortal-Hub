@@ -3252,6 +3252,20 @@ const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_TTL_MS = 10 * 60_000;
 const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_MAX = 4096;
 const RETICULUM_CHAT_MEMBER_CACHE_TTL_MS = 5 * 60_000;
 const RETICULUM_CHAT_ADMIN_CACHE_TTL_MS = 30_000;
+/**
+ * Admins-only catch-up (`catchUpAdminsOnlyEvents`): pages are asked for at
+ * most once per account and group in this time, from at most this many
+ * admins' Hubs, after asking Core (cached) about at most this many accounts.
+ * When no admin's Hub answered with a page by the retry time (none found or
+ * reachable, busy, or failed), it asks again, at most this many times in a
+ * row; the retry time is as long as a page request takes to count as stale.
+ */
+export const RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS = 10 * 60_000;
+export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS = 3;
+export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_CHECKS = 8;
+export const RETICULUM_CHAT_ADMIN_CATCH_UP_RETRY_MS =
+  RETICULUM_CHAT_DIRECT_HISTORY_PAGE_REQUEST_STALE_MS;
+export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_RETRIES = 3;
 /** A join request is approved or withdrawn often, so its answer is kept briefly. */
 const RETICULUM_CHAT_JOIN_REQUEST_CACHE_TTL_MS = 60_000;
 /** One "Notify the admins" per group and reason from this Hub's account. */
@@ -5717,6 +5731,66 @@ export function verifyReticulumMetadataSnapshotRequest(
   }
 }
 
+/**
+ * What a v3 metadata snapshot this Hub builds may carry
+ * (docs/qchat-encryption.md, "Snapshots"). A snapshot carries settings, and a
+ * hash of them, in the clear, so a channel or category whose settings came
+ * from an envelope (`isSealed`) is left out with its revision, and so is
+ * every channel filed under a category left out (the channel names it, and a
+ * snapshot naming a category it doesn't hold isn't valid). A built-in channel
+ * left out is left out entirely: without a revision it would have to be in
+ * its default state. Everything else is as before: built-in channels, and the
+ * channels and categories with a revision that isn't a deletion.
+ */
+export function selectV3SnapshotEntities(input: {
+  channels: ReticulumGroupChannel[];
+  categories: ReticulumGroupCategory[];
+  revisions: ReticulumChatMetadataEntityRevision[];
+  isSealed: (revision: ReticulumChatMetadataEntityRevision) => boolean;
+}): {
+  channels: ReticulumGroupChannel[];
+  categories: ReticulumGroupCategory[];
+  revisions: ReticulumChatMetadataEntityRevision[];
+} {
+  const keyOf = (revision: ReticulumChatMetadataEntityRevision): string =>
+    `${revision.entityType}:${revision.entityId}`;
+  const leftOut = new Set<string>();
+  for (const revision of input.revisions) {
+    if (input.isSealed(revision)) leftOut.add(keyOf(revision));
+  }
+  for (const channel of input.channels) {
+    const categoryId = normalizeReticulumChatCategoryId(channel.categoryId);
+    if (categoryId && leftOut.has(`category:${categoryId}`)) {
+      leftOut.add(
+        `channel:${normalizeReticulumChatChannelId(channel.channelId)}`
+      );
+    }
+  }
+  const revisions = input.revisions.filter(
+    (revision) => !leftOut.has(keyOf(revision))
+  );
+  const activeRevisionKeys = new Set(
+    revisions.filter((revision) => !revision.deleted).map(keyOf)
+  );
+  const channels = input.channels.filter((channel) => {
+    if (
+      leftOut.has(
+        `channel:${normalizeReticulumChatChannelId(channel.channelId)}`
+      )
+    )
+      return false;
+    return (
+      channel.channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
+      channel.channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID ||
+      activeRevisionKeys.has(`channel:${channel.channelId}`)
+    );
+  });
+  const categories = input.categories.filter((category) =>
+    activeRevisionKeys.has(`category:${category.categoryId}`)
+  );
+  return { channels, categories, revisions };
+}
+
 export function metadataSnapshotHasConsistentRevisions(
   snapshot: ReticulumChatMetadataSnapshotRecord
 ): boolean {
@@ -7729,6 +7803,23 @@ export class ReticulumChatManager extends EventEmitter {
   private localGroupMembershipsInitialized = false;
   private localPrivateGroupIds = new Set<number>();
   private localGroupAdminIds = new Set<number>();
+  /**
+   * Admins-only catch-ups by `account:group`: when pages were last asked for
+   * (0 once they went unanswered), whether one of them came, the asks in a
+   * row that got none, and the pending check.
+   */
+  private adminCatchUps = new Map<
+    string,
+    {
+      askedAt: number;
+      answered: boolean;
+      misses: number;
+      running: boolean;
+      timer: ReturnType<typeof setTimeout> | null;
+    }
+  >();
+  /** A catch-up's page requests not answered yet: transfer id to its key. */
+  private adminCatchUpTransfers = new Map<string, string>();
   private localGroupAuthoritativeAdminStatusIds = new Set<number>();
   private localGroupAddresses = new Map<number, string>();
   private discoveryGroupDirectoryIds = new Set<number>();
@@ -9399,6 +9490,7 @@ export class ReticulumChatManager extends EventEmitter {
     if (this.e2eBackfillTimer) clearTimeout(this.e2eBackfillTimer);
     this.e2eBackfillTimer = null;
     this.dropE2eKeys();
+    this.clearAdminCatchUps();
     this.recentInboundGroupKeyNotices.clear();
     this.groupKeyNoticesEmitted.clear();
     this.groupKeyNoticesSent.clear();
@@ -9853,6 +9945,24 @@ export class ReticulumChatManager extends EventEmitter {
     }
     if (wokeKnownUnavailableRanges) {
       this.scheduleBackgroundAuthorGapRepair(1);
+    }
+    // Made an admin while the admin key list is already held here (it came
+    // first): the admins-only catch-up runs now.
+    const keyAccount = this.e2eAccount();
+    for (const groupId of keyAccount ? groupsWithExpandedHistoryAccess : []) {
+      if (
+        this.localGroupAdminIds.has(groupId) &&
+        this.e2eKeys.hasGroupKeys(groupId, 'a')
+      ) {
+        void this.catchUpAdminsOnlyEvents(keyAccount!, groupId).catch(
+          (error) => {
+            loggerWarn(
+              `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
+              error
+            );
+          }
+        );
+      }
     }
     for (const groupId of previousGroupIds) {
       if (!this.localGroupIds.has(groupId)) {
@@ -11721,12 +11831,36 @@ export class ReticulumChatManager extends EventEmitter {
     if (!account || !this.localDmAddresses.has(account)) {
       return refused('no_account');
     }
+    // Admin key lists this account holds no key of yet (for the catch-up).
+    const sameAccount = this.e2eKeys.keyAccount === account;
+    const newAdminLists = new Set<number>();
+    for (const item of Array.isArray(input?.group) ? input.group : []) {
+      const groupId = Number(item?.groupId);
+      if (
+        item?.scope === 'a' &&
+        Number.isSafeInteger(groupId) &&
+        groupId > 0 &&
+        !(sameAccount && this.e2eKeys.hasGroupKeys(groupId, 'a'))
+      ) {
+        newAdminLists.add(groupId);
+      }
+    }
     const added = this.e2eKeys.addKeys(account, input);
     if (added.conversations.length > 0 || added.groupScopes.length > 0) {
       this.scheduleE2eReprocess();
     }
     for (const { groupId, scope } of added.groupScopes) {
       if (scope === 'g') void this.reopenLegacyGroupEvents(groupId);
+    }
+    for (const groupId of newAdminLists) {
+      if (this.e2eKeys.hasGroupKeys(groupId, 'a')) {
+        void this.catchUpAdminsOnlyEvents(account, groupId).catch((error) => {
+          loggerWarn(
+            `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
+            error
+          );
+        });
+      }
     }
     return {
       ok: true,
@@ -11735,6 +11869,247 @@ export class ReticulumChatManager extends EventEmitter {
       rejected: added.rejected,
       added,
     };
+  }
+
+  /**
+   * Asks admins' Hubs for the group's newest history page once this Hub's
+   * account newly holds the group's admin key list (a member promoted to
+   * admin, or the keys handed over again after a sign-in or unlock).
+   * Admins-only events are left out of every group digest and served only
+   * to admins, so a Hub that wasn't an admin when they were sent otherwise
+   * gets them only when a later event of the same author shows the gap. The
+   * page's events go through the usual checks; what lies between them and
+   * the events held here comes by the authors' gap repair.
+   *
+   * Only admins' Hubs are asked (an account's verified Hubs, whose account
+   * Core lists as an admin), up to three at once, each with a request of its
+   * own: an admin's Hub that was offline when an event was sent lacks it too.
+   * Pages are asked for at most once per account and group in 10 minutes.
+   * When none of them came by the retry time (no admin's Hub found or
+   * reached, busy, or failed), it asks again, at most three times in a row.
+   */
+  private async catchUpAdminsOnlyEvents(
+    account: string,
+    groupId: number
+  ): Promise<void> {
+    if (
+      this.isClosed ||
+      this.e2eAccount() !== account ||
+      !this.e2eKeys.hasGroupKeys(groupId, 'a') ||
+      !this.localGroupIds.has(groupId) ||
+      !this.localGroupAdminIds.has(groupId)
+    ) {
+      return;
+    }
+    const catchUpKey = `${account}:${groupId}`;
+    const now = this.now();
+    for (const [key, other] of this.adminCatchUps) {
+      if (
+        key !== catchUpKey &&
+        !other.running &&
+        !other.timer &&
+        now - other.askedAt >= RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS
+      ) {
+        this.adminCatchUps.delete(key);
+      }
+    }
+    const state = this.adminCatchUps.get(catchUpKey) ?? {
+      askedAt: 0,
+      answered: false,
+      misses: 0,
+      running: false,
+      timer: null,
+    };
+    this.adminCatchUps.set(catchUpKey, state);
+    if (
+      state.running ||
+      (state.askedAt > 0 &&
+        now - state.askedAt < RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS)
+    ) {
+      return;
+    }
+    // This run stands for a retry still to come.
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    this.forgetAdminCatchUpTransfers(catchUpKey);
+    state.running = true;
+    state.answered = false;
+    const transfers: string[] = [];
+    let hubCount = 0;
+    try {
+      const adminHubs = await this.adminCatchUpHubs(account, groupId);
+      if (this.isClosed || !this.localGroupAdminIds.has(groupId)) return;
+      hubCount = adminHubs.length;
+      // The newest page: a page before a point just past now (a request with
+      // no point at all is answered from the oldest events). Each Hub gets a
+      // point of its own: requests for one page and point are shared, so
+      // Hubs asked with the same point would get one request, the others
+      // standing in only when it fails.
+      const newestAt = this.now() + RETICULUM_CHAT_MAX_FUTURE_SKEW_MS;
+      const requests = adminHubs.map((peer, index) => {
+        const newest: ReticulumChatFeedCursor = {
+          eventId: 'f'.repeat(64),
+          feedTimestamp: newestAt - index,
+        };
+        const request = this.requestLinkedHistoryPage(
+          peer,
+          groupId,
+          RETICULUM_CHAT_ALL_CHANNELS_ID,
+          newest,
+          'before',
+          false,
+          'admin-key-catch-up',
+          peer
+        );
+        // A request is registered before its first wait, so it is known here.
+        const transferId = this.directHistoryPageSemanticKeys.get(
+          this.directHistoryPageSemanticKey(
+            groupId,
+            RETICULUM_CHAT_ALL_CHANNELS_ID,
+            'before',
+            newest,
+            false
+          )
+        );
+        if (
+          transferId &&
+          this.directHistoryPageRequests.get(transferId)?.sourcePeerHash ===
+            peer
+        ) {
+          this.adminCatchUpTransfers.set(transferId, catchUpKey);
+          transfers.push(transferId);
+        }
+        return request;
+      });
+      await Promise.all(requests);
+    } finally {
+      state.running = false;
+    }
+    // Asked: still waiting for its page, or its page came already.
+    let asked = 0;
+    for (const transferId of transfers) {
+      if (
+        this.directHistoryPageRequests.has(transferId) ||
+        !this.adminCatchUpTransfers.has(transferId)
+      ) {
+        asked += 1;
+      } else {
+        this.adminCatchUpTransfers.delete(transferId);
+      }
+    }
+    if (asked > 0) state.askedAt = this.now();
+    loggerLog(
+      `[ReticulumChat] admin_catch_up group=${groupId} hubs=${hubCount} asked=${asked} misses=${state.misses}`
+    );
+    if (this.isClosed) return;
+    state.timer = setTimeout(
+      () => this.checkAdminCatchUp(account, groupId),
+      RETICULUM_CHAT_ADMIN_CATCH_UP_RETRY_MS
+    );
+    state.timer.unref?.();
+  }
+
+  /**
+   * Admins' Hubs for the catch-up: each other account's verified Hubs,
+   * newest first, accounts with a Hub that follows this group first, for the
+   * accounts Core lists as admins of the group.
+   */
+  private async adminCatchUpHubs(
+    account: string,
+    groupId: number
+  ): Promise<string[]> {
+    const localPeer = this.localPeerHash();
+    const interested = new Set(this.getInterestedPeers(groupId));
+    const hubsByAccount = new Map<string, string[]>();
+    const leases = [...this.getAccountEndpointLeasesForRouting()].sort(
+      (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
+    );
+    for (const lease of leases) {
+      if (lease.address === account) continue;
+      const peer = this.normalizeResourcePeerHash(lease.destinationHash);
+      if (!peer || peer === localPeer) continue;
+      const hubs = hubsByAccount.get(lease.address) ?? [];
+      if (!hubs.includes(peer)) hubs.push(peer);
+      hubsByAccount.set(lease.address, hubs);
+    }
+    const accounts = [...hubsByAccount.keys()].sort(
+      (a, b) =>
+        Number(hubsByAccount.get(b)!.some((peer) => interested.has(peer))) -
+        Number(hubsByAccount.get(a)!.some((peer) => interested.has(peer)))
+    );
+    const adminHubs: string[] = [];
+    for (const address of accounts.slice(
+      0,
+      RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_CHECKS
+    )) {
+      if (adminHubs.length >= RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS) break;
+      if (!(await this.isValidatedGroupAdmin(groupId, address))) continue;
+      if (this.isClosed) return [];
+      for (const peer of hubsByAccount.get(address)!) {
+        if (adminHubs.length >= RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS) break;
+        adminHubs.push(peer);
+      }
+    }
+    return adminHubs;
+  }
+
+  /**
+   * The retry time after a catch-up: done when one of its pages came, else
+   * it asks again (the 10 minutes count only from asks that went out), at
+   * most three times in a row.
+   */
+  private checkAdminCatchUp(account: string, groupId: number): void {
+    const catchUpKey = `${account}:${groupId}`;
+    const state = this.adminCatchUps.get(catchUpKey);
+    if (!state) return;
+    state.timer = null;
+    this.forgetAdminCatchUpTransfers(catchUpKey);
+    if (this.isClosed || state.answered) {
+      state.misses = 0;
+      return;
+    }
+    state.askedAt = 0;
+    state.misses += 1;
+    if (state.misses > RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_RETRIES) {
+      loggerWarn(
+        `[ReticulumChat] admin_catch_up_unanswered group=${groupId} attempts=${state.misses}`
+      );
+      state.misses = 0;
+      return;
+    }
+    void this.catchUpAdminsOnlyEvents(account, groupId).catch((error) => {
+      loggerWarn(
+        `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
+        error
+      );
+    });
+  }
+
+  private forgetAdminCatchUpTransfers(catchUpKey: string): void {
+    for (const [transferId, key] of [...this.adminCatchUpTransfers]) {
+      if (key === catchUpKey) this.adminCatchUpTransfers.delete(transferId);
+    }
+  }
+
+  /** A page a catch-up asked for came: that catch-up is done. */
+  private noteAdminCatchUpPage(transferId: string): void {
+    const catchUpKey = this.adminCatchUpTransfers.get(transferId);
+    if (!catchUpKey) return;
+    this.adminCatchUpTransfers.delete(transferId);
+    const state = this.adminCatchUps.get(catchUpKey);
+    if (state) {
+      state.answered = true;
+      state.misses = 0;
+    }
+  }
+
+  /** Stops every catch-up's pending check (the manager closes). */
+  private clearAdminCatchUps(): void {
+    for (const state of this.adminCatchUps.values()) {
+      if (state.timer) clearTimeout(state.timer);
+    }
+    this.adminCatchUps.clear();
+    this.adminCatchUpTransfers.clear();
   }
 
   /** Zeroes and forgets every key and every opened text. */
@@ -11764,6 +12139,15 @@ export class ReticulumChatManager extends EventEmitter {
   /** The groups this PC's database records as encrypting. */
   getE2eGroupIds(): number[] {
     return this.db.listE2eGroupIds();
+  }
+
+  /**
+   * The groups this PC's database records as encrypting, and whether sealed
+   * events of each were stored here (with the group send switch off, only
+   * those encrypt). One read, so the two always agree.
+   */
+  getE2eGroupRecords(): Array<{ groupId: number; envelopeStored: boolean }> {
+    return this.db.listE2eGroupRecords();
   }
 
   /**
@@ -14107,6 +14491,23 @@ export class ReticulumChatManager extends EventEmitter {
         reason: 'send-command-failed',
         error:
           'Cannot publish Reticulum chat event: only admins can send admins-only events',
+      };
+    }
+    // A channel only admins read takes admins-only events only: an event
+    // sealed with the group key there would be readable by every member, and
+    // a plain one by anyone (a Hub whose record of the group is stale decides
+    // plain). The flag comes only from sealed settings, so the group already
+    // encrypts. Settings events may open it to members again.
+    if (
+      !scopeA &&
+      !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
+      this.db.isE2eChannelAdminOnly(event.groupId, channelId)
+    ) {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error:
+          'Cannot publish Reticulum chat event: an admins-only channel needs admins-only events',
       };
     }
     if (this.eventRequiresPrivilegedAuthorization(event)) {
@@ -30039,12 +30440,20 @@ export class ReticulumChatManager extends EventEmitter {
         );
         return 'skipped';
       }
-      const revision = this.metadataEntityRevision(
+      const computedRevision = this.metadataEntityRevision(
         event,
         payload,
         event.eventType === 'category_delete' ? null : category
       );
-      if (!revision) return 'skipped';
+      if (!computedRevision) return 'skipped';
+      const sealedEvent = !!parseE2eEnvelope(event.encryptedPayload);
+      // Compared as stored: a sealed category's revision keeps no hash of its
+      // settings.
+      const revision = this.db.metadataEntityRevisionAsStored(
+        event.groupId,
+        computedRevision,
+        sealedEvent
+      );
       const currentRecord = this.db.getMetadataEntityRevisionRecord(
         event.groupId,
         revision.entityType,
@@ -30136,6 +30545,14 @@ export class ReticulumChatManager extends EventEmitter {
       if (changed) {
         this.invalidateGroupDigestSnapshot(event.groupId);
       }
+      if (sealedEvent) {
+        this.db.markE2eSealedMetadata(
+          event.groupId,
+          'category',
+          category.categoryId,
+          event.eventId
+        );
+      }
       this.db.upsertMetadataEntityRevision(event.groupId, revision, {
         source: 'event',
       });
@@ -30223,7 +30640,17 @@ export class ReticulumChatManager extends EventEmitter {
     const canReadChannel = this.localChannelReadPredicate(groupId);
     return this.db
       .getChannels(groupId, includeArchived)
-      .filter((channel) => canReadChannel(channel.channelId));
+      .filter((channel) => canReadChannel(channel.channelId))
+      .map((channel) =>
+        // Admins-only by an envelope's scope: shown so, whatever the row says
+        // (a Hub of another version on this database, or a snapshot, may
+        // have written an older read mode), so Hub's window seals here with
+        // the admin key.
+        channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS &&
+        this.db.isE2eChannelAdminOnly(groupId, channel.channelId)
+          ? { ...channel, readMode: RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS }
+          : channel
+      );
   }
 
   getCategories(groupId: number): ReticulumGroupCategory[] {
@@ -30698,6 +31125,8 @@ export class ReticulumChatManager extends EventEmitter {
     let settingsHead: { eventId: string; scope: 'g' | 'a' | 'plain' } | null =
       null;
     let waitingForKey = false;
+    // An admin's settings envelope for this channel, opened or waiting.
+    let sealedEventId = '';
     // The clear expiry of the newest waiting channel_create/update envelope
     // (the channel's expiry, 0 for none), applied without its key.
     let waitingSettingsExpiry: {
@@ -30750,6 +31179,7 @@ export class ReticulumChatManager extends EventEmitter {
         );
         continue;
       }
+      if (envelope) sealedEventId = event.eventId;
       if (
         event.eventType === 'channel_create' ||
         event.eventType === 'channel_update'
@@ -30809,6 +31239,18 @@ export class ReticulumChatManager extends EventEmitter {
       channel = nextChannel;
       revision = nextRevision;
       projectedEventIds.push(event.eventId);
+    }
+    // Settings from an envelope, opened or waiting for their key, are in (or
+    // will be in) this channel's state: v3 snapshots leave it out from here
+    // on and never replace it, even once the event is gone, and its stored
+    // revision keeps no hash of its settings.
+    if (sealedEventId) {
+      this.db.markE2eSealedMetadata(
+        groupId,
+        'channel',
+        normalizedChannelId,
+        sealedEventId
+      );
     }
     const adminOnlyFromEnvelope =
       settingsHead?.scope === 'a' &&
@@ -30882,12 +31324,19 @@ export class ReticulumChatManager extends EventEmitter {
     const headIsEnvelope = !!parseE2eEnvelope(
       this.db.getEvent(revision.eventId)?.encryptedPayload
     );
+    // Nor is a channel whose settings came from an envelope: a snapshot's
+    // record of it (an older Hub's, from before such snapshots were refused)
+    // gives way to its events.
+    const sealedEntity = this.db
+      .getE2eSnapshotExcludedKeys(groupId)
+      .has(`channel:${normalizedChannelId}`);
     if (
       currentRevision &&
       (revisionHeadComparison < 0 ||
         (revisionHeadComparison === 0 &&
           currentRecord?.source === 'snapshot' &&
-          !headIsEnvelope))
+          !headIsEnvelope &&
+          !sealedEntity))
     ) {
       completeProjectedEvents();
       return 'applied';
@@ -32739,7 +33188,7 @@ export class ReticulumChatManager extends EventEmitter {
     const channelsById = new Map(
       allChannels.map((channel) => [channel.channelId, channel])
     );
-    const revisions = this.db
+    const projectedRevisions = this.db
       .getMetadataEntityRevisions(groupId)
       .map((revision) => {
         if (
@@ -32759,26 +33208,20 @@ export class ReticulumChatManager extends EventEmitter {
               ),
             }
           : revision;
-      })
-      // Encrypted settings stay out of v3 snapshots: they would carry the
-      // settings (and a hash of them) in the clear.
-      .filter((revision) => !this.db.isEventHeldAsEnvelope(revision.eventId));
-    const activeRevisionKeys = new Set(
-      revisions
-        .filter((revision) => !revision.deleted)
-        .map((revision) => `${revision.entityType}:${revision.entityId}`)
-    );
-    const channels = allChannels.filter(
-      (channel) =>
-        channel.channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
-        channel.channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID ||
-        activeRevisionKeys.has(`channel:${channel.channelId}`)
-    );
-    const categories = this.db
-      .getCategories(groupId)
-      .filter((category) =>
-        activeRevisionKeys.has(`category:${category.categoryId}`)
-      );
+      });
+    // Encrypted settings stay out of v3 snapshots: they would carry the
+    // settings (and a hash of them) in the clear.
+    // Every entity whose settings came from an envelope, opened or waiting
+    // for its key (a waiting head leaves the row and its revision apart).
+    const sealedEntityKeys = this.db.getE2eSnapshotExcludedKeys(groupId);
+    const { channels, categories, revisions } = selectV3SnapshotEntities({
+      channels: allChannels,
+      categories: this.db.getCategories(groupId),
+      revisions: projectedRevisions,
+      isSealed: (revision) =>
+        sealedEntityKeys.has(`${revision.entityType}:${revision.entityId}`) ||
+        this.db.isEventHeldAsEnvelope(revision.eventId),
+    });
     const [latestMetadata] = this.db
       .getChannelMetadataEvents(groupId, 1)
       .slice(-1);
@@ -42921,6 +43364,7 @@ export class ReticulumChatManager extends EventEmitter {
         `[ReticulumChat] event_page_imported group=${offer.groupId} channel=${offer.channelId} peer=${sourcePeerHash.slice(0, 16)} events=${page.events.length} inserted=${insertedCount} skipped_known=${skippedKnownCount} rejected_invalid=${rejectedInvalidCount} rejected_bounds=${rejectedOutOfBoundsCount} rejected_non_member=${rejectedNonMemberCount} membership_deferred=${deferredMembershipCount} more=${page.more === true}`
       );
       if (!invalidPageAborted) {
+        this.noteAdminCatchUpPage(payload.transferId);
         if (insertedCount > 0 && offer.digestRepairFingerprint) {
           this.reconcileDigestRepairsAfterProgress(
             offer.groupId,
