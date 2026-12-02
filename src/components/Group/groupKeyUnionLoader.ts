@@ -333,7 +333,11 @@ export async function loadGroupKeyUnion(
     const newestKept = [...opened].sort(
       (a, b) => b.file.publishedAt - a.file.publishedAt
     )[0]?.file;
-    const described = newest ?? newestKept;
+    // A load that couldn't check names only the newest current admin's file
+    // it saw (none when the admin list or the search failed), never a kept
+    // file: the loads before saw the kept files too, so none is a newer key
+    // file than they saw.
+    const described = newest ?? (status === 'network' ? undefined : newestKept);
     // Keep, sealed, the files no newer file covers. A file too large to keep
     // covers nothing: the older files holding its keys stay kept.
     const keep = filesToKeep(
