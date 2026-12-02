@@ -28762,8 +28762,8 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * An admin stream's gaps are asked only of Hubs known to be admins': the
    * author's own Hubs (bound leases) and Hubs that took part in admins' own
-   * sync for the group. Asking anyone else would tell them the stream and
-   * its numbers.
+   * sync for the group while Core still says their account is an admin.
+   * Asking anyone else would tell them the stream and its numbers.
    */
   private getAdminStreamRepairCandidates(
     groupId: number,
@@ -28776,7 +28776,7 @@ export class ReticulumChatManager extends EventEmitter {
       .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0))
       .map((lease) => this.normalizeResourcePeerHash(lease.destinationHash))
       .filter((peer): peer is string => Boolean(peer));
-    const adminPeers = this.currentAdminSyncPeers(groupId);
+    const adminPeers = this.confirmedAdminSyncPeers(groupId);
     const preferred = this.normalizeResourcePeerHash(preferredPeer);
     const local = this.localPeerHash() ?? '';
     return [
@@ -37849,6 +37849,38 @@ export class ReticulumChatManager extends EventEmitter {
       else peers.delete(peer);
     }
     return current;
+  }
+
+  /**
+   * Hubs that took part in admins' own sync for the group, while Core's
+   * kept answer (30 s) still says a bound lease's account for them is an
+   * admin. One without such an answer is left out and Core is asked again;
+   * it is dropped once that answer isn't admin, so a demoted admin's Hub is
+   * asked nothing more about admin streams.
+   */
+  private confirmedAdminSyncPeers(groupId: number): string[] {
+    const now = this.now();
+    const leases = this.boundAccountEndpointLeases();
+    return this.currentAdminSyncPeers(groupId).filter((peer) => {
+      const confirmed = leases.some((lease) => {
+        if (this.normalizeResourcePeerHash(lease.destinationHash) !== peer)
+          return false;
+        const cached = this.groupAdminValidationCache.get(
+          `${groupId}:${String(lease.address || '').trim()}`
+        );
+        return Boolean(cached?.isAdmin && cached.expiresAt > now);
+      });
+      if (!confirmed) void this.recheckAdminSyncPeer(groupId, peer);
+      return confirmed;
+    });
+  }
+
+  private async recheckAdminSyncPeer(
+    groupId: number,
+    peer: string
+  ): Promise<void> {
+    if (await this.isAdminHubPeer(groupId, peer)) return;
+    this.adminSyncPeers.get(groupId)?.delete(peer);
   }
 
   /**

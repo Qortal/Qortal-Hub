@@ -1156,8 +1156,8 @@ describe("admins' own sync between their Hubs", () => {
     ]);
   });
 
-  it("asks only admins' Hubs for an admin stream's gaps", () => {
-    const { alice, carol, hub } = twoHubs();
+  it("asks only admins' Hubs for an admin stream's gaps", async () => {
+    const { alice, carol, admins, hub } = twoHubs();
     const atAlice = hub(alice).manager as any;
     const db = hub(alice).db;
     const admin = identity('other-admin');
@@ -1167,10 +1167,129 @@ describe("admins' own sync between their Hubs", () => {
     expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
       carol.presence
     );
+    // Noted without Core saying its account is an admin: still not asked,
+    // and dropped once Core says it isn't.
+    atAlice.noteAdminSyncPeer(GROUP_ID, carol.presence);
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    expect(
+      await waitFor(
+        () => !atAlice.currentAdminSyncPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+    // Made an admin, as an admin digest from it is taken: Core says so first.
+    admins.add(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(await atAlice.isAdminHubPeer(GROUP_ID, carol.presence)).toBe(true);
     atAlice.noteAdminSyncPeer(GROUP_ID, carol.presence);
     expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).toContain(
       carol.presence
     );
+  });
+
+  it("asks a former admin's Hub nothing about admin streams once Core says its account isn't an admin", async () => {
+    const alice = identity('alice-admin');
+    const carol = identity('carol-admin-then-member');
+    // An admin whose own Hub is offline (no lease): its admins-only events
+    // reach Alice's Hub through other admins' Hubs.
+    const dave = identity('dave-admin-offline');
+    const admins = new Set([alice.address, carol.address, dave.address]);
+    const members = new Set([alice.address, carol.address, dave.address]);
+    const { hub, setRole } = network(
+      [{ who: alice }, { who: carol }],
+      admins,
+      members
+    );
+    const atAlice = hub(alice).manager as any;
+    const atCarol = hub(carol).manager as any;
+    // While Carol is an admin her Hub takes part in admins' own sync.
+    expect(
+      await waitFor(() =>
+        atAlice.currentAdminSyncPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+
+    // Carol is demoted: Core says so, Alice's Hub's kept answer about her
+    // runs out, and Carol's window hands her Hub the new list.
+    admins.delete(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    atCarol.groupAdminValidationCache.clear();
+    setRole(carol);
+    await settle(300);
+
+    // Alice's Hub then misses Dave's admins-only event #3 (it holds #4).
+    const daveStream = 'e'.repeat(32);
+    hub(alice).db.recordAdminAuthorStream(
+      GROUP_ID,
+      dave.address,
+      daveStream,
+      'event'
+    );
+    const range = { a: dave.address, s: daveStream, from: 3, to: 3 };
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    // Core is asked about her again, and her Hub is dropped.
+    expect(
+      await waitFor(
+        () => !atAlice.currentAdminSyncPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+
+    // The background repair: no range request reaches Carol's Hub.
+    const rangesAtCarol: any[] = [];
+    const authorize = atCarol.authorizeResource.bind(atCarol);
+    atCarol.authorizeResource = async (payload: any) => {
+      if (
+        payload?.auth?.type === 'RETICULUM_CHAT_LINKED_AUTHOR_RANGE_REQUEST'
+      ) {
+        rangesAtCarol.push(payload.auth);
+      }
+      return authorize(payload);
+    };
+    hub(alice).db.ensureMissingRange(
+      GROUP_ID,
+      dave.address,
+      daveStream,
+      3,
+      3,
+      ''
+    );
+    atAlice.backgroundAuthorGapGroupNextAttemptAt.clear();
+    atAlice.processBackgroundAuthorGapRepair();
+    await waitFor(() => rangesAtCarol.length > 0, 3_000);
+    expect(rangesAtCarol).toEqual([]);
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+  });
+
+  it("asks an admin's Hub again once Core confirms its account, after its kept answer ran out", async () => {
+    const { alice, carol, admins, hub } = twoHubs();
+    const atAlice = hub(alice).manager as any;
+    const range = { a: alice.address, s: 'e'.repeat(32), from: 1, to: 1 };
+    hub(alice).db.recordAdminAuthorStream(GROUP_ID, range.a, range.s, 'event');
+    admins.add(carol.address);
+    atAlice.groupAdminValidationCache.clear();
+    expect(await atAlice.isAdminHubPeer(GROUP_ID, carol.presence)).toBe(true);
+    atAlice.noteAdminSyncPeer(GROUP_ID, carol.presence);
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).toContain(
+      carol.presence
+    );
+    // Core's kept answer runs out: left out until Core says so again.
+    atAlice.groupAdminValidationCache.clear();
+    expect(atAlice.getAuthorGapRepairCandidates(GROUP_ID, range)).not.toContain(
+      carol.presence
+    );
+    expect(
+      await waitFor(() =>
+        atAlice
+          .getAuthorGapRepairCandidates(GROUP_ID, range)
+          .includes(carol.presence)
+      )
+    ).toBe(true);
+    expect(atAlice.currentAdminSyncPeers(GROUP_ID)).toContain(carol.presence);
   });
 });
 
