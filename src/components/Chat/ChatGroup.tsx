@@ -147,10 +147,15 @@ import {
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
 import { MessageSizeLimitLip } from './MessageSizeLimitLip';
 import { DraftBadge } from './DraftBadge';
-import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
+import {
+  useComposerDraft,
+  type ComposerDraftSwitch,
+  type ComposerDraftTarget,
+} from './useComposerDraft';
 import {
   attachmentParkingKey,
   swapParkedAttachments,
+  withParkedAttachments,
   type ComposerAttachments,
 } from './composerAttachmentParking';
 import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
@@ -158,6 +163,7 @@ import {
   clearChatDraft,
   groupChannelDraftKey,
   groupDraftChannelIds,
+  parseGroupDraftKey,
 } from '../../utils/chatDrafts';
 import { ReticulumUnreadCountBadge } from '../common/ReticulumUnreadCountBadge';
 import { ReticulumModePill } from '../Group/ReticulumModePill';
@@ -1612,6 +1618,11 @@ export const ChatGroup = ({
   const reticulumDragTargetRef = useRef<ReticulumDragTarget | null>(null);
   const [reticulumChannelStateGroupId, setReticulumChannelStateGroupId] =
     useState('');
+  // The group whose channel list could not be read before the load gave up.
+  const [
+    reticulumChannelLoadFailedGroupId,
+    setReticulumChannelLoadFailedGroupId,
+  ] = useState('');
   const [
     reticulumChannelMetadataVisibleGroupId,
     setReticulumChannelMetadataVisibleGroupId,
@@ -1829,6 +1840,15 @@ export const ChatGroup = ({
     setIsCompressingReticulumGif(false);
   }, [selectedGroup, selectedReticulumChannelId]);
   const reticulumChannelRefreshSeqRef = useRef(0);
+  // The channels main reported archived in the list last read, and its group.
+  const reticulumArchivedChannelsRef = useRef<{
+    groupId: string;
+    channelIds: Set<string>;
+  } | null>(null);
+  // The draft key of the conversation the composer holds (useComposerDraft).
+  const composerDraftKeyRef = useRef<string | null>(null);
+  // The group on screen, for work that finishes after an await.
+  const shownReticulumGroupKeyRef = useRef('');
   const reticulumChannelMetadataRefreshTimerRef = useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
@@ -2153,7 +2173,13 @@ export const ChatGroup = ({
     // At this point selectedGroup is already the NEW group ID,
     // so use previousGroupRef to get the OLD group ID.
     const prevGroup = previousGroupRef.current;
-    if (prevGroup && selectedReticulumChannelId) {
+    // Left before its channel list arrived, the selected channel is still the
+    // one the group before had open, not one of this group's.
+    if (
+      prevGroup &&
+      selectedReticulumChannelId &&
+      reticulumChannelStateGroupId === String(prevGroup)
+    ) {
       try {
         const storageKey = `qchat_last_channel_per_group_${myAddress}`;
         const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
@@ -2171,7 +2197,11 @@ export const ChatGroup = ({
     reticulumChannelRefreshSeqRef.current += 1;
     setReticulumChannels([]);
     setReticulumCategories([]);
+    // A group shown again waits for its own list too: what was selected
+    // since may belong to another group.
+    setReticulumChannelStateGroupId('');
     setReticulumChannelMetadataVisibleGroupId('');
+    setReticulumChannelLoadFailedGroupId('');
     reticulumChannelSnapshotGroupIdRef.current = '';
     // Do NOT reset selectedReticulumChannelId here — leave it at the old
     // channel value from the previous group. The fallback effect at ~2330
@@ -2191,11 +2221,15 @@ export const ChatGroup = ({
       setReticulumChannelStateGroupId('');
       setReticulumChannelMetadataVisibleGroupId('');
       reticulumChannelSnapshotGroupIdRef.current = '';
+      reticulumArchivedChannelsRef.current = null;
       setSelectedReticulumChannelId(DEFAULT_RETICULUM_CHANNEL_ID);
       return false;
     }
-    const metadata =
-      await window.reticulumChat?.getChannelMetadataBundle?.(groupId);
+    // Archived channels too, so their drafts can be dropped.
+    const metadata = await window.reticulumChat?.getChannelMetadataBundle?.(
+      groupId,
+      true
+    );
     const parsedChannels = Array.isArray(metadata?.channels)
       ? (metadata.channels as ReticulumGroupChannel[])
       : [];
@@ -2203,6 +2237,9 @@ export const ChatGroup = ({
       ? (metadata.categories as ReticulumGroupCategory[])
       : [];
     if (reticulumChannelRefreshSeqRef.current !== refreshSeq) return false;
+    // A refresh started for a group left since (an admin change finishing
+    // late) must not take over the group shown now.
+    if (shownReticulumGroupKeyRef.current !== String(groupId)) return false;
     // Do not briefly render the synthetic fallback channels while metadata is
     // still arriving; it produces a misleading default-category selection.
     if (parsedChannels.length === 0) return false;
@@ -2211,24 +2248,44 @@ export const ChatGroup = ({
     const availableChannels = parsedChannels.filter(
       (channel) => !channel.archived
     );
-    // A draft in a channel deleted since can never be sent.
-    parsedChannels.forEach((channel) => {
-      if (
-        channel.archived &&
-        channel.channelId !== DEFAULT_RETICULUM_CHANNEL_ID
-      ) {
-        clearChatDraft(
-          myAddress,
-          groupChannelDraftKey(groupId, channel.channelId)
-        );
+    const archivedChannelIds = new Set(
+      parsedChannels
+        .filter(
+          (channel) =>
+            channel.archived &&
+            channel.channelId !== DEFAULT_RETICULUM_CHANNEL_ID
+        )
+        .map((channel) => channel.channelId)
+    );
+    reticulumArchivedChannelsRef.current = {
+      groupId: String(groupId),
+      channelIds: archivedChannelIds,
+    };
+    // A draft in a channel deleted since can never be sent. The one the
+    // composer holds goes with it to the channel the group opens on
+    // (composerDraftCarriesOver).
+    archivedChannelIds.forEach((channelId) => {
+      const draftKey = groupChannelDraftKey(groupId, channelId);
+      if (draftKey !== composerDraftKeyRef.current) {
+        clearChatDraft(myAddress, draftKey);
       }
     });
+    const metadataReady = metadata?.ready === true;
     setReticulumCategories(parsedCategories);
     setReticulumChannels(availableChannels);
-    // Restore saved channel for this group if available
+    // Restore saved channel for this group if available. When the channel
+    // the composer holds was archived, the group opens on General instead,
+    // where every member can write, and that draft goes there.
     const savedChannel = readLastReticulumChannelId(myAddress, groupId);
+    const composerChannel = parseGroupDraftKey(
+      composerDraftKeyRef.current ?? ''
+    );
+    const composerChannelArchived =
+      composerChannel?.groupId === String(groupId) &&
+      archivedChannelIds.has(composerChannel.channelId);
     setSelectedReticulumChannelId(
-      availableChannels.some((channel) => channel.channelId === savedChannel)
+      !composerChannelArchived &&
+        availableChannels.some((channel) => channel.channelId === savedChannel)
         ? savedChannel
         : (availableChannels.find(
             (channel) => channel.channelId === DEFAULT_RETICULUM_CHANNEL_ID
@@ -2236,7 +2293,6 @@ export const ChatGroup = ({
           availableChannels[0]?.channelId ??
           DEFAULT_RETICULUM_CHANNEL_ID)
     );
-    const metadataReady = metadata?.ready === true;
     if (metadataReady) {
       setReticulumChannelMetadataVisibleGroupId(String(groupId));
     }
@@ -2281,6 +2337,23 @@ export const ChatGroup = ({
         reticulumChannelSnapshotGroupIdRef.current === String(groupId)
       ) {
         setReticulumChannelMetadataVisibleGroupId(String(groupId));
+      }
+      if (
+        !cancelled &&
+        reticulumChannelSnapshotGroupIdRef.current !== String(groupId)
+      ) {
+        // No channel list could be read: messages go to the channel whose
+        // draft the composer holds (the one the group last had open, else
+        // General), not to the one the previous group had open.
+        const composerChannel = parseGroupDraftKey(
+          composerDraftKeyRef.current ?? ''
+        );
+        setSelectedReticulumChannelId(
+          composerChannel?.groupId === String(groupId)
+            ? composerChannel.channelId
+            : DEFAULT_RETICULUM_CHANNEL_ID
+        );
+        setReticulumChannelLoadFailedGroupId(String(groupId));
       }
       if (!cancelled && lastError) {
         console.warn(t('group:chat_group.load_channels_failed'), lastError);
@@ -2347,6 +2420,13 @@ export const ChatGroup = ({
   }, [reticulumChatSummaries, selectedGroup]);
 
   const selectedReticulumGroupKey = selectedGroup ? String(selectedGroup) : '';
+  shownReticulumGroupKeyRef.current = selectedReticulumGroupKey;
+  // Until the group's channel list is in (or could not be read), the selected
+  // channel is still the one the previous group had open: nothing is sent.
+  const isWaitingForReticulumChannels =
+    reticulumChatEnabled &&
+    reticulumChannelStateGroupId !== selectedReticulumGroupKey &&
+    reticulumChannelLoadFailedGroupId !== selectedReticulumGroupKey;
   const reticulumAllChannelsForSelectedGroup =
     reticulumChannelStateGroupId === selectedReticulumGroupKey
       ? reticulumChannels
@@ -3723,7 +3803,8 @@ export const ChatGroup = ({
   // While a group's channel list loads, the selected channel is still the
   // previous group's. Until then the draft is the one of the channel the
   // group opens on (the one it last had open, else General), as
-  // refreshReticulumChannels picks it.
+  // refreshReticulumChannels picks it. Nothing is sent meanwhile
+  // (isWaitingForReticulumChannels).
   const composerDraftChannelId = !reticulumChatEnabled
     ? null
     : reticulumChannelStateGroupId === selectedReticulumGroupKey
@@ -3734,6 +3815,7 @@ export const ChatGroup = ({
     selectedGroup == null || selectedGroup === ''
       ? null
       : groupChannelDraftKey(selectedGroup, composerDraftChannelId);
+  composerDraftKeyRef.current = composerDraftKey;
   const parkedAttachmentsRef = useRef(
     new Map<string, GroupComposerAttachments>()
   );
@@ -3755,10 +3837,30 @@ export const ChatGroup = ({
     setPendingReticulumFiles(held.files);
     setChatImagesToSave(held.images);
   };
+  // The composer leaves a channel main reported archived (deleted in Hub) for
+  // another channel of the same group. A channel that is only not listed
+  // (not loaded yet, or for admins only) keeps its draft.
+  const composerDraftCarriesOver = (
+    from: ComposerDraftTarget,
+    to: ComposerDraftTarget
+  ) => {
+    const archived = reticulumArchivedChannelsRef.current;
+    const left = parseGroupDraftKey(from.key);
+    const opened = parseGroupDraftKey(to.key);
+    return Boolean(
+      archived &&
+      left &&
+      opened &&
+      left.groupId === archived.groupId &&
+      opened.groupId === archived.groupId &&
+      archived.channelIds.has(left.channelId)
+    );
+  };
   const onComposerDraftSwitch = ({
     from,
     to,
     targetChanged,
+    carriesOver,
   }: ComposerDraftSwitch) => {
     // A switch ends an open edit: what was picked for it goes, and the
     // draft's own attachments, set aside for it, are what the composer holds.
@@ -3770,13 +3872,20 @@ export const ChatGroup = ({
       images: chatImagesToSave,
     };
     if (targetChanged) {
-      // Attachments stay with the conversation they were picked in.
-      const next = swapParkedAttachments(
-        parkedAttachmentsRef.current,
-        attachmentParkingKey(from),
-        attachmentParkingKey(to) ?? '',
-        current
-      );
+      // Attachments stay with the conversation they were picked in, or go
+      // along with the text when that conversation is gone.
+      const next = carriesOver
+        ? withParkedAttachments(
+            parkedAttachmentsRef.current,
+            attachmentParkingKey(to) ?? '',
+            current
+          )
+        : swapParkedAttachments(
+            parkedAttachmentsRef.current,
+            attachmentParkingKey(from),
+            attachmentParkingKey(to) ?? '',
+            current
+          );
       if (next.files.length || pendingReticulumFiles.length) {
         pendingReticulumFilesRef.current = next.files;
         setPendingReticulumFiles(next.files);
@@ -3803,6 +3912,7 @@ export const ChatGroup = ({
     isEditing: Boolean(onEditMessage),
     readOnly: !canWriteSelectedReticulumChannel,
     onSwitch: onComposerDraftSwitch,
+    carriesOver: composerDraftCarriesOver,
     onRestored: () => {
       // Restoring emits no editor update: measure the text that came in, not
       // keep the size of what the composer held before. After this commit's
@@ -6443,6 +6553,8 @@ export const ChatGroup = ({
 
   const sendMessage = async () => {
     try {
+      // The text stays in the composer; Send shows as unavailable.
+      if (isWaitingForReticulumChannels) return;
       if (messageSize > MAX_SIZE_MESSAGE) {
         setMessageSizeLimitShakeKey((key) => key + 1);
         return;
@@ -7998,7 +8110,9 @@ export const ChatGroup = ({
             ? payload.channelId
             : DEFAULT_RETICULUM_CHANNEL_ID,
       });
+      let published = false;
       if (result?.event) {
+        published = true;
         const applyResult = window.reticulumChat?.applyChannelMetadata?.(
           result.event.eventId,
           payload
@@ -8011,6 +8125,7 @@ export const ChatGroup = ({
           });
         }
       }
+      return published;
     },
     [
       isReticulumChannelAdmin,
@@ -8792,12 +8907,26 @@ export const ChatGroup = ({
   const archiveReticulumChannel = useCallback(
     async (channel: ReticulumGroupChannel) => {
       if (isReticulumSystemChannelId(channel.channelId)) return;
-      await publishReticulumChannelMetadata('channel_archive', {
-        channelId: channel.channelId,
-      });
+      const archived = await publishReticulumChannelMetadata(
+        'channel_archive',
+        { channelId: channel.channelId }
+      );
+      if (archived) {
+        // Gone now, before the refresh says so: its draft goes with the
+        // composer to General (composerDraftCarriesOver).
+        const groupKey = String(selectedGroup);
+        const known = reticulumArchivedChannelsRef.current;
+        reticulumArchivedChannelsRef.current = {
+          groupId: groupKey,
+          channelIds: new Set([
+            ...(known?.groupId === groupKey ? known.channelIds : []),
+            channel.channelId,
+          ]),
+        };
+      }
       setSelectedReticulumChannelId(DEFAULT_RETICULUM_CHANNEL_ID);
     },
-    [publishReticulumChannelMetadata]
+    [publishReticulumChannelMetadata, selectedGroup]
   );
 
   const isReticulumDeleteConfirmationMatched =
@@ -10772,7 +10901,8 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            isWaitingForReticulumChannels
                           )
                             return;
                           sendMessage();
@@ -10783,7 +10913,8 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            isWaitingForReticulumChannels
                               ? theme.palette.action.disabledBackground
                               : reticulumChatEnabled
                                 ? RETICULUM_ACTIVE_BLUE
@@ -10800,7 +10931,8 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            isWaitingForReticulumChannels
                               ? 'default'
                               : 'pointer',
                           display: 'inline-flex',
@@ -10821,7 +10953,8 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            isWaitingForReticulumChannels
                               ? {}
                               : {
                                   backgroundColor: reticulumChatEnabled

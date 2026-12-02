@@ -41,3 +41,22 @@ export function swapParkedAttachments<File, Image>(
   parked.delete(toKey);
   return next;
 }
+
+/**
+ * The composer's conversation is gone and `toKey` took its place: what it
+ * holds stays, after anything parked for `toKey`. Returns what the composer
+ * holds next.
+ */
+export function withParkedAttachments<File, Image>(
+  parked: Map<string, ComposerAttachments<File, Image>>,
+  toKey: string,
+  current: ComposerAttachments<File, Image>
+): ComposerAttachments<File, Image> {
+  const waiting = parked.get(toKey);
+  parked.delete(toKey);
+  if (!waiting) return current;
+  return {
+    files: [...waiting.files, ...current.files],
+    images: [...waiting.images, ...current.images],
+  };
+}

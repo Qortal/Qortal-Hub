@@ -4,6 +4,7 @@ import { throttle } from 'lodash';
 import {
   clearChatDraft,
   getChatDraft,
+  isEmptyChatHtml,
   setChatDraft,
 } from '../../utils/chatDrafts';
 
@@ -17,6 +18,12 @@ export type ComposerDraftSwitch = {
   to: ComposerDraftTarget | null;
   /** False when only the editor was replaced, for the same conversation. */
   targetChanged: boolean;
+  /**
+   * The conversation left is gone and the one opened took its place
+   * (`carriesOver`): its draft went along, and so does what else the
+   * composer holds for it.
+   */
+  carriesOver: boolean;
 };
 
 type UseComposerDraftOptions = {
@@ -38,6 +45,13 @@ type UseComposerDraftOptions = {
    * what belongs to the conversation left (attachments, a reply, an edit).
    */
   onSwitch?: (change: ComposerDraftSwitch) => void;
+  /**
+   * Whether the conversation the composer leaves is gone for good and the
+   * one it opens took its place (a group channel that was archived). Then
+   * its draft goes along, after any draft the new one has, rather than being
+   * lost with it.
+   */
+  carriesOver?: (from: ComposerDraftTarget, to: ComposerDraftTarget) => boolean;
   /**
    * A stored draft was put into the editor, or the editor was emptied for a
    * conversation without one. Neither emits an editor update.
@@ -62,7 +76,9 @@ const usable = (editor: Editor | null | undefined): editor is Editor =>
  * Keeps a chat composer's unsent text per conversation (utils/chatDrafts):
  * what is typed is stored under the conversation it was typed in, and the
  * composer shows each conversation's own draft, so text typed for one chat or
- * channel is never sent in another.
+ * channel is never sent in another. Only when a conversation is gone for good
+ * does its draft move, into the composer of the one that took its place
+ * (`carriesOver`), where it shows before anything is sent.
  */
 export function useComposerDraft({
   account,
@@ -71,6 +87,7 @@ export function useComposerDraft({
   isEditing,
   readOnly = false,
   onSwitch,
+  carriesOver,
   onRestored,
 }: UseComposerDraftOptions) {
   const owner = typeof account === 'string' ? account.trim() : '';
@@ -92,8 +109,8 @@ export function useComposerDraft({
   editorRef.current = editor;
   const isEditingRef = useRef(isEditing);
   isEditingRef.current = isEditing;
-  const callbacksRef = useRef({ onSwitch, onRestored });
-  callbacksRef.current = { onSwitch, onRestored };
+  const callbacksRef = useRef({ onSwitch, carriesOver, onRestored });
+  callbacksRef.current = { onSwitch, carriesOver, onRestored };
 
   // Each save carries the conversation and text of its keystroke, so one that
   // runs late cannot store what the composer shows by then.
@@ -165,11 +182,41 @@ export function useComposerDraft({
     if (targetChanged || editorReplaced) {
       saveRef.current?.flush();
       contextRef.current = null;
+      const from = switched?.target ?? null;
+      const carryOver = Boolean(
+        targetChanged &&
+        from &&
+        target &&
+        from.account === target.account &&
+        callbacksRef.current.carriesOver?.(from, target)
+      );
+      if (carryOver && from && target) {
+        // The draft of the conversation left, as stored: the flush above
+        // stored its last keystrokes, and the editor may hold something else
+        // by now (a message being edited, or nothing once it turned
+        // read-only for the conversation opened). The editor's text only
+        // when nothing could be stored.
+        const heldEditor =
+          restored && restored.token === switched?.token
+            ? restored.editor
+            : null;
+        const html =
+          getChatDraft(from.account, from.key) ||
+          (!isEditingRef.current && usable(heldEditor)
+            ? heldEditor.getHTML()
+            : '');
+        clearChatDraft(from.account, from.key);
+        if (!isEmptyChatHtml(html)) {
+          const waiting = getChatDraft(target.account, target.key);
+          setChatDraft(target.account, target.key, waiting + html);
+        }
+      }
       switchedRef.current = { token: targetToken, target };
       callbacksRef.current.onSwitch?.({
-        from: switched?.target ?? null,
+        from,
         to: target,
         targetChanged,
+        carriesOver: carryOver,
       });
     }
     if (!usable(editor)) return;

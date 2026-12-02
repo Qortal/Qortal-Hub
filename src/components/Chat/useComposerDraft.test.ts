@@ -21,6 +21,7 @@ type Props = {
   editor: Editor | null;
   isEditing?: boolean;
   readOnly?: boolean;
+  carriesOver?: () => boolean;
 };
 
 const editors: Editor[] = [];
@@ -123,11 +124,17 @@ describe('useComposerDraft', () => {
     const view = renderDraft({ account: ME, draftKey: DEV, editor });
     view.rerender({ account: ME, draftKey: GENERAL, editor });
     expect(view.switches).toEqual([
-      { from: null, to: { account: ME, key: DEV }, targetChanged: true },
+      {
+        from: null,
+        to: { account: ME, key: DEV },
+        targetChanged: true,
+        carriesOver: false,
+      },
       {
         from: { account: ME, key: DEV },
         to: { account: ME, key: GENERAL },
         targetChanged: true,
+        carriesOver: false,
       },
     ]);
   });
@@ -244,6 +251,7 @@ describe('useComposerDraft', () => {
       from: { account: ME, key: DEV },
       to: { account: ME, key: DEV },
       targetChanged: false,
+      carriesOver: false,
     });
   });
 
@@ -271,6 +279,153 @@ describe('useComposerDraft', () => {
       window.dispatchEvent(new Event('beforeunload'));
     });
     expect(getChatDraft(ME, DEV)).toBe('<p>abc</p>');
+  });
+
+  describe('when the conversation left is gone', () => {
+    const gone = () => true;
+
+    it('moves the text typed there to the conversation that took its place', () => {
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        carriesOver: gone,
+      });
+      type(editor, 'typed');
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        carriesOver: gone,
+      });
+      expect(editor.getHTML()).toBe('<p>typed</p>');
+      expect(getChatDraft(ME, GENERAL)).toBe('<p>typed</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+      expect(view.switches[view.switches.length - 1].carriesOver).toBe(true);
+    });
+
+    it('puts it after the draft the other conversation has', () => {
+      setChatDraft(ME, GENERAL, '<p>waiting</p>');
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        carriesOver: gone,
+      });
+      type(editor, 'typed');
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        carriesOver: gone,
+      });
+      expect(editor.getHTML()).toBe('<p>waiting</p><p>typed</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+    });
+
+    it('moves a draft that was only shown as well', () => {
+      setChatDraft(ME, DEV, '<p>stored</p>');
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        carriesOver: gone,
+      });
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        carriesOver: gone,
+      });
+      expect(editor.getHTML()).toBe('<p>stored</p>');
+      expect(getChatDraft(ME, GENERAL)).toBe('<p>stored</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+    });
+
+    it('moves the stored draft of a read-only conversation', () => {
+      setChatDraft(ME, DEV, '<p>kept</p>');
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        readOnly: true,
+        carriesOver: gone,
+      });
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        carriesOver: gone,
+      });
+      expect(editor.getHTML()).toBe('<p>kept</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+    });
+
+    it('moves the stored draft when the editor was emptied before the switch', () => {
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        carriesOver: gone,
+      });
+      type(editor, 'abc');
+      // As TipTap empties a composer that turns read-only: no update.
+      act(() => {
+        editor.commands.clearContent(false);
+      });
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        carriesOver: gone,
+      });
+      expect(getChatDraft(ME, GENERAL)).toBe('<p>abc</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+    });
+
+    it('moves the stored draft, not a message being edited', () => {
+      const editor = newEditor();
+      const view = renderDraft({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        carriesOver: gone,
+      });
+      type(editor, 'my draft');
+      view.rerender({
+        account: ME,
+        draftKey: DEV,
+        editor,
+        isEditing: true,
+        carriesOver: gone,
+      });
+      act(() => {
+        editor.commands.setContent('<p>an older message</p>');
+      });
+      view.rerender({
+        account: ME,
+        draftKey: GENERAL,
+        editor,
+        isEditing: true,
+        carriesOver: gone,
+      });
+      expect(getChatDraft(ME, GENERAL)).toBe('<p>my draft</p>');
+      expect(getChatDraft(ME, DEV)).toBe('');
+    });
+
+    it('moves nothing when the conversation left is still there', () => {
+      const editor = newEditor();
+      const view = renderDraft({ account: ME, draftKey: DEV, editor });
+      type(editor, 'for dev');
+      view.rerender({ account: ME, draftKey: GENERAL, editor });
+      expect(editor.isEmpty).toBe(true);
+      expect(getChatDraft(ME, DEV)).toBe('<p>for dev</p>');
+    });
   });
 
   it('stores the last keystrokes when the composer goes away', () => {
