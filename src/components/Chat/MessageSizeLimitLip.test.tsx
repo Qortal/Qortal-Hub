@@ -59,7 +59,7 @@ describe('MessageSizeLimitLip', () => {
     ],
     [
       'edit' as const,
-      'Edited messages cannot be split. Shorten it to 4000 bytes.',
+      'Edited messages cannot be split. This one is 70000 bytes out of a maximum of 4000.',
     ],
   ])('shows the %s error even when a part count is known', (error, text) => {
     render(

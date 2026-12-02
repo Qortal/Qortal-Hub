@@ -925,7 +925,7 @@
       "decrypt_app": "sovelluksen salauksen purku epäonnistui",
       "download_image": "kuvan lataaminen epäonnistui. Yritä myöhemmin uudelleen Päivitä-painikkeella",
       "download_private_app": "yksityisen sovelluksen lataaminen epäonnistui",
-      "edit_message_too_long": "Muokattuja viestejä ei voi jakaa. Lyhennä se {{maximum}} tavuun.",
+      "edit_message_too_long": "Muokattuja viestejä ei voi jakaa. Tämä on {{size}} tavua, enintään {{maximum}}.",
       "encrypt_app": "sovelluksen salaaminen epäonnistui",
       "fetch_app": "sovelluksen hakeminen epäonnistui",
       "fetch_publish": "julkaisun hakeminen epäonnistui",

@@ -925,7 +925,7 @@
       "decrypt_app": "Private App kann nicht entschlüsseln '",
       "download_image": "Image kann nicht heruntergeladen werden. Bitte versuchen Sie es später erneut, indem Sie auf die Schaltfläche Aktualisieren klicken",
       "download_private_app": "Private App kann nicht heruntergeladen werden",
-      "edit_message_too_long": "Bearbeitete Nachrichten können nicht aufgeteilt werden. Kürzen Sie sie auf {{maximum}} Bytes.",
+      "edit_message_too_long": "Bearbeitete Nachrichten können nicht aufgeteilt werden. Diese hat {{size}} Bytes bei einem Maximum von {{maximum}}.",
       "encrypt_app": "App kann nicht verschlüsseln. App nicht veröffentlicht '",
       "fetch_app": "App kann nicht abrufen",
       "fetch_publish": "Veröffentlichung kann nicht abrufen",

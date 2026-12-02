@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import i18n from '../../i18n/i18n';
 import {
   MAX_SIZE_MESSAGE,
   MAX_SPLIT_MESSAGE_PARTS,
@@ -55,9 +56,20 @@ describe('getComposerSizeLine', () => {
       getComposerSizeLine({ maximum, size: 5000, splitError: 'edit' })
     ).toEqual({
       key: 'core:message.error.edit_message_too_long',
-      options: { maximum },
+      options: { maximum, size: 5000 },
       tone: 'error',
     });
+  });
+
+  it('says how big an edit over the limit is', () => {
+    const line = getComposerSizeLine({
+      maximum,
+      size: 4085,
+      splitError: 'edit',
+    });
+    expect(i18n.t(line!.key, line!.options)).toBe(
+      `Edited messages cannot be split. This one is 4085 bytes out of a maximum of ${maximum}.`
+    );
   });
 
   it('falls back to the size error while the split is not known yet', () => {

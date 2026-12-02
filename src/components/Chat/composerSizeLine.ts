@@ -62,7 +62,7 @@ export function getComposerSizeLine({
     if (splitError === 'edit') {
       return {
         key: 'core:message.error.edit_message_too_long',
-        options: { maximum },
+        options: { maximum, size },
         tone: 'error',
       };
     }

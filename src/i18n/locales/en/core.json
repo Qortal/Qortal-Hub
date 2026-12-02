@@ -925,7 +925,7 @@
       "decrypt_app": "unable to decrypt private app'",
       "download_image": "unable to download IMAGE. Please try again later by clicking the refresh button",
       "download_private_app": "unable to download private app",
-      "edit_message_too_long": "Edited messages cannot be split. Shorten it to {{maximum}} bytes.",
+      "edit_message_too_long": "Edited messages cannot be split. This one is {{size}} bytes out of a maximum of {{maximum}}.",
       "encrypt_app": "unable to encrypt app. App not published'",
       "fetch_app": "unable to fetch app",
       "fetch_publish": "unable to fetch publish",

@@ -58,7 +58,10 @@ export const MessageSizeLimitLip = ({
   } else if (splitError === 'unsplittable') {
     sentence = t('core:message.error.long_message_unsplittable');
   } else if (splitError === 'edit') {
-    sentence = t('core:message.error.edit_message_too_long', { maximum });
+    sentence = t('core:message.error.edit_message_too_long', {
+      maximum,
+      size,
+    });
   } else if (isNotice) {
     sentence = t('core:message.generic.long_message_split', {
       count: splitParts,

@@ -925,7 +925,7 @@
       "decrypt_app": "privaatset rakendust ei saa dekrüpteerida",
       "download_image": "pilti ei saa alla laadida. Palun proovi hiljem uuesti, vajutades värskenduse nuppu",
       "download_private_app": "privaatset rakendust ei saa alla laadida",
-      "edit_message_too_long": "Muudetud sõnumeid ei saa jagada. Lühenda see {{maximum}} baidini.",
+      "edit_message_too_long": "Muudetud sõnumeid ei saa jagada. See on {{size}} baiti, maksimum on {{maximum}}.",
       "encrypt_app": "rakendust ei saa krüpteerida. Rakendus pole avaldatud",
       "fetch_app": "rakendust ei saa laadida",
       "fetch_publish": "avaldust ei saa laadida",

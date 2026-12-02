@@ -925,7 +925,7 @@
       "decrypt_app": "无法解密私人应用程序'",
       "download_image": "无法下载图像。请单击“刷新”按钮，请稍后再试",
       "download_private_app": "无法下载私人应用",
-      "edit_message_too_long": "已编辑的消息无法拆分。请将其缩短至 {{maximum}} 字节以内。",
+      "edit_message_too_long": "已编辑的消息无法拆分。此消息为 {{size}} 字节，上限为 {{maximum}} 字节。",
       "encrypt_app": "无法加密应用程序。应用未发布'",
       "fetch_app": "无法获取应用",
       "fetch_publish": "无法获取发布",

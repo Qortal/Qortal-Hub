@@ -925,7 +925,7 @@
       "decrypt_app": "No se puede descifrar la aplicación privada '",
       "download_image": "No se puede descargar la imagen. Vuelva a intentarlo más tarde haciendo clic en el botón Actualizar",
       "download_private_app": "No se puede descargar la aplicación privada",
-      "edit_message_too_long": "Los mensajes editados no se pueden dividir. Acórtalo a {{maximum}} bytes.",
+      "edit_message_too_long": "Los mensajes editados no se pueden dividir. Este tiene {{size}} bytes de un máximo de {{maximum}}.",
       "encrypt_app": "No se puede cifrar la aplicación. Aplicación no publicada '",
       "fetch_app": "Incapaz de buscar la aplicación",
       "fetch_publish": "Incapaz de buscar publicar",

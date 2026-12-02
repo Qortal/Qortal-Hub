@@ -925,7 +925,7 @@
       "decrypt_app": "Impossible de décrypter l'application privée '",
       "download_image": "Impossible de télécharger l'image. Veuillez réessayer plus tard en cliquant sur le bouton Actualiser",
       "download_private_app": "Impossible de télécharger l'application privée",
-      "edit_message_too_long": "Les messages modifiés ne peuvent pas être divisés. Raccourcissez-le à {{maximum}} octets.",
+      "edit_message_too_long": "Les messages modifiés ne peuvent pas être divisés. Celui-ci fait {{size}} octets sur un maximum de {{maximum}}.",
       "encrypt_app": "Impossible de crypter l'application. Application non publiée '",
       "fetch_app": "Impossible de récupérer l'application",
       "fetch_publish": "Impossible de récupérer la publication",
