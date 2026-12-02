@@ -7900,6 +7900,73 @@ describe('reticulum chat manager', () => {
     }
   }
 
+  it("counts what the group badges count for the app's badge: mentions and replies, each message once", () => {
+    const manager = new ReticulumChatManager({ dbPath: tempDbPath() });
+    try {
+      const reader = deriveAddressFromPublicKey(
+        base58Encode(nacl.sign.keyPair().publicKey)
+      );
+      const groupId = 9503;
+      manager.setLocalGroupMemberships([
+        { groupId, isPrivate: false, localAddress: reader },
+      ]);
+      const db = (manager as any).db as ReticulumChatDatabase;
+      const now = Date.now();
+      const mine = signedEvent({
+        eventId: 'app-badge-mine',
+        groupId,
+        authorAddress: reader,
+        authorSeq: 1,
+        timestamp: now - 60_000,
+      });
+      expect(db.insertEvent(mine, true)).toBe(true);
+      const readerHash = hashReticulumChatMentionAddress(reader);
+      const others = signedAuthorEvents([
+        {
+          eventId: 'app-badge-mention',
+          groupId,
+          authorSeq: 1,
+          timestamp: now - 4_000,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-reply',
+          groupId,
+          authorSeq: 2,
+          timestamp: now - 3_000,
+          replyToEventId: mine.eventId,
+        },
+        {
+          eventId: 'app-badge-reply-and-mention',
+          groupId,
+          authorSeq: 3,
+          timestamp: now - 2_000,
+          replyToEventId: mine.eventId,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-plain',
+          groupId,
+          authorSeq: 4,
+          timestamp: now - 1_000,
+        },
+      ]);
+      for (const event of others) {
+        expect(db.insertEvent(event, true)).toBe(true);
+      }
+
+      expect(manager.getChatSummaries(reader)[0]).toMatchObject({
+        unreadCount: 4,
+        mentionCount: 2,
+        replyCount: 2,
+        mentionOrReplyCount: 3,
+      });
+      expect(manager.getTotalUnreadMentionOrReplyCount()).toBe(3);
+    } finally {
+      manager.close();
+    }
+  });
+
   it('reuses an unchanged prepared group digest beyond the old two-second window', async () => {
     let now = 100_000;
     const manager = new ReticulumChatManager({
