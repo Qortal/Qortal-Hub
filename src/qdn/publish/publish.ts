@@ -306,6 +306,7 @@ export const publishData = async ({
   };
 
   const processTransactionVersion2 = async (bytes, publicKey) => {
+    const sentAt = Date.now();
     let answer;
     try {
       answer = await resuablePostRetry(
@@ -320,12 +321,13 @@ export const publishData = async ({
       // transaction is there all the same (its signature is the last 64
       // bytes signed), so the ongoing transactions window shows it. It names
       // the account whose key signed it, as the node's answer does, so it
-      // goes only on that account's list.
+      // goes only on that account's list, and when it was first sent.
       if (isAlreadyOnNode(error))
         noteSentTransaction({
           type: 'ARBITRARY',
           signature: Base58.encode(bytes.slice(-64)),
           creatorAddress: publicKeyToAddress(publicKey),
+          timestamp: sentAt,
           name: registeredName,
           service,
           identifier,

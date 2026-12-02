@@ -121,13 +121,15 @@ export const TaskManager = ({
    */
   const watchUntilInBlock = (record: Record<string, any>) => {
     const signature = record.signature;
+    // When it was sent, as the node's answer says; without one, from now, so
+    // a read that doesn't find it yet isn't taken for a drop.
+    const sentAt = Number(record.timestamp) || Date.now();
     let busy = false;
     const check = async () => {
       if (busy) return;
       busy = true;
       try {
         const read = await readTransaction(getBaseApiReact(), signature);
-        const sentAt = Number(record.timestamp) || 0;
         const dropped =
           read.state === 'unknown' &&
           Date.now() - sentAt > SENT_DROPPED_AFTER_MS;

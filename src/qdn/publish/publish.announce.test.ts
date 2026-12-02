@@ -132,10 +132,18 @@ describe('a QDN publish whose first answer was lost', () => {
           throw new Error(`unexpected request ${url}`);
         })
       );
+      const sentAt = Date.now();
       const done = publish().catch((error) => error);
       await vi.advanceTimersByTimeAsync(30_000);
       await done;
       expect(tries).toBe(2);
+      // When it was first sent, not when the node said it already had it.
+      const announced = vi
+        .mocked(executeEvent)
+        .mock.calls.find(([event]) => event === SENT_TRANSACTION_EVENT);
+      const timestamp = Number(announced?.[1]?.tx?.timestamp);
+      expect(timestamp).toBeGreaterThanOrEqual(sentAt);
+      expect(timestamp).toBeLessThan(sentAt + 25_000);
       expect(executeEvent).toHaveBeenCalledWith(SENT_TRANSACTION_EVENT, {
         tx: expect.objectContaining({
           type: 'ARBITRARY',

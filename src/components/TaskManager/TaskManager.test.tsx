@@ -895,4 +895,19 @@ describe('a transaction Hub only knows as sent', () => {
     });
     expect(doneOf(store)).toBe(true);
   });
+
+  it('waits as long for one whose answer said nothing of when it was sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    // A publish whose first answer was lost, announced from what Hub knows.
+    const store = renderTasks([sent({ timestamp: undefined })]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    expect(doneOf(store)).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_DROPPED_AFTER_MS);
+    });
+    expect(doneOf(store)).toBe(true);
+  });
 });
