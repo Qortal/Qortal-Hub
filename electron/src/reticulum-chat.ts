@@ -13151,6 +13151,8 @@ export class ReticulumChatManager extends EventEmitter {
         (targetId) =>
           !!targetId &&
           !scopeA &&
+          // A delete has nothing to read (as at import).
+          event.eventType !== 'delete' &&
           ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       )
     ) {
@@ -24594,8 +24596,8 @@ export class ReticulumChatManager extends EventEmitter {
    */
   /**
    * Served only to admins: an admins-only event, or one whose target or
-   * reply parent this Hub holds as admins-only (an edit, reaction, delete or
-   * reply that came before the rule could see its target).
+   * reply parent this Hub holds as admins-only (a plain delete, or an edit,
+   * reaction or reply that came before the rule could see its target).
    */
   private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
     if (ReticulumChatManager.isAdminScopeEvent(event)) return true;
@@ -24620,12 +24622,13 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Refusals caused only by admins-only encryption, which Hubs on 3.0.x can't
    * see and so serve to anyone: scope `a` from a non-admin or for a non-admin
-   * here, a targeted event whose target is admins-only but which isn't, and
-   * an admins-only flag that came from an envelope. These are dropped
-   * quietly: never counted as a peer's violation.
+   * here, a reply, edit or reaction whose target is admins-only but which
+   * isn't, and an admins-only flag that came from an envelope. These are
+   * dropped quietly: never counted as a peer's violation.
    * - `refuse_author`: the event itself is wrong for every reader (scope `a`
-   *   from a non-admin, a non-`a` event on an admins-only target): recorded
-   *   with the rejected-event marker, as a non-member's event is.
+   *   from a non-admin, a non-`a` reply, edit or reaction on an admins-only
+   *   target): recorded with the rejected-event marker, as a non-member's
+   *   event is.
    * - `refuse_reader`: only this Hub's account may not read it now. No
    *   marker (the shared database outlives roles and accounts): the author's
    *   sequence is cleared from the gaps instead.
@@ -24636,10 +24639,14 @@ export class ReticulumChatManager extends EventEmitter {
     event: ReticulumChatEvent
   ): Promise<ReticulumChatE2eRefusal> {
     const scopeA = ReticulumChatManager.isAdminScopeEvent(event);
+    // A delete has nothing to read, and GO and older Hubs can send only plain
+    // ones: a plain delete of an admins-only event is taken whether it comes
+    // before or after its target, so every Hub ends the same.
     for (const targetId of [event.targetEventId, event.replyToEventId]) {
       if (!targetId) continue;
       if (
         !scopeA &&
+        event.eventType !== 'delete' &&
         ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       ) {
         return 'refuse_author';

@@ -851,6 +851,77 @@ describe('reticulum chat: opening payloads in main', () => {
       manager.close();
     });
 
+    it("takes the author's plain delete of an admins-only message whatever order the two came in", async () => {
+      const author = identity();
+      const admins = [author.address];
+      const base = Date.now() - 60_000;
+      const message = signGroupEvent(author, {
+        eventId: 'admins-only-message',
+        authorSeq: 1,
+        timestamp: base,
+        plaintext: '{"messageText":"for admins"}',
+        seal: { scope: 'a', key: groupKey(5) },
+      });
+      // What GO and older Hubs send: they can only delete in the clear.
+      const plainDelete = signGroupEvent(author, {
+        eventId: 'plain-delete',
+        authorSeq: 2,
+        timestamp: base + 1_000,
+        eventType: 'delete',
+        targetEventId: message.eventId,
+        plaintext: JSON.stringify({
+          message: '',
+          type: 'delete',
+          targetEventId: message.eventId,
+          version: 3,
+        }),
+      });
+      // A plain reaction to it still isn't taken: it carries what it says.
+      const plainReaction = signGroupEvent(author, {
+        eventId: 'plain-reaction',
+        authorSeq: 3,
+        timestamp: base + 2_000,
+        eventType: 'reaction_add',
+        targetEventId: message.eventId,
+        plaintext: '{"content":"+1"}',
+      });
+      const messageFirst = readerHub({ admins: () => admins });
+      const deleteFirst = readerHub({ admins: () => admins });
+      admins.push(messageFirst.reader.address, deleteFirst.reader.address);
+      const orders: Array<[ReticulumChatManager, ReticulumChatEvent[]]> = [
+        [messageFirst.manager, [message, plainDelete]],
+        [deleteFirst.manager, [plainDelete, message]],
+      ];
+      for (const [manager, events] of orders) {
+        for (const event of events) {
+          if (event === plainDelete && manager === messageFirst.manager) {
+            expect(await (manager as any).e2eOnlyRefusal(plainDelete)).toBe(
+              'accept'
+            );
+            expect(await (manager as any).e2eOnlyRefusal(plainReaction)).toBe(
+              'refuse_author'
+            );
+          }
+          await (manager as any).handleEventBatch(
+            GROUP_ID,
+            batchWire(manager, [event]),
+            'peer-old-hub'
+          );
+        }
+      }
+      for (const [manager] of orders) {
+        const db = (manager as any).db;
+        expect(violations(manager)).toEqual([]);
+        expect(db.hasEvent(message.eventId)).toBe(true);
+        expect(db.hasEvent(plainDelete.eventId)).toBe(true);
+        expect(
+          db.getRejectedEventMarker(GROUP_ID, plainDelete.eventId)
+        ).toBeFalsy();
+        expect(db.isEventPayloadScrubbed(message.eventId)).toBe(true);
+        manager.close();
+      }
+    });
+
     it("defers an event when the admin check can't be made, instead of dropping it", async () => {
       const admin = identity();
       let unavailable = true;
@@ -1073,6 +1144,22 @@ describe('reticulum chat: opening payloads in main', () => {
     expect(await (manager as any).e2eOnlyRefusal(adminReply)).toBe('accept');
     expect(await manager.publishEvent(reply).then((result) => result.ok)).toBe(
       false
+    );
+    // A delete has nothing to read: a plain one goes out.
+    const plainDelete = signGroupEvent(admin, {
+      authorSeq: 4,
+      eventType: 'delete',
+      targetEventId: target.eventId,
+      plaintext: JSON.stringify({
+        message: '',
+        type: 'delete',
+        targetEventId: target.eventId,
+        version: 3,
+      }),
+    });
+    const published = await manager.publishEvent(plainDelete);
+    expect(published.ok ? '' : (published.error ?? '')).not.toMatch(
+      /admins-only/
     );
     manager.close();
   });

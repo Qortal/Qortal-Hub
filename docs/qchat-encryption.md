@@ -212,14 +212,18 @@ account's keys) and hands main copies of the keys it needs.
   imported and put in digests only for admins, and an account that isn't an
   admin never sees one in its history, counts or summaries, even when another
   account on the PC stored it. An edit, reaction, delete or reply whose target
-  is held as scope `a` is served only to admins too. A channel whose newest
-  admin settings have scope `a` is admins-only, even for a member without the
-  admin key (`rchat_e2e_channel_flags`). Refusals caused only by this are
-  quiet (older Hubs can't see the scope and serve these events to anyone): no
-  violation, and a window that can't be verified because of one is none
-  either. A refusal because of the author (scope `a` from a non-admin) gets
-  the rejected-event marker; one because this account isn't an admin only
-  takes the event out of the gap list, so it comes once the account is one.
+  is held as scope `a` is served only to admins too. An edit, reaction or
+  reply of one must have scope `a` itself; a plain delete is taken, whether
+  it comes before or after its target (it has nothing to read, and GO and
+  older Hubs send only plain deletes). A channel whose newest admin settings
+  have scope `a` is admins-only, even for a member without the admin key
+  (`rchat_e2e_channel_flags`). Refusals caused only by this are quiet (older
+  Hubs can't see the scope and serve these events to anyone): no violation,
+  and a window that can't be verified because of one is none either. A
+  refusal because of the author (scope `a` from a non-admin, a plain edit,
+  reaction or reply of an admins-only event) gets the rejected-event marker;
+  one because this account isn't an admin only takes the event out of the
+  gap list, so it comes once the account is one.
   When an admin check can't be made, the event is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
