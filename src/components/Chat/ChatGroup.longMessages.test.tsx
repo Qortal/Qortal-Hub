@@ -2,6 +2,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import type { ComponentProps } from 'react';
+import { screen } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { darkTheme } from '../../styles/theme-dark';
@@ -27,6 +28,8 @@ const captured = vi.hoisted(() => ({
   // Whether the node takes the nth publish (1-based); all by default.
   accepts: null as null | ((count: number) => boolean),
   publishCalls: 0,
+  // How long the node takes to answer each publish.
+  publishDelayMs: 0,
   // Off for an on-chain group.
   reticulumEnabled: true,
   // The CHAT texts an on-chain group sent, in order.
@@ -89,6 +92,9 @@ vi.mock('../../hooks/useReticulumGroupChat', () => {
     openAroundEvent: noop,
     publishEvent: async (event: unknown) => {
       captured.publishCalls += 1;
+      if (captured.publishDelayMs) {
+        await new Promise((done) => setTimeout(done, captured.publishDelayMs));
+      }
       if (captured.accepts && !captured.accepts(captured.publishCalls)) {
         return { success: false, error: 'offline' };
       }
@@ -246,6 +252,7 @@ beforeEach(() => {
   captured.published = [];
   captured.accepts = null;
   captured.publishCalls = 0;
+  captured.publishDelayMs = 0;
   captured.reticulumEnabled = true;
   captured.chatTexts = [];
   captured.keyLoad = null;
@@ -320,6 +327,19 @@ const waitUntil = async (check: () => boolean, ms = 5000) => {
   }
 };
 
+/**
+ * Mounts the chat of a Reticulum group, which sends nothing until the group's
+ * channel list is in.
+ */
+const showReady = async () => {
+  show();
+  await waitUntil(() =>
+    screen
+      .queryAllByText('general')
+      .some((element) => Boolean(element.closest('button')))
+  );
+};
+
 // Paragraphs of distinct words, about 1,000 bytes each.
 const PARAGRAPHS = Array.from({ length: 10 }, (_, paragraph) =>
   Array.from({ length: 140 }, (_, word) => `p${paragraph}w${word}`).join(' ')
@@ -353,12 +373,16 @@ const wordsOfHtml = (html: string) =>
 
 describe('ChatGroup: a text over the size limit', () => {
   it('goes out as consecutive messages, in order, each within the limit', async () => {
-    show();
-    await settle(300);
+    // The composer empties once the parts are queued; a node that takes a
+    // while answers each of them later.
+    captured.publishDelayMs = 120;
+    await showReady();
     type(PARAGRAPHS);
     await captured.tiptap.onEnter();
     await waitUntil(() => captured.editor.isEmpty);
-    await settle(300);
+    await waitUntil(
+      () => sentDocs().flatMap(wordsOf).length >= ALL_WORDS.length
+    );
 
     expect(captured.published.length).toBeGreaterThan(1);
     for (const event of captured.published) {
@@ -370,13 +394,12 @@ describe('ChatGroup: a text over the size limit', () => {
       ).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
     }
     expect(sentDocs().flatMap(wordsOf)).toEqual(ALL_WORDS);
-  });
+  }, 15000);
 
   it('puts the rest back in the composer once the queue gives up on a part', async () => {
     // The node takes the first message and never the second.
     captured.accepts = (count) => count === 1;
-    show();
-    await settle(300);
+    await showReady();
     type(PARAGRAPHS);
     await captured.tiptap.onEnter();
     // Three tries of the second part, 750 ms apart, then the rest comes back.
@@ -393,8 +416,7 @@ describe('ChatGroup: a text over the size limit', () => {
   }, 15000);
 
   it('keeps an edit over the limit in the composer, unsent', async () => {
-    show();
-    await settle(300);
+    await showReady();
     captured.chatList.onEdit({
       signature: 'sig-earlier',
       sender: ME,
