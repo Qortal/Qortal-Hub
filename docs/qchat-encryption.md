@@ -215,24 +215,27 @@ account's keys) and hands main copies of the keys it needs.
   admin never sees one in its history, counts or summaries, even when another
   account on the PC stored it. An edit, reaction, delete or reply whose target
   is held as scope `a` is served only to admins too. An edit, reaction or
-  reply of one must have scope `a` itself; a plain delete is taken, whether
-  it comes before or after its target (it has nothing to read, and GO and
-  older Hubs send only plain deletes). A channel whose newest admin settings
-  envelope has scope `a` is admins-only, even for a member without the admin
-  key (`rchat_e2e_channel_flags`). Later plain settings keep it so (an admin
-  whose Hub can't open the `a` settings, GO or 3.0.x, sends its stale read
-  mode with any change), also once the `a` settings have left the cache: the
-  flag row names them, and while their author is still an admin, their header
-  (kept on eviction) places them among the settings events still held.
-  Settings sealed with the group key (`g`) open it again. Refusals caused
-  only by this are quiet (older Hubs can't see the scope and serve these
-  events to anyone): no violation, and a window that can't be verified
-  because of one is none either. A refusal because of
-  the author (scope `a` from a non-admin, a plain edit, reaction or reply of
-  an admins-only event) gets the rejected-event marker; one because this
-  account isn't an admin only takes the event out of the gap list, so it
-  comes once the account is one. When an admin check can't be made, the
-  event is tried again later.
+  reply of one must have scope `a` itself: a plain one that comes after its
+  target is refused, and one taken before its target came is refused the
+  same way once the target is stored (marker, and out of the cache as an
+  evicted event; one this Hub published itself stays). A plain delete is
+  taken, whether it comes before or after its target (it has nothing to
+  read, and GO and older Hubs send only plain deletes). A channel whose
+  newest admin settings envelope has scope `a` is admins-only, even for a
+  member without the admin key (`rchat_e2e_channel_flags`). Later plain
+  settings keep it so (an admin whose Hub can't open the `a` settings, GO or
+  3.0.x, sends its stale read mode with any change), also once the `a`
+  settings have left the cache: the flag row names them, and while their
+  author is still an admin, their header (kept on eviction) places them
+  among the settings events still held. Settings sealed with the group key
+  (`g`) open it again. Refusals caused only by this are quiet (older Hubs
+  can't see the scope and serve these events to anyone): no violation, and
+  a window that can't be verified because of one is none either. A refusal
+  because of the author (scope `a` from a non-admin, a plain edit, reaction
+  or reply of an admins-only event) gets the rejected-event marker; one
+  because this account isn't an admin only takes the event out of the gap
+  list, so it comes once the account is one. When an admin check can't be
+  made, the event is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
 - **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;

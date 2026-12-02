@@ -24596,8 +24596,9 @@ export class ReticulumChatManager extends EventEmitter {
    */
   /**
    * Served only to admins: an admins-only event, or one whose target or
-   * reply parent this Hub holds as admins-only (a plain delete, or an edit,
-   * reaction or reply that came before the rule could see its target).
+   * reply parent this Hub holds as admins-only (a plain delete, or a plain
+   * edit, reaction or reply an older version stored, or that this Hub
+   * published before it held the target).
    */
   private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
     if (ReticulumChatManager.isAdminScopeEvent(event)) return true;
@@ -28505,6 +28506,9 @@ export class ReticulumChatManager extends EventEmitter {
       if (this.openGroupEventPayload(event).state === 'waiting_key') {
         this.noteE2eKeyNeeded(event);
       }
+      if (ReticulumChatManager.isAdminScopeEvent(event)) {
+        this.refuseStoredPlainEventsOn(event);
+      }
       this.syncGroupResourceReferences(event, ownEvent);
       this.invalidateGroupDigestSnapshot(event.groupId);
       this.updateAuthorTreeCacheForEvent(event);
@@ -28531,6 +28535,31 @@ export class ReticulumChatManager extends EventEmitter {
       }
     }
     return inserted;
+  }
+
+  /**
+   * An edit, reaction or reply of an admins-only event that isn't admins-only
+   * itself is refused at import (`e2eOnlyRefusal`). One that came before its
+   * target is refused the same way once the target is stored: it gets the
+   * rejected-event marker and leaves the cache (its header stays, as for an
+   * evicted event), so both orders end the same. A plain delete stays (it
+   * has nothing to read), and so does an event this Hub published itself.
+   */
+  private refuseStoredPlainEventsOn(target: ReticulumChatEvent): void {
+    for (const event of this.db.getReceivedEventsOn(
+      target.groupId,
+      target.eventId
+    )) {
+      if (
+        event.eventType === 'delete' ||
+        ReticulumChatManager.isAdminScopeEvent(event)
+      ) {
+        continue;
+      }
+      this.markAuthoritativeRejectedEvent(event);
+      this.db.removeCachedEvent(event.eventId);
+      this.invalidateStateHeadsCache(event.groupId);
+    }
   }
 
   private async privilegedMentionStatusForEvent(

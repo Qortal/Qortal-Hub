@@ -16528,11 +16528,16 @@ export class ReticulumChatDatabase {
         PRIMARY KEY (group_id, channel_id)
       );
     `);
+    // The reply index finds the replies an admins-only message got before it
+    // came (`getReceivedEventsOn`).
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_e2e_unmarked
         ON reticulum_chat_events (event_id) WHERE e2e_scope IS NULL;
       CREATE INDEX IF NOT EXISTS idx_rchat_dm_events_e2e_unmarked
         ON rchat_dm_events (event_id) WHERE e2e_scope IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_reply_to
+        ON reticulum_chat_events (reply_to_event_id)
+        WHERE reply_to_event_id IS NOT NULL;
     `);
     // Marks only: the statements the re-apply step uses aren't ready yet. The
     // constructor puts derived values back once they are.
@@ -16609,6 +16614,44 @@ export class ReticulumChatDatabase {
   isEventHeldAsEnvelope(eventId: string | null | undefined): boolean {
     if (typeof eventId !== 'string' || !eventId) return false;
     return !!parseE2eEnvelope(this.getEvent(eventId)?.encryptedPayload);
+  }
+
+  /**
+   * Stored group events this Hub didn't publish whose target or reply parent
+   * is `eventId`, as they were signed.
+   */
+  getReceivedEventsOn(groupId: number, eventId: string): ReticulumChatEvent[] {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return [];
+    if (typeof eventId !== 'string' || !eventId) return [];
+    const rows = [
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE target_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE reply_to_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+    ];
+    const seen = new Set<string>();
+    return rows
+      .filter((row) => {
+        if (typeof row?.event_id !== 'string' || seen.has(row.event_id)) {
+          return false;
+        }
+        seen.add(row.event_id);
+        return true;
+      })
+      .map(rowToEvent);
+  }
+
+  /**
+   * Takes a stored group event out of the cache as eviction does (its header
+   * stays): one refused only once something it points to came.
+   */
+  removeCachedEvent(eventId: string): void {
+    if (typeof eventId !== 'string' || !eventId) return;
+    this.deleteCachedEvent(eventId);
   }
 
   /**

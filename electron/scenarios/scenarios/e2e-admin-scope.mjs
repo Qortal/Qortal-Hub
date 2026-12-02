@@ -10,6 +10,8 @@
  * - A non-admin account on a PC whose shared database holds them (an admin
  *   account's Hub stored them) never sees them: not in its history, nor in
  *   its unread, reply or discussion counts, nor as the last event.
+ * - A plain edit, reaction or reply of one is refused with the rejected-event
+ *   marker whether it comes after its target or before it.
  */
 
 import { join } from 'node:path';
@@ -260,5 +262,128 @@ export default {
       }
       return 'reply counted for the admin';
     });
+
+    // Plain edits, reactions and replies of an admins-only message (GO and
+    // older Hubs can't seal) end the same on two admins' Hubs, one that gets
+    // the message first and one that gets them first.
+    const [targetFirst, plainFirst] = ['target-first', 'plain-first'].map(
+      (name) => {
+        const manager = ctx.makeManager({
+          identity: bob,
+          bridge: bobBridge,
+          dbPath: join(ctx.workDir, `${name}.db`),
+          validateGroupAdmin,
+        });
+        ctx.onCleanup(() => {
+          try {
+            manager.close();
+          } catch {}
+        });
+        manager.setLocalGroupMemberships([
+          { groupId: GROUP, localAddress: bob.address, isAdmin: true },
+        ]);
+        manager.subscribeGroup(GROUP);
+        return manager;
+      }
+    );
+    const target = ctx.signEvent(alice, ctx.chat, {
+      eventId: 'e2e-scope-a-target',
+      groupId: GROUP,
+      timestamp: now - 400,
+      authorSeq: 6,
+      seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"board"}' },
+    });
+    const plainOn = (eventId, authorSeq, fields) =>
+      ctx.signEvent(alice, ctx.chat, {
+        eventId,
+        groupId: GROUP,
+        timestamp: now - 400 + authorSeq,
+        authorSeq,
+        ...fields,
+      });
+    const plain = [
+      plainOn('e2e-scope-plain-edit', 7, {
+        eventType: 'edit',
+        targetEventId: target.eventId,
+        encryptedPayload: '{"messageText":"edited in the clear"}',
+      }),
+      plainOn('e2e-scope-plain-reaction', 8, {
+        eventType: 'reaction_add',
+        targetEventId: target.eventId,
+        encryptedPayload: '{"content":"+1"}',
+      }),
+      plainOn('e2e-scope-plain-reply', 9, {
+        replyToEventId: target.eventId,
+        encryptedPayload: '{"messageText":"replied in the clear"}',
+      }),
+    ];
+    // Through the import a peer's page goes through, one event a page.
+    const importPage = (manager, event) =>
+      manager.handleEventBatch(
+        GROUP,
+        {
+          c: 'general',
+          batch: {
+            dir: 'after',
+            more: false,
+            start: { id: event.eventId, ts: event.timestamp },
+            end: { id: event.eventId, ts: event.timestamp },
+            wh: manager.db.computeWindowHash([event]),
+            events: [event],
+          },
+        },
+        alice.presence
+      );
+    for (const event of [target, ...plain]) {
+      await importPage(targetFirst, event);
+    }
+    for (const event of plain) await importPage(plainFirst, event);
+    const heldFirst = plain.filter((event) =>
+      plainFirst.db.hasEvent(event.eventId)
+    ).length;
+    await importPage(plainFirst, target);
+
+    await ctx.check(
+      'a plain edit, reaction or reply of an admins-only message ends the same in either order',
+      () => {
+        if (heldFirst !== plain.length) {
+          throw new Error(`only ${heldFirst} taken before their target`);
+        }
+        for (const [label, manager] of [
+          ['target first', targetFirst],
+          ['plain first', plainFirst],
+        ]) {
+          if (!manager.db.hasEvent(target.eventId)) {
+            throw new Error(`${label}: target not held`);
+          }
+          for (const event of plain) {
+            if (manager.db.hasEvent(event.eventId)) {
+              throw new Error(`${label}: ${event.eventId} held`);
+            }
+            if (!manager.db.getRejectedEventMarker(GROUP, event.eventId)) {
+              throw new Error(`${label}: ${event.eventId} has no marker`);
+            }
+          }
+          const projection = manager.db.stmtGetMessageProjection.get(
+            target.eventId
+          );
+          if (projection?.current_event_id !== target.eventId) {
+            throw new Error(
+              `${label}: message shows ${projection?.current_event_id}`
+            );
+          }
+          const history = manager
+            .getHistory(GROUP, 'general', 50)
+            .map((event) => event.eventId);
+          if (history.some((id) => id.startsWith('e2e-scope-plain'))) {
+            throw new Error(`${label}: history ${history}`);
+          }
+          if (manager.peerProtocolViolations?.size) {
+            throw new Error(`${label}: violation noted`);
+          }
+        }
+        return 'refused with a marker on both';
+      }
+    );
   },
 };

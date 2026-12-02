@@ -1240,11 +1240,12 @@ describe('reticulum chat: opening payloads in main', () => {
     const reaction = signGroupEvent(admin, {
       eventId: 'early-reaction',
       authorSeq: 2,
-      eventType: 'reaction',
+      eventType: 'reaction_add',
       targetEventId: 'hidden-target',
-      plaintext: '{"reaction":"+1"}',
+      plaintext: '{"content":"+1"}',
     });
-    // Stored in that order, as the import does before the rule can see it.
+    // Stored in that order by an older version on this database (this one's
+    // import refuses the reaction once its target comes).
     expect((manager as any).db.insertEvent(reaction, false)).toBe(true);
     expect((manager as any).db.insertEvent(target, false)).toBe(true);
     const stored = (manager as any).db.getEvent('early-reaction');
