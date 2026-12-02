@@ -434,6 +434,49 @@ describe('Reticulum wallet signing policy', () => {
     expect(() => assertAllowedPresenceSigningPayload(request)).toThrow();
   });
 
+  it('allows only the exact group access note fields and values', () => {
+    const note = {
+      type: 'RCHAT_GROUP_ACCESS_PING_V1',
+      groupId: 709,
+      reason: 'j',
+      timestamp: Date.now(),
+    };
+    expectAllowed(assertAllowedReticulumSigningPayload, note);
+    expectAllowed(assertAllowedReticulumSigningPayload, {
+      ...note,
+      reason: 'r',
+    });
+    for (const key of Object.keys(note)) {
+      const missing: Record<string, unknown> = { ...note };
+      delete missing[key];
+      expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+    }
+    for (const key of [
+      'authorAddress',
+      'authorPublicKey',
+      'signature',
+      'targetAddress',
+    ]) {
+      expect(() =>
+        assertAllowedReticulumSigningPayload({ ...note, [key]: 'injected' })
+      ).toThrow();
+    }
+    for (const invalid of [
+      { ...note, groupId: 0 },
+      { ...note, groupId: -3 },
+      { ...note, groupId: 1.5 },
+      { ...note, groupId: '709' },
+      { ...note, reason: 'x' },
+      { ...note, reason: 'join' },
+      { ...note, timestamp: Date.now() - 5 * 60_000 },
+      { ...note, timestamp: Date.now() + 5 * 60_000 },
+      { ...note, timestamp: String(Date.now()) },
+    ]) {
+      expect(() => assertAllowedReticulumSigningPayload(invalid)).toThrow();
+    }
+    expect(() => assertAllowedPresenceSigningPayload(note)).toThrow();
+  });
+
   it.each(['group', 'dm'] as const)(
     'allows only the exact %s resource receipt fields',
     (scope) => {

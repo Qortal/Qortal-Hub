@@ -74,6 +74,12 @@ vi.mock('../../atoms/global', async () => {
   };
 });
 
+// Join-request polling (PR6) reads Core and has its own tests; it isn't
+// what this test is about.
+vi.mock('./useGroupAccessNotifications', () => ({
+  useGroupAccessNotifications: () => {},
+}));
+
 import { WebSocketNotifications } from './WebsocketNotifications';
 
 const SEALED =

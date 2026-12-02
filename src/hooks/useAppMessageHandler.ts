@@ -71,6 +71,16 @@ export function useAppMessageHandler(
           setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: payload.from, eventId: payload.eventId, occurrenceStart: payload.occurrenceStart, timezone: payload.timezone, openCalendar: true } });
           openQChatTab();
           executeEvent('openGroupMessage', { from: payload.from, eventId: payload.eventId, occurrenceStart: payload.occurrenceStart, timezone: payload.timezone, openCalendar: true });
+        } else if (payload?.qChatJoinRequest || payload?.qChatKeyRequest) {
+          // An admin's notification about someone waiting: open the group,
+          // with its join requests for a join request.
+          const detail = {
+            from: payload.from,
+            ...(payload.qChatJoinRequest ? { openJoinRequests: true } : {}),
+          };
+          setPendingNotificationNav({ eventName: 'openGroupMessage', detail });
+          openQChatTab();
+          executeEvent('openGroupMessage', detail);
         } else if (payload?.openWallets) {
           openQWalletsTab();
         } else if (payload?.link) {

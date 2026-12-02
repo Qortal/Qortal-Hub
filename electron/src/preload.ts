@@ -3933,6 +3933,29 @@ try {
           ipcRenderer.send('reticulumChat:calendarReminderDue:unsubscribe');
         };
       },
+      sendGroupAccessPing: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupAccessPing',
+          groupId,
+          reason,
+          targetAddresses
+        ),
+      onGroupAccessRequest: (cb: (payload: unknown) => void) => {
+        const handler = (_event: unknown, payload: unknown) => cb(payload);
+        ipcRenderer.on('reticulumChat:groupAccessRequest', handler);
+        ipcRenderer.send('reticulumChat:groupAccessRequest:subscribe');
+        return () => {
+          ipcRenderer.removeListener(
+            'reticulumChat:groupAccessRequest',
+            handler
+          );
+          ipcRenderer.send('reticulumChat:groupAccessRequest:unsubscribe');
+        };
+      },
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => {
         const handler = (_event: unknown, payload: unknown) => {
           cb(payload as { event: unknown });

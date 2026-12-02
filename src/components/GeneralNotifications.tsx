@@ -66,6 +66,11 @@ const isReticulumDmMissedCallNotification = (notification) =>
 const isReticulumCalendarNotification = (notification) =>
   notification?.data?.reticulumCalendarReminder === true;
 
+/** Join requests and members waiting for the group key (admins only). */
+const isGroupAccessNotification = (notification) =>
+  notification?.data?.qChatJoinRequest === true ||
+  notification?.data?.qChatKeyRequest === true;
+
 function toTimestampMs(value) {
   if (value == null || typeof value !== 'number') return null;
   return value < 1e12 ? value * 1000 : value;
@@ -137,6 +142,7 @@ export const GeneralNotifications = ({
       (notifications ?? []).filter(
         (item) =>
           item?.event === RESOURCE_EVENT ||
+          isGroupAccessNotification(item) ||
           (reticulumEnabled &&
             (isQChatMentionNotification(item) ||
               isReticulumDmMissedCallNotification(item) ||
@@ -372,6 +378,7 @@ export const GeneralNotifications = ({
               isReticulumDmMissedCallNotification(notification);
             const isCalendarReminder =
               isReticulumCalendarNotification(notification);
+            const isGroupAccess = isGroupAccessNotification(notification);
             const timestamp = getNotificationTimestamp(notification);
             const unseen =
               timestamp != null &&
@@ -446,6 +453,28 @@ export const GeneralNotifications = ({
                     });
                     return;
                   }
+                  if (isGroupAccess) {
+                    setNotifications((current) =>
+                      current.filter(
+                        (item) =>
+                          item?.notificationId !== notification?.notificationId
+                      )
+                    );
+                    setAnchorEl(null);
+                    const detail = {
+                      from: notification?.data?.groupId,
+                      ...(notification?.data?.qChatJoinRequest === true
+                        ? { openJoinRequests: true }
+                        : {}),
+                    };
+                    setPendingNotificationNav({
+                      eventName: 'openGroupMessage',
+                      detail,
+                    });
+                    openQChatTab();
+                    executeEvent('openGroupMessage', detail);
+                    return;
+                  }
                   if (hasNewNotifications) setLastSeenTimestamp(Date.now());
                   setAnchorEl(null);
                   const link = notification?.link;
@@ -491,12 +520,12 @@ export const GeneralNotifications = ({
                 >
                   <Avatar
                     alt={
-                      isQChatMention
+                      isQChatMention || isGroupAccess
                         ? notification?.data?.groupName
                         : notification?.appName || 'App'
                     }
                     src={
-                      isQChatMention
+                      isQChatMention || isGroupAccess
                         ? undefined
                         : `${getBaseApiReact()}${
                             notification?.image ||
@@ -543,7 +572,7 @@ export const GeneralNotifications = ({
                           fontWeight: 650,
                         }}
                       >
-                        {isQChatMention
+                        {isQChatMention || isGroupAccess
                           ? notification?.data?.groupName
                           : notification?.appName || 'Q-App'}
                       </Typography>

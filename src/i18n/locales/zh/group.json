@@ -3,6 +3,17 @@
   "2_overview": "2. 总览",
   "3_groups": "3. Qortal 群组",
   "4_obtain_qort": "4. 获取 QORT",
+  "access_requests": {
+    "asked_while_away": "你不在时，{{name}}申请加入{{group}}",
+    "asks_to_join": "{{name}}申请加入{{group}}",
+    "join_request_title": "加入申请",
+    "key_request_title": "群组密钥请求",
+    "many_ask_to_join_one": "{{count}}人申请加入{{group}}",
+    "many_ask_to_join_other": "{{count}}人申请加入{{group}}",
+    "many_asked_while_away_one": "你不在时，{{count}}人申请加入{{group}}",
+    "many_asked_while_away_other": "你不在时，{{count}}人申请加入{{group}}",
+    "waiting_for_key": "{{name}}正在等待{{group}}的群组密钥"
+  },
   "action": {
     "add_promotion": "添加推广",
     "ban": "将成员移出群组",
@@ -804,6 +815,12 @@
     "offline": "离线",
     "park": "公园"
   },
+  "members_panel": {
+    "hide": "隐藏成员",
+    "show": "成员",
+    "with_join_requests_one": "成员，{{count}}个待处理的加入申请",
+    "with_join_requests_other": "成员，{{count}}个待处理的加入申请"
+  },
   "message": {
     "error": {
       "access_name": "无法发送消息：缺少姓名访问权限",
@@ -819,7 +836,6 @@
       "name_required": "请提供名称",
       "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
       "not_group_admin": "只有此群组的管理员才能执行此操作。",
-      "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
       "timeout_reward": "奖励分享确认超时",
@@ -953,11 +969,22 @@
     "all_messages_title": "New message in {{groupName}}",
     "hide_muted_channels": "Hide Muted Channels",
     "none": "none",
+    "notify_on_access_requests": "通知加入申请和群组密钥请求",
     "notify_on_reactions": "Notify on Reactions",
     "notify_on_replies": "notify on replies",
     "notify_on_welcome_posts": "notify on welcome posts",
     "only_mentions": "only @mentions",
     "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "通知管理员",
+    "cooldown": "你几分钟前已通知过管理员，请稍后再试。",
+    "failed": "无法通知管理员，请重试。",
+    "join_waiting": "你的加入申请正在等待管理员处理。",
+    "key_hint": "管理员可以把你加入群组密钥。",
+    "offline": "目前没有管理员在线。他们打开Hub时会看到你的请求。",
+    "sent_one": "已发送给{{count}}位管理员",
+    "sent_other": "已发送给{{count}}位管理员"
   },
   "onboarding": {
     "action": {
