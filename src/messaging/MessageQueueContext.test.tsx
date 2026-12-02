@@ -150,3 +150,76 @@ describe('MessageQueueProvider retries', () => {
     expect(flaky).toHaveBeenCalledTimes(2);
   });
 });
+
+// Group clears the queue at sign-out. A send that was already out finishes
+// later, when the next account may have queued its own message.
+describe('MessageQueueProvider after the queue is cleared', () => {
+  const deferred = () => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<unknown>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends a message queued after the clear when the send that was out goes through', async () => {
+    const out = deferred();
+    const first = vi.fn(() => out.promise);
+    const next = vi.fn(async () => ({ clearQueueOnSuccess: true }));
+    const { result } = renderQueue();
+
+    queue(result, first, 'first', 'g-first');
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.clearStatesMessageQueueProvider();
+    });
+    queue(result, next, 'next', 'g-next');
+    await act(async () => {
+      out.resolve({ clearQueueOnSuccess: true });
+    });
+
+    await waitFor(() => expect(next).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a message queued after the clear when the send that was out is given up on', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const lastTry = deferred();
+    let attempts = 0;
+    const first = vi.fn(() => {
+      attempts += 1;
+      return attempts < 3
+        ? new Promise((_, fail) =>
+            setTimeout(() => fail(new Error('offline')), 5)
+          )
+        : lastTry.promise;
+    });
+    const next = vi.fn(async () => ({ clearQueueOnSuccess: true }));
+    const { result } = renderQueue();
+
+    queue(result, first, 'first', 'g-first');
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(3), {
+      timeout: 4000,
+    });
+    act(() => {
+      result.current.clearStatesMessageQueueProvider();
+    });
+    queue(result, next, 'next', 'g-next');
+    await act(async () => {
+      lastTry.reject(new Error('offline'));
+    });
+
+    await waitFor(() => expect(next).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(first).toHaveBeenCalledTimes(3);
+  });
+});

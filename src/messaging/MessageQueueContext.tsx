@@ -86,6 +86,15 @@ export const MessageQueueProvider = ({ children }) => {
       .catch((err) => console.error('Error in processQueue:', err));
   }, []);
 
+  // The message the loop handled leaves the queue. A clear (sign-out) can
+  // have replaced the queue while it was being sent: the first message then
+  // is another one, still to be sent. Returns whether it was still queued.
+  const removeHandledMessage = (message) => {
+    if (messageQueueRef.current[0] !== message) return false;
+    messageQueueRef.current.shift();
+    return true;
+  };
+
   // Internal function to handle queue processing
   const processQueueInternal = async (newMessages, groupDirectId) => {
     // Remove any messages from the queue that match the specialId from newMessages
@@ -128,7 +137,7 @@ export const MessageQueueProvider = ({ children }) => {
         }
 
         // Remove the message from the queue after successful sending
-        messageQueueRef.current.shift();
+        removeHandledMessage(currentMessage);
       } catch (error) {
         console.error('Message sending failed', error);
 
@@ -147,7 +156,7 @@ export const MessageQueueProvider = ({ children }) => {
         patchQueuedChat(groupDirectId, identifier, {
           status: 'failed-permanent',
         });
-        messageQueueRef.current.shift();
+        removeHandledMessage(currentMessage);
       }
 
       // Optional delay between processing messages
