@@ -6998,6 +6998,15 @@ export const signTransaction = async (data, isFromExtension, appInfo?) => {
   // the prompt, so the user is never asked to approve a fee that will not be
   // signed.
   checkSignedTransactionFee(decodedData);
+  // A publish (ARBITRARY) goes out under the signer's name: never as a group
+  // key file.
+  if (isGroupKeyFileIdentifier(decodedData?.identifier)) {
+    throw new Error(
+      i18n.t('group:message.generic.invalid_data', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   const resPermission = await getUserPermission(
     {
       text1: shouldProcess
@@ -8498,6 +8507,15 @@ export const multiPaymentWithPrivateData = async (
           }
         }
 
+        // Published under the account's name: never as a group key file.
+        if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
+          throw new Error(
+            i18n.t('group:message.generic.invalid_data', {
+              postProcess: 'capitalizeFirstChar',
+            })
+          );
+        }
+
         if (!name) {
           const getName = await getNameInfo();
           if (!getName)
@@ -8554,6 +8572,15 @@ export const multiPaymentWithPrivateData = async (
             })
           );
         }
+      }
+
+      // Published under the account's name: never as a group key file.
+      if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
+        throw new Error(
+          i18n.t('group:message.generic.invalid_data', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
       }
 
       if (!name) {
