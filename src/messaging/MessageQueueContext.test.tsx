@@ -9,14 +9,16 @@ const queue = (
   result: ReturnType<typeof renderQueue>['result'],
   send: () => Promise<unknown>,
   specialId: string,
-  groupDirectId = 'g1'
+  groupDirectId = 'g1',
+  onAbandoned?: () => void
 ) => {
   act(() => {
     result.current.addToQueue(
       send,
       { message: { specialId, text: specialId } },
       'chat',
-      groupDirectId
+      groupDirectId,
+      onAbandoned
     );
   });
 };
@@ -148,6 +150,28 @@ describe('MessageQueueProvider retries', () => {
       timeout: 3000,
     });
     expect(flaky).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells a message once it gives up on it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing = failingLater();
+    const failingAbandoned = vi.fn();
+    const next = vi.fn(async () => ({ clearQueueOnSuccess: true }));
+    const nextAbandoned = vi.fn();
+    const { result } = renderQueue();
+
+    queue(result, failing, 'first', 'g1', failingAbandoned);
+    queue(result, next, 'second', 'g1', nextAbandoned);
+
+    await waitFor(() => expect(next).toHaveBeenCalledTimes(1), {
+      timeout: 4000,
+    });
+    expect(failing).toHaveBeenCalledTimes(3);
+    expect(failingAbandoned).toHaveBeenCalledTimes(1);
+    expect(failingAbandoned.mock.invocationCallOrder[0]).toBeLessThan(
+      next.mock.invocationCallOrder[0]
+    );
+    expect(nextAbandoned).not.toHaveBeenCalled();
   });
 });
 

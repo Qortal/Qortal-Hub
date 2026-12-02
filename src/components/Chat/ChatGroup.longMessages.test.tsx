@@ -415,6 +415,27 @@ describe('ChatGroup: a text over the size limit', () => {
     expect(captured.publishCalls).toBe(4);
   }, 15000);
 
+  it('puts the text of the last part back once the queue gives up on it', async () => {
+    // Two parts; the node takes the first and never the second, the last.
+    const words = PARAGRAPHS.slice(0, 5).flatMap((text) => text.split(' '));
+    captured.accepts = (count) => count === 1;
+    await showReady();
+    type(PARAGRAPHS.slice(0, 5));
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.editor.isEmpty);
+    // The last part is tried three times, 750 ms apart.
+    await waitUntil(() => captured.publishCalls >= 4, 8000);
+    await waitUntil(() => !captured.editor.isEmpty, 3000);
+
+    expect(captured.published).toHaveLength(1);
+    expect(captured.publishCalls).toBe(4);
+    const sent = sentDocs().flatMap(wordsOf);
+    expect(sent).toEqual(words.slice(0, sent.length));
+    expect(wordsOf(captured.editor.getJSON())).toEqual(
+      words.slice(sent.length)
+    );
+  }, 15000);
+
   it('keeps an edit over the limit in the composer, unsent', async () => {
     await showReady();
     captured.chatList.onEdit({

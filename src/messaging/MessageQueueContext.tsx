@@ -28,9 +28,10 @@ export const MessageQueueProvider = ({ children }) => {
   // Promise-based lock to prevent concurrent executions
   const processingPromiseRef = useRef(Promise.resolve());
 
-  // Function to add a message to the queue
+  // Function to add a message to the queue. `onAbandoned` runs when the
+  // queue gives up on the message (queuedMessageParts).
   const addToQueue = useCallback(
-    (sendMessageFunc, messageObj, type, groupDirectId) => {
+    (sendMessageFunc, messageObj, type, groupDirectId, onAbandoned?) => {
       const tempId = uid.rnd();
       const chatData = {
         ...messageObj,
@@ -54,6 +55,7 @@ export const MessageQueueProvider = ({ children }) => {
         identifier: tempId,
         groupDirectId,
         specialId: messageObj?.message?.specialId,
+        onAbandoned,
       });
 
       // Start processing the queue
@@ -156,7 +158,9 @@ export const MessageQueueProvider = ({ children }) => {
         patchQueuedChat(groupDirectId, identifier, {
           status: 'failed-permanent',
         });
-        removeHandledMessage(currentMessage);
+        if (removeHandledMessage(currentMessage)) {
+          currentMessage.onAbandoned?.();
+        }
       }
 
       // Optional delay between processing messages

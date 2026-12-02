@@ -3035,17 +3035,18 @@ export const ChatDirect = ({
           });
         } else {
           // Each part is its own CHAT transaction. When the queue gives up on
-          // one, the rest is not sent after the gap but kept.
+          // one, it and the rest are not sent after the gap but kept.
           const queuedSends = guardQueuedMessageParts(
             partSends.map(({ sendMessageFunc }) => sendMessageFunc),
-            keepUnsentFrom
+            partSends.length > 1 ? keepUnsentFrom : null
           );
           partSends.forEach(({ messageObj }, index) => {
             addToQueue(
-              queuedSends[index],
+              queuedSends[index].send,
               messageObj,
               'chat-direct',
-              selectedDirect?.address
+              selectedDirect?.address,
+              queuedSends[index].onAbandoned
             );
           });
         }

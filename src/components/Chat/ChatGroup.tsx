@@ -7219,9 +7219,9 @@ export const ChatGroup = ({
           attachments: reticulumAttachments,
           images,
         });
-        // The parts read as one message: once the queue gives up on one, the
-        // rest is not sent after the gap but goes back into the composer (or
-        // this channel's draft) to be sent again.
+        // The parts read as one message: once the queue gives up on one, it
+        // and the rest are not sent after the gap but go back into the
+        // composer (or this channel's draft) to be sent again.
         const queuedSends = guardQueuedMessageParts(
           builtParts.map((builtPart) => async () => {
             const {
@@ -7247,14 +7247,16 @@ export const ChatGroup = ({
               chatReference,
             });
           }),
-          (fromIndex) =>
-            composerDraft.keepUnsent(
-              sentDraft,
-              messageParts
-                .slice(fromIndex)
-                .map((part) => part.html || '')
-                .join('')
-            )
+          messageParts.length > 1
+            ? (fromIndex) =>
+                composerDraft.keepUnsent(
+                  sentDraft,
+                  messageParts
+                    .slice(fromIndex)
+                    .map((part) => part.html || '')
+                    .join('')
+                )
+            : null
         );
         let lastPartTimestamp = 0;
         builtParts.forEach(({ otherData, partHtml }, partIndex) => {
@@ -7277,10 +7279,11 @@ export const ChatGroup = ({
             chatReference,
           };
           addToQueue(
-            queuedSends[partIndex],
+            queuedSends[partIndex].send,
             messageObj,
             'chat',
-            reticulumChatQueueId
+            reticulumChatQueueId,
+            queuedSends[partIndex].onAbandoned
           );
         });
         if (!onEditMessage) {

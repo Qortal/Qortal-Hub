@@ -14,19 +14,20 @@ describe('guardQueuedMessageParts', () => {
   // Runs the parts through the real message queue, as ChatDirect does.
   const queueParts = (
     sends: Array<() => Promise<unknown>>,
-    keepUnsent: (fromIndex: number) => void
+    keepUnsent: ((fromIndex: number) => void) | null
   ) => {
     const { result } = renderHook(() => useMessageQueue(), {
       wrapper: MessageQueueProvider,
     });
     const guarded = guardQueuedMessageParts(sends, keepUnsent);
     act(() => {
-      guarded.forEach((send, index) =>
+      guarded.forEach(({ send, onAbandoned }, index) =>
         result.current.addToQueue(
           send,
           { message: { specialId: `part-${index}`, text: `part ${index}` } },
           'chat-direct',
-          'peer'
+          'peer',
+          onAbandoned
         )
       );
     });
@@ -98,5 +99,35 @@ describe('guardQueuedMessageParts', () => {
     expect(keepUnsent).toHaveBeenCalledExactlyOnceWith(1);
     // The queue tried the failed part three times, then dropped the rest.
     expect(sends.map((send) => send.mock.calls.length)).toEqual([1, 3, 0, 0]);
+  });
+
+  it('keeps the last part once the queue gives up on it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sends = [0, 1].map((index) =>
+      vi.fn(async () => {
+        if (index === 1) throw new Error('offline');
+        return {};
+      })
+    );
+    const keepUnsent = vi.fn();
+
+    const queue = queueParts(sends, keepUnsent);
+
+    await waitFor(() => expect(keepUnsent).toHaveBeenCalled(), {
+      timeout: 4000,
+    });
+    expect(keepUnsent).toHaveBeenCalledExactlyOnceWith(1);
+    expect(sends.map((send) => send.mock.calls.length)).toEqual([1, 3]);
+    await waitFor(() =>
+      expect(rowStatuses(queue.current.queueChats)).toEqual({
+        'part-0': 'sending',
+        'part-1': 'failed-permanent',
+      })
+    );
+  });
+
+  it('leaves a message that was not split as it is', () => {
+    const send = vi.fn(async () => ({}));
+    expect(guardQueuedMessageParts([send], null)).toEqual([{ send }]);
   });
 });
