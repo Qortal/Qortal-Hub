@@ -1,4 +1,9 @@
+import { getDefaultStore } from 'jotai';
 import type { GroupKeyEntry } from '../../../electron/src/reticulum-e2e';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyAdminRemovalsAtom,
+} from '../../atoms/groupE2eKeys';
 import { getSaveWallet } from '../../background/background.ts';
 import { executeEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
@@ -372,10 +377,63 @@ export function clearPendingGroupKeyPublishes() {
 }
 
 /**
+ * After an admin key update: when the admin key it replaced (`replaced`, the
+ * list read for it) was sealed for an address the new key isn't
+ * (`sealedFor`: an admin removed), and the group key's newest file, as this
+ * account's key loader last loaded it, is no newer than that admin key's,
+ * that file time is recorded for the group (`groupKeyAdminRemovalsAtom`): the
+ * key prompt keeps asking for the group key until a newer group key file is
+ * loaded. The prompt records the same when it shows the removal, but it is
+ * shown only in the group's chat, and once the new admin key no longer lists
+ * the removed admin nothing else would ask for the group key. A key from an
+ * older Hub lists no addresses: its sealed-for count, as the prompt does.
+ */
+function rememberAdminRemoval(
+  account: string,
+  groupId: number,
+  replaced: GroupKeyUnionResult | null,
+  sealedFor: unknown
+) {
+  if (!replaced || !Array.isArray(sealedFor)) return;
+  const sealed = new Set(sealedFor);
+  const removed = replaced.recipients?.length
+    ? replaced.recipients.some((address) => !sealed.has(address))
+    : typeof replaced.memberCount === 'number' &&
+      replaced.memberCount > sealed.size;
+  if (!removed) return;
+  try {
+    const store = getDefaultStore();
+    const states = store.get(groupE2eKeyStatesAtom);
+    const groupPublishedAt =
+      states.account === account
+        ? states.states[String(groupId)]?.g?.newestPublishedAt
+        : undefined;
+    // No group key file loaded yet, or one newer than the admin key replaced
+    // (the group key was updated after the removal): nothing to ask for.
+    if (
+      typeof groupPublishedAt !== 'number' ||
+      groupPublishedAt > (replaced.newestPublishedAt ?? 0)
+    )
+      return;
+    store.set(groupKeyAdminRemovalsAtom, (previous) => ({
+      account,
+      groups: {
+        ...(previous.account === account ? previous.groups : {}),
+        [String(groupId)]: groupPublishedAt,
+      },
+    }));
+  } catch (error) {
+    console.warn('Group key update: admin removal not recorded', error);
+  }
+}
+
+/**
  * Publishes a new key for the group (`g`) or its admins (`a`) on the merged
  * list read now, then sends the key notice. One at a time per account, group
  * and list, and not again until the list read holds this account's last key
- * for it (another answers `busy`). Never throws.
+ * for it (another answers `busy`). An admin key that leaves out an admin the
+ * key it replaces lists keeps the group key asked for (`rememberAdminRemoval`).
+ * Never throws.
  */
 export async function publishGroupKeyUpdate(
   input: { groupId: number; scope: GroupKeyScope; account?: string },
@@ -521,6 +579,8 @@ async function publishOnce(
       fingerprint: String(groupKey.fingerprint),
       at: Date.now(),
     });
+    if (scope === 'a')
+      rememberAdminRemoval(account, groupId, union, groupKey.recipients);
     const first = previousData === null;
     // Q-Apps' copy of the list now lacks the new key: read again next time.
     dropQappGroupKeys(groupId, scope);

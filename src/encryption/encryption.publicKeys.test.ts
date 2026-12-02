@@ -398,7 +398,11 @@ describe('publishing a key: any admin, every time a new key', () => {
       messageKey: NEW_KEY,
       recipients: [selfAccount.address, unnamedAdmin.address],
     });
-    expect(result).toMatchObject({ keyNumber: 2, memberCount: 2 });
+    expect(result).toMatchObject({
+      keyNumber: 2,
+      memberCount: 2,
+      recipients: [selfAccount.address, unnamedAdmin.address],
+    });
     expect(vi.mocked(publishData).mock.calls[0][0]).toMatchObject({
       identifier: 'admins-symmetric-qchat-group-7',
     });

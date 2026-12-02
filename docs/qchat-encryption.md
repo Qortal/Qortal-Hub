@@ -602,26 +602,34 @@ becomes ready.
 - The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
   compares the newest key's `recipients` with Core's members (or admins) as
   sets; for a key from an older Hub, its sealed-for count, and members who
-  joined after it. It also asks for a new key while chat waits because the
-  newest key known is in a file no current admin publishes any more (its
-  publisher was demoted or left, or their name changed): "the newest group
-  key is no longer published by a current admin". Only admins whose Hub
-  keeps that file see it, and it goes once any current admin's newer key
-  ends the wait. An admin the newest current file doesn't cover is
-  asked to ask another admin, unless a newer file it kept (whose publisher
-  is no longer found) holds the highest key known: that admin holds every key
-  it had and may publish, carrying them all (`newerKeptFile`; keys only the
-  older current file holds, which it can't open, aren't carried, and other
-  Hubs keep merging them from that file). In a group this PC records as
+  joined after it. An admin key that lists someone no longer an admin asks for
+  both keys while the group key's newest file is no newer than the admin
+  key's; once asked for, the group key stays asked for until a newer group key
+  file is loaded, also after the admin key alone was updated. An admin key
+  update that leaves out an address the replaced admin key was sealed for
+  keeps the group key asked for the same way (`publishGroupKeyUpdate`), when
+  the group key's newest file is no newer than the replaced key's, wherever
+  the update was published from: the admin panel too, while the group's chat,
+  where the prompt shows, isn't open. The window remembers this for the
+  signed-in account; a restart forgets it. It also asks for a new key while
+  chat waits because the newest key known is in a file no current admin
+  publishes any more (its publisher was demoted or left, or their name
+  changed): "the newest group key is no longer published by a current admin".
+  Only admins whose Hub keeps that file see it, and it goes once any current
+  admin's newer key ends the wait. An admin the newest current file doesn't
+  cover is asked to ask another admin, unless a newer file it kept (whose
+  publisher is no longer found) holds the highest key known: that admin holds
+  every key it had and may publish, carrying them all (`newerKeptFile`; keys
+  only the older current file holds, which it can't open, aren't carried, and
+  other Hubs keep merging them from that file). In a group this PC records as
   encrypting where every search found no group key (state `error`, reason
   `no_file`, which only a search that succeeded gives, and a failed reload
   turns into "couldn't check"; or `no_key` when the group was recorded after
   such a load), any admin is asked to make the first one: "this group is set
-  to encrypt, but it has no group key yet". One click publishes, the fee
-  shown (`GroupKeyPublishButton.tsx`); an admin without a registered name is
-  told to ask an admin who has one, as for every key. A missing admin key
-  isn't asked for here: it is made where it is needed (an admin-only channel
-  or message).
+  to encrypt, but it has no group key yet". One click publishes, the fee shown
+  (`GroupKeyPublishButton.tsx`); an admin without a registered name is told to
+  ask an admin who has one, as for every key. A missing admin key isn't asked
+  for here: it is made where it is needed (an admin-only channel or message).
 - Q-Apps: `ENCRYPT_QORTAL_GROUP_DATA` and `DECRYPT_QORTAL_GROUP_DATA` use the
   merged list (`src/qortal/qappGroupKeys.ts`): one load per list at a time,
   shared by the requests that come meanwhile, opened files reused by version,

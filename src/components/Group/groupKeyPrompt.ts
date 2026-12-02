@@ -86,7 +86,9 @@ const adminRemoved = (
 
 /**
  * The prompt for one key list, or null. `group` and `admin` are the group's
- * two key states; `core` is Core's lists; `hold` this list's hold, if any.
+ * two key states; `core` is Core's lists; `hold` this list's hold, if any;
+ * `adminRemovalGroupAt` the group key's newest file time when its half was
+ * first asked for because an admin was removed (remembered by the caller).
  */
 export function groupKeyPromptFor({
   scope,
@@ -94,6 +96,7 @@ export function groupKeyPromptFor({
   admin,
   core,
   hold,
+  adminRemovalGroupAt,
   now,
 }: {
   scope: GroupKeyScope;
@@ -101,6 +104,7 @@ export function groupKeyPromptFor({
   admin?: GroupKeyStateInfo;
   core: GroupKeyPromptCore | null;
   hold?: GroupKeyPromptHold;
+  adminRemovalGroupAt?: number;
   now: number;
 }): GroupKeyPrompt | null {
   const info = scope === 'a' ? admin : group;
@@ -169,11 +173,16 @@ export function groupKeyPromptFor({
   }
   // An admin demoted or removed may hold the admin key and may have sealed
   // the group key they added for anyone: both keys are updated. The group
-  // key's half ends once its file is newer than the admin key's.
+  // key's half ends once its file is newer than the admin key's and, once
+  // asked for, than it was then: an admin key updated first no longer lists
+  // the removed admin, and doesn't end it.
+  const groupPublishedAt = info.newestPublishedAt ?? 0;
   if (
     scope === 'g' &&
-    adminRemoved(admin, core) &&
-    (info.newestPublishedAt ?? 0) <= (admin?.newestPublishedAt ?? 0) &&
+    ((adminRemoved(admin, core) &&
+      groupPublishedAt <= (admin?.newestPublishedAt ?? 0)) ||
+      (typeof adminRemovalGroupAt === 'number' &&
+        groupPublishedAt <= adminRemovalGroupAt)) &&
     !reasons.includes('admin_removed')
   )
     reasons.push('admin_removed');

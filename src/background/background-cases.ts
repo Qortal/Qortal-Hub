@@ -1724,7 +1724,9 @@ export async function getGroupNotificationTimestampCase(request, event) {
 
 /**
  * What a key publish answers the window: the publish's own answer, plus the
- * new key's number, fingerprint and recipient count (for the key notice).
+ * new key's number, fingerprint and recipient count (for the key notice), and
+ * the addresses it was sealed for (an admin key update that leaves out a
+ * removed admin keeps the group key asked for).
  */
 const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
   ...(published.data && typeof published.data === 'object'
@@ -1734,6 +1736,7 @@ const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
     keyNumber: published.keyNumber,
     fingerprint: published.fingerprint,
     memberCount: published.memberCount,
+    recipients: published.recipients,
     first: published.first,
   },
 });

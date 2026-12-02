@@ -275,6 +275,8 @@ export type PublishedGroupKey = {
   fingerprint: string;
   /** How many accounts the new key was sealed for. */
   memberCount: number;
+  /** The addresses the new key was sealed for (its `recipients`). */
+  recipients: string[];
   first: boolean;
 };
 
@@ -391,6 +393,7 @@ export const encryptAndPublishSymmetricKeyGroupChat = async ({
       keyNumber: next.keyNumber,
       fingerprint: next.fingerprint,
       memberCount: recipients.length,
+      recipients,
       first: next.first,
     };
   } catch (error: any) {
@@ -421,10 +424,8 @@ export const encryptAndPublishSymmetricKeyGroupChatForAdmins = async ({
     const registeredName = await registeredNameForKeyFile();
     const validApi = await getBaseApi();
     const recipients = await getVerifiedPublicKeys(validApi, admins);
-    const next = nextGroupKeyList(
-      previousData,
-      recipients.map((admin) => admin.address)
-    );
+    const addresses = recipients.map((admin) => admin.address);
+    const next = nextGroupKeyList(previousData, addresses);
     const data = await sealAndPublishKeyList({
       address,
       identifier: `admins-symmetric-qchat-group-${groupId}`,
@@ -438,6 +439,7 @@ export const encryptAndPublishSymmetricKeyGroupChatForAdmins = async ({
       keyNumber: next.keyNumber,
       fingerprint: next.fingerprint,
       memberCount: recipients.length,
+      recipients: addresses,
       first: next.first,
     };
   } catch (error: any) {

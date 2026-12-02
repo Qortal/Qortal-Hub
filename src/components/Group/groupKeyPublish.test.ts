@@ -15,7 +15,12 @@ vi.mock('../../background/background.ts', () => ({
 }));
 vi.mock('./groupKeyUnionLoader', () => ({ loadGroupKeyUnion: vi.fn() }));
 
+import { getDefaultStore } from 'jotai';
 import { keyFingerprint } from '../../../electron/src/reticulum-e2e';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyAdminRemovalsAtom,
+} from '../../atoms/groupE2eKeys';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
 import {
@@ -1078,5 +1083,98 @@ describe('publishing a key', () => {
     expect(groupKeyPublishFailureKey('publish_failed')).toBe(
       'auth:message.error.reencrypt_secret_key'
     );
+  });
+});
+
+describe('an admin key update that leaves out an admin the key it replaces lists', () => {
+  const store = getDefaultStore();
+  // The group key's newest file time, as the key loader last loaded it.
+  const groupKeyLoaded = (newestPublishedAt: number, account = 'Qme') =>
+    store.set(groupE2eKeyStatesAtom, {
+      account,
+      states: {
+        '5': { g: { state: 'covered', newestPublishedAt, marked: true } },
+      },
+    });
+  // The admin key replaced: its newest file is from 500.
+  const adminKeyRead = (extra: Partial<GroupKeyUnionResult>) =>
+    deps.load.mockResolvedValue({
+      ...union('ok', [entry(2, 2, { publishedAt: 500 })], {
+        newestPublishedAt: 500,
+        ...extra,
+      }),
+      scope: 'a',
+    });
+  const sealedFor = (recipients: string[]) =>
+    deps.publish.mockResolvedValue({
+      ...answer(3),
+      groupKey: { ...answer(3).groupKey, recipients },
+    });
+  const updateAdminKey = () =>
+    publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps);
+
+  beforeEach(() => {
+    store.set(groupKeyAdminRemovalsAtom, { account: '', groups: {} });
+    store.set(groupE2eKeyStatesAtom, { account: '', states: {} });
+  });
+
+  it("records the group key's newest file time for the group, for this account", async () => {
+    store.set(groupKeyAdminRemovalsAtom, {
+      account: 'Qme',
+      groups: { '6': 100 },
+    });
+    groupKeyLoaded(300);
+    adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+    sealedFor(['Qowner', 'Qme']);
+    await expect(updateAdminKey()).resolves.toMatchObject({ ok: true });
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: 'Qme',
+      groups: { '5': 300, '6': 100 },
+    });
+  });
+
+  it('compares the sealed-for count for an admin key from an older Hub', async () => {
+    groupKeyLoaded(300);
+    adminKeyRead({ memberCount: 3 });
+    sealedFor(['Qowner', 'Qme']);
+    await updateAdminKey();
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: 'Qme',
+      groups: { '5': 300 },
+    });
+  });
+
+  it.each([
+    [
+      'no admin is left out',
+      () => {
+        groupKeyLoaded(300);
+        adminKeyRead({ recipients: ['Qowner', 'Qme'] });
+        sealedFor(['Qowner', 'Qme', 'Qpromoted']);
+      },
+    ],
+    [
+      'the group key file is newer than the admin key replaced',
+      () => {
+        groupKeyLoaded(600);
+        adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+        sealedFor(['Qowner', 'Qme']);
+      },
+    ],
+    [
+      "only another account's group key is loaded",
+      () => {
+        groupKeyLoaded(300, 'Qother');
+        adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+        sealedFor(['Qowner', 'Qme']);
+      },
+    ],
+  ])('records nothing when %s', async (_case, setUp) => {
+    setUp();
+    await expect(updateAdminKey()).resolves.toMatchObject({ ok: true });
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: '',
+      groups: {},
+    });
   });
 });
