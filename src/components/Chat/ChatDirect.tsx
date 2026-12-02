@@ -3093,9 +3093,10 @@ export const ChatDirect = ({
         if (reticulumDirectEnabled && partSends.length === 1) {
           await partSends[0].sendMessageFunc();
         } else if (reticulumDirectEnabled) {
-          // One after another, to keep their order. The composer is handed
-          // back at once (the DM shows each message as it goes); a failure
-          // stops the rest.
+          // One after another, to keep their order. The composer is emptied
+          // at once and can be typed in (the DM shows each message as it
+          // goes), but the next message can be sent only once every part
+          // has gone; a failure stops the rest.
           const sendPeer = String(selectedDirect?.address || '').trim();
           partsSending = sendDirectMessagePartsInOrder({
             sends: partSends.map(({ sendMessageFunc }) => sendMessageFunc),

@@ -224,7 +224,7 @@ describe('ChatDirect: a Reticulum DM over the size limit', () => {
     await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
     await settle();
     expect(publishDirectEvent).toHaveBeenCalledTimes(1);
-    // The composer is handed back at once.
+    // The composer is emptied at once.
     expect(captured.editor.isEmpty).toBe(true);
 
     let answered = 0;
