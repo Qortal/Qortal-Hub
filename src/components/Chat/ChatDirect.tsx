@@ -1937,6 +1937,7 @@ export const ChatDirect = ({
         senderReticulumDestinationHash: reticulumIdentity.destinationHash,
         senderReticulumIdentityPublicKeyBase64:
           reticulumIdentity.identityPublicKeyBase64,
+        ...sentAsNamePayload(myAddress, myName),
         data: {
           status: 'offer',
           transferId,
@@ -1981,7 +1982,7 @@ export const ChatDirect = ({
         {
           message: {
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...otherData,
           },
