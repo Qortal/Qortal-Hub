@@ -857,12 +857,27 @@ describe('reticulum-e2e envelope', () => {
         TypeError
       );
     }
-    for (const plaintext of ['👋 \uD83D\uDE00 é', '\u2028\u0000', '']) {
+    for (const plaintext of [
+      '👋 \uD83D\uDE00 é',
+      '\u2028\u0000',
+      '',
+      '\uFEFF{"messageText":"a"}',
+      '\uFEFF',
+    ]) {
       expect(
         openPayload(sealGroup(plaintext), GROUP_KEY, GROUP_INFO),
         JSON.stringify(plaintext)
       ).toEqual({ ok: true, plaintext });
     }
+    // A leading U+FEFF is part of the text, as Node's Buffer reads it.
+    const withBom = '\uFEFF{"messageText":"a"}';
+    const fields = parseE2eEnvelope(sealDm(withBom));
+    const opened = nacl.secretbox.open(
+      new Uint8Array(Buffer.from(fields.c, 'base64')),
+      new Uint8Array(Buffer.from(fields.n, 'base64')),
+      dmEventKey(CONV_KEY, DM_INFO)
+    );
+    expect(Buffer.from(opened).toString('utf8')).toBe(withBom);
   });
 });
 

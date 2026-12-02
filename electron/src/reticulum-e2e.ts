@@ -126,7 +126,10 @@ function utf8(value: string): Uint8Array {
 
 function decodeUtf8Strict(bytes: Uint8Array): string | null {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // ignoreBOM keeps a leading U+FEFF, which the decoder drops by default.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes
+    );
   } catch {
     return null;
   }

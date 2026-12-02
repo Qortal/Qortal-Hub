@@ -153,6 +153,8 @@ near-misses. `parseE2eEnvelope(text)` returns the fields, or null.
   `wrong_kind` (DM fields for a group envelope, or the other way round),
   `bad_key`, `bad_info`, `key_mismatch` (the key's fingerprint isn't `kf`),
   `failed` (the authenticator didn't match) and `bad_plaintext` (not UTF-8).
+  `plaintext` is exactly the text that was sealed, a leading U+FEFF included
+  (`TextDecoder` drops it unless `ignoreBOM` is set).
 - `envelopeBytes(plaintextBytes, fields)` gives the envelope's exact size for
   a payload of that many UTF-8 bytes, for the composers' size meters.
 
