@@ -42,12 +42,20 @@ describe('Q-Chat composers send the chosen name', () => {
     expect(code).toContain(
       "type: 'reaction', content: reaction, contentState: reactionState, ...sentAsNamePayload(myAddress, myName), };"
     );
-    expect(code).toContain('senderName: otherData.asName || myName,');
+    // The reaction shown while it is sent (it refers to its message).
+    expect(code).toContain(
+      'senderName: otherData.asName || myName, sender: myAddress, ...(otherData || {}), }, chatReference: chatMessage'
+    );
   });
 
   it('ChatDirect.tsx: with file offers', () => {
-    expect(source('ChatDirect.tsx')).toContain(
+    const code = source('ChatDirect.tsx');
+    expect(code).toContain(
       "reticulumIdentity.identityPublicKeyBase64, ...sentAsNamePayload(myAddress, myName), data: { status: 'offer',"
+    );
+    // The offer shown while it is sent.
+    expect(code).toContain(
+      'senderName: otherData.asName || myName, sender: myAddress, ...otherData, }, },'
     );
   });
 
