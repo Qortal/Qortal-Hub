@@ -596,6 +596,12 @@ export class GroupE2eKeyLoader {
     if (locked) {
       this.generation++;
       this.dropKeys();
+      // What the last loads found isn't held any more: every list is loading
+      // until it is loaded again, so a failed load after the unlock is
+      // "couldn't check", never the earlier "covered".
+      for (const slot of this.slots.values())
+        slot.info = { state: 'loading', marked: slot.info.marked };
+      this.publish();
       return;
     }
     for (const slot of this.slots.values()) void this.run(slot);

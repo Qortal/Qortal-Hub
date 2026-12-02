@@ -153,6 +153,8 @@ near-misses. `parseE2eEnvelope(text)` returns the fields, or null.
   `wrong_kind` (DM fields for a group envelope, or the other way round),
   `bad_key`, `bad_info`, `key_mismatch` (the key's fingerprint isn't `kf`),
   `failed` (the authenticator didn't match) and `bad_plaintext` (not UTF-8).
+  `plaintext` is exactly the text that was sealed, a leading U+FEFF included
+  (`TextDecoder` drops it unless `ignoreBOM` is set).
 - `envelopeBytes(plaintextBytes, fields)` gives the envelope's exact size for
   a payload of that many UTF-8 bytes, for the composers' size meters.
 
@@ -202,25 +204,40 @@ account's keys) and hands main copies of the keys it needs.
   instance's notification sees only rows written since. It keeps what it
   worked out from opened text in `rchat_e2e_derived`, and puts it back at
   start and after another instance's notification, since older versions
-  reset it from the raw envelope. Those rows go with their message (expiry,
-  delete, pruning), and rows whose message an older version removed are
-  dropped at the next pass. The database holds opened text for the accounts
-  on that PC (search index, `rchat_e2e_derived`): an updated Hub shows a
-  snippet only to an account that opens the event, but a 3.0.x Hub on the
-  same PC searches without that check.
+  reset it from the raw envelope (after a notification, only where one query
+  finds such a reset: "has files" not as worked out, or a missing search or
+  mention row). Those rows go with their message (expiry, delete, pruning),
+  and rows whose message an older version removed are dropped at the next
+  pass. The database holds opened text for the accounts on that PC (search
+  index, `rchat_e2e_derived`): an updated Hub shows a snippet only to an
+  account that opens the event, but a 3.0.x Hub on the same PC searches
+  without that check.
 - **Admins only**: scope `a` is the readable signal. Such events are served,
   imported and put in digests only for admins, and an account that isn't an
   admin never sees one in its history, counts or summaries, even when another
   account on the PC stored it. An edit, reaction, delete or reply whose target
-  is held as scope `a` is served only to admins too. A channel whose newest
-  admin settings have scope `a` is admins-only, even for a member without the
-  admin key (`rchat_e2e_channel_flags`). Refusals caused only by this are
-  quiet (older Hubs can't see the scope and serve these events to anyone): no
-  violation, and a window that can't be verified because of one is none
-  either. A refusal because of the author (scope `a` from a non-admin) gets
-  the rejected-event marker; one because this account isn't an admin only
-  takes the event out of the gap list, so it comes once the account is one.
-  When an admin check can't be made, the event is tried again later.
+  is held as scope `a` is served only to admins too. An edit, reaction or
+  reply of one must have scope `a` itself: a plain one that comes after its
+  target is refused, and one taken before its target came is refused the
+  same way once the target is stored (marker, and out of the cache as an
+  evicted event; one this Hub published itself stays). A plain delete is
+  taken, whether it comes before or after its target (it has nothing to
+  read, and GO and older Hubs send only plain deletes). A channel whose
+  newest admin settings envelope has scope `a` is admins-only, even for a
+  member without the admin key (`rchat_e2e_channel_flags`). Later plain
+  settings keep it so (an admin whose Hub can't open the `a` settings, GO or
+  3.0.x, sends its stale read mode with any change), also once the `a`
+  settings have left the cache: the flag row names them, and while their
+  author is still an admin, their header (kept on eviction) places them
+  among the settings events still held. Settings sealed with the group key
+  (`g`) open it again. Refusals caused only by this are quiet (older Hubs
+  can't see the scope and serve these events to anyone): no violation, and
+  a window that can't be verified because of one is none either. A refusal
+  because of the author (scope `a` from a non-admin, a plain edit, reaction
+  or reply of an admins-only event) gets the rejected-event marker; one
+  because this account isn't an admin only takes the event out of the gap
+  list, so it comes once the account is one. When an admin check can't be
+  made, the event is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
 - **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;
@@ -229,9 +246,32 @@ account's keys) and hands main copies of the keys it needs.
   they reach plain messages. When a known channel's newest settings wait for
   their key, their clear `expiryDurationMs` (0 = none) is the channel's
   expiry meanwhile.
-- **Snapshots**: channels and categories whose newest settings are envelopes
-  are left out of the v3 snapshots a Hub builds, and a v3 snapshot never
-  replaces one this Hub holds as an envelope.
+- **Snapshots**: v3 snapshots carry settings, and a hash of them, in the
+  clear. A Hub records every channel and category whose projected settings
+  took anything from an opened envelope (`rchat_e2e_sealed_metadata`, never
+  removed, so the record outlives the event, which the cache may evict), and
+  leaves those out of the v3 snapshots it builds, with their revisions, as
+  well as any whose newest settings event it holds as an envelope. A plain
+  later event (an older admin's Hub can't seal, for instance a reorder) doesn't
+  bring a channel back. Channels filed under a category left out are left
+  out too (a snapshot naming a category it doesn't hold isn't valid). A
+  sealed built-in channel goes in as its default row, without a revision:
+  Hubs apply only rows with a revision, so nothing changes where it arrives,
+  and members keep listing it. A v3 snapshot never replaces a channel or
+  category this Hub records as sealed, or a channel whose admins-only flag
+  an envelope decides (`rchat_e2e_channel_flags`), whatever head it names,
+  and a rebuild gives such a channel back to its events. A settings envelope
+  still waiting for its key counts as sealed too: the channel is left out of
+  the snapshot, and the snapshot is still built. A snapshot leaving such a
+  channel out, or one filed under such a category, therefore says nothing
+  about who reads it: for an account that isn't an admin, main lists it by
+  its row and its admins-only flag, where a plain channel an older snapshot
+  carried and a newer one leaves out is no longer listed. The shared
+  database keeps a sealed entity's opened settings, but its stored revision
+  carries a hash of the sealed head (`sealedMetadataEntityStateHash`), never
+  of the opened settings: an older Hub sharing the database checks each row
+  against its revision before it signs a snapshot, so it signs none for that
+  group and keeps serving its older one.
 - **Hello**: Hubs that open envelopes advertise the optional feature `e2`.
 
 In the renderer, every reader of a payload (the group and DM chat, reactions,
@@ -302,7 +342,8 @@ becomes ready.
   keys of the conversations in the DM list when it loads, newest first. The
   peer's key comes only from this PC, from the peer's own signed DMs: nothing
   is asked of the node, so the DM list isn't revealed to it. A conversation
-  whose peer key isn't known here gets its key when it is opened.
+  it doesn't reach (beyond the 200 newest, or with no signed DM from the peer
+  among its 50 newest events) gets no key from it.
 - The renderer's keys are dropped and zeroed on lock, sign-out and account
   switch, and derived again after unlock.
 
@@ -315,7 +356,7 @@ becomes ready.
   without one: `no_admin_names`; a file under any other name is left out), and
   the key files this account opened before, which Hub keeps sealed, as
   downloaded, per account (`groupKeyFileStore.ts`: only the files that hold a
-  key no newer file holds, at most 8 per list). So a key whose only publisher
+  key no newer kept file holds, at most 8 per list). So a key whose only publisher
   stopped being an admin, or that a file published from an older copy lacks,
   isn't lost.
 - Every entry is checked (`validGroupKeyEntries`) and kept whole. Entries are
@@ -341,8 +382,9 @@ becomes ready.
   names a key number above the highest it holds (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2
   minutes for up to 30 minutes until the key is held). At most 3 loads run at
-  a time. While Hub is locked it loads nothing and holds no opened key; a
-  sign-out or another account drops everything.
+  a time. While Hub is locked it loads nothing and holds no opened key, and
+  every list is `loading` until it is loaded again; a sign-out or another
+  account drops everything.
 - Each list is handed to main in its own call, at most its 1,024 highest keys
   (all main keeps). A hand-over main refuses (Reticulum chat starting, the
   account not registered there yet) is tried again every 15 seconds, 8 times,
