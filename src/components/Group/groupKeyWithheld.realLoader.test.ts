@@ -34,7 +34,7 @@ vi.mock('../../utils/chromeStorage', () => ({
 }));
 vi.mock('./groupDataPublishes', () => ({ decryptResource: decrypt }));
 vi.mock('../../background/background.ts', () => ({
-  getSaveWallet: vi.fn(async () => ({ address0: 'Qunused' })),
+  getSaveWallet: vi.fn(async () => ({ address0: opener.account })),
 }));
 
 import {

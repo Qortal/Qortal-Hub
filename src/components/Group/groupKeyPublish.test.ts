@@ -8,8 +8,10 @@ import {
   type Mock,
 } from 'vitest';
 
+// The signed-in account.
+const signedIn = vi.hoisted(() => ({ account: 'Qme' }));
 vi.mock('../../background/background.ts', () => ({
-  getSaveWallet: vi.fn(async () => ({ address0: 'QwalletAccount' })),
+  getSaveWallet: vi.fn(async () => ({ address0: signedIn.account })),
 }));
 vi.mock('./groupKeyUnionLoader', () => ({ loadGroupKeyUnion: vi.fn() }));
 
@@ -85,6 +87,7 @@ let deps: {
 };
 
 beforeEach(() => {
+  signedIn.account = 'Qme';
   deps = {
     load: vi.fn<Deps['load']>(),
     publish: vi.fn<Deps['publish']>(async () => answer()),
@@ -453,6 +456,7 @@ describe('publishing a key', () => {
       expect.objectContaining({ account: 'Qme' })
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -484,12 +488,28 @@ describe('publishing a key', () => {
   });
 
   it('uses the signed-in account when none is given', async () => {
+    signedIn.account = 'QwalletAccount';
     deps.load.mockResolvedValue(union('ok', [entry(1, 1)]));
     await publishGroupKeyUpdate({ groupId: 5, scope: 'g' }, deps);
     expect(deps.load).toHaveBeenCalledWith(
       5,
       'g',
       expect.objectContaining({ account: 'QwalletAccount' })
+    );
+  });
+
+  it('publishes nothing when another account signs in while the list is read', async () => {
+    deps.load.mockImplementation(async () => {
+      signedIn.account = 'Qother';
+      return union('ok', [entry(1, 1)]);
+    });
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toEqual({ ok: false, code: 'account_changed' });
+    expect(deps.publish).not.toHaveBeenCalled();
+    expect(deps.sendNotice).not.toHaveBeenCalled();
+    expect(groupKeyPublishFailureKey('account_changed')).toBe(
+      'question:message.error.account_changed'
     );
   });
 
@@ -533,6 +553,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: null,
@@ -553,6 +574,7 @@ describe('publishing a key', () => {
       publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true, first: false, keyNumber: 3 });
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'a',
       previousData: { '2': { messageKey: keyOf(2) } },
@@ -610,6 +632,7 @@ describe('publishing a key', () => {
     expect(deps.load).toHaveBeenCalledTimes(2);
     // Every key that opened is carried; the new key goes above the highest.
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -664,6 +687,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -703,9 +727,11 @@ describe('publishing a key', () => {
     await expect(
       publishGroupKeyUpdate({ groupId: 6, scope: 'g', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qother';
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qother' }, deps)
     ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qme';
     release();
     await expect(first).resolves.toMatchObject({ ok: true });
     expect(deps.publish).toHaveBeenCalledTimes(4);
@@ -783,6 +809,7 @@ describe('publishing a key', () => {
           )
         ).resolves.toMatchObject({ ok: true, first: true, keyNumber: 1 });
         expect(deps.publish).toHaveBeenCalledWith({
+          account: 'Qme',
           groupId: 5,
           scope: 'g',
           previousData: null,
@@ -864,6 +891,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'a',
       previousData: null,

@@ -404,3 +404,56 @@ describe('publishing a key: any admin, every time a new key', () => {
     });
   });
 });
+
+describe('publishing a key for the account that asked', () => {
+  const members = {
+    [memberA.address]: { publicKey: memberA.publicKey },
+    [memberB.address]: { publicKey: memberB.publicKey },
+  };
+  const ACCOUNT_CHANGED =
+    "The account or node changed before this was signed, so it wasn't sent.";
+
+  it('refuses when another account is signed in than the one that asked', async () => {
+    stubNode(members);
+    for (const publish of [
+      encryptAndPublishSymmetricKeyGroupChat,
+      encryptAndPublishSymmetricKeyGroupChatForAdmins,
+    ])
+      await expect(
+        publish({ groupId: 7, previousData: null, account: 'QotherAccount' })
+      ).rejects.toThrow(ACCOUNT_CHANGED);
+    expect(encryptDataGroup).not.toHaveBeenCalled();
+    expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it('seals and publishes nothing when another account signs in while the keys are read', async () => {
+    const node = stubNode(members);
+    const answer = node.getMockImplementation()!;
+    node.mockImplementation(async (url: string) => {
+      if (url.startsWith(`${NODE}/addresses/`))
+        wallet.address0 = 'QotherAccount';
+      return answer(url);
+    });
+    await expect(
+      encryptAndPublishSymmetricKeyGroupChat({
+        groupId: 7,
+        previousData: null,
+        account: 'QselfAddress',
+      })
+    ).rejects.toThrow(ACCOUNT_CHANGED);
+    expect(encryptDataGroup).not.toHaveBeenCalled();
+    expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it('is signed only with the key pair that sealed it', async () => {
+    stubNode(members);
+    await encryptAndPublishSymmetricKeyGroupChat({
+      groupId: 7,
+      previousData: null,
+      account: 'QselfAddress',
+    });
+    const { beforeSigning } = vi.mocked(publishData).mock.calls[0][0];
+    expect(() => beforeSigning('PUB')).not.toThrow();
+    expect(() => beforeSigning('OTHER')).toThrow(ACCOUNT_CHANGED);
+  });
+});

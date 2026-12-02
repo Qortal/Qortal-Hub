@@ -9017,8 +9017,8 @@ const reEncryptGroupKeys = async (
 
   const groupInfo = await response.json();
   // Any admin of the group may add a key, as Core lists them now; the publish
-  // checks again.
-  await assertSignedInGroupAdmin(groupId);
+  // checks again, and publishes only for the account asked here.
+  const { address: account } = await assertSignedInGroupAdmin(groupId);
   let skip = false;
   let acceptedVar = false;
   if (
@@ -9053,12 +9053,13 @@ const reEncryptGroupKeys = async (
     // Every key update adds a key on the merged key list (a Q-App's `addKey`
     // no longer matters), and sends the key notice and the legacy notices.
     const result = await publishGroupKeyUpdate(
-      { groupId, scope: 'g' },
+      { groupId, scope: 'g', account },
       {
         publish: async (request) => {
           const published = await encryptAndPublishSymmetricKeyGroupChat({
             groupId: request.groupId,
             previousData: request.previousData,
+            account: request.account,
           });
           sendLegacyGroupKeyNotices(
             request.groupId,

@@ -1741,17 +1741,20 @@ const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
 /**
  * Publishes the group key file with a new key on `previousData` (the merged
  * key list, null for a first key). The window's word isn't trusted for who
- * may: the publish checks with Core that the signed-in account is an admin.
+ * may: the publish checks with Core that the signed-in account is an admin,
+ * and that it is still the account that asked (`account`).
  */
 export async function encryptAndPublishSymmetricKeyGroupChatCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, legacyNoticeKeys } = request.payload;
+    const { groupId, previousData, legacyNoticeKeys, account } =
+      request.payload;
     const published = await encryptAndPublishSymmetricKeyGroupChat({
       groupId,
       previousData: previousData ?? null,
+      account,
     });
     event.source.postMessage(
       {
@@ -1782,10 +1785,11 @@ export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
   event
 ) {
   try {
-    const { groupId, previousData } = request.payload;
+    const { groupId, previousData, account } = request.payload;
     const published = await encryptAndPublishSymmetricKeyGroupChatForAdmins({
       groupId,
       previousData: previousData ?? null,
+      account,
     });
 
     event.source.postMessage(

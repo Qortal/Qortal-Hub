@@ -42,6 +42,8 @@ export type GroupKeyPublishFailure =
   | 'key_number_limit'
   /** This account is already publishing this list's key: one at a time. */
   | 'busy'
+  /** Another account signed in before the publish: nothing is published. */
+  | 'account_changed'
   /** The publish itself failed (the node, the fee, the admin check). */
   | 'publish_failed';
 
@@ -59,6 +61,8 @@ export const groupKeyPublishFailureKey = (code: string): string => {
       return 'group:message.error.key_not_covered';
     case 'busy':
       return 'group:message.error.key_publish_busy';
+    case 'account_changed':
+      return 'question:message.error.account_changed';
     default:
       return 'auth:message.error.reencrypt_secret_key';
   }
@@ -88,6 +92,8 @@ export type GroupKeyPublishResult =
   | { ok: false; code: GroupKeyPublishFailure; message?: string };
 
 export type GroupKeyPublishRequest = {
+  /** The account that asked: the background publishes for it only. */
+  account: string;
   groupId: number;
   scope: GroupKeyScope;
   /** The merged key list (renumbered), or null for a first key. */
@@ -113,6 +119,7 @@ const publishThroughBackground = (request: GroupKeyPublishRequest) =>
       ? 'encryptAndPublishSymmetricKeyGroupChatForAdmins'
       : 'encryptAndPublishSymmetricKeyGroupChat',
     {
+      account: request.account,
       groupId: request.groupId,
       previousData: request.previousData,
       legacyNoticeKeys: request.legacyNoticeKeys,
@@ -450,7 +457,12 @@ async function publishOnce(
         return { ok: false, code: 'check_failed' };
     }
 
+    // The list was read for `account`: another account signed in meanwhile
+    // would publish it under its own name and pay for it.
+    if ((await signedInAccount()) !== account)
+      return { ok: false, code: 'account_changed' };
     const response = await publish({
+      account,
       groupId,
       scope,
       previousData,

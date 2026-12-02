@@ -516,6 +516,7 @@ describe('REENCRYPT_GROUP_KEYS for any admin, on the merged key list', () => {
     // A key is added whatever addKey says: the publish always adds one.
     expect(encryptAndPublishSymmetricKeyGroupChat).toHaveBeenCalledWith({
       groupId,
+      account: 'Q-admin',
       previousData: {
         '5': { messageKey: K('ex') },
         '2': { messageKey: K('two') },
@@ -558,6 +559,7 @@ describe('REENCRYPT_GROUP_KEYS for any admin, on the merged key list', () => {
     );
     expect(encryptAndPublishSymmetricKeyGroupChat).toHaveBeenCalledWith({
       groupId,
+      account: 'Q-admin',
       previousData: null,
     });
     expect(sendChatGroup).toHaveBeenCalledWith(
