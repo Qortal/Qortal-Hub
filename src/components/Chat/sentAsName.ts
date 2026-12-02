@@ -105,6 +105,17 @@ export const verifySentAsName = async (
 ): Promise<string | null> => ownedName(await readOwner(claim.name), claim);
 
 /**
+ * As verifySentAsName, but undefined when Core couldn't say who owns the
+ * name, so a caller can keep what it knew before.
+ */
+export const checkSentAsName = async (
+  claim: SentAsClaim
+): Promise<string | null | undefined> => {
+  const owner = await readOwner(claim.name);
+  return owner === undefined ? undefined : ownedName(owner, claim);
+};
+
+/**
  * The name an event's payload says it was sent as, when Core confirms that
  * `sender` (the event's verified author, never a payload field) owns it;
  * otherwise null.

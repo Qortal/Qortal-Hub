@@ -776,6 +776,9 @@
     "offline": "võrgust väljas",
     "park": "park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "ei saa saata sõnumit ilma juurdepääsuta sinu nimele",

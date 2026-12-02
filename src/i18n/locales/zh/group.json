@@ -776,6 +776,9 @@
     "offline": "离线",
     "park": "公园"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
   "message": {
     "error": {
       "access_name": "无法发送消息：缺少姓名访问权限",

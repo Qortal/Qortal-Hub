@@ -218,6 +218,7 @@ import {
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
 import { sentAsNamePayload } from './sentAsName';
+import { useNoteMemberPosts } from './memberChosenNames';
 
 type PendingReticulumResourceFile = {
   filePath?: string;
@@ -2791,6 +2792,9 @@ export const ChatGroup = ({
         : messages,
     [messages, reticulumCalendarSystemMessages]
   );
+
+  // The member list names each member by the name they last posted under.
+  useNoteMemberPosts(myAddress, selectedGroup, messages);
 
   const reticulumMentionUsers = useMemo(() => {
     const users: Record<

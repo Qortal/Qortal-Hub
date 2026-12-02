@@ -776,6 +776,9 @@
     "offline": "hors ligne",
     "park": "parc"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "impossible d’envoyer un message sans accès à votre nom",
