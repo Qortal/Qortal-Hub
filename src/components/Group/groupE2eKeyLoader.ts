@@ -54,11 +54,13 @@ import {
  *
  * A validated key notice (main checked that an admin of the group signed it)
  * records that the group encrypts (a first key's notice once a load finds its
- * file) and loads its list again, at most once per group every 3 minutes.
+ * file) and loads its list again, at most once per list every 3 minutes.
  * When it names a key above the highest key a current admin's file holds
  * (`currentKeyNumber`, which may be above the key chat seals with),
  * the list's state says a newer key is on its way (`awaitingKey`) for 2
- * minutes, or until a current admin's file holds that number.
+ * minutes, or until a current admin's file holds that number. While it
+ * waits, the list is looked at every 30 seconds, so a file that reaches the
+ * node after the first look still ends the wait.
  * Notices can't keep a list waiting: a number is waited for once, at most 16
  * above the highest known, and for at most 4 minutes in any 10. A key this
  * window published is waited for the same way, and looked for at once.
@@ -169,10 +171,15 @@ export const GROUP_KEY_MAX_CONCURRENT_LOADS = 3;
 export const GROUP_KEY_MAX_PER_LIST = 1_024;
 /** Keys main named by fingerprint that a list looks for at once, at most. */
 export const GROUP_KEY_WANTED_FINGERPRINTS_MAX = 16;
-/** A key notice loads a group's lists at most this often. */
+/** A key notice loads each of a group's lists at most this often. */
 export const GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS = 3 * 60_000;
 /** How long new messages wait for a key a notice named. */
 export const GROUP_KEY_AWAIT_MS = 2 * 60_000;
+/**
+ * While new messages wait for a key, its list is looked at again this long
+ * after each load ends (a few looks inside the wait).
+ */
+export const GROUP_KEY_AWAIT_LOOK_MS = 30_000;
 /**
  * Notices can make a list wait at most this long in any
  * `GROUP_KEY_AWAIT_WINDOW_MS` (two key updates in a row each get their wait).
@@ -276,7 +283,7 @@ export class GroupE2eKeyLoader {
   private readonly slots = new Map<string, Slot>();
   private readonly cache: GroupKeyFileCache = new Map();
   private readonly keysNeededAt = new Map<number, number>();
-  private readonly noticeReloadAt = new Map<number, number>();
+  private readonly noticeReloadAt = new Map<string, number>();
   private groups = new Map<number, GroupKeyLoaderGroup>();
   private marked: Set<number> | null = null;
   private markedRead: Promise<boolean> | null = null;
@@ -411,6 +418,16 @@ export class GroupE2eKeyLoader {
       );
     }
     return GROUP_KEY_RETRY_MS;
+  }
+
+  /**
+   * When a list is looked at after a load: as `nextDelay` says, but every 30
+   * seconds while new messages wait for a newer key, so the wait can end
+   * with a file that reaches the node after the first look.
+   */
+  private lookDelay(slot: Slot) {
+    const delay = this.nextDelay(slot);
+    return slot.awaiting ? Math.min(delay, GROUP_KEY_AWAIT_LOOK_MS) : delay;
   }
 
   /**
@@ -689,7 +706,7 @@ export class GroupE2eKeyLoader {
       if (slot.inFlight === token) slot.inFlight = null;
       if (isCurrent() && slot.inFlight === null) {
         if (slot.again) void this.run(slot);
-        else this.schedule(slot, this.nextDelay(slot));
+        else this.schedule(slot, this.lookDelay(slot));
       }
     }
   }
@@ -800,11 +817,12 @@ export class GroupE2eKeyLoader {
   /**
    * A key notice main validated (an admin of the group signed it). The group
    * key's notice records that the group encrypts. The list is loaded again,
-   * at most once per group every 3 minutes (a notice inside that window loads
-   * it at the window's end). Answers whether new messages now wait for the
-   * key it names (above the highest key a current admin's file holds; see
-   * the class comment for the limits). An admin key notice counts only where
-   * this account is an admin.
+   * at most once per list every 3 minutes (a notice inside that window loads
+   * it at the window's end, or within 30 seconds while the list waits for a
+   * key). Answers whether new messages now wait for the key it names (above
+   * the highest key a current admin's file holds; see the class comment for
+   * the limits). An admin key notice counts only where this account is an
+   * admin.
    */
   groupKeyNotice(notice: E2eGroupKeyNotice): boolean {
     if (!this.active() || !notice) return false;
@@ -866,12 +884,17 @@ export class GroupE2eKeyLoader {
       if (slot.wantedSince === 0) slot.wantedSince = now;
       this.publish();
     }
-    const last = this.noticeReloadAt.get(notice.groupId);
+    const reloadKey = slotKey(notice.groupId, notice.scope);
+    const last = this.noticeReloadAt.get(reloadKey);
     if (
       last !== undefined &&
       now - last < GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS
     ) {
-      const delay = last + GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS - now;
+      const windowEnd = last + GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS - now;
+      // A list that waits for a key is looked at inside the wait.
+      const delay = slot.awaiting
+        ? Math.min(windowEnd, GROUP_KEY_AWAIT_LOOK_MS)
+        : windowEnd;
       if (
         slot.inFlight === null &&
         (slot.dueAt === null || slot.dueAt > now + delay)
@@ -879,7 +902,7 @@ export class GroupE2eKeyLoader {
         this.schedule(slot, delay);
       return waits;
     }
-    this.noticeReloadAt.set(notice.groupId, now);
+    this.noticeReloadAt.set(reloadKey, now);
     void this.run(slot);
     return waits;
   }

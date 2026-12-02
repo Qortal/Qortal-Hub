@@ -584,10 +584,12 @@ becomes ready.
   file holds (`currentKeyNumber`, which can be above the key chat seals with)
   makes the list's state say so (`awaitingKey`, 2 minutes, or until a current
   admin's file holds that number), holds the admins' key prompt back for 10
-  minutes, and loads the list (at most once per group every 3 minutes, then
-  every 2 minutes until a current admin's file holds it). A group key notice
-  records the group as encrypting; a first key's (`f`) only once a load finds
-  a key file, so a publish that never lands leaves no record. Notices can't
+  minutes, and loads the list (at most once per list every 3 minutes; every
+  30 seconds while the wait lasts, so a file that reaches the node after the
+  first look still ends it; then every 2 minutes until a current admin's file
+  holds it). A group key notice records the group as encrypting; a first
+  key's (`f`) only once a load finds a key file, so a publish that never
+  lands leaves no record. Notices can't
   keep a list waiting: each key number is acted on once, only up to 16 above
   the highest known, a list waits at most 4 minutes in any 10, and a running
   prompt hold isn't made longer. A key this window published is waited for
