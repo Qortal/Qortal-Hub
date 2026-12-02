@@ -14,16 +14,25 @@ const keys = vi.hoisted(() => ({ pair: null as null | object }));
 vi.mock('../../utils/chromeStorage', () => ({
   getData: vi.fn(async (key: string) => (key === 'keyPair' ? keys.pair : null)),
 }));
+// src/test/setup.ts stubs asmcrypto out; the signer's address needs the
+// real SHA-256.
+vi.mock('asmcrypto.js/asmcrypto.all.js', async (importOriginal) =>
+  importOriginal()
+);
 vi.mock('../../utils/events', () => ({ executeEvent: vi.fn() }));
 
 import Base58Untyped from '../../encryption/Base58';
 import naclUntyped from '../../encryption/nacl-fast';
 import { executeEvent } from '../../utils/events';
+import publicKeyToAddressUntyped from '../../utils/generateWallet/publicKeyToAddress';
 import { SENT_TRANSACTION_EVENT } from '../../transactions/sentTransactions';
 import { publishData } from './publish';
 
 const Base58 = Base58Untyped as any;
 const nacl = naclUntyped as any;
+const publicKeyToAddress = publicKeyToAddressUntyped as unknown as (
+  publicKey: Uint8Array
+) => string;
 const pair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(1));
 
 const TAKEN = {
@@ -134,6 +143,8 @@ describe('a QDN publish whose first answer was lost', () => {
           service: 'BLOG_POST',
           identifier: 'post-1',
           signature: expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{86,90}$/),
+          // Whose it is: the account whose key signed it.
+          creatorAddress: publicKeyToAddress(pair.publicKey),
         }),
       });
     } finally {

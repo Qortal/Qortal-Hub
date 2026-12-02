@@ -1,9 +1,31 @@
 import { act, render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The real QDN publisher against a made-up node, for a publish still under
+// way when the account changes.
+const NODE = 'http://127.0.0.1:12391';
+vi.mock('../../background/background', () => ({
+  createEndpoint: vi.fn(async (path: string) => `${NODE}${path}`),
+  getBaseApi: vi.fn(async () => NODE),
+}));
+const keys = vi.hoisted(() => ({ pair: null as null | object }));
+vi.mock('../../utils/chromeStorage', () => ({
+  getData: vi.fn(async (key: string) => (key === 'keyPair' ? keys.pair : null)),
+}));
+// src/test/setup.ts stubs asmcrypto out; the signer's address needs the
+// real SHA-256.
+vi.mock('asmcrypto.js/asmcrypto.all.js', async (importOriginal) =>
+  importOriginal()
+);
+
 import '../../i18n/i18n';
 import i18n from '../../i18n/i18n';
+import Base58Untyped from '../../encryption/Base58';
+import naclUntyped from '../../encryption/nacl-fast';
+import publicKeyToAddressUntyped from '../../utils/generateWallet/publicKeyToAddress';
 import { txListAtom, userInfoAtom } from '../../atoms/global';
+import { publishData } from '../../qdn/publish/publish';
 import { noteSentTransaction } from '../../transactions/sentTransactions';
 import { SENT_KIND } from './txWindowData';
 import {
@@ -19,6 +41,23 @@ const ACCOUNT = `Q${'P'.repeat(33)}`;
 const OTHER = `Q${'R'.repeat(33)}`;
 const RECIPIENT = `QWWByH${'P'.repeat(23)}MUgKx`;
 const t = i18n.t.bind(i18n);
+
+const Base58 = Base58Untyped as unknown as {
+  encode: (bytes: Uint8Array) => string;
+};
+const nacl = naclUntyped as unknown as {
+  sign: {
+    keyPair: {
+      fromSeed: (seed: Uint8Array) => {
+        secretKey: Uint8Array;
+        publicKey: Uint8Array;
+      };
+    };
+  };
+};
+const publicKeyToAddress = publicKeyToAddressUntyped as unknown as (
+  publicKey: Uint8Array
+) => string;
 
 describe('sentTransactionLabel', () => {
   it('says what each kind of send is', () => {
@@ -172,6 +211,15 @@ describe('useSentTransactions', () => {
     expect(list()).toEqual([]);
   });
 
+  it('leaves out a send that doesn’t say whose it is', async () => {
+    mount();
+    act(() => noteSentTransaction({ ...payment, creatorAddress: undefined }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_ADD_DELAY_MS);
+    });
+    expect(list()).toEqual([]);
+  });
+
   it('keeps only the newest finished sends when it adds one', async () => {
     const doneSends = Array.from({ length: SENT_DONE_KEPT + 5 }, (_, i) => ({
       type: SENT_KIND,
@@ -195,6 +243,117 @@ describe('useSentTransactions', () => {
       await vi.advanceTimersByTimeAsync(SENT_ADD_DELAY_MS);
     });
     expect(list()).toEqual([]);
+  });
+});
+
+describe('a QDN publish whose first answer was lost', () => {
+  // The node takes the transaction, its answer is lost on the way, and the
+  // try 25 seconds later hears that the node already has it.
+  const publisherPair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(1));
+  const PUBLISHER = publicKeyToAddress(publisherPair.publicKey);
+  const NEXT = `Q${'N'.repeat(33)}`;
+  const Host = () => {
+    useSentTransactions();
+    return null;
+  };
+  const session = (store: ReturnType<typeof createStore>) =>
+    render(
+      <Provider store={store}>
+        <Host />
+      </Provider>
+    );
+  const publish = () =>
+    publishData({
+      registeredName: 'Publisher',
+      data: 'QQ==',
+      service: 'VIDEO',
+      identifier: 'clip-1',
+      uploadType: 'base64',
+      withFee: true,
+      feeAmount: 1000000,
+    }).catch((error: unknown) => error);
+
+  beforeEach(() => {
+    keys.pair = {
+      privateKey: Base58.encode(publisherPair.secretKey),
+      publicKey: Base58.encode(publisherPair.publicKey),
+    };
+    let tries = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = String(url).slice(NODE.length);
+        if (path.startsWith('/names/'))
+          return new Response(JSON.stringify({ name: 'Publisher' }));
+        if (path.startsWith('/arbitrary/'))
+          return new Response(Base58.encode(new Uint8Array([1, 2, 3, 4])));
+        if (path === '/transactions/convert')
+          return new Response(Base58.encode(new Uint8Array([5, 6, 7, 8])));
+        if (path.startsWith('/transactions/process')) {
+          tries += 1;
+          if (tries === 1)
+            return new Response('<html>504 Gateway Time-out</html>', {
+              status: 504,
+            });
+          return new Response(
+            JSON.stringify({
+              error: 312,
+              message:
+                'transaction invalid: transaction already exists (TRANSACTION_ALREADY_EXISTS)',
+            }),
+            { status: 400 }
+          );
+        }
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('goes on the list of the account that published it', async () => {
+    const store = createStore();
+    store.set(userInfoAtom, { address: PUBLISHER, name: 'Publisher' });
+    store.set(txListAtom, [] as never);
+    session(store);
+    const publishing = publish();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await publishing;
+    expect(store.get(txListAtom)).toEqual([
+      expect.objectContaining({
+        type: SENT_KIND,
+        label: 'QDN publish: VIDEO by Publisher',
+      }),
+    ]);
+  });
+
+  it('stays off the list of the account signed in while it was retried', async () => {
+    const store = createStore();
+    store.set(userInfoAtom, { address: PUBLISHER, name: 'Publisher' });
+    store.set(txListAtom, [] as never);
+    const publisherSession = session(store);
+    const publishing = publish();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+
+    // Signed out (the nav bar goes, the list is emptied), then in as another
+    // account, while the publish waits to try again.
+    publisherSession.unmount();
+    store.set(txListAtom, [] as never);
+    store.set(userInfoAtom, { address: NEXT, name: 'Second' });
+    session(store);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await publishing;
+
+    expect(store.get(txListAtom)).toEqual([]);
   });
 });
 

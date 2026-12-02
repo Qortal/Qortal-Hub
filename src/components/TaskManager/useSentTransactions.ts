@@ -136,8 +136,8 @@ export function keepRecentSent(list: TaskRecord[]) {
 
 /**
  * Puts every announced send on the task list. Mounted once, where Hub is
- * signed in (the nav bar). A send of another account, or one announced
- * before the account changed, isn't added.
+ * signed in (the nav bar). A send of another account, one that doesn't say
+ * whose it is, or one announced before the account changed, isn't added.
  */
 export function useSentTransactions() {
   const store = useStore();
@@ -156,8 +156,9 @@ export function useSentTransactions() {
       if (!signature) return;
       const account = accountNow();
       if (!account) return;
-      const creator = textOf(tx.creatorAddress);
-      if (creator && creator !== account) return;
+      // Only this account's own: a publish still under way when the account
+      // changed is announced in the next account's session.
+      if (textOf(tx.creatorAddress) !== account) return;
       const timer = window.setTimeout(() => {
         timers.delete(timer);
         if (accountNow() !== account) return;

@@ -19,6 +19,7 @@ import {
 } from './nodeAnswer';
 import { isQAppFileReference } from '../../qortal/qapp-file-reference';
 import { noteSentTransaction } from '../../transactions/sentTransactions';
+import publicKeyToAddress from '../../utils/generateWallet/publicKeyToAddress';
 import { QAppFileUploadError } from '../../../electron/src/qapp-file-protocol';
 
 async function encryptAesCtrChunkWithFallback(
@@ -304,7 +305,7 @@ export const publishData = async ({
     return utils.appendBuffer(arbitraryBytesBuffer, signature);
   };
 
-  const processTransactionVersion2 = async (bytes) => {
+  const processTransactionVersion2 = async (bytes, publicKey) => {
     let answer;
     try {
       answer = await resuablePostRetry(
@@ -317,11 +318,14 @@ export const publishData = async ({
     } catch (error) {
       // An earlier try reached the node and its answer was lost: the
       // transaction is there all the same (its signature is the last 64
-      // bytes signed), so the ongoing transactions window shows it.
+      // bytes signed), so the ongoing transactions window shows it. It names
+      // the account whose key signed it, as the node's answer does, so it
+      // goes only on that account's list.
       if (isAlreadyOnNode(error))
         noteSentTransaction({
           type: 'ARBITRARY',
           signature: Base58.encode(bytes.slice(-64)),
+          creatorAddress: publicKeyToAddress(publicKey),
           name: registeredName,
           service,
           identifier,
@@ -359,7 +363,10 @@ export const publishData = async ({
       convertedBytesBase58,
       keyPair
     );
-    const response = await processTransactionVersion2(signedArbitraryBytes);
+    const response = await processTransactionVersion2(
+      signedArbitraryBytes,
+      keyPair.publicKey
+    );
 
     let myResponse = { error: '' };
 
