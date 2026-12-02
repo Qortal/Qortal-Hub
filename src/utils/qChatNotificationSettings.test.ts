@@ -23,6 +23,7 @@ import {
   getGroupBadgeCountConsideringMute,
   getGroupMentionCountConsideringMute,
   getGroupUnreadCountConsideringMute,
+  getNextMuteExpiry,
   groupHasMentionConsideringMute,
   needsNotificationMigration,
   migrateNotificationSettings,
@@ -1410,6 +1411,42 @@ describe('getGroupMentionCountConsideringMute', () => {
         groupHasMentionConsideringMute(settings, summary)
       );
     }
+  });
+});
+
+describe('getNextMuteExpiry', () => {
+  const now = 1_000_000;
+
+  it('is when the first timed mute that is still on runs out', () => {
+    expect(
+      getNextMuteExpiry(
+        {
+          channels: {
+            general: { mutedUntil: now + 5_000 },
+            news: { mutedUntil: now + 2_000 },
+            random: { mutedUntil: now - 1 },
+          },
+        },
+        now
+      )
+    ).toBe(now + 2_000);
+  });
+
+  it('is Infinity without a timed mute that is still on', () => {
+    expect(
+      getNextMuteExpiry(
+        {
+          channels: {
+            general: { mutedUntil: null },
+            news: { mutedUntil: 0 },
+            random: { mutedUntil: now },
+            offTopic: { notifyOnReplies: false },
+          },
+        },
+        now
+      )
+    ).toBe(Number.POSITIVE_INFINITY);
+    expect(getNextMuteExpiry(undefined, now)).toBe(Number.POSITIVE_INFINITY);
   });
 });
 

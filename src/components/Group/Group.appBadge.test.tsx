@@ -133,7 +133,12 @@ vi.mock('./ManageMembers', () => ({ ManageMembers: none }));
 vi.mock('./BlockedUsersModal', () => ({ BlockedUsersModal: none }));
 vi.mock('../QortalLand/QortalLand', () => ({ QortalLand: none }));
 
+import { muteExpiryTickAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
+import {
+  setScopeMuted,
+  unmuteScope,
+} from '../../utils/qChatNotificationSettings';
 import { Group } from './Group';
 
 i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { core: {} } } });
@@ -171,17 +176,20 @@ type AppSettings = { reticulumEnabled?: boolean };
 
 let userSettings: Record<string, unknown>;
 // When set, the first read of group 301's notification settings waits until
-// the test releases it.
+// the test releases it, and then answers what was stored when it was asked.
 let holdFirstGroupSettingsRead: boolean;
 let releaseHeldRead: (() => void) | null;
 let changeAppSettings: ((settings: AppSettings) => void) | null;
 let badge: ReturnType<typeof vi.fn<(count: number) => Promise<unknown>>>;
+let getSummaries: ReturnType<typeof vi.fn<() => Promise<unknown[]>>>;
+let settingsReads: number;
 
 const installBridges = () => {
   badge = vi.fn(async (_count: number) => ({ success: true }));
+  getSummaries = vi.fn(async () => [summaryWithMentions()]);
   (window as unknown as { reticulumChat: unknown }).reticulumChat = {
     isEnabled: vi.fn(async () => true),
-    getSummaries: vi.fn(async () => [summaryWithMentions()]),
+    getSummaries,
     updateMentionBadge: badge,
     onSummaryChanged: vi.fn(() => () => undefined),
   };
@@ -195,10 +203,12 @@ const installBridges = () => {
     async (action: string, payload: any) => {
       if (action === 'getUserSettings') {
         const key = String(payload?.key);
+        if (key === GROUP_SETTINGS_KEY) settingsReads += 1;
         if (key === GROUP_SETTINGS_KEY && holdFirstGroupSettingsRead) {
           holdFirstGroupSettingsRead = false;
+          const stored = userSettings[key] ?? null;
           return new Promise((resolve) => {
-            releaseHeldRead = () => resolve(userSettings[key] ?? null);
+            releaseHeldRead = () => resolve(stored);
           });
         }
         return userSettings[key] ?? null;
@@ -239,6 +249,7 @@ describe("the app's badge (dock, taskbar)", () => {
     holdFirstGroupSettingsRead = false;
     releaseHeldRead = null;
     changeAppSettings = null;
+    settingsReads = 0;
     global.fetch = vi.fn(
       async () => new Response(JSON.stringify([]))
     ) as unknown as typeof fetch;
@@ -278,5 +289,82 @@ describe("the app's badge (dock, taskbar)", () => {
     });
 
     expect(badgeWrites()).toEqual([0]);
+  });
+
+  it('follows the group badges when the reader mutes and unmutes the channel with the mentions', async () => {
+    installBridges();
+    renderHub();
+    await waitFor(() => expect(lastBadge()).toBe(3), { timeout: 3_000 });
+    const summaryRequests = getSummaries.mock.calls.length;
+
+    // The reader mutes #news from its menu. The group's badge in the rail
+    // reads the new setting at once: no number and no dot are left.
+    await act(async () => {
+      await setScopeMuted({ groupId: 301, channelId: 'news' }, null);
+    });
+    await waitFor(() => expect(lastBadge()).toBe(0), { timeout: 3_000 });
+
+    await act(async () => {
+      await unmuteScope({ groupId: 301, channelId: 'news' });
+    });
+    await waitFor(() => expect(lastBadge()).toBe(3), { timeout: 3_000 });
+
+    // Only the badge was computed again: main wasn't asked for summaries.
+    expect(getSummaries.mock.calls.length).toBe(summaryRequests);
+  });
+
+  it('keeps the muted number when a refresh that read the settings before the mute answers after it', async () => {
+    holdFirstGroupSettingsRead = true;
+    installBridges();
+    renderHub();
+    // The refresh has the summaries and is reading the group's settings.
+    await waitFor(() => expect(releaseHeldRead).not.toBeNull(), {
+      timeout: 3_000,
+    });
+
+    await act(async () => {
+      await setScopeMuted({ groupId: 301, channelId: 'news' }, null);
+    });
+    await waitFor(() => expect(lastBadge()).toBe(0), { timeout: 3_000 });
+
+    // The refresh's read answers with the settings from before the mute.
+    await act(async () => {
+      releaseHeldRead?.();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+
+    expect(lastBadge()).toBe(0);
+  });
+
+  it('shows the number again at the mute tick after a timed mute runs out', async () => {
+    installBridges();
+    const store = renderHub();
+    await waitFor(() => expect(lastBadge()).toBe(3), { timeout: 3_000 });
+
+    const mutedUntil = Date.now() + 3_000;
+    await act(async () => {
+      await setScopeMuted({ groupId: 301, channelId: 'news' }, mutedUntil);
+    });
+    await waitFor(() => expect(lastBadge()).toBe(0), { timeout: 3_000 });
+
+    // A tick while the mute is on reads nothing and changes nothing.
+    const readsBeforeTick = settingsReads;
+    act(() => {
+      store.set(muteExpiryTickAtom, (tick) => tick + 1);
+    });
+    expect(settingsReads).toBe(readsBeforeTick);
+    expect(lastBadge()).toBe(0);
+
+    // The mute runs out, and the next tick brings the number back, as it
+    // brings it back on the group's badge in the rail.
+    await act(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.max(0, mutedUntil - Date.now()) + 50)
+      );
+    });
+    act(() => {
+      store.set(muteExpiryTickAtom, (tick) => tick + 1);
+    });
+    await waitFor(() => expect(lastBadge()).toBe(3), { timeout: 3_000 });
   });
 });

@@ -1128,6 +1128,25 @@ export function getGroupMentionCountConsideringMute(
 }
 
 /**
+ * When the first of a group's timed mutes that are still on runs out, or
+ * Infinity when none is timed. A mute until the user turns it back on never
+ * runs out.
+ */
+export function getNextMuteExpiry(
+  groupStore: GroupNotificationStore | undefined,
+  now: number = Date.now()
+): number {
+  let next = Number.POSITIVE_INFINITY;
+  for (const override of Object.values(groupStore?.channels ?? {})) {
+    const mutedUntil = override?.mutedUntil;
+    if (typeof mutedUntil === 'number' && mutedUntil > now) {
+      next = Math.min(next, mutedUntil);
+    }
+  }
+  return next;
+}
+
+/**
  * The number on the app's own badge (dock, taskbar): the sum of the numbers
  * the group badges show, so plain unread messages add nothing to it.
  *
