@@ -40,7 +40,10 @@ export type GroupKeyPublishFailure =
   | 'not_covered'
   /** Every key number up to the highest allowed is taken: no key can be added. */
   | 'key_number_limit'
-  /** This account is already publishing this list's key: one at a time. */
+  /**
+   * This account is already publishing this list's key, or the list read
+   * doesn't hold its last key yet: one at a time.
+   */
   | 'busy'
   /** Another account signed in before the publish: nothing is published. */
   | 'account_changed'
@@ -350,10 +353,29 @@ const signedInAccount = async (): Promise<string> => {
  */
 const publishesRunning = new Set<string>();
 
+/** How long a list's next publish waits for this account's last key in it. */
+export const GROUP_KEY_PUBLISH_PENDING_MS = 10 * 60_000;
+
+/**
+ * This account's last key per group and list, until a read of the list holds
+ * it (by fingerprint, under any number) or GROUP_KEY_PUBLISH_PENDING_MS
+ * passes: a key file's new version reaches the search only once its
+ * transaction is confirmed, and a publish before that would read the list
+ * without it, give the next key the same number, and its file would replace
+ * the first on QDN.
+ */
+const publishedPending = new Map<string, { fingerprint: string; at: number }>();
+
+/** Forgets the keys published here that are waited for (tests). */
+export function clearPendingGroupKeyPublishes() {
+  publishedPending.clear();
+}
+
 /**
  * Publishes a new key for the group (`g`) or its admins (`a`) on the merged
  * list read now, then sends the key notice. One at a time per account, group
- * and list (another answers `busy`). Never throws.
+ * and list, and not again until the list read holds this account's last key
+ * for it (another answers `busy`). Never throws.
  */
 export async function publishGroupKeyUpdate(
   input: { groupId: number; scope: GroupKeyScope; account?: string },
@@ -457,6 +479,22 @@ async function publishOnce(
         return { ok: false, code: 'check_failed' };
     }
 
+    // This account's last key for the list isn't in it yet: its file is on
+    // its way, and a key added now would take its number.
+    const slot = `${account}|${groupId}|${scope}`;
+    const pending = publishedPending.get(slot);
+    if (pending) {
+      const now = Date.now();
+      if (
+        union?.entries?.some(
+          (item) => item.fingerprint === pending.fingerprint
+        ) ||
+        now < pending.at ||
+        now - pending.at >= GROUP_KEY_PUBLISH_PENDING_MS
+      )
+        publishedPending.delete(slot);
+      else return { ok: false, code: 'busy' };
+    }
     // The list was read for `account`: another account signed in meanwhile
     // would publish it under its own name and pay for it.
     if ((await signedInAccount()) !== account)
@@ -479,6 +517,10 @@ async function publishOnce(
           : {}),
       };
     }
+    publishedPending.set(slot, {
+      fingerprint: String(groupKey.fingerprint),
+      at: Date.now(),
+    });
     const first = previousData === null;
     // Q-Apps' copy of the list now lacks the new key: read again next time.
     dropQappGroupKeys(groupId, scope);

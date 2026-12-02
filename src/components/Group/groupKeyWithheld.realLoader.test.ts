@@ -48,7 +48,10 @@ import {
 } from '../../lib/reticulum/e2eGroupKeys';
 import type { E2eGroupKeyForMain } from '../../lib/reticulum/e2eKeysBridge';
 import { GroupE2eKeyLoader, type GroupKeyStates } from './groupE2eKeyLoader';
-import { publishGroupKeyUpdate } from './groupKeyPublish';
+import {
+  clearPendingGroupKeyPublishes,
+  publishGroupKeyUpdate,
+} from './groupKeyPublish';
 import { chatSendingKey, sendingEntry } from './groupKeyUnion';
 import { SEEN_GROUP_KEYS_MAX_CHARS } from './groupKeySeenStore';
 import { loadGroupKeyUnion } from './groupKeyUnionLoader';
@@ -106,6 +109,7 @@ const loaders: GroupE2eKeyLoader[] = [];
 
 beforeEach(() => {
   storage.clear();
+  clearPendingGroupKeyPublishes();
   openAs(MEMBER);
   loadsDone = 0;
   handOvers = 0;

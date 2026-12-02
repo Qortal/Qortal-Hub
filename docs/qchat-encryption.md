@@ -465,11 +465,15 @@ becomes ready.
   admin) are a base like any other: a new key goes on top of them.
 - One publish at a time per account, group and list (`busy` otherwise):
   two at once would read the same list, give two keys one number, and the
-  later file would replace the earlier on QDN. `REENCRYPT_GROUP_KEYS` takes
-  its cooldown before anything is awaited (and gives it back when nothing was
-  published). An admin without a registered name (a key file is published
-  under it) is refused before any member or key is read, and the prompt tells
-  them to ask an admin who has one.
+  later file would replace the earlier on QDN. For the same reason the next
+  one waits until the list read holds this account's last key for it (by
+  fingerprint, under any number), or 10 minutes pass: a key file's new
+  version reaches the search only once its transaction is confirmed. This
+  holds for the admin panel, the prompt and `REENCRYPT_GROUP_KEYS` alike.
+  `REENCRYPT_GROUP_KEYS` takes its cooldown before anything is awaited (and
+  gives it back when nothing was published). An admin without a registered
+  name (a key file is published under it) is refused before any member or
+  key is read, and the prompt tells them to ask an admin who has one.
 - Each key is carried exactly as the newest current admin's file holds it (a
   key only kept files hold, as the newest of them does), so the file older
   Hubs read keeps every key they read today as it is; a copy from a former

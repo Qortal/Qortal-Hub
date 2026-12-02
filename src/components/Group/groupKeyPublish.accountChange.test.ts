@@ -57,6 +57,7 @@ import { encryptDataGroup } from '../../qdn/encryption/group-encryption.ts';
 import { publishData } from '../../qdn/publish/publish.ts';
 import { keyFingerprint } from '../../../electron/src/reticulum-e2e';
 import {
+  clearPendingGroupKeyPublishes,
   publishGroupKeyUpdate,
   type GroupKeyPublishRequest,
 } from './groupKeyPublish';
@@ -90,6 +91,7 @@ const signIn = (who: typeof accountA) => {
 
 beforeEach(() => {
   signIn(accountA);
+  clearPendingGroupKeyPublishes();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {

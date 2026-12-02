@@ -19,6 +19,8 @@ import { keyFingerprint } from '../../../electron/src/reticulum-e2e';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
 import {
+  clearPendingGroupKeyPublishes,
+  GROUP_KEY_PUBLISH_PENDING_MS,
   groupKeyPublishFailureKey,
   keyListForPublish,
   keyListForPublishAtLimit,
@@ -88,6 +90,7 @@ let deps: {
 
 beforeEach(() => {
   signedIn.account = 'Qme';
+  clearPendingGroupKeyPublishes();
   deps = {
     load: vi.fn<Deps['load']>(),
     publish: vi.fn<Deps['publish']>(async () => answer()),
@@ -735,10 +738,83 @@ describe('publishing a key', () => {
     release();
     await expect(first).resolves.toMatchObject({ ok: true });
     expect(deps.publish).toHaveBeenCalledTimes(4);
-    // Once it is done, the next one goes.
+    // Once it is done and the list holds its key, the next one goes.
+    deps.load.mockResolvedValue(
+      union('ok', [
+        { ...entry(5, 5), fingerprint: 'aabbccddeeff0011' },
+        entry(4, 4),
+      ])
+    );
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("waits for this account's last key in the list before publishing it again", async () => {
+    deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true, keyNumber: 4 });
+    // Its file isn't in the search yet: the list read still lacks it.
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toEqual({ ok: false, code: 'busy' });
+    expect(deps.publish).toHaveBeenCalledTimes(1);
+    expect(deps.sendNotice).toHaveBeenCalledTimes(1);
+    // Another list, group or account isn't held up.
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      publishGroupKeyUpdate({ groupId: 6, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qother';
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qother' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qme';
+    // The list holds it, under any number: the next key goes on top of it.
+    deps.load.mockResolvedValue(
+      union('ok', [
+        { ...entry(7, 7), fingerprint: 'aabbccddeeff0011' },
+        entry(4, 4),
+      ])
+    );
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    expect(deps.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        groupId: 5,
+        scope: 'g',
+        previousData: {
+          '7': { messageKey: keyOf(7) },
+          '4': { messageKey: keyOf(4) },
+        },
+      })
+    );
+  });
+
+  it('publishes the list again once the wait for its last key runs out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toMatchObject({ ok: true });
+      vi.setSystemTime(Date.now() + GROUP_KEY_PUBLISH_PENDING_MS - 1_000);
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toEqual({ ok: false, code: 'busy' });
+      // A publish that never lands doesn't hold the list for good.
+      vi.setSystemTime(Date.now() + 1_000);
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toMatchObject({ ok: true });
+      expect(deps.publish).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('frees the list for the next publish after one that failed or threw', async () => {
