@@ -754,6 +754,10 @@
   "close_quit_completely": "Полностью выйти",
   "close_window_behavior": "При закрытии окна",
   "comment_other": "Комментарии",
+  "composer": {
+    "draft": "черновик",
+    "draft_unsent": "неотправленный черновик"
+  },
   "contact_other": "контакты",
   "core": {
     "block_height": "высота блока",

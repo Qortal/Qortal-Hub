@@ -730,6 +730,10 @@
   "close_quit_completely": "Salir completamente",
   "close_window_behavior": "Al cerrar la ventana",
   "comment_other": "comentario",
+  "composer": {
+    "draft": "borrador",
+    "draft_unsent": "borrador sin enviar"
+  },
   "contact_other": "contactos",
   "core": {
     "block_height": "altura de bloque",

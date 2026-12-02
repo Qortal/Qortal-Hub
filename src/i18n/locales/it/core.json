@@ -730,6 +730,10 @@
   "close_quit_completely": "Esci completamente",
   "close_window_behavior": "Alla chiusura della finestra",
   "comment_other": "commenti",
+  "composer": {
+    "draft": "bozza",
+    "draft_unsent": "bozza non inviata"
+  },
   "contact_other": "contatti",
   "core": {
     "block_height": "altezza del blocco",

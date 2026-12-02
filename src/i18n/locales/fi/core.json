@@ -730,6 +730,10 @@
   "close_quit_completely": "Lopeta täysin",
   "close_window_behavior": "Kun ikkuna suljetaan",
   "comment_other": "kommentit",
+  "composer": {
+    "draft": "luonnos",
+    "draft_unsent": "lähettämätön luonnos"
+  },
   "contact_other": "yhteystiedot",
   "core": {
     "block_height": "lohkon korkeus",

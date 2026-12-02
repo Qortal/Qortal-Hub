@@ -730,6 +730,10 @@
   "close_quit_completely": "Quitter complètement",
   "close_window_behavior": "Lors de la fermeture de la fenêtre",
   "comment_other": "commentaires",
+  "composer": {
+    "draft": "brouillon",
+    "draft_unsent": "brouillon non envoyé"
+  },
   "contact_other": "contacts",
   "core": {
     "block_height": "hauteur de blocage",

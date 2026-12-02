@@ -730,6 +730,10 @@
   "close_quit_completely": "Välju täielikult",
   "close_window_behavior": "Akna sulgemisel",
   "comment_other": "kommentaarid",
+  "composer": {
+    "draft": "mustand",
+    "draft_unsent": "saatmata mustand"
+  },
   "contact_other": "kontaktid",
   "core": {
     "block_height": "ploki kõrgus",

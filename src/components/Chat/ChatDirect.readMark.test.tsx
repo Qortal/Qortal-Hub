@@ -29,6 +29,8 @@ const fakeEditor = {
   on: () => undefined,
   off: () => undefined,
   chain: () => chain,
+  // Each DM's draft goes into the composer when it opens.
+  commands: { setContent: () => true, clearContent: () => true },
 };
 
 vi.mock('../../App', () => ({

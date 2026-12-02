@@ -730,6 +730,10 @@
   "close_quit_completely": "完全に終了",
   "close_window_behavior": "ウィンドウを閉じるとき",
   "comment_other": "コメント",
+  "composer": {
+    "draft": "下書き",
+    "draft_unsent": "未送信の下書き"
+  },
   "contact_other": "連絡先",
   "core": {
     "block_height": "ブロックの高さ",

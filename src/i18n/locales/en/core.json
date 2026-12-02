@@ -730,6 +730,10 @@
   "close_quit_completely": "Quit completely",
   "close_window_behavior": "When closing the window",
   "comment_other": "comments",
+  "composer": {
+    "draft": "draft",
+    "draft_unsent": "unsent draft"
+  },
   "contact_other": "contacts",
   "core": {
     "block_height": "block height",
