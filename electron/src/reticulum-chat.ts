@@ -26775,16 +26775,18 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   /**
-   * A members' event (sealed with the group key, for every member) in such a
-   * channel: served to members as their own Hubs serve it, so the channel
-   * looks archived from an admin's Hub too. Plain events there may be an
-   * older admins' channel's and stay with admins.
+   * A members' event in such a channel (sealed with the group key, or plain
+   * from before the group encrypted): served to members as their own Hubs
+   * serve it, so the channel looks archived from an admin's Hub too. An
+   * admins' channel made the old way, whose plain settings members' Hubs
+   * hold say admins, isn't such a channel: its plain events stay with
+   * admins.
    */
   private isMembersEventInEnvelopeAdminChannel(
     event: ReticulumChatEvent
   ): boolean {
     return (
-      parseE2eEnvelope(event.encryptedPayload)?.s === 'g' &&
+      !ReticulumChatManager.isAdminScopeEvent(event) &&
       this.isMembersKnownEnvelopeAdminChannel(event.groupId, event.channelId)
     );
   }

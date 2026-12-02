@@ -591,8 +591,10 @@ describe('what a Hub answers to anyone', () => {
     const atHub = manager as any;
     // ch-made: a members channel made admins-only (members hold its
     // members' settings and see it archived). ch-new: admins-only from the
-    // start, unknown to members.
-    for (const channelId of ['ch-made', 'ch-new'])
+    // start, unknown to members. ch-old: an admins' channel made the old way
+    // (plain settings say admins), then changed by an admin with the admin
+    // key.
+    for (const channelId of ['ch-made', 'ch-new', 'ch-old'])
       adminsChannel(manager, channelId);
     const membersCreate = signGroupEvent(admin, {
       eventId: 'made-create',
@@ -602,11 +604,26 @@ describe('what a Hub answers to anyone', () => {
       scope: 'g',
       plaintext: JSON.stringify({ channelId: 'ch-made', readMode: 'members' }),
     });
+    const oldWayCreate = signGroupEvent(admin, {
+      eventId: 'old-create',
+      authorSeq: 1,
+      channelId: 'ch-old',
+      eventType: 'channel_create',
+      plaintext: JSON.stringify({ channelId: 'ch-old', readMode: 'admins' }),
+    });
     vi.spyOn(db, 'isE2eChannelAdminOnly').mockImplementation(
-      (_groupId, channelId) => channelId === 'ch-made' || channelId === 'ch-new'
+      (_groupId, channelId) =>
+        channelId === 'ch-made' ||
+        channelId === 'ch-new' ||
+        channelId === 'ch-old'
     );
     vi.spyOn(db, 'getChannelMetadataEventsForChannel').mockImplementation(
-      (_groupId, channelId) => (channelId === 'ch-made' ? [membersCreate] : [])
+      (_groupId, channelId) =>
+        channelId === 'ch-made'
+          ? [membersCreate]
+          : channelId === 'ch-old'
+            ? [oldWayCreate]
+            : []
     );
     const old = (eventId: string, channelId: string, scope?: 'g' | 'a') =>
       signGroupEvent(member, {
@@ -616,37 +633,107 @@ describe('what a Hub answers to anyone', () => {
         ...(scope ? { scope } : {}),
       });
     const membersOld = old('made-members', 'ch-made', 'g');
+    // From before the group encrypted: members' Hubs hold and serve it too.
     const plainOld = old('made-plain', 'ch-made');
     const adminsOnly = old('made-admins', 'ch-made', 'a');
     const unknownChannel = old('new-members', 'ch-new', 'g');
+    const oldWayTalk = old('old-plain', 'ch-old');
 
     expect(
       await atHub.canRequesterReadChannel(GROUP_ID, 'ch-made', member.address)
     ).toBe(true);
-    expect(
-      await atHub.canRequesterReadChannel(GROUP_ID, 'ch-new', member.address)
-    ).toBe(false);
-    expect(await atHub.canRequesterReadEvent(membersOld, member.address)).toBe(
-      true
-    );
-    for (const event of [plainOld, adminsOnly, unknownChannel]) {
+    for (const channelId of ['ch-new', 'ch-old']) {
+      expect(
+        await atHub.canRequesterReadChannel(GROUP_ID, channelId, member.address)
+      ).toBe(false);
+    }
+    for (const event of [membersOld, plainOld]) {
+      expect(await atHub.canRequesterReadEvent(event, member.address)).toBe(
+        true
+      );
+    }
+    for (const event of [adminsOnly, unknownChannel, oldWayTalk]) {
       expect(await atHub.canRequesterReadEvent(event, member.address)).toBe(
         false
       );
     }
     const served = await atHub.filterEventsForRequesterReadAccess(
       GROUP_ID,
-      [membersOld, plainOld, adminsOnly, unknownChannel],
+      [membersOld, plainOld, adminsOnly, unknownChannel, oldWayTalk],
       member.address,
       '2'.repeat(32)
     );
     expect(served.map((event: ReticulumChatEvent) => event.eventId)).toEqual([
       'made-members',
+      'made-plain',
     ]);
     // Admins get all of it.
     expect(await atHub.canRequesterReadEvent(plainOld, admin.address)).toBe(
       true
     );
+  });
+
+  it('serves a member the history of a channel made admins-only as of an archived one, from before the group encrypted too', async () => {
+    const admin = identity();
+    const member = identity();
+    const { manager, db } = makeManager({
+      isAdmin: true,
+      admins: new Set([admin.address]),
+    });
+    const atHub = manager as any;
+    // Two members channels with the same history: a plain message from
+    // before the group encrypted, and one sealed with the group key. Both
+    // are archived for members; ch-made was made admins-only.
+    adminsChannel(manager, 'ch-made');
+    db.upsertChannel({
+      groupId: GROUP_ID,
+      channelId: 'ch-arch',
+      name: 'ch-arch',
+      position: 2,
+      archived: true,
+      writeMode: 'members',
+      readMode: 'members',
+      createdBy: 'Qcreator',
+      createdAt: 10_000,
+      updatedAt: 10_000,
+    });
+    const membersCreate = signGroupEvent(admin, {
+      eventId: 'made-create',
+      authorSeq: 1,
+      channelId: 'ch-made',
+      eventType: 'channel_create',
+      plaintext: JSON.stringify({ channelId: 'ch-made', readMode: 'members' }),
+    });
+    vi.spyOn(db, 'isE2eChannelAdminOnly').mockImplementation(
+      (_groupId, channelId) => channelId === 'ch-made'
+    );
+    vi.spyOn(db, 'getChannelMetadataEventsForChannel').mockImplementation(
+      (_groupId, channelId) => (channelId === 'ch-made' ? [membersCreate] : [])
+    );
+    const history = (channelId: string) => [
+      signGroupEvent(member, {
+        eventId: `${channelId}-plain`,
+        authorSeq: 2,
+        channelId,
+      }),
+      signGroupEvent(member, {
+        eventId: `${channelId}-sealed`,
+        authorSeq: 3,
+        channelId,
+        scope: 'g',
+      }),
+    ];
+    const served = async (channelId: string) =>
+      (
+        await atHub.filterEventsForRequesterReadAccess(
+          GROUP_ID,
+          history(channelId),
+          member.address,
+          '2'.repeat(32)
+        )
+      ).map((event: ReticulumChatEvent) => event.eventId.split('-').pop());
+    expect(await served('ch-arch')).toEqual(['plain', 'sealed']);
+    expect(await served('ch-made')).toEqual(await served('ch-arch'));
   });
 
   it('answers a withheld live event as one it does not hold', async () => {
