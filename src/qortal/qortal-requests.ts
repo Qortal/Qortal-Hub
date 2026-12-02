@@ -93,6 +93,7 @@ import { refuseWhileHubLocked } from './hubLocked';
 import { triggerMemberGroupsFetch } from '../subscriptions/useInitializeMySubscriptions.ts';
 import { getData, storeData } from '../utils/chromeStorage.ts';
 import { executeEvent } from '../utils/events.ts';
+import { nameForApp } from '../utils/chosenName';
 
 function getLocalStorage(key) {
   return getData(key).catch((error) => {
@@ -142,6 +143,13 @@ function normalizeNotificationPermissionAppName(appName: unknown): string {
   return String(appName ?? '')
     .trim()
     .toLowerCase();
+}
+
+/** The account signed in to Hub, or null. */
+function getSignedInAddress(): string | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as Window & { __qortalCurrentAddress?: string | null };
+  return w.__qortalCurrentAddress || null;
 }
 
 function getCurrentAddress(): string {
@@ -3100,7 +3108,23 @@ function setupMessageListenerQortalRequest() {
 
       case 'GET_PRIMARY_NAME': {
         try {
-          const res = await getNameInfoForOthers(request.payload?.address);
+          // A Q-App the account was given to (GET_USER_ACCOUNT) gets the name
+          // chosen in the account panel for it: the name it signs in and
+          // publishes with. Any other app gets the node's answer for every
+          // address, so the signed-in one doesn't stand out.
+          const accountGiven =
+            appInfo?.tabId != null &&
+            Boolean(appInfo?.name) &&
+            hasSessionPermission(
+              appInfo.tabId,
+              appInfo.name,
+              'GET_USER_ACCOUNT'
+            );
+          const res = await nameForApp(request.payload?.address, {
+            ownAddress: accountGiven ? getSignedInAddress() : null,
+            primaryNameOf: getNameInfoForOthers,
+            tabId: appInfo?.tabId,
+          });
           const resData = res ? res : '';
           event.source.postMessage(
             {

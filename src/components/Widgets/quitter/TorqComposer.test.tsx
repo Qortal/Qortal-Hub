@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../../i18n/i18n';
 import { userInfoAtom } from '../../../atoms/global';
 import { HUB_REQUEST, isHubRequest } from '../../../qortal/requestingApp';
+import { chooseName } from '../../../utils/chosenName';
 import { lightTheme } from '../../../styles/theme-light';
 import { executeEvent } from '../../../utils/events';
 import { TorqComposer, type PublishedTorqPost } from './TorqComposer';
@@ -293,6 +294,29 @@ describe('TorqComposer', () => {
     // The next post starts empty.
     fireEvent.click(screen.getByRole('button', { name: 'Published to Torq' }));
     expect(editor()).toHaveValue('');
+  });
+
+  it('publishes under the name chosen in the account panel', async () => {
+    chooseName('QAlice', 'Alice Two', 'Alice');
+    try {
+      const { onPublished } = renderComposer();
+      openComposer();
+      type('Hello');
+      fireEvent.click(postButton());
+
+      await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+      const [resource] = publishedResources();
+      expect(resource).toMatchObject({ name: 'Alice Two' });
+      expect(decode(String(resource.base64))).toMatchObject({
+        name: 'Alice Two',
+      });
+      expect(onPublished).toHaveBeenCalledWith({
+        author: 'Alice Two',
+        postIdentifier: resource.identifier,
+      });
+    } finally {
+      chooseName('QAlice', 'Alice', 'Alice');
+    }
   });
 
   it('publishes photos and a poll with the post', async () => {

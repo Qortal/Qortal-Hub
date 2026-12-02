@@ -144,6 +144,7 @@ import {
 import { publishData } from '../../qdn/publish/publish';
 import { isValidBase64WithDecode } from '../../utils/decode';
 import { executeEvent } from '../../utils/events';
+import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
 import {
   checkValueTransferFee,
   parseDecimalAmount,
@@ -778,6 +779,26 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
     expect(payloads[0].confirmCheckbox).toBe(true);
     expect(transferAsset).not.toHaveBeenCalled();
     expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it('publishes the private data under the name chosen in the account panel', async () => {
+    localStorage.clear();
+    resetChosenNameMemory();
+    chooseName(ACCOUNT_S, 'Second', 'Publisher');
+    const payloads = answerPrompts({ accepted: false });
+    try {
+      await expect(
+        multiPaymentWithPrivateData(request, false, OPENED_APP)
+      ).rejects.toThrow('question:message.generic.user_declined_request');
+      expect(
+        payloads[0].details.resources.map(
+          (resource: { name: string }) => resource.name
+        )
+      ).toEqual(['Second', 'Second']);
+    } finally {
+      localStorage.clear();
+      resetChosenNameMemory();
+    }
   });
 
   it('sends a transfer of a large amount it showed, as background transferAsset reads it', async () => {

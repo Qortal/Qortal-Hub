@@ -81,6 +81,7 @@ import {
   USER_DECLINED_REQUEST_CODE,
 } from './qortal-request-errors.ts';
 import { refuseWhileHubLocked } from './hubLocked';
+import { chosenNameFor, noteNameGivenToTab } from '../utils/chosenName';
 import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
 import { openQortalLink } from '../utils/qortalLink/openQortalLink';
 import {
@@ -696,6 +697,36 @@ export const getWhichUI = async () => {
   }
 };
 
+/**
+ * The name a Q-App's publish goes under when it names none: the name chosen
+ * in the account panel, or else the account's primary name.
+ */
+const nameToPublishUnder = async (): Promise<string> => {
+  const wallet = await getSaveWallet();
+  return chosenNameFor(wallet?.address0) || (await getNameInfo());
+};
+
+/**
+ * The names a signed-in Q-App gets with the account: `name`, the one chosen
+ * in the account panel (else the primary), and `primaryName`, Core's. An app
+ * with its own name switch can then mark the primary name and start on the
+ * chosen one. A failed lookup leaves them out rather than the sign-in.
+ */
+const accountNamesForApp = async (
+  address: string,
+  tabId: string | number | null | undefined
+): Promise<{ name?: string; primaryName?: string }> => {
+  try {
+    const primaryName = (await getNameInfo()) || '';
+    const name = chosenNameFor(address) || primaryName;
+    noteNameGivenToTab(address, tabId, name);
+    return { name, primaryName };
+  } catch (error) {
+    console.error('Unable to read the account names for a Q-App:', error);
+    return {};
+  }
+};
+
 export const getUserAccount = async ({ isFromExtension, appInfo }) => {
   try {
     const value =
@@ -771,6 +802,7 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
       return {
         address,
         publicKey,
+        ...(await accountNamesForApp(address, appInfo?.tabId)),
       };
     } else {
       throw new Error(
@@ -2013,7 +2045,7 @@ export const publishQDNResource = async (
   // Use "default" if user hasn't specified an identifier
   const service = data.service;
   const { appFee, hasAppFee } = readAppFee(data);
-  const registeredName = data?.name || (await getNameInfo());
+  const registeredName = data?.name || (await nameToPublishUnder());
   const name = registeredName;
   if (!name) {
     throw new Error(
@@ -2442,7 +2474,7 @@ export const publishMultipleQDNResources = async (
   }
 
   const fee = await getFee('ARBITRARY');
-  const registeredName = await getNameInfo();
+  const registeredName = await nameToPublishUnder();
 
   const name = registeredName;
 
@@ -8524,7 +8556,7 @@ export const multiPaymentWithPrivateData = async (
         }
 
         if (!name) {
-          const getName = await getNameInfo();
+          const getName = await nameToPublishUnder();
           if (!getName)
             throw new Error(
               i18n.t('question:message.error.registered_name', {
@@ -8582,7 +8614,7 @@ export const multiPaymentWithPrivateData = async (
       }
 
       if (!name) {
-        const getName = await getNameInfo();
+        const getName = await nameToPublishUnder();
         if (!getName)
           throw new Error(
             i18n.t('question:message.error.registered_name', {

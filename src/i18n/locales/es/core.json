@@ -24,6 +24,20 @@
     "tooltip_block_self": "No puedes bloquearte a ti mismo.",
     "tooltip_send_disabled": "Este es tu propio perfil."
   },
+  "account_names": {
+    "apps_note": "Las Q-Apps que piden tu nombre a Hub reciben el elegido aquí. Cualquiera puede ver que estos nombres pertenecen a una misma cuenta.",
+    "apps_use_earlier_name": "Algunas Q-Apps abiertas todavía usan el nombre que elegiste antes.",
+    "list": "tus nombres",
+    "load_failed": "No se pudieron cargar tus nombres.",
+    "no_match": "Ningún nombre coincide con tu búsqueda.",
+    "primary": "principal",
+    "primary_name_is": "Nombre principal: {{name}}",
+    "reload_apps": "recargarlas",
+    "search": "buscar en tus nombres",
+    "switch": "cambiar",
+    "switch_name": "cambiar de nombre",
+    "title": "Nombre"
+  },
   "action": {
     "accept": "aceptar",
     "access": "acceso",

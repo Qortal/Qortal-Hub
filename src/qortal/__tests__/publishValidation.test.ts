@@ -95,7 +95,9 @@ import {
   createEndpoint,
   getFee,
   getBalanceInfo,
+  getSaveWallet,
 } from '../../background/background';
+import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
 import { getNameInfo, getAllUserNames } from '../../encryption/encryption';
 import { publishData } from '../../qdn/publish/publish';
 import { showSaveFilePicker } from '../qapp-save-file';
@@ -233,5 +235,72 @@ describe('multi-resource publish input validation', () => {
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
       '/arbitrary/check/tmp?totalSize=8'
     );
+  });
+});
+
+describe('the name a Q-App publish goes under when it names none', () => {
+  const OWN = 'QOwnAddress0000000000000000000000';
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetChosenNameMemory();
+    vi.mocked(getSaveWallet).mockResolvedValue({ address0: OWN } as any);
+    vi.mocked(getNameInfo).mockResolvedValue('Publisher');
+    vi.mocked(getAllUserNames).mockResolvedValue(['Publisher', 'Second']);
+    vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as any);
+    vi.mocked(getBalanceInfo).mockResolvedValue(100);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  });
+
+  const publishOne = () =>
+    publishQDNResource(
+      { service: 'DOCUMENT', identifier: 'notes', data64: 'aGk=' },
+      null,
+      true
+    );
+
+  it('is the name chosen in the account panel', async () => {
+    chooseName(OWN, 'Second', 'Publisher');
+    const asked = simulatePermission(false);
+    await expect(publishOne()).rejects.toThrow(
+      'question:message.generic.user_declined_request'
+    );
+    expect(asked[0].text4).toBe('name: Second');
+  });
+
+  it('is the primary name without a choice', async () => {
+    const asked = simulatePermission(false);
+    await expect(publishOne()).rejects.toThrow(
+      'question:message.generic.user_declined_request'
+    );
+    expect(asked[0].text4).toBe('name: Publisher');
+  });
+
+  it('is the chosen name for each resource of a multi-publish', async () => {
+    chooseName(OWN, 'Second', 'Publisher');
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+            {
+              service: 'DOCUMENT',
+              identifier: 'two',
+              name: 'Publisher',
+              data64: 'aGk=',
+            },
+          ],
+        },
+        null,
+        true,
+        {}
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Second', 'Publisher']);
   });
 });
