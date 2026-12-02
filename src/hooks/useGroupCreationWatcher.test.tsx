@@ -24,6 +24,7 @@ import {
   type GroupCreation,
 } from '../components/Group/groupCreation';
 import {
+  GROUP_AVATAR_CHECK_TIMEOUT_MS,
   runGroupCreationStep,
   useGroupCreationWatcher,
   type GroupCreationStepDeps,
@@ -512,6 +513,156 @@ describe('useGroupCreationWatcher', () => {
     await flush(GROUP_CREATION_POLL_MS);
     expect(publishAvatar).toHaveBeenCalledTimes(1);
     expect(store.get(groupCreationsAtom)).toEqual([]);
+  });
+
+  it('a node that never says whether the avatar is there does not hold it back', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({
+        avatar: { ...avatar, interrupted: true },
+        groupId: 42,
+        status: 'confirmed',
+      }),
+    ]);
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    const avatarPublished = vi
+      .fn<NonNullable<GroupCreationStepDeps['avatarPublished']>>()
+      .mockReturnValueOnce(new Promise<boolean | null>(() => {}))
+      .mockResolvedValue(false);
+    deps.avatarPublished = avatarPublished;
+    const first = mount(store, deps);
+    await flush();
+    expect(avatarPublished).toHaveBeenCalledTimes(1);
+
+    // Signed out and in while the node still hasn't answered.
+    first.unmount();
+    mount(store, deps);
+    await flush(GROUP_AVATAR_CHECK_TIMEOUT_MS + GROUP_CREATION_POLL_MS);
+    expect(avatarPublished).toHaveBeenCalledTimes(2);
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+    expect(store.get(groupCreationsAtom)).toEqual([]);
+  });
+
+  it('does not publish again after signing out and in while the publish runs', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    let finish: () => void = () => {};
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    publishAvatar.mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+    // App mounts Group, and with it this hook, only while signed in: signing
+    // out unmounts it, and signing in mounts a new one on the same store.
+    const first = mount(store, deps);
+    await flush();
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    mount(store, deps);
+    await flush(GROUP_CREATION_POLL_MS * 3);
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish());
+    await flush(GROUP_CREATION_POLL_MS * 2);
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+    expect(store.get(groupCreationsAtom)).toEqual([]);
+    expect(loadGroupCreations(ME)).toEqual([]);
+  });
+
+  /**
+   * An avatar publish held open, listed after another creation that is still
+   * pending ('Second'), whose answer from the node can be held back once.
+   */
+  const publishAfterAnotherCreation = () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({ groupName: 'Second', signature: 'sig-2' }),
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    const { deps, publishAvatar } = fakeDeps(
+      { [txPath('sig-2')]: unconfirmedTx },
+      () => Date.now()
+    );
+    let finishPublish: () => void = () => {};
+    publishAvatar.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishPublish = resolve))
+    );
+    const answerNow = deps.getJson;
+    let holdNext = false;
+    let answerHeld: (() => void) | null = null;
+    deps.getJson = async (path) => {
+      if (holdNext && path === txPath('sig-2')) {
+        holdNext = false;
+        await new Promise<void>((resolve) => (answerHeld = resolve));
+        answerHeld = null;
+      }
+      return answerNow(path);
+    };
+    return {
+      deps,
+      publishAvatar,
+      store,
+      answerSecond: () => answerHeld?.(),
+      finishPublish: () => finishPublish(),
+      holdNextAnswerAboutSecond: () => {
+        holdNext = true;
+      },
+      isAnswerAboutSecondHeld: () => answerHeld !== null,
+    };
+  };
+
+  it('does not publish again when the publish ends while the next sign-in waits on the node about another creation', async () => {
+    const t = publishAfterAnotherCreation();
+    const first = mount(t.store, t.deps);
+    await flush();
+    expect(t.publishAvatar).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    t.holdNextAnswerAboutSecond();
+    mount(t.store, t.deps);
+    await flush();
+    expect(t.isAnswerAboutSecondHeld()).toBe(true);
+    await act(async () => t.finishPublish());
+    await flush();
+    expect(t.store.get(groupCreationsAtom).map((e) => e.signature)).toEqual([
+      'sig-2',
+    ]);
+
+    await act(async () => t.answerSecond());
+    await flush(GROUP_CREATION_POLL_MS * 2);
+    expect(t.publishAvatar).toHaveBeenCalledTimes(1);
+    expect(t.store.get(groupCreationsAtom).map((e) => e.signature)).toEqual([
+      'sig-2',
+    ]);
+    expect(loadGroupCreations(ME).map((e) => e.signature)).toEqual(['sig-2']);
+  });
+
+  it('does not publish again when the publish ends while the run after unlock waits on the node about another creation', async () => {
+    const t = publishAfterAnotherCreation();
+    mount(t.store, t.deps);
+    await flush();
+    expect(t.publishAvatar).toHaveBeenCalledTimes(1);
+
+    act(() => t.store.set(appLockedAtom, true));
+    t.holdNextAnswerAboutSecond();
+    act(() => t.store.set(appLockedAtom, false));
+    await flush();
+    expect(t.isAnswerAboutSecondHeld()).toBe(true);
+    await act(async () => t.finishPublish());
+    await flush();
+    expect(t.store.get(groupCreationsAtom).map((e) => e.signature)).toEqual([
+      'sig-2',
+    ]);
+
+    await act(async () => t.answerSecond());
+    await flush(GROUP_CREATION_POLL_MS * 2);
+    expect(t.publishAvatar).toHaveBeenCalledTimes(1);
+    expect(t.store.get(groupCreationsAtom).map((e) => e.signature)).toEqual([
+      'sig-2',
+    ]);
+    expect(loadGroupCreations(ME).map((e) => e.signature)).toEqual(['sig-2']);
   });
 
   it('waits while Hub is locked and carries on after unlock', async () => {

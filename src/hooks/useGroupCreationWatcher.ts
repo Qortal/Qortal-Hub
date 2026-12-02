@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { getBaseApiReact } from '../App';
 import { getArbitrarySearchSimpleEndpointReact } from '../utils/globalApi';
@@ -57,6 +57,37 @@ export type GroupCreationStepResult = {
 
 const groupAvatarIdentifier = (groupId: number) =>
   `qortal_group_avatar_${groupId}`;
+
+/**
+ * Avatar steps running in this window, by the creation's signature. A publish
+ * goes on after the watcher that started it is gone (signing out unmounts
+ * it), and the watcher of the next sign-in would otherwise start a second one,
+ * charged again.
+ */
+const avatarStepsInFlight = new Set<string>();
+
+/**
+ * How long the node may take to say whether an avatar is published. A node
+ * that doesn't answer counts as one that can't say: the step must end, or it
+ * would hold its entry in `avatarStepsInFlight` for good.
+ */
+export const GROUP_AVATAR_CHECK_TIMEOUT_MS = 30_000;
+
+function answerWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 
 const readMemberGroups = async (
   deps: GroupCreationStepDeps,
@@ -126,7 +157,10 @@ export const runGroupCreationStep = async (
     let published: boolean | null = null;
     try {
       published = deps.avatarPublished
-        ? await deps.avatarPublished(identifier)
+        ? await answerWithin(
+            deps.avatarPublished(identifier),
+            GROUP_AVATAR_CHECK_TIMEOUT_MS
+          )
         : null;
     } catch {
       published = null;
@@ -219,6 +253,7 @@ export function useGroupCreationWatcher(
   // Nothing runs while Hub is locked: the avatar publish costs QORT, and
   // notes would show over the lock screen. It all carries on after unlock.
   const isAppLocked = useAtomValue(appLockedAtom);
+  const store = useStore();
   const [loadedAddress, setLoadedAddress] = useState<string | null>(null);
   const creationsRef = useRef(creations);
   creationsRef.current = creations;
@@ -226,7 +261,10 @@ export function useGroupCreationWatcher(
   depsRef.current = deps;
   const tRef = useRef(t);
   tRef.current = t;
-  /** Entries a step is running for: never two steps (or publishes) at once. */
+  /**
+   * Entries a check is running for: never two at once. Avatar steps use
+   * `avatarStepsInFlight`, which outlives this watcher.
+   */
   const inFlightRef = useRef(new Set<string>());
 
   useEffect(() => {
@@ -301,9 +339,20 @@ export function useGroupCreationWatcher(
         const own = creationsForAddress(creationsRef.current, myAddress).filter(
           (entry) => entry.status !== 'failed'
         );
-        for (const entry of own) {
+        for (const listed of own) {
           if (cancelled) return;
-          const inFlight = inFlightRef.current;
+          // Read it again: while this run waited on the node about an earlier
+          // entry, a publish started before a sign-out or a lock may have
+          // ended and removed it. The old copy, still marked as publishing,
+          // would be published again.
+          const entry = store
+            .get(groupCreationsAtom)
+            .find((candidate) => candidate.signature === listed.signature);
+          if (!entry) continue;
+          const inFlight =
+            entry.status === 'confirmed' && entry.avatar
+              ? avatarStepsInFlight
+              : inFlightRef.current;
           if (inFlight.has(entry.signature)) continue;
           inFlight.add(entry.signature);
           let result: GroupCreationStepResult;
@@ -410,5 +459,6 @@ export function useGroupCreationWatcher(
     setCreations,
     setMemberGroups,
     setPreviews,
+    store,
   ]);
 }
