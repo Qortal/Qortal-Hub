@@ -1306,6 +1306,8 @@
       },
       "encryption": {
         "description": "Yksityisviestit ja yksityiset ryhmät voidaan nyt salata päästä päähän: viestit salataan laitteellasi, ja vain keskustelun osallistujat voivat lukea ne. Yksityisviestit siirtyvät salaukseen, kun toisen henkilön Hub pystyy lukemaan salattuja viestejä, ja yksityinen ryhmä, kun ylläpitäjä ottaa salauksen käyttöön. Kuvia ja tiedostoja ei vielä salata.",
+        "description_dm_always": "Yksityisviestit lähetetään nyt päästä päähän salattuina, ja myös yksityiset ryhmät voidaan salata: viestit salataan laitteellasi, ja vain keskustelun osallistujat voivat lukea ne. Yksityinen ryhmä siirtyy salaukseen, kun ylläpitäjä ottaa salauksen käyttöön. Kuvia ja tiedostoja ei vielä salata.",
+        "description_dm_always_only": "Yksityisviestit lähetetään nyt päästä päähän salattuina: viestit salataan laitteellasi, ja vain keskustelun osallistujat voivat lukea ne. Kuvia ja tiedostoja ei vielä salata.",
         "description_dm_only": "Yksityisviestit voidaan nyt salata päästä päähän: viestit salataan laitteellasi, ja vain keskustelun osallistujat voivat lukea ne. Yksityisviestit siirtyvät salaukseen, kun toisen henkilön Hub pystyy lukemaan salattuja viestejä. Kuvia ja tiedostoja ei vielä salata.",
         "description_group_only": "Yksityiset ryhmät voidaan nyt salata päästä päähän: viestit salataan laitteellasi, ja vain keskustelun osallistujat voivat lukea ne. Yksityinen ryhmä siirtyy salaukseen, kun ylläpitäjä ottaa salauksen käyttöön. Kuvia ja tiedostoja ei vielä salata.",
         "title": "Yksityiset keskustelut salattuina"

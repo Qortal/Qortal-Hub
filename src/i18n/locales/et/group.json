@@ -1306,6 +1306,8 @@
       },
       "encryption": {
         "description": "Otsesõnumeid ja privaatseid rühmi saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Otsesõnumid lähevad krüpteerimisele üle, kui teise inimese Hub suudab krüpteeritud sõnumeid lugeda, ja privaatne rühm siis, kui administraator selle sisse lülitab. Fotosid ja faile veel ei krüpteerita.",
+        "description_dm_always": "Otsesõnumid saadetakse nüüd otspunktkrüpteeritult ja ka privaatseid rühmi saab krüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Privaatne rühm läheb krüpteerimisele üle, kui administraator selle sisse lülitab. Fotosid ja faile veel ei krüpteerita.",
+        "description_dm_always_only": "Otsesõnumid saadetakse nüüd otspunktkrüpteeritult: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Fotosid ja faile veel ei krüpteerita.",
         "description_dm_only": "Otsesõnumeid saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Otsesõnumid lähevad krüpteerimisele üle, kui teise inimese Hub suudab krüpteeritud sõnumeid lugeda. Fotosid ja faile veel ei krüpteerita.",
         "description_group_only": "Privaatseid rühmi saab nüüd otspunktkrüpteerida: sõnumid krüpteeritakse sinu seadmes ja neid saavad lugeda ainult vestluses osalejad. Privaatne rühm läheb krüpteerimisele üle, kui administraator selle sisse lülitab. Fotosid ja faile veel ei krüpteerita.",
         "title": "Privaatsed vestlused, krüpteeritud"

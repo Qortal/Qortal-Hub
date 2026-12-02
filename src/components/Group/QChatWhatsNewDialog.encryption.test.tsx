@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import i18n, { supportedLanguages } from '../../i18n/i18n';
@@ -103,18 +103,49 @@ describe("What's New: the encryption card", () => {
     expect(card.textContent).not.toMatch(/\bDMs?\b|other person/);
   });
 
+  it("with the DM switch on 'always', says DMs are sent encrypted, not that a DM switches over", () => {
+    switches.qchatE2eDmSend = 'always';
+    let card = within(renderDialog()).getByTestId('whats-new-encryption');
+    expect(
+      within(card).getByText(text('en', 'description_dm_always_only'))
+    ).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/switches over|other person/);
+    expect(card.textContent).not.toMatch(/group|admin/i);
+    cleanup();
+    switches.qchatE2eGroupSend = true;
+    card = within(renderDialog()).getByTestId('whats-new-encryption');
+    expect(
+      within(card).getByText(text('en', 'description_dm_always'))
+    ).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/other person/);
+    expect(text('en', 'description_dm_always_only')).toBe(
+      "DMs are now sent end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. Photos and files aren't encrypted yet."
+    );
+  });
+
   it('ties each part to its own switch', () => {
     expect(
       encryptionHighlightDescriptionKey({ dmSend: 'off', groupSend: false })
     ).toBeNull();
-    for (const dmSend of ['when_ready', 'always']) {
-      expect(
-        encryptionHighlightDescriptionKey({ dmSend, groupSend: false })
-      ).toBe('group:whats_new.highlights.encryption.description_dm_only');
-      expect(
-        encryptionHighlightDescriptionKey({ dmSend, groupSend: true })
-      ).toBe('group:whats_new.highlights.encryption.description');
-    }
+    expect(
+      encryptionHighlightDescriptionKey({
+        dmSend: 'when_ready',
+        groupSend: false,
+      })
+    ).toBe('group:whats_new.highlights.encryption.description_dm_only');
+    expect(
+      encryptionHighlightDescriptionKey({
+        dmSend: 'when_ready',
+        groupSend: true,
+      })
+    ).toBe('group:whats_new.highlights.encryption.description');
+    // 'always' encrypts every DM, whatever the other person's Hub reads.
+    expect(
+      encryptionHighlightDescriptionKey({ dmSend: 'always', groupSend: false })
+    ).toBe('group:whats_new.highlights.encryption.description_dm_always_only');
+    expect(
+      encryptionHighlightDescriptionKey({ dmSend: 'always', groupSend: true })
+    ).toBe('group:whats_new.highlights.encryption.description_dm_always');
     expect(
       encryptionHighlightDescriptionKey({ dmSend: 'off', groupSend: true })
     ).toBe('group:whats_new.highlights.encryption.description_group_only');
@@ -123,6 +154,8 @@ describe("What's New: the encryption card", () => {
   it('claims nothing the fact check rules out, in English', () => {
     for (const key of [
       'description',
+      'description_dm_always',
+      'description_dm_always_only',
       'description_dm_only',
       'description_group_only',
     ]) {
@@ -140,6 +173,8 @@ describe("What's New: the encryption card", () => {
     for (const key of [
       'title',
       'description',
+      'description_dm_always',
+      'description_dm_always_only',
       'description_dm_only',
       'description_group_only',
     ]) {

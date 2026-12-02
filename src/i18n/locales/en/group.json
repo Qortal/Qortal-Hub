@@ -1314,6 +1314,8 @@
       },
       "encryption": {
         "description": "DMs and private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages, and a private group once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always": "DMs are now sent end-to-end encrypted, and private groups can be too: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always_only": "DMs are now sent end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. Photos and files aren't encrypted yet.",
         "description_dm_only": "DMs can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages. Photos and files aren't encrypted yet.",
         "description_group_only": "Private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
         "title": "Private conversations, encrypted"

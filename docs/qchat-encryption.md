@@ -1014,7 +1014,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
   says DMs and private groups can now be end-to-end encrypted, when each
   switches over, and that photos and files aren't encrypted yet; with only
   one switch on, it speaks of that one only (`qchatE2eDmSend`: DMs,
-  `qchatE2eGroupSend`: private groups). With both off it isn't shown.
+  `qchatE2eGroupSend`: private groups). A DM switches over once the other
+  person's Hub can read encrypted messages only with `'when_ready'`; with
+  `'always'` the card says DMs are now sent encrypted. With both off it
+  isn't shown.
 
 ## What stays readable
 

@@ -1306,6 +1306,8 @@
       },
       "encryption": {
         "description": "Los mensajes directos y los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados, y un grupo privado cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "description_dm_always": "Los mensajes directos ahora se envían cifrados de extremo a extremo, y los grupos privados también pueden cifrarse: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un grupo privado pasa a cifrarse cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "description_dm_always_only": "Los mensajes directos ahora se envían cifrados de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Las fotos y los archivos aún no se cifran.",
         "description_dm_only": "Los mensajes directos ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados. Las fotos y los archivos aún no se cifran.",
         "description_group_only": "Los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un grupo privado pasa a cifrarse cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
         "title": "Conversaciones privadas, cifradas"
