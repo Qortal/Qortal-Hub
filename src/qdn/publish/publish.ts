@@ -15,8 +15,10 @@ import {
   needsApiKey,
   nodeAnswerError,
   nodeAnswerErrorFromStatus,
+  isAlreadyOnNode,
 } from './nodeAnswer';
 import { isQAppFileReference } from '../../qortal/qapp-file-reference';
+import { noteSentTransaction } from '../../transactions/sentTransactions';
 import { QAppFileUploadError } from '../../../electron/src/qapp-file-protocol';
 
 async function encryptAesCtrChunkWithFallback(
@@ -303,13 +305,32 @@ export const publishData = async ({
   };
 
   const processTransactionVersion2 = async (bytes) => {
-    return await resuablePostRetry(
-      '/transactions/process?apiVersion=2',
-      Base58.encode(bytes),
-      3,
-      appInfo,
-      { identifier, name: registeredName, service }
-    );
+    let answer;
+    try {
+      answer = await resuablePostRetry(
+        '/transactions/process?apiVersion=2',
+        Base58.encode(bytes),
+        3,
+        appInfo,
+        { identifier, name: registeredName, service }
+      );
+    } catch (error) {
+      // An earlier try reached the node and its answer was lost: the
+      // transaction is there all the same (its signature is the last 64
+      // bytes signed), so the ongoing transactions window shows it.
+      if (isAlreadyOnNode(error))
+        noteSentTransaction({
+          type: 'ARBITRARY',
+          signature: Base58.encode(bytes.slice(-64)),
+          name: registeredName,
+          service,
+          identifier,
+        });
+      throw error;
+    }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(answer);
+    return answer;
   };
 
   const signAndProcessWithFee = async (transactionBytesBase58: string) => {

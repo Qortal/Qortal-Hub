@@ -1,12 +1,8 @@
 import {
-  Box,
-  List,
-  ListItemButton,
-  ListItemText,
   IconButton,
-  Popover,
+  Paper,
+  Popper,
   Tooltip,
-  Typography,
   useTheme,
   type TooltipProps,
 } from '@mui/material';
@@ -15,15 +11,13 @@ import {
   useEffect,
   useRef,
   useState,
-  type MouseEvent,
   type ReactNode,
 } from 'react';
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import PendingIcon from '@mui/icons-material/Pending';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
-import { useAtom } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
 import { memberGroupsAtom, txListAtom, userInfoAtom } from '../../atoms/global';
 import { useTranslation } from 'react-i18next';
 import { TIME_MINUTES_1_IN_MILLISECONDS } from '../../constants/constants';
@@ -31,6 +25,21 @@ import {
   applyReticulumJoinUnreadBaseline,
   resolveReticulumMembershipJoinedAt,
 } from '../Chat/reticulumJoinUnreadBaseline';
+import { windowPaperSx } from '../NodeManager/nodeManagerLook';
+import { TransactionsPanel } from './TransactionsPanel';
+import {
+  newTasksSince,
+  readTransaction,
+  SENT_KIND,
+  signatureOf,
+} from './txWindowData';
+import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
+import { useTxChainStatus } from './useTxChainStatus';
+
+/** How often a sent transaction is checked for its block. */
+export const SENT_CHECK_INTERVAL_MS = 20_000;
+/** A sent transaction the node no longer knows after this long was dropped. */
+export const SENT_DROPPED_AFTER_MS = 10 * 60_000;
 
 export const TaskManager = ({
   getUserInfo,
@@ -48,7 +57,11 @@ export const TaskManager = ({
   const [memberGroups, setMemberGroups] = useAtom(memberGroupsAtom);
   const [txList, setTxList] = useAtom(txListAtom);
   const [userInfo] = useAtom(userInfoAtom);
-  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  // The window: beside Hub, not over it. It opens by itself for a new task
+  // on its way and stays until the user closes it.
+  const [windowOpen, setWindowOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const store = useStore();
   const intervals = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   const membershipIntervals = useRef<
     Record<string, ReturnType<typeof setInterval>>
@@ -56,16 +69,88 @@ export const TaskManager = ({
   const theme = useTheme();
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
 
-  const popoverOpen = Boolean(anchorEl);
-
-  const handleIconClick = (event: MouseEvent<HTMLElement>) => {
-    setAnchorEl((prev) =>
-      prev === event.currentTarget ? null : event.currentTarget
+  const popoverOpen = windowOpen;
+  // The nav bar keeps this button while the window is open, so the last
+  // transaction can be seen reaching Done.
+  const setTaskWindowOpen = useSetAtom(taskWindowOpenAtom);
+  useEffect(() => {
+    setTaskWindowOpen(popoverOpen);
+  }, [popoverOpen, setTaskWindowOpen]);
+  useEffect(() => () => setTaskWindowOpen(false), [setTaskWindowOpen]);
+  // An emptied list (another account, signed out) closes the window.
+  const hasTasks = (txList?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasTasks) setWindowOpen(false);
+  }, [hasTasks]);
+  // A new task on its way opens the window; one it has seen doesn't, so a
+  // window the user closed stays closed until the next.
+  const account = userInfo?.address ?? null;
+  useEffect(() => {
+    const { hasNew, next } = newTasksSince(
+      store.get(taskWindowSeenAtom),
+      account,
+      txList || []
     );
+    store.set(taskWindowSeenAtom, next);
+    if (hasNew) setWindowOpen(true);
+  }, [account, store, txList]);
+  // Where each transaction stands, read only while the window is open.
+  const chain = useTxChainStatus(
+    (txList || []).map(signatureOf).filter(Boolean),
+    popoverOpen
+  );
+  // A task Hub has just called done is read again at once, so the window
+  // shows it reaching Done without waiting for the next round.
+  const doneFlags = (txList || []).map((tx) => (tx?.done ? 1 : 0)).join('');
+  const { refresh: refreshChain } = chain;
+  useEffect(() => {
+    refreshChain();
+  }, [doneFlags, refreshChain]);
+
+  const handleIconClick = () => {
+    setWindowOpen((open) => !open);
   };
 
   const handleClosePopover = () => {
-    setAnchorEl(null);
+    setWindowOpen(false);
+  };
+
+  /**
+   * A sent transaction (useSentTransactions) is done once it is in a block,
+   * or when the node no longer knows it long after it was sent (dropped).
+   */
+  const watchUntilInBlock = (record: Record<string, any>) => {
+    const signature = record.signature;
+    let busy = false;
+    const check = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const read = await readTransaction(getBaseApiReact(), signature);
+        const sentAt = Number(record.timestamp) || 0;
+        const dropped =
+          read.state === 'unknown' &&
+          Date.now() - sentAt > SENT_DROPPED_AFTER_MS;
+        if ((read.state === 'found' && read.tx.blockHeight) || dropped) {
+          clearInterval(intervals.current[signature]);
+          delete intervals.current[signature];
+          setTxList((current) =>
+            current.map((candidate) =>
+              candidate?.type === SENT_KIND &&
+              candidate?.signature === signature
+                ? { ...candidate, done: true }
+                : candidate
+            )
+          );
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    intervals.current[signature] = setInterval(
+      () => void check(),
+      SENT_CHECK_INTERVAL_MS
+    );
   };
 
   const getStatus = (
@@ -122,8 +207,10 @@ export const TaskManager = ({
   useEffect(() => {
     setTxList((prev) => {
       const previousData = [...prev];
+      // Looked up in the list being changed: a send added since the render
+      // would shift the render's positions.
       memberGroups.forEach((group) => {
-        const findGroup = txList.findIndex(
+        const findGroup = previousData.findIndex(
           (tx) => tx?.type === 'joined-group' && tx?.groupId === group.groupId
         );
         if (findGroup !== -1 && !previousData[findGroup]?.done) {
@@ -132,7 +219,7 @@ export const TaskManager = ({
       });
 
       memberGroups.forEach((group) => {
-        const findGroup = txList.findIndex(
+        const findGroup = previousData.findIndex(
           (tx) =>
             tx?.type === 'created-group' && tx?.groupName === group.groupName
         );
@@ -302,6 +389,8 @@ export const TaskManager = ({
           'created-common-secret',
           'joined-group-request',
           'join-request-accept',
+          // Nothing else ever marks a group update done.
+          'updated-group',
         ].includes(tx?.type) &&
         tx?.signature &&
         !tx.done
@@ -309,6 +398,9 @@ export const TaskManager = ({
         if (!intervals.current[tx.signature]) {
           getStatus({ signature: tx.signature });
         }
+      }
+      if (tx?.type === SENT_KIND && signatureOf(tx) && !tx.done) {
+        if (!intervals.current[tx.signature]) watchUntilInBlock(tx);
       }
       if (tx?.type === 'register-name' && tx?.signature && !tx.done) {
         if (!intervals.current[tx.signature]) {
@@ -332,14 +424,20 @@ export const TaskManager = ({
     });
   }, [txList]);
 
-  if (txList?.length === 0 || txList.every((item) => item?.done)) return null;
+  // Nothing on its way: no button, unless its window is open.
+  if (!hasTasks || (!popoverOpen && txList.every((item) => item?.done)))
+    return null;
 
   const triggerButton = (
     <IconButton
       disableFocusRipple
       disableRipple
+      aria-label={t('core:message.generic.ongoing_transactions', {
+        postProcess: 'capitalizeFirstChar',
+      })}
       aria-expanded={popoverOpen ? 'true' : 'false'}
-      aria-haspopup="true"
+      aria-haspopup="dialog"
+      ref={buttonRef}
       tabIndex={-1}
       onClick={handleIconClick}
       size="small"
@@ -378,116 +476,44 @@ export const TaskManager = ({
         triggerButton
       )}
 
-      <Popover
-        anchorEl={anchorEl}
-        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
-        disableRestoreFocus
-        open={popoverOpen}
-        slotProps={{
-          paper: {
-            elevation: 8,
-            sx: {
-              border: `1px solid ${theme.palette.divider}`,
-              borderRadius: 2,
-              display: 'flex',
-              flexDirection: 'column',
-              maxHeight: 'min(400px, 70vh)',
-              maxWidth: 'min(300px, calc(100vw - 16px))',
-              mt: 0.75,
-              overflow: 'hidden',
-              width: '300px',
-            },
-          },
-        }}
-        transformOrigin={{ horizontal: 'right', vertical: 'top' }}
-        onClose={handleClosePopover}
+      <Popper
+        anchorEl={buttonRef.current}
+        modifiers={[{ name: 'offset', options: { offset: [0, 6] } }]}
+        open={popoverOpen && Boolean(buttonRef.current)}
+        placement="bottom-end"
+        // A box for the dialog inside it, not a tooltip (Popper's default).
+        role="presentation"
+        // Under Hub's dialogs and its lock screen, over the page.
+        sx={{ zIndex: theme.zIndex.modal - 1 }}
       >
-        <Box
+        <Paper
+          aria-label={t('core:message.generic.ongoing_transactions', {
+            postProcess: 'capitalizeFirstChar',
+          })}
+          elevation={0}
+          role="dialog"
           sx={{
+            ...windowPaperSx(theme),
             display: 'flex',
             flexDirection: 'column',
-            maxHeight: 'min(400px, 70vh)',
+            maxHeight: 'min(560px, 75vh)',
+            maxWidth: 'calc(100vw - 16px)',
             overflow: 'hidden',
+            width: 'min(400px, calc(100vw - 16px))',
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') handleClosePopover();
           }}
         >
-          <Box
-            sx={{
-              alignItems: 'center',
-              borderBottom: `1px solid ${theme.palette.divider}`,
-              display: 'flex',
-              flexShrink: 0,
-              gap: 1,
-              pl: 1.5,
-              pr: 0.5,
-              py: 1,
-            }}
-          >
-            <Box
-              sx={{
-                alignItems: 'center',
-                color: theme.palette.primary.main,
-                display: 'flex',
-                flexShrink: 0,
-              }}
-            >
-              {txList.some((item) => !item.done) ? (
-                <PendingIcon fontSize="small" />
-              ) : (
-                <TaskAltIcon fontSize="small" />
-              )}
-            </Box>
-            <Typography
-              fontWeight={600}
-              sx={{ flex: 1, minWidth: 0, pr: 0.5 }}
-              variant="subtitle2"
-            >
-              {t('core:message.generic.ongoing_transactions', {
-                postProcess: 'capitalizeFirstChar',
-              })}
-            </Typography>
-            <IconButton
-              aria-label={t('core:action.close', {
-                postProcess: 'capitalizeFirstChar',
-              })}
-              edge="end"
-              size="small"
-              onClick={(event) => {
-                event.stopPropagation();
-                handleClosePopover();
-              }}
-            >
-              <CloseRoundedIcon fontSize="small" />
-            </IconButton>
-          </Box>
-
-          <List
-            component="nav"
-            dense
-            sx={{
-              bgcolor: theme.palette.background.paper,
-              flex: 1,
-              minHeight: 0,
-              overflow: 'auto',
-              py: 0,
-            }}
-          >
-            {txList.map((item) => (
-              <ListItemButton
-                key={item?.signature ?? `${item?.type}-${item?.groupId}`}
-                sx={{ alignItems: 'flex-start', py: 1, pl: 2, pr: 2 }}
-              >
-                <ListItemText
-                  primary={item?.done ? item.labelDone : item.label}
-                  primaryTypographyProps={{
-                    variant: 'body2',
-                    sx: { whiteSpace: 'normal', wordBreak: 'break-word' },
-                  }}
-                />
-              </ListItemButton>
-            ))}
-          </List>
-        </Box>
-      </Popover>
+          <TransactionsPanel
+            height={chain.height}
+            reads={chain.reads}
+            txList={txList}
+            onClose={handleClosePopover}
+            onRetry={chain.refresh}
+          />
+        </Paper>
+      </Popper>
     </>
   );
 };

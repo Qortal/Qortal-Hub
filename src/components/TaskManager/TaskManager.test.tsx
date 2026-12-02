@@ -1,0 +1,898 @@
+import { ThemeProvider, type Theme } from '@mui/material/styles';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The ongoing transactions window as the nav bar mounts it, with the real
+// TaskManager and a made-up node behind fetch.
+vi.mock('../../App', () => ({
+  getBaseApiReact: () => 'http://node.test',
+}));
+vi.mock('../../utils/globalApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/globalApi')>()),
+  getBaseApiReact: () => 'http://node.test',
+}));
+vi.mock('../Chat/reticulumJoinUnreadBaseline', () => ({
+  applyReticulumJoinUnreadBaseline: vi.fn(),
+  resolveReticulumMembershipJoinedAt: vi.fn(async () => null),
+}));
+
+import '../../i18n/i18n';
+import { txListAtom, userInfoAtom } from '../../atoms/global';
+import { darkTheme } from '../../styles/theme-dark';
+import { lightTheme } from '../../styles/theme-light';
+import {
+  SENT_CHECK_INTERVAL_MS,
+  SENT_DROPPED_AFTER_MS,
+  TaskManager,
+} from './TaskManager';
+import { SENT_KIND } from './txWindowData';
+import { taskWindowOpenAtom } from './taskWindowState';
+import { CHAIN_STATUS_INTERVAL_MS } from './useTxChainStatus';
+
+const SIG_NAME = '2'.repeat(88);
+const SIG_GROUP = '3'.repeat(88);
+const SIG_SHARE = '4'.repeat(88);
+const ACCOUNT = `Q${'P'.repeat(33)}`;
+const MINTER = `Q${'R'.repeat(33)}`;
+const SENT = Date.now() - 2 * 60_000;
+
+type NodeTx =
+  | Record<string, unknown>
+  | 'unknown'
+  | 'fail'
+  | 'hang'
+  | 'server-error';
+
+/** The node: its transactions by signature, and its height. */
+let node: { height: number; txs: Record<string, NodeTx> };
+let fetchMock: ReturnType<typeof vi.fn>;
+
+const txReads = (signature?: string) =>
+  fetchMock.mock.calls
+    .map(([url]) => String(url))
+    .filter((url) =>
+      url.startsWith(
+        `http://node.test/transactions/signature/${signature ?? ''}`
+      )
+    ).length;
+
+beforeEach(() => {
+  node = { height: 2_816_751, txs: {} };
+  fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    const path = String(input).slice('http://node.test'.length);
+    if (path === '/blocks/height') return new Response(String(node.height));
+    if (path.startsWith('/transactions/signature/')) {
+      const signature = path.slice('/transactions/signature/'.length);
+      const tx = node.txs[signature] ?? 'unknown';
+      if (tx === 'fail') throw new TypeError('Failed to fetch');
+      if (tx === 'server-error')
+        return new Response(
+          JSON.stringify({ error: 1000, message: 'repository issue' }),
+          { status: 500 }
+        );
+      if (tx === 'hang')
+        return new Promise<Response>((_resolve, reject) =>
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError'))
+          )
+        );
+      if (tx === 'unknown')
+        return new Response(
+          JSON.stringify({ error: 311, message: 'transaction unknown' }),
+          { status: 404 }
+        );
+      return new Response(JSON.stringify(tx));
+    }
+    if (path.startsWith('/groups/member/')) return new Response('[]');
+    return new Response('{}');
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const nameRecord = {
+  signature: SIG_NAME,
+  type: 'register-name',
+  label: 'Registering name Publisher',
+  labelDone: 'Registered name Publisher',
+  done: false,
+  fee: '1.25000000',
+  name: 'Publisher',
+  timestamp: SENT,
+};
+const groupRecord = {
+  signature: SIG_GROUP,
+  type: 'joined-group',
+  label: 'Joining group Second',
+  labelDone: 'Joined group Second',
+  done: true,
+  groupId: 7,
+  timestamp: SENT,
+};
+const nameTx = {
+  type: 'REGISTER_NAME',
+  signature: SIG_NAME,
+  timestamp: SENT,
+  fee: '1.25000000',
+  name: 'Publisher',
+  creatorAddress: ACCOUNT,
+};
+const groupTx = {
+  type: 'JOIN_GROUP',
+  signature: SIG_GROUP,
+  timestamp: SENT,
+  fee: '0.01000000',
+  groupId: 7,
+  blockHeight: 2_816_749,
+};
+
+const renderTasks = (records: object[], theme: Theme = lightTheme) => {
+  const store = createStore();
+  store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+  store.set(txListAtom, records as never);
+  render(
+    <Provider store={store}>
+      <ThemeProvider theme={theme}>
+        <TaskManager getUserInfo={vi.fn(async () => {})} />
+      </ThemeProvider>
+    </Provider>
+  );
+  return store;
+};
+
+/** The window: open by itself for a task on its way, else opened. */
+const openWindow = () => {
+  if (!screen.queryByRole('dialog'))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ongoing transactions' })
+    );
+  return screen.getByRole('dialog', { name: 'Ongoing transactions' });
+};
+
+const closeWindow = async () => {
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' })
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+};
+
+const rowButton = (dialog: HTMLElement, label: string) =>
+  within(dialog).getByRole('button', { name: new RegExp(label) });
+
+/** A section of the window, by its heading. */
+const sectionOf = (dialog: HTMLElement, heading: string) =>
+  within(dialog).getByRole('heading', { name: heading }).parentElement!;
+
+describe.each([
+  ['light', lightTheme],
+  ['dark', darkTheme],
+])('the ongoing transactions window (%s theme)', (_mode, theme) => {
+  it('lists what is on its way and what is done, each with where it stands', async () => {
+    node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
+    renderTasks([nameRecord, groupRecord], theme);
+    const dialog = openWindow();
+
+    expect(
+      within(dialog).getByRole('heading', { name: 'On their way' })
+    ).toBeTruthy();
+    expect(within(dialog).getByRole('heading', { name: 'Done' })).toBeTruthy();
+    expect(within(dialog).getByText('1 on its way')).toBeTruthy();
+    expect(within(dialog).getByText('Registering name Publisher')).toBeTruthy();
+    expect(within(dialog).getByText('Joined group Second')).toBeTruthy();
+
+    expect(await within(dialog).findByText('Waiting for a block')).toBeTruthy();
+    expect(
+      within(dialog).getByText('In block 2,816,749 · 3 confirmations')
+    ).toBeTruthy();
+    expect(within(dialog).getAllByText('2 minutes ago')).toHaveLength(2);
+  });
+});
+
+describe('a transaction’s details', () => {
+  it('open under its row on a click, one at a time, and close again', async () => {
+    node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
+    renderTasks([nameRecord, groupRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+
+    const nameRow = rowButton(dialog, 'Registering name Publisher');
+    expect(nameRow.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(nameRow);
+    expect(nameRow.getAttribute('aria-expanded')).toBe('true');
+
+    const details = within(dialog).getByRole('region', {
+      name: /Registering name Publisher/,
+    });
+    const value = (label: string) =>
+      within(details).getByText(label).nextElementSibling?.textContent;
+    expect(value('Type')).toBe('Register a name');
+    expect(value('Status')).toBe('Waiting for a block');
+    expect(value('Name')).toBe('Publisher');
+    expect(value('Fee')).toBe('1.25 QORT');
+    expect(value('Sent')).toBeTruthy();
+    expect(value('Signature')).toContain('222222…222222');
+    expect(within(details).queryByText('Block')).toBeNull();
+    expect(within(details).queryByText('Amount')).toBeNull();
+
+    // The other one opens in its place.
+    fireEvent.click(rowButton(dialog, 'Joined group Second'));
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByRole('region', {
+          name: /Registering name Publisher/,
+        })
+      ).toBeNull()
+    );
+    const groupDetails = within(dialog).getByRole('region', {
+      name: /Joined group Second/,
+    });
+    const groupValue = (label: string) =>
+      within(groupDetails).getByText(label).nextElementSibling?.textContent;
+    expect(groupValue('Type')).toBe('Join a group');
+    expect(groupValue('Block')).toBe('2,816,749');
+    expect(groupValue('Confirmations')).toBe('3');
+    expect(groupValue('Group ID')).toBe('7');
+    expect(groupValue('Fee')).toBe('0.01 QORT');
+
+    fireEvent.click(rowButton(dialog, 'Joined group Second'));
+    await waitFor(() =>
+      expect(within(dialog).queryByRole('region')).toBeNull()
+    );
+  });
+
+  it('copies the whole signature', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    fireEvent.click(rowButton(dialog, 'Registering name Publisher'));
+
+    const copy = within(dialog).getByRole('button', {
+      name: 'Copy signature',
+    });
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(SIG_NAME));
+    fireEvent.mouseOver(copy);
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      'Signature copied'
+    );
+    // The click stays in the details: the row doesn't close.
+    expect(
+      rowButton(dialog, 'Registering name Publisher').getAttribute(
+        'aria-expanded'
+      )
+    ).toBe('true');
+  });
+
+  it('says so when the signature can’t be copied', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    fireEvent.click(rowButton(dialog, 'Registering name Publisher'));
+    const copy = within(dialog).getByRole('button', {
+      name: 'Copy signature',
+    });
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    fireEvent.mouseOver(copy);
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      "Couldn't copy"
+    );
+  });
+});
+
+describe('where a transaction stands', () => {
+  it('tells a failed read from an unknown transaction, and tries again', async () => {
+    node.txs = { [SIG_NAME]: 'fail', [SIG_GROUP]: 'unknown' };
+    renderTasks([nameRecord, { ...groupRecord, done: false }]);
+    const dialog = openWindow();
+
+    expect(
+      await within(dialog).findByText("Couldn't read it from the node")
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByText("The node doesn't know this transaction")
+    ).toBeTruthy();
+
+    fireEvent.click(rowButton(dialog, 'Registering name Publisher'));
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: 2_816_751 };
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    expect(
+      await within(dialog).findAllByText('In block 2,816,751 · 1 confirmation')
+    ).toHaveLength(2);
+    expect(
+      within(dialog).queryByRole('button', { name: 'Try again' })
+    ).toBeNull();
+  });
+
+  it('shows the facts the node first answered while the read is under way', async () => {
+    node.txs = { [SIG_NAME]: 'hang' };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    fireEvent.click(rowButton(dialog, 'Registering name Publisher'));
+    const details = within(dialog).getByRole('region');
+    expect(within(details).getByText('Publisher')).toBeTruthy();
+    expect(within(details).getByText('1.25 QORT')).toBeTruthy();
+    // Core's type only comes with Core's copy.
+    expect(within(details).queryByText('Type')).toBeNull();
+  });
+
+  it('says a transaction the node hasn’t answered is being sent, and reads nothing for it', async () => {
+    renderTasks([
+      {
+        type: 'joining-group',
+        label: 'Joining group Second',
+        done: false,
+        groupId: 7,
+      },
+    ]);
+    const dialog = openWindow();
+    expect(within(dialog).getByText('Sending to the node')).toBeTruthy();
+    fireEvent.click(rowButton(dialog, 'Joining group Second'));
+    const details = within(dialog).getByRole('region');
+    expect(within(details).getByText('Group ID')).toBeTruthy();
+    expect(within(details).queryByText('Signature')).toBeNull();
+    expect(txReads()).toBe(0);
+  });
+
+  it('shows a reward share’s minter and share', async () => {
+    node.txs = {
+      [SIG_SHARE]: {
+        type: 'REWARD_SHARE',
+        signature: SIG_SHARE,
+        timestamp: SENT,
+        fee: '0.01000000',
+        recipient: MINTER,
+        sharePercent: '0.00',
+      },
+    };
+    renderTasks([
+      {
+        signature: SIG_SHARE,
+        type: 'add-rewardShare',
+        label: 'Adding a reward share',
+        labelDone: 'Reward share added',
+        done: false,
+        timestamp: SENT,
+      },
+    ]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    fireEvent.click(rowButton(dialog, 'Adding a reward share'));
+    const details = within(dialog).getByRole('region');
+    const value = (label: string) =>
+      within(details).getByText(label).nextElementSibling?.textContent;
+    expect(value('Type')).toBe('Reward share');
+    expect(value('Recipient')).toBe(MINTER);
+    expect(value('Share')).toBe('0%');
+  });
+});
+
+describe('reading the node', () => {
+  // Under a minute in all: TaskManager's own check of a name registration
+  // reads the same address once a minute.
+  it('reads only while the window is open, and a confirmed transaction once', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
+    renderTasks([nameRecord, groupRecord]);
+
+    // Open by itself for the task on its way.
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    expect(txReads(SIG_NAME)).toBe(1);
+    expect(txReads(SIG_GROUP)).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
+    expect(txReads(SIG_NAME)).toBe(2);
+    expect(txReads(SIG_GROUP)).toBe(1);
+
+    await closeWindow();
+    const readsWhenClosed = txReads();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS * 2);
+    });
+    expect(txReads()).toBe(readsWhenClosed);
+
+    // Opened again: read again, the one in a block still not.
+    openWindow();
+    await act(async () => {});
+    expect(txReads(SIG_NAME)).toBe(3);
+    expect(txReads(SIG_GROUP)).toBe(1);
+  });
+
+  it('keeps what it found when a later read fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+
+    node.txs[SIG_NAME] = 'fail';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
+    expect(txReads(SIG_NAME)).toBe(2);
+    expect(within(dialog).getByText('Waiting for a block')).toBeTruthy();
+    expect(
+      within(dialog).queryByText("Couldn't read it from the node")
+    ).toBeNull();
+  });
+
+  it('doesn’t take a read cut short by closing the window for a failure', async () => {
+    node.txs = { [SIG_NAME]: 'hang' };
+    renderTasks([nameRecord]);
+    let dialog = openWindow();
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    dialog = openWindow();
+    await act(async () => {});
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    expect(
+      within(dialog).queryByText("Couldn't read it from the node")
+    ).toBeNull();
+  });
+
+  it('counts confirmations up as the chain grows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_GROUP]: groupTx };
+    renderTasks([nameRecord, groupRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('In block 2,816,749 · 3 confirmations');
+    node.height += 2;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
+    expect(
+      within(dialog).getByText('In block 2,816,749 · 5 confirmations')
+    ).toBeTruthy();
+  });
+});
+
+describe('the sections', () => {
+  it('put a transaction in a block under Done, whatever the task says', async () => {
+    node.txs = {
+      [SIG_GROUP]: {
+        type: 'UPDATE_GROUP',
+        signature: SIG_GROUP,
+        timestamp: SENT,
+        fee: '0.01000000',
+        groupId: 7,
+        blockHeight: 2_816_700,
+      },
+    };
+    renderTasks([
+      nameRecord,
+      {
+        signature: SIG_GROUP,
+        type: 'updated-group',
+        label: 'Updating group Second',
+        labelDone: 'Updated group Second',
+        done: false,
+        timestamp: SENT,
+      },
+    ]);
+    const dialog = openWindow();
+    await within(dialog).findByRole('heading', { name: 'Done' });
+    expect(
+      within(sectionOf(dialog, 'Done')).getByText(
+        'In block 2,816,700 · 52 confirmations'
+      )
+    ).toBeTruthy();
+    expect(within(dialog).getByText('1 on its way')).toBeTruthy();
+  });
+
+  it('keep a task Hub calls done on its way until it is in a block', async () => {
+    node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
+    // The group join is the task still open, so the button shows.
+    renderTasks([
+      { ...nameRecord, done: true },
+      { ...groupRecord, done: false },
+    ]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    expect(
+      within(sectionOf(dialog, 'On their way')).getByText('Waiting for a block')
+    ).toBeTruthy();
+    // Its words are the ones for on its way, as its section.
+    expect(
+      within(sectionOf(dialog, 'On their way')).getByText(
+        'Registering name Publisher'
+      )
+    ).toBeTruthy();
+    expect(
+      within(sectionOf(dialog, 'Done')).getByText('Joined group Second')
+    ).toBeTruthy();
+  });
+
+  it('go by the task until the node has answered', () => {
+    node.txs = { [SIG_NAME]: 'hang', [SIG_GROUP]: 'hang' };
+    renderTasks([nameRecord, groupRecord]);
+    const dialog = openWindow();
+    expect(
+      within(sectionOf(dialog, 'On their way')).getByText(
+        'Registering name Publisher'
+      )
+    ).toBeTruthy();
+    expect(
+      within(sectionOf(dialog, 'Done')).getByText('Joined group Second')
+    ).toBeTruthy();
+  });
+});
+
+describe('more of the window', () => {
+  it('reads a transaction again on Try again while another read is slow', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {
+      [SIG_NAME]: 'fail',
+      [SIG_GROUP]: { ...groupTx, blockHeight: undefined },
+    };
+    renderTasks([nameRecord, { ...groupRecord, done: false }]);
+    const dialog = openWindow();
+    await within(dialog).findByText("Couldn't read it from the node");
+
+    node.txs[SIG_GROUP] = 'hang';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: 2_816_751 };
+    fireEvent.click(rowButton(dialog, 'Registering name Publisher'));
+    const before = txReads(SIG_NAME);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    await act(async () => {});
+    expect(txReads(SIG_NAME)).toBe(before + 1);
+    expect(
+      await within(dialog).findAllByText('In block 2,816,751 · 1 confirmation')
+    ).toHaveLength(2);
+    // The slow one is asked once, not again on every round.
+    const slowReads = txReads(SIG_GROUP);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS * 2);
+    });
+    expect(txReads(SIG_GROUP)).toBe(slowReads);
+  });
+
+  it('names the service of a QDN publish, which Core sends as a number', async () => {
+    node.txs = {
+      [SIG_NAME]: {
+        type: 'ARBITRARY',
+        signature: SIG_NAME,
+        timestamp: SENT,
+        fee: '0.01000000',
+        service: 801,
+        name: 'Publisher',
+        identifier: 'symmetric-qchat-group-7',
+      },
+    };
+    renderTasks([
+      {
+        signature: SIG_NAME,
+        type: 'created-common-secret',
+        label: 'Publishing the key of group 7',
+        done: false,
+        groupId: 7,
+        timestamp: SENT,
+      },
+    ]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    fireEvent.click(rowButton(dialog, 'Publishing the key of group 7'));
+    const details = within(dialog).getByRole('region');
+    expect(
+      within(details).getByText('Service').nextElementSibling?.textContent
+    ).toBe('DOCUMENT_PRIVATE');
+    expect(
+      within(details).getByText('Type').nextElementSibling?.textContent
+    ).toBe('Publish on QDN');
+  });
+
+  it('tells assistive technology the button opens a dialog', () => {
+    renderTasks([nameRecord]);
+    expect(
+      screen
+        .getByRole('button', { name: 'Ongoing transactions' })
+        .getAttribute('aria-haspopup')
+    ).toBe('dialog');
+  });
+
+  it('keeps a join’s details open when the node’s answer replaces its record', async () => {
+    const store = renderTasks([
+      {
+        type: 'joining-group',
+        label: 'Joining group Second',
+        done: false,
+        groupId: 7,
+      },
+    ]);
+    const dialog = openWindow();
+    fireEvent.click(rowButton(dialog, 'Joining group Second'));
+    act(() => {
+      store.set(txListAtom, [
+        { ...groupRecord, label: 'Joining group Second', done: false },
+      ] as never);
+    });
+    await act(async () => {});
+    expect(
+      rowButton(dialog, 'Joining group Second').getAttribute('aria-expanded')
+    ).toBe('true');
+    expect(within(dialog).getByRole('region')).toBeTruthy();
+  });
+
+  it('doesn’t say the node couldn’t be reached when it answered with an error', async () => {
+    node.txs = { [SIG_NAME]: 'server-error' };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    expect(
+      await within(dialog).findByText("Couldn't read it from the node")
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/reach/)).toBeNull();
+  });
+
+  it('marks a group update done once the node has it, as other tasks are', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {
+      [SIG_GROUP]: {
+        type: 'UPDATE_GROUP',
+        signature: SIG_GROUP,
+        timestamp: SENT,
+        groupId: 7,
+        blockHeight: 2_816_700,
+      },
+    };
+    const store = renderTasks([
+      nameRecord,
+      {
+        signature: SIG_GROUP,
+        type: 'updated-group',
+        label: 'Updating group Second',
+        labelDone: 'Updated group Second',
+        done: false,
+        timestamp: SENT,
+      },
+    ]);
+    // TaskManager's own check: once a minute, then a minute's wait.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(125_000);
+    });
+    const record = (
+      store.get(txListAtom) as { type: string; done: boolean }[]
+    ).find((item) => item.type === 'updated-group');
+    expect(record?.done).toBe(true);
+  });
+});
+
+describe('when the last task is done', () => {
+  it('keeps the window open on Done until it is closed, then the button goes', async () => {
+    node.txs = { [SIG_GROUP]: { ...groupTx, blockHeight: undefined } };
+    const store = renderTasks([{ ...groupRecord, done: false }]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    expect(store.get(taskWindowOpenAtom)).toBe(true);
+
+    // In a block, and Hub's own check calls it done.
+    node.txs[SIG_GROUP] = groupTx;
+    act(() => {
+      store.set(txListAtom, [{ ...groupRecord, done: true }] as never);
+    });
+    // Read again at once, not on the next round.
+    await within(dialog).findByRole('heading', { name: 'Done' });
+    expect(
+      within(sectionOf(dialog, 'Done')).getByText(
+        'In block 2,816,749 · 3 confirmations'
+      )
+    ).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Ongoing transactions' })
+      ).toBeNull()
+    );
+    expect(store.get(taskWindowOpenAtom)).toBe(false);
+  });
+
+  it('closes the window when the list is emptied (another account)', async () => {
+    const store = renderTasks([nameRecord]);
+    openWindow();
+    act(() => {
+      store.set(txListAtom, [] as never);
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(store.get(taskWindowOpenAtom)).toBe(false);
+    // A new task later opens it again, under its button.
+    act(() => {
+      store.set(txListAtom, [nameRecord] as never);
+    });
+    expect(
+      screen.getByRole('button', { name: 'Ongoing transactions' })
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole('dialog', { name: 'Ongoing transactions' })
+    ).toBeTruthy();
+  });
+});
+
+describe('opening by itself', () => {
+  const nextTask = {
+    signature: SIG_SHARE,
+    type: 'add-rewardShare',
+    label: 'Adding a reward share',
+    labelDone: 'Reward share added',
+    done: false,
+    timestamp: SENT,
+  };
+
+  it('opens for a task on its way, and stays when Hub is used elsewhere', async () => {
+    renderTasks([nameRecord]);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Ongoing transactions',
+    });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(document.body);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    // Beside Hub, not over it: the rest stays usable and readable.
+    expect(
+      screen.getByRole('button', { name: 'Ongoing transactions' })
+    ).toBeTruthy();
+    expect(document.querySelector('[aria-hidden="true"] button')).toBeNull();
+  });
+
+  it('stays closed once closed, until a new task is on its way', async () => {
+    const store = renderTasks([nameRecord]);
+    await screen.findByRole('dialog');
+    await closeWindow();
+
+    // The same tasks, a new list (a task updated): still closed.
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord }] as never);
+    });
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    act(() => {
+      store.set(txListAtom, [nextTask, nameRecord] as never);
+    });
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('closes on Escape', async () => {
+    renderTasks([nameRecord]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Close' }), {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('stays closed when the node’s answer replaces a join’s record', async () => {
+    const store = renderTasks([
+      {
+        type: 'joining-group',
+        label: 'Joining group Second',
+        done: false,
+        groupId: 7,
+      },
+    ]);
+    await screen.findByRole('dialog');
+    await closeWindow();
+    act(() => {
+      store.set(txListAtom, [{ ...groupRecord, done: false }] as never);
+    });
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('stays closed when the bar shows the button anew', async () => {
+    const store = createStore();
+    store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+    store.set(txListAtom, [nameRecord] as never);
+    const tree = () => (
+      <Provider store={store}>
+        <ThemeProvider theme={lightTheme}>
+          <TaskManager getUserInfo={vi.fn(async () => {})} />
+        </ThemeProvider>
+      </Provider>
+    );
+    const { unmount } = render(tree());
+    await screen.findByRole('dialog');
+    await closeWindow();
+    unmount();
+    render(tree());
+    await act(async () => {});
+    expect(
+      screen.getByRole('button', { name: 'Ongoing transactions' })
+    ).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('a transaction Hub only knows as sent', () => {
+  const sent = (overrides: object = {}) => ({
+    signature: SIG_SHARE,
+    type: SENT_KIND,
+    txType: 'PAYMENT',
+    label: 'Payment of 5 QORT to QRRRRR…RRRRR',
+    labelDone: 'Payment of 5 QORT to QRRRRR…RRRRR',
+    done: false,
+    amount: '5',
+    fee: '0.001',
+    recipient: MINTER,
+    timestamp: Date.now(),
+    ...overrides,
+  });
+  const paymentTx = {
+    type: 'PAYMENT',
+    signature: SIG_SHARE,
+    timestamp: SENT,
+    fee: '0.00100000',
+    amount: '5.00000000',
+    recipient: MINTER,
+  };
+  const doneOf = (store: ReturnType<typeof renderTasks>) =>
+    (store.get(txListAtom) as { done: boolean }[])[0]?.done;
+
+  it('shows it with its kind and words, its type before Core’s copy is read', async () => {
+    node.txs = { [SIG_SHARE]: 'hang' };
+    renderTasks([sent()]);
+    const dialog = openWindow();
+    fireEvent.click(rowButton(dialog, 'Payment of 5 QORT'));
+    const details = within(dialog).getByRole('region');
+    expect(
+      within(details).getByText('Type').nextElementSibling?.textContent
+    ).toBe('Payment');
+    expect(
+      within(details).getByText('Amount').nextElementSibling?.textContent
+    ).toBe('5 QORT');
+  });
+
+  it('is done once it is in a block, not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_SHARE]: paymentTx };
+    const store = renderTasks([sent()]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    expect(doneOf(store)).toBe(false);
+    node.txs[SIG_SHARE] = { ...paymentTx, blockHeight: 2_816_751 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    expect(doneOf(store)).toBe(true);
+  });
+
+  it('is done when the node no longer knows it long after it was sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    const store = renderTasks([sent()]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    // Just sent: the node may not have it yet.
+    expect(doneOf(store)).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_DROPPED_AFTER_MS);
+    });
+    expect(doneOf(store)).toBe(true);
+  });
+});
