@@ -639,7 +639,11 @@ becomes ready.
   the highest known, a list waits at most 4 minutes in any 10, and a running
   prompt hold isn't made longer. A key this window published is waited for
   the same way (the publisher's own notice doesn't come back to it), and its
-  list is loaded at once.
+  list is loaded at once. While a group key this window published is waited
+  for (`awaitingKey.own`), the group counts as encrypting, first key
+  included: its messages wait for that key rather than go out plain. It is
+  recorded only once a load finds the file (its entry lists recipients); if
+  the wait ends first, nothing is recorded and the group is as it was.
 - The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
   compares the newest key's `recipients` with Core's members (or admins) as
   sets; for a key from an older Hub, its sealed-for count, and members who
@@ -767,8 +771,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
 - **When a group encrypts**: with the send switch `qchatE2eGroupSend` on,
   when the group's newest group key entry lists its `recipients` (an updated
   Hub published a key for it), or this PC records the group as encrypting
-  (`rchat_e2e_groups`, any reason). With the switch off, only when sealed
-  events of the group were stored on this PC (the record's reason
+  (`rchat_e2e_groups`, any reason), or while it waits for a group key this
+  window published (until a load finds its file, at most 2 minutes). With
+  the switch off, only when sealed events of the group were stored on this
+  PC (the record's reason
   `envelope_stored`): off never starts encrypting, and a record from a key or
   a key notice alone doesn't start it, but a group that already encrypts
   keeps encrypting. Groups with only older key files stay plain; their admins

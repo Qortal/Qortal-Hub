@@ -1055,6 +1055,7 @@ describe('validated key notices', () => {
       expect(states['5'].g?.awaitingKey).toEqual({
         keyNumber: 3,
         until: now + GROUP_KEY_AWAIT_MS,
+        own: true,
       });
       await settle();
       expect(loadsOf(5, 'g')).toBe(before + 1);

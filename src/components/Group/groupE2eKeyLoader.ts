@@ -61,7 +61,9 @@ import {
  * minutes, or until a current admin's file holds that number.
  * Notices can't keep a list waiting: a number is waited for once, at most 16
  * above the highest known, and for at most 4 minutes in any 10. A key this
- * window published is waited for the same way, and looked for at once.
+ * window published is waited for the same way, and looked for at once; the
+ * wait says so (`own`), and like any key with recipients it is recorded once
+ * a load finds its file.
  */
 
 export type GroupKeyState =
@@ -114,8 +116,11 @@ export type GroupKeyStateInfo = {
   /**
    * A validated key notice named this key number, above the highest held:
    * new messages wait for it until `until` (ms), then go with the key held.
+   * `own`: this window published it. While such a group key is waited for,
+   * the group counts as encrypting (groupEncrypts), though nothing records
+   * it before a load finds the file.
    */
-  awaitingKey?: { keyNumber: number; until: number };
+  awaitingKey?: { keyNumber: number; until: number; own?: true };
   /**
    * With `not_covered`: the highest key known comes from a key file this
    * account kept that is newer than the newest current admin's file, so this
@@ -241,8 +246,11 @@ type Slot = {
    * that no current admin's file here holds yet, and since when.
    */
   wantedKeys: Map<string, number>;
-  /** A newer key a validated notice named, and how long to wait for it. */
-  awaiting: { keyNumber: number; until: number } | null;
+  /**
+   * A newer key a validated notice named (or this window published: `own`),
+   * and how long to wait for it.
+   */
+  awaiting: { keyNumber: number; until: number; own?: true } | null;
   awaitingTimer: ReturnType<typeof setTimeout> | null;
   /** The highest key number a notice or publish was acted on for. */
   awaitedUpTo: number;
@@ -1084,7 +1092,11 @@ export class GroupE2eKeyLoader {
    * This window published a key for a list: new messages wait for it as for
    * a notice's (2 minutes, or until it seals), and the list is loaded now,
    * not held back by the limits on main's requests. The key isn't used
-   * before a load finds it. Answers whether the list waits for it.
+   * before a load finds it. The wait is marked as this window's own: a group
+   * that didn't encrypt counts as encrypting while it runs, so its messages
+   * wait for the key rather than go out plain. Nothing is recorded before a
+   * load finds the file (its entry lists recipients): a publish that never
+   * lands leaves no record. Answers whether the list waits for it.
    */
   ownPublish(published: {
     groupId: number;
@@ -1103,7 +1115,12 @@ export class GroupE2eKeyLoader {
       published.keyNumber > (slot.awaiting?.keyNumber ?? 0)
     ) {
       slot.awaitedUpTo = Math.max(slot.awaitedUpTo, published.keyNumber);
-      this.setAwaiting(slot, published.keyNumber, now + GROUP_KEY_AWAIT_MS);
+      this.setAwaiting(
+        slot,
+        published.keyNumber,
+        now + GROUP_KEY_AWAIT_MS,
+        true
+      );
       waits = true;
     }
     if (published.keyNumber > slot.wanted) slot.wanted = published.keyNumber;
@@ -1131,11 +1148,18 @@ export class GroupE2eKeyLoader {
     if (last && last.to > this.now()) last.to = this.now();
   }
 
-  private setAwaiting(slot: Slot, keyNumber: number, until: number) {
+  private setAwaiting(
+    slot: Slot,
+    keyNumber: number,
+    until: number,
+    own = false
+  ) {
     if (slot.awaitingTimer) clearTimeout(slot.awaitingTimer);
     this.closeAwaitLog(slot);
     slot.awaitLog.push({ from: this.now(), to: until });
-    slot.awaiting = { keyNumber, until };
+    slot.awaiting = own
+      ? { keyNumber, until, own: true }
+      : { keyNumber, until };
     const generation = this.generation;
     slot.awaitingTimer = setTimeout(
       () => {
