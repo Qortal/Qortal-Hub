@@ -282,8 +282,8 @@ export type PublishedGroupKey = {
 
 /**
  * The signed-in account's registered name, which a key file is published
- * under: checked before anything else is read, so an admin without one is
- * told so at once.
+ * under: checked right after the admin check, before the member list is
+ * read, so an admin without one is told so at once.
  */
 const registeredNameForKeyFile = async (): Promise<string> => {
   const name = await getNameInfo();

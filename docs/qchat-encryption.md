@@ -474,8 +474,10 @@ becomes ready.
   holds for the admin panel, the prompt and `REENCRYPT_GROUP_KEYS` alike.
   `REENCRYPT_GROUP_KEYS` takes its cooldown before anything is awaited (and
   gives it back when nothing was published). An admin without a registered
-  name (a key file is published under it) is refused before any member or
-  key is read, and the prompt tells them to ask an admin who has one.
+  name (a key file is published under it) is refused before the member list
+  or any member's public key is read; the group's key files and Core's
+  admin list have been read by then. The key prompt doesn't offer the
+  button and tells them to ask an admin who has one.
 - Each key is carried exactly as the newest current admin's file holds it (a
   key only kept files hold, as the newest of them does), so the file older
   Hubs read keeps every key they read today as it is; a copy from a former

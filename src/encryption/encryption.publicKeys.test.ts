@@ -258,7 +258,7 @@ describe('publishing a key: any admin, every time a new key', () => {
     expect(publishData).not.toHaveBeenCalled();
   });
 
-  it('refuses an admin without a registered name before reading any member or key', async () => {
+  it('refuses an admin without a registered name before reading the member list or any public key', async () => {
     const node = stubNode(members, { named: false });
     for (const publish of [
       encryptAndPublishSymmetricKeyGroupChat,
