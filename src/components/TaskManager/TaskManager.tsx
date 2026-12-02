@@ -61,6 +61,14 @@ export const TaskManager = ({
   // on its way and stays until the user closes it.
   const [windowOpen, setWindowOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  // Opened with its button, the keyboard goes into the window, so Escape
+  // closes it; opened by itself, the keyboard stays where the user is.
+  const focusOnOpenRef = useRef(false);
+  const windowRef = useCallback((paper: HTMLDivElement | null) => {
+    if (!paper || !focusOnOpenRef.current) return;
+    focusOnOpenRef.current = false;
+    paper.focus({ preventScroll: true });
+  }, []);
   const store = useStore();
   const intervals = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   const membershipIntervals = useRef<
@@ -108,6 +116,7 @@ export const TaskManager = ({
   }, [doneFlags, refreshChain]);
 
   const handleIconClick = () => {
+    focusOnOpenRef.current = !popoverOpen;
     setWindowOpen((open) => !open);
   };
 
@@ -493,18 +502,26 @@ export const TaskManager = ({
             postProcess: 'capitalizeFirstChar',
           })}
           elevation={0}
+          ref={windowRef}
           role="dialog"
+          tabIndex={-1}
           sx={{
             ...windowPaperSx(theme),
             display: 'flex',
             flexDirection: 'column',
             maxHeight: 'min(560px, 75vh)',
             maxWidth: 'calc(100vw - 16px)',
+            outline: 'none',
             overflow: 'hidden',
             width: 'min(400px, calc(100vw - 16px))',
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') handleClosePopover();
+            if (event.key !== 'Escape') return;
+            // Only this window: Hub's own Escape (leaving Home's editing)
+            // doesn't hear it.
+            event.stopPropagation();
+            handleClosePopover();
+            buttonRef.current?.focus();
           }}
         >
           <TransactionsPanel

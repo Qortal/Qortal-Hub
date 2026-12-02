@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -783,6 +784,57 @@ describe('opening by itself', () => {
       key: 'Escape',
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('closes on Escape right after its button opened it', async () => {
+    const user = userEvent.setup();
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    try {
+      field.focus();
+      renderTasks([nameRecord]);
+      await screen.findByRole('dialog');
+      // Opened by itself: the keyboard stays where the user is.
+      expect(document.activeElement).toBe(field);
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'Close',
+        })
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      const button = screen.getByRole('button', {
+        name: 'Ongoing transactions',
+      });
+      await user.click(button);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(document.activeElement).toBe(button);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it('closes only itself on Escape, not what Hub has open under it', async () => {
+    // Home's layout editing and widget arranging end on an Escape that
+    // reaches the window.
+    const hubEscape = vi.fn();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') hubEscape();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    try {
+      const user = userEvent.setup();
+      renderTasks([nameRecord]);
+      const dialog = await screen.findByRole('dialog');
+      within(dialog).getByRole('button', { name: 'Close' }).focus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(hubEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onKeyDown);
+    }
   });
 
   it('stays closed when the node’s answer replaces a join’s record', async () => {
