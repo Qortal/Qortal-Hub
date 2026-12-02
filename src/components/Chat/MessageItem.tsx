@@ -919,7 +919,9 @@ export const MessageItemComponent = ({
   }, [reticulumImageRequestKey]);
   // A resource image's URL is asked for again before it is read, as the one
   // the message shows may no longer be served. When none comes back, the
-  // image is loaded again and nothing is read.
+  // image is loaded again and nothing is read. When an edit removed or
+  // replaced the picture meanwhile, the answer is for a picture the message
+  // no longer has, so it is neither shown nor read.
   const getFreshReticulumImageSrc = useCallback(async (): Promise<
     string | null
   > => {
@@ -931,6 +933,9 @@ export const MessageItemComponent = ({
       const refreshed = await window.reticulumResources
         ?.getUrl?.(imageResourceId)
         .catch(() => null);
+      if (imageResourceManifestRef.current?.fileHash !== imageResourceId) {
+        return null;
+      }
       if (!refreshed?.success || !refreshed.url) {
         setLocalResourceImageUrl(null);
         setResourceReloadNonce((value) => value + 1);

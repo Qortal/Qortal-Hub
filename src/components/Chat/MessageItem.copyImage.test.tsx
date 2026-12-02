@@ -80,34 +80,36 @@ const baseMessage = {
   messageText: '<p>look at this</p>',
 };
 
+const messageTree = (message: Record<string, unknown>) => (
+  <ThemeProvider theme={createTheme()}>
+    <MessageItemComponent
+      handleReaction={vi.fn()}
+      isLast={false}
+      isShowingAsReply={false}
+      isTemp={false}
+      isUpdating={false}
+      lastSignature=""
+      // The prop is typed as a string; a message is an object.
+      message={message as never}
+      myAddress="QmyAddressForTests"
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+      onReply={vi.fn()}
+      onSeen={vi.fn()}
+      reactions={{}}
+      reply={null}
+      replyIndex={-1}
+      reticulumChatEnabled
+      scrollToItem={vi.fn()}
+      selectedGroup={7}
+      secretKeyObject={null}
+      isPrivate={false}
+    />
+  </ThemeProvider>
+);
+
 const renderMessage = (message: Record<string, unknown>) =>
-  render(
-    <ThemeProvider theme={createTheme()}>
-      <MessageItemComponent
-        handleReaction={vi.fn()}
-        isLast={false}
-        isShowingAsReply={false}
-        isTemp={false}
-        isUpdating={false}
-        lastSignature=""
-        // The prop is typed as a string; a message is an object.
-        message={message as never}
-        myAddress="QmyAddressForTests"
-        onEdit={vi.fn()}
-        onDelete={vi.fn()}
-        onReply={vi.fn()}
-        onSeen={vi.fn()}
-        reactions={{}}
-        reply={null}
-        replyIndex={-1}
-        reticulumChatEnabled
-        scrollToItem={vi.fn()}
-        selectedGroup={7}
-        secretKeyObject={null}
-        isPrivate={false}
-      />
-    </ThemeProvider>
-  );
+  render(messageTree(message));
 
 const messageImage = (container: HTMLElement) => {
   const image = container.querySelector<HTMLImageElement>(
@@ -428,5 +430,136 @@ describe('MessageItem: another copy while Copy image is still busy', () => {
     expect(written).toHaveLength(0);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(notes).toEqual([]);
+  });
+});
+
+describe('MessageItem: the sender edits the picture away while its address is asked for again', () => {
+  const resourceImage = (fileHash: string) => ({
+    reticulumResource: true,
+    fileHash,
+    fileName: 'picture.png',
+    mimeType: 'image/png',
+    sizeBytes: 2_000,
+  });
+  const shownImage = (container: HTMLElement) =>
+    container.querySelector<HTMLImageElement>(
+      'img[data-reticulum-message-image]'
+    );
+
+  // The node shows each picture at once; the second address asked for
+  // hash-1 (by Copy image or by opening the viewer) is answered later.
+  const holdSecondAddress = () => {
+    let answer: (value: unknown) => void = () => {};
+    let asked = 0;
+    const getUrl = vi.fn((fileHash: string) => {
+      if (fileHash === 'hash-1') {
+        asked += 1;
+        if (asked === 2) {
+          return new Promise((resolve) => {
+            answer = resolve;
+          });
+        }
+      }
+      return Promise.resolve({
+        success: true,
+        url: `qortal-reticulum-resource://${fileHash}?shown`,
+      });
+    });
+    (window as any).reticulumResources = { getUrl };
+    stubResourceRequests();
+    return {
+      getUrl,
+      answerOldAddress: async () => {
+        await act(async () => {
+          answer({
+            success: true,
+            url: 'qortal-reticulum-resource://hash-1?fresh',
+          });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      },
+    };
+  };
+
+  const original = { ...baseMessage, images: [resourceImage('hash-1')] };
+  const edited = (images: unknown[]) => ({
+    ...baseMessage,
+    text: '<p>look at this (edited)</p>',
+    messageText: '<p>look at this (edited)</p>',
+    images,
+    isEdit: true,
+  });
+
+  it('does not bring a removed picture back, nor copy it, after Copy image', async () => {
+    const fetchSpy = serve(new Blob(['png-bytes'], { type: 'image/png' }));
+    const { getUrl, answerOldAddress } = holdSecondAddress();
+    const { container, rerender } = renderMessage(original);
+    await waitFor(() => expect(shownImage(container)).toBeTruthy());
+
+    fireEvent.contextMenu(messageImage(container), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy image' })
+    );
+    await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
+
+    rerender(messageTree(edited([])));
+    await waitFor(() => expect(shownImage(container)).toBeNull());
+    await answerOldAddress();
+
+    expect(shownImage(container)).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(written).toHaveLength(0);
+    expect(notes).toEqual([{ message: 'Unable to copy image', type: 'error' }]);
+  });
+
+  it('copies nothing of the old picture when the edit replaced it', async () => {
+    const fetchSpy = serve(new Blob(['png-bytes'], { type: 'image/png' }));
+    const { getUrl, answerOldAddress } = holdSecondAddress();
+    const { container, rerender } = renderMessage(original);
+    await waitFor(() => expect(shownImage(container)).toBeTruthy());
+
+    fireEvent.contextMenu(messageImage(container), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy image' })
+    );
+    await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
+
+    rerender(messageTree(edited([resourceImage('hash-4')])));
+    await waitFor(() =>
+      expect(shownImage(container)?.getAttribute('src')).toBe(
+        'qortal-reticulum-resource://hash-4?shown'
+      )
+    );
+    await answerOldAddress();
+
+    expect(shownImage(container)?.getAttribute('src')).toBe(
+      'qortal-reticulum-resource://hash-4?shown'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(written).toHaveLength(0);
+  });
+
+  it('does not bring a removed picture back, nor open it, when it was clicked', async () => {
+    const { getUrl, answerOldAddress } = holdSecondAddress();
+    const { container, rerender } = renderMessage(original);
+    await waitFor(() => expect(shownImage(container)).toBeTruthy());
+
+    fireEvent.click(messageImage(container));
+    await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
+
+    rerender(messageTree(edited([])));
+    await waitFor(() => expect(shownImage(container)).toBeNull());
+    await answerOldAddress();
+
+    expect(shownImage(container)).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Close image viewer' })
+    ).toBeNull();
   });
 });
