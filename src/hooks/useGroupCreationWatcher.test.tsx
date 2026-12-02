@@ -273,6 +273,28 @@ describe('runGroupCreationStep', () => {
     expect(notYet.publishAvatar).toHaveBeenCalledTimes(1);
   });
 
+  it('after asking the node, publishes only while its run still holds', async () => {
+    const interrupted = creation({
+      avatar: { ...avatar, interrupted: true },
+      groupId: 42,
+      status: 'confirmed',
+    });
+    let current = true;
+    const { deps, publishAvatar } = fakeDeps({});
+    deps.avatarPublished = vi.fn(async () => {
+      // Signed out, or Hub locked, while the node answered.
+      current = false;
+      return false;
+    });
+    const result = await runGroupCreationStep(interrupted, deps, () => current);
+    expect(publishAvatar).not.toHaveBeenCalled();
+    expect(result.avatar).toBeUndefined();
+    expect(result.entry?.avatar).toMatchObject({
+      interrupted: true,
+      status: 'waiting',
+    });
+  });
+
   it('leaves failed entries alone', async () => {
     const entry = creation({ status: 'failed' });
     const { deps, getJson } = fakeDeps({});
@@ -663,6 +685,91 @@ describe('useGroupCreationWatcher', () => {
       'sig-2',
     ]);
     expect(loadGroupCreations(ME).map((e) => e.signature)).toEqual(['sig-2']);
+  });
+
+  /** A publish Hub quit during: the node is asked before publishing again. */
+  const interruptedPublish = () =>
+    creation({
+      avatar: { ...avatar, interrupted: true },
+      groupId: 42,
+      status: 'confirmed',
+    });
+
+  /** Deps whose node answers about the avatar only when the test says so. */
+  const askedNodeDeps = () => {
+    const fake = fakeDeps({}, () => Date.now());
+    const node: { answer: (published: boolean | null) => void } = {
+      answer: () => {},
+    };
+    fake.deps.avatarPublished = vi.fn(
+      () =>
+        new Promise<boolean | null>((resolve) => {
+          node.answer = resolve;
+        })
+    );
+    return { ...fake, node };
+  };
+
+  it('does not publish for an account that signed in while the node was asked', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [interruptedPublish()]);
+    const { deps, node, publishAvatar } = askedNodeDeps();
+    let signedIn = ME;
+    const publishedAs: string[] = [];
+    publishAvatar.mockImplementation(async () => {
+      publishedAs.push(signedIn);
+    });
+    const first = mount(store, deps);
+    await flush();
+    expect(deps.avatarPublished).toHaveBeenCalledTimes(1);
+
+    // Signing out and in as another account before the node answers.
+    first.unmount();
+    signedIn = OTHER;
+    const second = mount(store, deps, OTHER);
+    await flush();
+    await act(async () => node.answer(false));
+    await flush(GROUP_CREATION_POLL_MS);
+    expect(publishedAs).toEqual([]);
+
+    // Back on the account that created the group: asked again, then sent.
+    second.unmount();
+    signedIn = ME;
+    mount(store, deps);
+    await flush();
+    expect(deps.avatarPublished).toHaveBeenCalledTimes(2);
+    await act(async () => node.answer(false));
+    await flush();
+    expect(publishedAs).toEqual([ME]);
+    expect(loadGroupCreations(ME)).toEqual([]);
+  });
+
+  it('does not publish when Hub locks as the node answers', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [interruptedPublish()]);
+    const { deps, node, publishAvatar } = askedNodeDeps();
+    const lockedAtPublish: boolean[] = [];
+    publishAvatar.mockImplementation(async () => {
+      lockedAtPublish.push(store.get(appLockedAtom));
+    });
+    mount(store, deps);
+    await flush();
+
+    // The lock lands with the answer, before React has rendered it.
+    await act(async () => {
+      store.set(appLockedAtom, true);
+      node.answer(false);
+    });
+    await flush(GROUP_CREATION_POLL_MS);
+    expect(lockedAtPublish).toEqual([]);
+
+    // After unlock the node is asked again, then the avatar is sent.
+    act(() => store.set(appLockedAtom, false));
+    await flush();
+    expect(deps.avatarPublished).toHaveBeenCalledTimes(2);
+    await act(async () => node.answer(false));
+    await flush();
+    expect(lockedAtPublish).toEqual([false]);
   });
 
   it('waits while Hub is locked and carries on after unlock', async () => {

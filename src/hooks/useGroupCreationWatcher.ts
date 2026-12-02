@@ -106,11 +106,13 @@ const readMemberGroups = async (
 /**
  * One step for one entry: ask Core about a pending transaction, or publish the
  * avatar of a confirmed group. Kept apart from React so each path can be
- * tested on its own.
+ * tested on its own. `isCurrent` says whether the run that started the step
+ * still holds (same account, Hub not locked); the publish is sent only then.
  */
 export const runGroupCreationStep = async (
   entry: GroupCreation,
-  deps: GroupCreationStepDeps
+  deps: GroupCreationStepDeps,
+  isCurrent: () => boolean = () => true
 ): Promise<GroupCreationStepResult> => {
   if (entry.status === 'failed') return { entry };
 
@@ -171,6 +173,14 @@ export const runGroupCreationStep = async (
         entry: { ...entry, avatar: { ...entry.avatar, status: 'waiting' } },
       };
     }
+  }
+  // The publish signs and pays as whoever is signed in when it is sent. If
+  // the run ended while the node was asked (a lock, a sign-out, another
+  // account), it waits for the next run of its own account.
+  if (!isCurrent()) {
+    return {
+      entry: { ...entry, avatar: { ...entry.avatar, status: 'waiting' } },
+    };
   }
   try {
     await deps.publishAvatar({ base64: entry.avatar.base64, identifier });
@@ -310,6 +320,9 @@ export function useGroupCreationWatcher(
       return;
     let cancelled = false;
     let running = false;
+    // Read from the store, not from this render: a lock that lands while a
+    // step waits on the node holds before this run is cleaned up.
+    const isCurrent = () => !cancelled && !store.get(appLockedAtom);
 
     // Saved at once for the entry's own account, not only by the effect
     // above: a publish that ends after a switch or a logout is still written
@@ -365,7 +378,7 @@ export function useGroupCreationWatcher(
                 },
               });
             }
-            result = await runGroupCreationStep(entry, stepDeps);
+            result = await runGroupCreationStep(entry, stepDeps, isCurrent);
           } finally {
             inFlight.delete(entry.signature);
           }
