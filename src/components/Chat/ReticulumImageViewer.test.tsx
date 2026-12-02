@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -108,5 +109,32 @@ describe('ReticulumImageViewer copying', () => {
 
     expect(await screen.findByText('Unable to copy image')).toBeTruthy();
     expect(written).toHaveLength(0);
+  });
+
+  it('leaves text copied while the image is read on the clipboard', async () => {
+    let finishRead: (value: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishRead = resolve;
+        })
+    );
+    renderViewer();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }));
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    // Ctrl+C somewhere else in Hub.
+    fireEvent.copy(document.body);
+    await act(async () => {
+      finishRead({
+        ok: true,
+        blob: async () => new Blob(['png-bytes'], { type: 'image/png' }),
+      } as Response);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(written).toHaveLength(0);
+    expect(screen.queryByText('Image copied')).toBeNull();
+    expect(screen.queryByText('Unable to copy image')).toBeNull();
   });
 });

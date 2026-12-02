@@ -104,7 +104,10 @@ import { CustomStyledMenu } from '../ContextMenu';
 import FormatQuoteRoundedIcon from '@mui/icons-material/FormatQuoteRounded';
 import { ReticulumRoleBadge } from './ReticulumRoleBadge';
 import { createReticulumImageRequestGate } from './reticulumImageRequestGate';
-import { copyChatImageToClipboard } from './chatImageClipboard';
+import {
+  copyChatImageToClipboard,
+  noteClipboardCopy,
+} from './chatImageClipboard';
 import { executeEvent } from '../../utils/events';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
@@ -2021,16 +2024,18 @@ export const MessageItemComponent = ({
       .replace(/&nbsp;/g, ' ')
       .trim();
     if (!text || !navigator.clipboard?.writeText) return;
+    noteClipboardCopy();
     await navigator.clipboard.writeText(text);
   }, [message]);
   const copyReticulumImage = useCallback(async () => {
     let copied = false;
     try {
-      const imageSrc = await getFreshReticulumImageSrc();
-      if (imageSrc) {
-        await copyChatImageToClipboard(imageSrc, t);
-        copied = true;
+      // False when another copy was made meanwhile: that one stays on the
+      // clipboard, and no note is shown.
+      if (!(await copyChatImageToClipboard(getFreshReticulumImageSrc, t))) {
+        return;
       }
+      copied = true;
     } catch {
       copied = false;
     }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import {
   copyChatImageToClipboard,
+  noteClipboardCopy,
   readChatImageBlob,
   toClipboardPng,
 } from './chatImageClipboard';
@@ -95,6 +96,82 @@ describe('copyChatImageToClipboard', () => {
     await expect(
       copyChatImageToClipboard('blob:chat-image', t)
     ).rejects.toThrow('reticulum:image_viewer.read_failed');
+    expect(written).toHaveLength(0);
+  });
+
+  it('leaves a later image copy on the clipboard when the first one is still being read', async () => {
+    const first = new Blob(['first'], { type: 'image/png' });
+    const second = new Blob(['second'], { type: 'image/png' });
+    let finishFirstRead: (value: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finishFirstRead = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => second,
+      } as Response);
+
+    const firstCopy = copyChatImageToClipboard('blob:first-image', t);
+    await expect(
+      copyChatImageToClipboard('blob:second-image', t)
+    ).resolves.toBe(true);
+    finishFirstRead({ ok: true, blob: async () => first } as Response);
+
+    await expect(firstCopy).resolves.toBe(false);
+    expect(written).toHaveLength(1);
+    expect(written[0][0].items['image/png']).toBe(second);
+  });
+
+  it('leaves text copied with the keyboard meanwhile on the clipboard', async () => {
+    let finishRead: (value: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishRead = resolve;
+        })
+    );
+
+    const copy = copyChatImageToClipboard('blob:chat-image', t);
+    document.dispatchEvent(new Event('copy'));
+    finishRead({
+      ok: true,
+      blob: async () => new Blob(['png'], { type: 'image/png' }),
+    } as Response);
+
+    await expect(copy).resolves.toBe(false);
+    expect(written).toHaveLength(0);
+  });
+
+  it('leaves another copy made while the address is found on the clipboard', async () => {
+    const fetchSpy = serve(new Blob(['png'], { type: 'image/png' }));
+    let answerAddress: (value: string | null) => void = () => {};
+
+    const copy = copyChatImageToClipboard(
+      () =>
+        new Promise<string | null>((resolve) => {
+          answerAddress = resolve;
+        }),
+      t
+    );
+    noteClipboardCopy();
+    answerAddress('blob:chat-image');
+
+    await expect(copy).resolves.toBe(false);
+    expect(written).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when no address comes back', async () => {
+    const fetchSpy = serve(new Blob(['png'], { type: 'image/png' }));
+
+    await expect(copyChatImageToClipboard(async () => null, t)).rejects.toThrow(
+      'reticulum:image_viewer.read_failed'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(written).toHaveLength(0);
   });
 });

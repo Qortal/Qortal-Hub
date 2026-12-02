@@ -42,23 +42,56 @@ export const toClipboardPng = async (
   }
 };
 
+// Every copy takes the next number. An image copy takes a moment (the address,
+// the read, the PNG), so it writes only while its number is still the latest:
+// whatever the user copied meanwhile stays on the clipboard.
+let latestClipboardCopy = 0;
+
+/** Marks a copy made in Hub, so an image copy still being read gives way. */
+export const noteClipboardCopy = (): number => {
+  latestClipboardCopy += 1;
+  return latestClipboardCopy;
+};
+
 /**
  * Puts the image at `src` on the clipboard as a PNG. Used by the image viewer
- * and by a chat message's right-click menu, so both copy the same way. Throws
- * when the clipboard can't take images or the image can't be read.
+ * and by a chat message's right-click menu, so both copy the same way. `src`
+ * may be a function that finds the image's address first. Resolves to true
+ * once the image is on the clipboard, and to false, writing nothing, when
+ * another copy was made meanwhile (another image, Copy Message, or a copy with
+ * the keyboard or the Edit menu). Throws when the clipboard can't take images
+ * or the image can't be read.
  */
 export const copyChatImageToClipboard = async (
-  src: string,
+  src: string | (() => Promise<string | null>),
   t: TFunction
-): Promise<void> => {
+): Promise<boolean> => {
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
     throw new Error(t('reticulum:image_viewer.clipboard_unavailable', cap));
   }
-  const blob = await readChatImageBlob(src, t);
-  const imageBlob = await toClipboardPng(blob, t);
-  await navigator.clipboard.write([
-    new ClipboardItem({
-      'image/png': imageBlob,
-    }),
-  ]);
+  const copy = noteClipboardCopy();
+  const isLatestCopy = () => copy === latestClipboardCopy;
+  const onOtherCopy = () => {
+    noteClipboardCopy();
+  };
+  document.addEventListener('copy', onOtherCopy, true);
+  document.addEventListener('cut', onOtherCopy, true);
+  try {
+    const imageSrc = typeof src === 'string' ? src : await src();
+    if (!isLatestCopy()) return false;
+    if (!imageSrc)
+      throw new Error(t('reticulum:image_viewer.read_failed', cap));
+    const blob = await readChatImageBlob(imageSrc, t);
+    const imageBlob = await toClipboardPng(blob, t);
+    if (!isLatestCopy()) return false;
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'image/png': imageBlob,
+      }),
+    ]);
+    return true;
+  } finally {
+    document.removeEventListener('copy', onOtherCopy, true);
+    document.removeEventListener('cut', onOtherCopy, true);
+  }
 };

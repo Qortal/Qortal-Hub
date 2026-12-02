@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -312,5 +313,120 @@ describe('MessageItem: Copy image in the right-click menu', () => {
         { message: 'Unable to copy image', type: 'error' },
       ])
     );
+  });
+});
+
+describe('MessageItem: another copy while Copy image is still busy', () => {
+  // Reading a large picture and turning it into a PNG takes a moment; the
+  // read or the address request is held open here.
+  const finishPending = async (finish: () => void) => {
+    await act(async () => {
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  };
+
+  it('keeps the message text copied meanwhile on the clipboard', async () => {
+    let finishRead: (value: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishRead = resolve;
+        })
+    );
+    const { container } = renderMessage({
+      ...baseMessage,
+      images: [{ dataUrl: PNG_DATA_URL }],
+    });
+
+    fireEvent.contextMenu(messageImage(container), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy image' })
+    );
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.contextMenu(screen.getByText('look at this'), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: /Copy Message/ })
+    );
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('look at this')
+    );
+
+    await finishPending(() =>
+      finishRead({
+        ok: true,
+        blob: async () => new Blob(['png-bytes'], { type: 'image/png' }),
+      } as Response)
+    );
+
+    expect(written).toHaveLength(0);
+    expect(notes).toEqual([]);
+  });
+
+  it('keeps text copied with the keyboard while the address is asked for again', async () => {
+    const fetchSpy = serve(new Blob(['png-bytes'], { type: 'image/png' }));
+    let answerFreshUrl: (value: unknown) => void = () => {};
+    const getUrl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        url: 'qortal-reticulum-resource://hash-3?shown',
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerFreshUrl = resolve;
+          })
+      );
+    (window as any).reticulumResources = { getUrl };
+    stubResourceRequests();
+    const { container } = renderMessage({
+      ...baseMessage,
+      images: [
+        {
+          reticulumResource: true,
+          fileHash: 'hash-3',
+          fileName: 'picture.png',
+          mimeType: 'image/png',
+          sizeBytes: 2_000,
+        },
+      ],
+    });
+    await waitFor(() =>
+      expect(messageImage(container).getAttribute('src')).toBe(
+        'qortal-reticulum-resource://hash-3?shown'
+      )
+    );
+
+    fireEvent.contextMenu(messageImage(container), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy image' })
+    );
+    await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
+
+    // Ctrl+C on the message's text.
+    fireEvent.copy(screen.getByText('look at this'));
+
+    await finishPending(() =>
+      answerFreshUrl({
+        success: true,
+        url: 'qortal-reticulum-resource://hash-3?fresh',
+      })
+    );
+
+    expect(written).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(notes).toEqual([]);
   });
 });

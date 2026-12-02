@@ -187,7 +187,9 @@ export const ReticulumImageViewer = ({
 
   const handleCopy = useCallback(async () => {
     try {
-      await copyChatImageToClipboard(src, t);
+      // False when another copy was made meanwhile: that one stays on the
+      // clipboard, and nothing is said.
+      if (!(await copyChatImageToClipboard(src, t))) return;
       setActionStatus(
         t('reticulum:image_viewer.copied', {
           postProcess: 'capitalizeFirstChar',
