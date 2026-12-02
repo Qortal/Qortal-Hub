@@ -588,21 +588,23 @@ becomes ready.
   question for the devs); its kept list is read again when the loader's
   `currentKeyNumber` is above the list's key, since no sending key names it
   then.
-- A validated notice about a key above the highest key a current admin's
-  file holds (`currentKeyNumber`, which can be above the key chat seals with)
-  makes the list's state say so (`awaitingKey`, 2 minutes, or until a current
+- A validated notice about a key above the highest key a current admin's file
+  holds (`currentKeyNumber`, which can be above the key chat seals with) makes
+  the list's state say so (`awaitingKey`, 2 minutes, or until a current
   admin's file holds that number), holds the admins' key prompt back for 10
-  minutes, and loads the list (at most once per list every 3 minutes; every
-  30 seconds while the wait lasts, so a file that reaches the node after the
-  first look still ends it; then every 2 minutes until a current admin's file
-  holds it). A group key notice records the group as encrypting; a first
-  key's (`f`) only once a load finds a key file, so a publish that never
-  lands leaves no record. Notices can't
-  keep a list waiting: each key number is acted on once, only up to 16 above
-  the highest known, a list waits at most 4 minutes in any 10, and a running
-  prompt hold isn't made longer. A key this window published is waited for
-  the same way (the publisher's own notice doesn't come back to it), and its
-  list is loaded at once.
+  minutes, and loads the list at once (a notice at most once per list every 3
+  minutes: one inside that window loads it at the window's end, or within 30
+  seconds while the list waits for a key). While the wait lasts, the list is
+  loaded again 30 seconds after each load ends, so a file that reaches the
+  node after the first look still ends it; then every 2 minutes until a
+  current admin's file holds it. A group key notice records the group as
+  encrypting; a first key's (`f`) only once a load finds a key file, so a
+  publish that never lands leaves no record. Notices can't keep a list
+  waiting: each key number is acted on once, only up to 16 above the highest
+  known, a list waits at most 4 minutes in any 10, and a running prompt hold
+  isn't made longer. A key this window published is waited for the same way
+  (the publisher's own notice doesn't come back to it), and its list is loaded
+  at once.
 - The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
   compares the newest key's `recipients` with Core's members (or admins) as
   sets; for a key from an older Hub, its sealed-for count, and members who
