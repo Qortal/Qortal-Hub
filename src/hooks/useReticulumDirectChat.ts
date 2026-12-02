@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getPrimaryNamesForAddresses } from '../components/Group/groupApi';
 import { mergeReticulumPayloadWithVerifiedEnvelope } from '../utils/reticulumEventEnvelope';
+import {
+  reticulumDirectPayloadText,
+  reticulumPayloadState,
+} from '../utils/reticulumOpenedPayload';
 import { TIME_MONTHS_1_IN_MILLISECONDS } from '../constants/constants';
 
 const RETICULUM_DIRECT_EVENT_BATCH_MS = 250;
@@ -26,6 +30,9 @@ export type ReticulumDmEvent = {
   localDeliveryStatus?: 'pending' | 'sent' | 'received';
   localDeliveryUpdatedAt?: number;
   expiresAt?: number | null;
+  /** Set by main: the opened text of an end-to-end envelope. */
+  openedPayload?: string;
+  payloadState?: 'plain' | 'opened' | 'waiting_key' | 'unreadable';
 };
 
 type ReticulumDmChatReference = {
@@ -102,7 +109,10 @@ const randomDirectEventId = () => {
 };
 
 export const reticulumDmEventToChatMessage = (event: ReticulumDmEvent) => {
-  const payload = parsePayload(event.payload);
+  // Main opens end-to-end envelopes; one that isn't open shows no text.
+  const payloadText = reticulumDirectPayloadText(event);
+  const payload = payloadText === null ? {} : parsePayload(payloadText);
+  const payloadState = reticulumPayloadState(event, event.payload);
   const otherData =
     payload.otherData && typeof payload.otherData === 'object'
       ? payload.otherData
@@ -138,6 +148,11 @@ export const reticulumDmEventToChatMessage = (event: ReticulumDmEvent) => {
     reticulumDirect: true,
     reticulumDeliveryStatus: event.localDeliveryStatus,
     reticulumDeliveryUpdatedAt: event.localDeliveryUpdatedAt,
+    reticulumPayloadState: payloadState,
+    reticulumPayloadPending:
+      payloadState === 'waiting_key' || payloadState === 'unreadable'
+        ? payloadState
+        : undefined,
     expiresAt:
       event.expiresAt == null || !Number.isFinite(Number(event.expiresAt))
         ? null
@@ -168,6 +183,8 @@ export const projectReticulumDmEvents = (events: ReticulumDmEvent[]) => {
         reference.deleted = true;
         continue;
       }
+      // An edit still sealed for its key leaves the message as it was.
+      if (reticulumDirectPayloadText(event) === null) continue;
       reference.edit = reticulumDmEventToChatMessage(event);
       continue;
     }

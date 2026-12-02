@@ -12,15 +12,11 @@
 
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { ELECTRON_DIR, resolveBuild } from './builds.mjs';
 
-const ELECTRON_DIR = new URL('..', import.meta.url).pathname;
 const req = createRequire(join(ELECTRON_DIR, 'package.json'));
 
 const nacl = req('tweetnacl');
-const presence = req('./build/src/presence.js');
-
-const { deriveAddressFromPublicKey, canonicalizeForSigning, base58Encode } =
-  presence;
 
 /**
  * Presence hashes must normalise as hex, 16–64 chars. `localPeerHash()` returns
@@ -32,16 +28,25 @@ export function hexPresence() {
 }
 
 /**
- * @param {{ presence?: string, label?: string }} [options]
+ * @param {object} [options]
+ * @param {string} [options.presence]
+ * @param {string} [options.label]
+ * @param {string | object} [options.build] the Hub build whose `presence.js`
+ *   derives the address and canonicalises what this identity signs, as
+ *   `makeManager` takes it (such as `ctx.legacyBuild` for an older Hub).
+ *   Default: this checkout's.
  */
 export function makeIdentity(options = {}) {
+  const build = resolveBuild(options.build);
+  const { deriveAddressFromPublicKey, canonicalizeForSigning, base58Encode } =
+    build.presence;
   const keyPair = nacl.sign.keyPair();
   const publicKey = base58Encode(keyPair.publicKey);
   const address = deriveAddressFromPublicKey(publicKey);
   const presenceHash = options.presence ?? hexPresence();
   const label = options.label ?? address.slice(0, 6);
 
-  return {
+  const identity = {
     label,
     keyPair,
     publicKey,
@@ -82,10 +87,17 @@ export function makeIdentity(options = {}) {
       };
     },
   };
+  Object.defineProperty(identity, 'scenarioBuild', {
+    value: build,
+    enumerable: false,
+    configurable: true,
+  });
+  return identity;
 }
 
 /**
- * Build a signed group-chat event as `identity`.
+ * Build a signed group-chat event as `identity`, in the canonical form of the
+ * build the identity was made with.
  *
  * `payloadHash` is derived from `encryptedPayload` because the manager
  * recomputes it during shape validation; a placeholder hash is rejected as
@@ -97,15 +109,30 @@ export function makeIdentity(options = {}) {
  * dropping them made scenarios resolve to "generic message" with no error.
  */
 export function signEvent(identity, chat, overrides = {}) {
+  const identityBuild = resolveBuild(identity.scenarioBuild);
+  const { canonicalizeForSigning, base58Encode } = identityBuild.presence;
   const eventId = overrides.eventId ?? `evt-${hexPresence()}`;
-  const encryptedPayload = overrides.encryptedPayload ?? `payload-${eventId}`;
   const timestamp = overrides.timestamp ?? Date.now();
+  // `seal: { scope, key, keyNumber, plaintext, expiryDurationMs?,
+  // expiresInMs? }` seals the payload as Hub's composer would: the event's own
+  // signed fields are the derivation's info.
+  const encryptedPayload = overrides.seal
+    ? sealForEvent(identityBuild, {
+        ...overrides.seal,
+        groupId: overrides.groupId ?? 716,
+        channelId: overrides.channelId ?? 'general',
+        eventId,
+        authorAddress: identity.address,
+        eventType: overrides.eventType ?? 'message',
+      })
+    : (overrides.encryptedPayload ?? `payload-${eventId}`);
 
   // Split rather than spreading `overrides` wholesale and re-asserting the
   // authoritative fields afterwards: duplicate object keys are a lint error, and
   // a future signed field added to `overrides` still needs to be covered by the
   // signature, which it is because signing happens below.
   const authoritative = new Set([
+    'seal',
     'eventId',
     'encryptedPayload',
     'payloadHash',
@@ -143,6 +170,97 @@ export function signEvent(identity, chat, overrides = {}) {
     )
   );
 
+  return event;
+}
+
+function sealForEvent(build, seal) {
+  if (!build.e2e) {
+    throw new Error(`the build in ${build.dir} can't seal envelopes`);
+  }
+  return build.e2e.sealPayload({
+    plaintext: seal.plaintext,
+    scope: seal.scope,
+    key: seal.key,
+    ...(seal.scope === 'd' ? {} : { keyNumber: seal.keyNumber ?? 1 }),
+    info: {
+      groupId: seal.groupId,
+      channelId: seal.channelId,
+      eventId: seal.eventId,
+      authorAddress: seal.authorAddress,
+      eventType: seal.eventType,
+    },
+    ...(seal.expiryDurationMs !== undefined
+      ? { expiryDurationMs: seal.expiryDurationMs }
+      : {}),
+    ...(seal.expiresInMs !== undefined
+      ? { expiresInMs: seal.expiresInMs }
+      : {}),
+  });
+}
+
+/**
+ * Build a signed DM event from `sender` to `recipient`, as Hub's DM composer
+ * signs it (with `legacySignature` when it has a stream). `seal: { key }`
+ * seals `payload` with the conversation key.
+ */
+export function signDirectEvent(sender, recipient, chat, overrides = {}) {
+  const senderBuild = resolveBuild(sender.scenarioBuild);
+  const { canonicalizeForSigning, base58Encode } = senderBuild.presence;
+  const eventId = overrides.eventId ?? `dm-${hexPresence()}`;
+  const eventType = overrides.eventType ?? 'message';
+  const conversationId = resolveBuild(
+    sender.scenarioBuild
+  ).db.reticulumDmConversationId(sender.address, recipient.address);
+  const plain =
+    overrides.payload ??
+    JSON.stringify({ messageText: `dm ${eventId}`, expiryDurationMs: 0 });
+  let payload = plain;
+  if (overrides.seal) {
+    if (!senderBuild.e2e) {
+      throw new Error(`the build in ${senderBuild.dir} can't seal envelopes`);
+    }
+    payload = senderBuild.e2e.sealPayload({
+      plaintext: plain,
+      scope: 'd',
+      key: overrides.seal.key,
+      info: {
+        conversationId,
+        eventId,
+        senderAddress: sender.address,
+        eventType,
+      },
+      expiryDurationMs: overrides.seal.expiryDurationMs ?? 0,
+    });
+  }
+  const event = {
+    eventId,
+    conversationId,
+    senderAddress: sender.address,
+    recipientAddress: recipient.address,
+    senderPublicKey: sender.publicKey,
+    ...(overrides.senderStreamId
+      ? { senderStreamId: overrides.senderStreamId }
+      : {}),
+    senderSeq: overrides.senderSeq ?? 1,
+    timestamp: overrides.timestamp ?? Date.now(),
+    eventType,
+    payload,
+    payloadHash: chat.hashReticulumChatPayload(payload),
+    signature: '',
+  };
+  const sign = (fields) =>
+    base58Encode(
+      nacl.sign.detached(
+        new Uint8Array(canonicalizeForSigning(fields)),
+        sender.keyPair.secretKey
+      )
+    );
+  event.signature = sign(chat.buildReticulumDmSignedFields(event));
+  if (event.senderStreamId) {
+    event.legacySignature = sign(
+      chat.buildReticulumDmSignedFields({ ...event, senderStreamId: undefined })
+    );
+  }
   return event;
 }
 

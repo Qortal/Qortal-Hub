@@ -7,6 +7,29 @@ import type {
 import type { TabShortcutAction } from '../../electron/src/tab-shortcuts';
 
 declare global {
+  /**
+   * The state of a Q-Chat event's payload, set by main on every copy it gives
+   * the renderer: `plain`, `opened` (an envelope main opened), `waiting_key`
+   * (an envelope whose key isn't here yet) or `unreadable`.
+   */
+  type ReticulumChatPayloadState =
+    | 'plain'
+    | 'opened'
+    | 'waiting_key'
+    | 'unreadable';
+
+  /**
+   * Local fields on every Q-Chat event main hands the renderer (live events,
+   * history, windows, search, summaries' lastEvent, channel settings
+   * history, and the four DM exits). Never signed, stored or sent. Read the
+   * payload from `openedPayload` when `payloadState` is `opened`, and from
+   * `encryptedPayload` (groups) or `payload` (DMs) when it is `plain`.
+   */
+  interface ReticulumChatRendererPayloadFields {
+    openedPayload?: string;
+    payloadState?: ReticulumChatPayloadState;
+  }
+
   interface ReticulumCalendarRecurrenceInput {
     frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
     untilLocalDate?: string;
@@ -859,6 +882,11 @@ declare global {
         success: boolean;
         error?: string;
       }>;
+      /** Hub's lock state; main holds no Q-Chat keys while locked. */
+      setLocked: (locked: boolean) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,
@@ -1146,9 +1174,13 @@ declare global {
         ready: boolean;
         snapshotVersion: number;
       }>;
+      /**
+       * Projects a stored channel or category settings event. Main reads the
+       * settings from its own copy of the event; `payload` is ignored.
+       */
       applyChannelMetadata: (
         eventId: string,
-        payload: unknown
+        payload?: unknown
       ) => Promise<{ success: boolean }>;
       getSyncState: (groupId: number) => Promise<Record<string, number>>;
       getSummaries: (myAddress?: string) => Promise<unknown[]>;

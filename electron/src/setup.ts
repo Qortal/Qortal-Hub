@@ -4949,6 +4949,19 @@ ipcMain.handle('reticulumChat:clearLocalAccountState', async (event) => {
   return { success: true };
 });
 
+// Hub's lock state, from its own window. While locked, main holds no Q-Chat
+// keys or opened text and takes none (docs/qchat-encryption.md).
+ipcMain.handle('reticulumChat:setLocked', async (event, locked: unknown) => {
+  validateQAppReticulumIpcSender(event);
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+  if (typeof locked !== 'boolean') {
+    return { success: false, error: 'locked must be a boolean' };
+  }
+  getReticulumChatManager()?.setLocked(locked);
+  return { success: true };
+});
+
 ipcMain.handle(
   'reticulumChat:getSilence',
   async (

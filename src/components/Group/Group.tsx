@@ -145,6 +145,10 @@ import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard
 import { ReturningUserCaughtUpState } from './ReturningUserCaughtUpState';
 import { startReticulumGroupScoreScheduler } from './reticulumGroupScore';
 import { reticulumVisibleSearchTextFromPayload } from './reticulumSearchText';
+import {
+  reticulumGroupPayloadText,
+  reticulumPayloadState,
+} from '../../utils/reticulumOpenedPayload';
 import { useAtom, useSetAtom, useAtomValue } from 'jotai';
 import { useGroupCallContext } from '../../contexts/GroupCallContext';
 import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
@@ -254,6 +258,8 @@ type ReticulumBackgroundEvent = {
   eventType?: string;
   groupId?: number;
   mentionTargets?: Array<Record<string, unknown>>;
+  openedPayload?: string;
+  payloadState?: string;
   privilegedMentionAuthorized?: boolean;
   targetEventId?: string;
   timestamp?: number;
@@ -2929,6 +2935,10 @@ export const Group = ({
         }
         const channelId = String(event.channelId || 'general');
         const targetEventId = event.targetEventId;
+        // A reaction still sealed for its key is handled once main has
+        // opened it (it comes again then).
+        const reactionPayloadText = reticulumGroupPayloadText(event);
+        if (reactionPayloadText === null) return;
         if (targetEventId) {
           try {
             const parentEvents =
@@ -2953,7 +2963,7 @@ export const Group = ({
               ).catch(() => null);
               let reactionEmoji = '';
               try {
-                const parsed = JSON.parse(String(event.encryptedPayload || ''));
+                const parsed = JSON.parse(reactionPayloadText);
                 reactionEmoji = String(
                   parsed?.message ||
                     parsed?.content ||
@@ -2961,7 +2971,7 @@ export const Group = ({
                     ''
                 );
               } catch {
-                reactionEmoji = String(event.encryptedPayload || '');
+                reactionEmoji = reactionPayloadText;
               }
               let rxnGroupName = '';
               const cachedGroup = memberGroupsRef.current?.find(
@@ -3009,16 +3019,15 @@ export const Group = ({
                   }
                   if (!senderName) senderName = 'Someone';
                   let parentMessageText = '';
+                  // A parent message still sealed for its key shows no text.
+                  const parentPayloadText =
+                    reticulumGroupPayloadText(parentEvent);
                   try {
-                    const parentPayload = JSON.parse(
-                      String(parentEvent.encryptedPayload || '')
-                    );
+                    const parentPayload = JSON.parse(parentPayloadText ?? '');
                     parentMessageText =
                       reticulumVisibleSearchTextFromPayload(parentPayload);
                   } catch {
-                    parentMessageText = String(
-                      parentEvent.encryptedPayload || ''
-                    );
+                    parentMessageText = parentPayloadText ?? '';
                   }
                   executeEvent('q-chat-reaction-notification', {
                     channelId,
@@ -3070,11 +3079,15 @@ export const Group = ({
         return;
       }
 
+      // A message still sealed for its key is processed once main has
+      // opened it (it comes again then): nothing is noted for it yet.
+      const payloadText = reticulumGroupPayloadText(event);
+      if (payloadText === null) return;
       let payload: unknown = null;
       try {
-        payload = JSON.parse(String(event.encryptedPayload || ''));
+        payload = JSON.parse(payloadText);
       } catch {
-        payload = event.encryptedPayload || '';
+        payload = payloadText;
       }
 
       const isWelcomePost =
@@ -3128,7 +3141,12 @@ export const Group = ({
       // The engine already indexes search text and mentions on insert, so skip
       // the re-index round trips for a duplicate (already-processed) event. The
       // mention/reply notification recording below still runs for duplicates.
-      if (!alreadyProcessed) {
+      // Main indexes the search text and mentions of an envelope itself when
+      // it opens it, checked against the event's keyed mention hashes.
+      if (
+        !alreadyProcessed &&
+        reticulumPayloadState(event, event.encryptedPayload) === 'plain'
+      ) {
         await window.reticulumChat?.indexSearchText?.(targetEventId, text);
         const mentionMap = await getReticulumMentionNameMap(groupId);
         const mentionedAddresses = [
