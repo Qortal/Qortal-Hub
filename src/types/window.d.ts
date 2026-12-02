@@ -994,6 +994,13 @@ declare global {
           receivedAt: number;
         }) => void
       ) => () => void;
+      /**
+       * Main got what only admins' Hubs get for a group the window doesn't
+       * take `account` for an admin of: read its admin groups again.
+       */
+      onAdminGroupsStale?: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => () => void;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,

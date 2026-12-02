@@ -16,6 +16,9 @@
  * - Key notices: Hub's window asks main to sign and send one for a key file it
  *   just published (`sendGroupKeyNotice`), and gets the notices main checked
  *   (`groupKeyNotice`), an admin-key notice only while it admins that group.
+ * - When admins' Hubs send this Hub what only admins get while the window
+ *   hasn't said the account administers that group, main asks the window to
+ *   read the account's admin groups again (`adminGroupsStale`).
  */
 import type {
   ReticulumChatE2eGroupKeyInput,
@@ -311,6 +314,25 @@ export function reticulumChatGroupKeyNoticeForRenderer(
     return null;
   }
   return { ...notice, signer, receivedAt: receivedAt as number };
+}
+
+/**
+ * Main's ask to read the account's admin groups again, for Hub's window, or
+ * null: never while locked, never one with a bad shape.
+ */
+export function reticulumChatAdminGroupsStaleForRenderer(
+  payload: unknown,
+  manager: Pick<ReticulumChatE2eIpcManager, 'isLocked'>
+): { groupId: number; account: string } | null {
+  if (!isPlainObject(payload) || manager.isLocked()) return null;
+  const { groupId, account } = payload;
+  if (
+    !isGroupId(groupId) ||
+    typeof account !== 'string' ||
+    !ACCOUNT_PATTERN.test(account)
+  )
+    return null;
+  return { groupId, account };
 }
 
 /** Registers the key IPC handlers on `ipc` (ipcMain in setup.ts). */

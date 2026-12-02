@@ -8,6 +8,7 @@ import { ReticulumChatManager } from './reticulum-chat';
 import {
   normalizeReticulumChatE2eKeysInput,
   registerReticulumChatE2eIpc,
+  reticulumChatAdminGroupsStaleForRenderer,
   reticulumChatGroupKeyNoticeForRenderer,
   reticulumChatKeysNeededForRenderer,
   RETICULUM_CHAT_E2E_MAX_DM_KEYS_PER_CALL,
@@ -535,6 +536,37 @@ describe('key notices for the renderer', () => {
       expect(
         reticulumChatGroupKeyNoticeForRenderer(payload, hub(true))
       ).toBeNull();
+    }
+  });
+});
+
+describe('adminGroupsStale for the renderer', () => {
+  const hub = (locked = false) => ({ isLocked: () => locked });
+
+  it('passes on the group and the account it is for, field by field', () => {
+    expect(
+      reticulumChatAdminGroupsStaleForRenderer(
+        { groupId: GROUP_ID, account: ACCOUNT, extra: 'dropped' },
+        hub()
+      )
+    ).toEqual({ groupId: GROUP_ID, account: ACCOUNT });
+  });
+
+  it('passes nothing on while locked, nor a bad shape', () => {
+    const stale = { groupId: GROUP_ID, account: ACCOUNT };
+    expect(reticulumChatAdminGroupsStaleForRenderer(stale, hub(true))).toBe(
+      null
+    );
+    for (const payload of [
+      null,
+      { ...stale, groupId: 0 },
+      { ...stale, groupId: '4242' },
+      { ...stale, account: '' },
+      { ...stale, account: 'not an address' },
+    ]) {
+      expect(reticulumChatAdminGroupsStaleForRenderer(payload, hub())).toBe(
+        null
+      );
     }
   });
 });

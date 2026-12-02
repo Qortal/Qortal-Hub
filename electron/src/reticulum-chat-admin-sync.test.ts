@@ -1430,7 +1430,9 @@ describe("a new admin's catch-up, as on real Hubs", () => {
     const { alice, carol, router, hub, setRole } = net;
     const earlier = await earlierAdminsOnly(hub, alice);
     const { mark } = await sentBeforeCarolsWindowKnew(net);
-    // Carol's window reads it at once: Alice's answer must wait 5 s.
+    // Carol's window reads it at once: Alice's answer must wait 5 s (what
+    // Carol's Hub kept of Alice's first digest has run out here).
+    (hub(carol).manager as any).promotionHolds.clear();
     setRole(carol);
     await settle(1_000);
     expect(hub(carol).db.hasEvent(earlier.eventId)).toBe(false);
@@ -1477,6 +1479,55 @@ describe("a new admin's catch-up, as on real Hubs", () => {
     ]);
     expect(
       await waitFor(() => hub(carol).db.hasEvent(earlier.eventId), 4_000)
+    ).toBe(true);
+  });
+
+  it('acts on an admin digest it kept from before the window said the account is an admin, once it does', async () => {
+    const net = promoted();
+    const { alice, carol, router, hub, setRole } = net;
+    const earlier = await earlierAdminsOnly(hub, alice);
+    const asked: unknown[] = [];
+    hub(carol).manager.on('adminGroupsStale', (payload) => asked.push(payload));
+    const { atAlice } = await sentBeforeCarolsWindowKnew(net);
+    router.deliverTo(carol, atAlice.buildAdminDigestWire(GROUP_ID), alice, {
+      overLink: true,
+    });
+    // Alice's Hub sends nothing more: what Carol's Hub kept must do.
+    atAlice.sendAdminDigestToPeer = async () => 'unchanged';
+    atAlice.answerAdminDigest = async () => undefined;
+    await settle(300);
+    expect(asked).toEqual([{ groupId: GROUP_ID, account: carol.address }]);
+    expect(hub(carol).db.hasEvent(earlier.eventId)).toBe(false);
+    setRole(carol);
+    expect(
+      await waitFor(() => hub(carol).db.hasEvent(earlier.eventId), 4_000)
+    ).toBe(true);
+  });
+
+  it("pulls an admin notice's event it kept from before the window said the account is an admin, once it does", async () => {
+    const { alice, carol, admins, hub, setRole } = promoted();
+    await settle(200);
+    // Core lists Carol as an admin; Alice's Hub sends the next admins-only
+    // message's notice to hers, whose window hasn't read its list again.
+    admins.add(carol.address);
+    (hub(alice).manager as any).groupAdminValidationCache.clear();
+    const atCarol = hub(carol).manager as any;
+    const asked: unknown[] = [];
+    atCarol.on('adminGroupsStale', (payload: unknown) => asked.push(payload));
+    const later = adminsOnly(hub(alice), 'real-hubs-a-2', 'after');
+    expect((await hub(alice).manager.publishEvent(later)).ok).toBe(true);
+    expect(await waitFor(() => asked.length > 0, 3_000)).toBe(true);
+    const pulling = () =>
+      [...atCarol.pendingEventPulls.keys()].some((key: string) =>
+        key.includes(later.eventId)
+      );
+    expect(pulling()).toBe(false);
+    expect(hub(carol).db.hasEvent(later.eventId)).toBe(false);
+    // Her window reads it: the kept notice's event is asked for at once.
+    setRole(carol);
+    expect(pulling() || hub(carol).db.hasEvent(later.eventId)).toBe(true);
+    expect(
+      await waitFor(() => hub(carol).db.hasEvent(later.eventId), 4_000)
     ).toBe(true);
   });
 
@@ -1595,8 +1646,9 @@ describe("a new admin's catch-up, as on real Hubs", () => {
       const lines = info.mock.calls
         .map((call) => String(call[0]))
         .filter((line) => line.includes('admin_digest_'));
+      // Carol is in the group: kept, in case she was just made an admin.
       expect(lines).toEqual([
-        `[ReticulumChat] admin_digest_dropped group=${GROUP_ID} peer=${alice.presence.slice(0, 16)} reason=not_admin_here`,
+        `[ReticulumChat] admin_digest_dropped group=${GROUP_ID} peer=${alice.presence.slice(0, 16)} reason=not_admin_here_kept`,
       ]);
       expect(lines.join()).not.toContain(alice.address);
     } finally {

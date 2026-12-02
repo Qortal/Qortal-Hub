@@ -3334,6 +3334,17 @@ const RETICULUM_CHAT_ADMIN_DIGEST_PROMOTION_DELAYS_MS = [
   RETICULUM_CHAT_ADMIN_CACHE_TTL_MS + 5_000,
   2 * 60_000,
 ];
+/**
+ * What an admin's Hub sent while this Hub didn't yet take its account for an
+ * admin of the group is kept this long: past the window's next regular read
+ * of the account's admin groups (every 5 minutes).
+ */
+const RETICULUM_CHAT_PROMOTION_HOLD_MS = 6 * 60_000;
+const RETICULUM_CHAT_PROMOTION_HOLD_GROUPS_MAX = 32;
+/** Of each kind (key notices, admin notices, admin digests), per group. */
+const RETICULUM_CHAT_PROMOTION_HOLD_ITEMS_MAX = 8;
+/** The window is asked to read its admin groups again at most this often. */
+const RETICULUM_CHAT_ADMIN_GROUPS_ASK_INTERVAL_MS = 30_000;
 /** A join request is approved or withdrawn often, so its answer is kept briefly. */
 const RETICULUM_CHAT_JOIN_REQUEST_CACHE_TTL_MS = 60_000;
 /** One "Notify the admins" per group and reason from this Hub's account. */
@@ -3431,6 +3442,26 @@ const RETICULUM_CHAT_RELAY_QUERY_DEBOUNCE_MS = 30_000;
 const RETICULUM_CHAT_RELAY_DIGEST_PAGE_SIZE = 8;
 
 type ReticulumChatAdminValidationStatus = 'admin' | 'not_admin' | 'unknown';
+
+/**
+ * What admins' Hubs sent for a group while the window hadn't said this
+ * Hub's account administers it, kept for that account.
+ */
+type ReticulumChatPromotionHold = {
+  account: string;
+  until: number;
+  keyNotices: ReticulumChatGroupKeyNoticeEvent[];
+  adminNotices: Array<{
+    eventId: string;
+    sourcePeerHash: string;
+    authorAddress: string;
+  }>;
+  adminDigests: Array<{
+    peerHash: string;
+    wire: Record<string, unknown>;
+    linkId: string;
+  }>;
+};
 /**
  * `waiting_key`: an envelope whose key isn't here. It is parked until the key
  * comes, off the retry ladder, and never fails a metadata flush.
@@ -8131,6 +8162,14 @@ export class ReticulumChatManager extends EventEmitter {
   private adminSyncLoggedAt = new Map<string, number>();
   private recentAdminNotices = new Map<string, number>();
   /**
+   * What admins' Hubs sent for a group while the window hadn't said this
+   * account administers it (it may just have been made an admin), kept for
+   * that account until the window says so: group -> what was kept.
+   */
+  private promotionHolds = new Map<number, ReticulumChatPromotionHold>();
+  /** When the window was last asked to read its admin groups again. */
+  private adminGroupsAskedAt = new Map<string, number>();
+  /**
    * Pulls of events known to be admins-only (an admin notice's, an
    * admins-only reply's parent), `${groupId}:${eventId}` -> until when: a
    * failed one is never asked for along the group's routes.
@@ -9729,6 +9768,8 @@ export class ReticulumChatManager extends EventEmitter {
     this.adminDigestAnsweredAt.clear();
     this.adminSyncLoggedAt.clear();
     this.recentAdminNotices.clear();
+    this.promotionHolds.clear();
+    this.adminGroupsAskedAt.clear();
     this.adminOnlyEventPulls.clear();
     this.helloSentAt.clear();
     this.authorTreeBuildInflight.clear();
@@ -10095,6 +10136,14 @@ export class ReticulumChatManager extends EventEmitter {
     );
     this.localGroupIds = new Set(nextGroupIds);
     this.localGroupMembershipsInitialized = true;
+    // Kept for an account that is no longer the group's here: dropped.
+    for (const [groupId, hold] of [...this.promotionHolds]) {
+      if (
+        !this.localGroupIds.has(groupId) ||
+        this.localGroupAddresses.get(groupId) !== hold.account
+      )
+        this.promotionHolds.delete(groupId);
+    }
     // The window just read the account's admin list from Core: an answer
     // about this account kept from before (RETICULUM_CHAT_ADMIN_CACHE_TTL_MS)
     // may say otherwise, so Core is asked again where the list changed.
@@ -10117,6 +10166,7 @@ export class ReticulumChatManager extends EventEmitter {
           groupId,
           membershipsWereInitialized ? 'promoted' : 'start'
         );
+        this.replayPromotionHold(groupId);
       }
     }
     for (const groupId of previousAdminGroupIds) {
@@ -12442,13 +12492,18 @@ export class ReticulumChatManager extends EventEmitter {
       this.localGroupIds.has(groupId) &&
       Boolean(this.localGroupAddresses.get(groupId)) &&
       (notice.scope === 'g' || this.localGroupAdminIds.has(groupId));
+    // An admin key's notice for a group whose admin the window hasn't said
+    // this account is: it comes only to admins' Hubs, so the account may
+    // just have been made one. Kept until the window says so.
+    const keptHere = (): boolean =>
+      notice.scope === 'a' && Boolean(this.mayHaveBeenMadeAdmin(groupId));
     // An admin key's notice is never passed on: it comes straight from the
     // admin who made the key, to admins' Hubs only.
     const hasNextHops = (): boolean =>
       notice.scope !== 'a' &&
       Boolean(inbound) &&
       this.getGroupInterestNextHops(groupId, [inbound as string]).length > 0;
-    if (!actsHere() && !hasNextHops()) return;
+    if (!actsHere() && !keptHere() && !hasNextHops()) return;
     // Before the signature is checked, anyone can send one: charged to the
     // Hub it came from only (no allowance shared with other senders), so a
     // neighbour sending junk uses up its own allowance, not the group's.
@@ -12519,18 +12574,6 @@ export class ReticulumChatManager extends EventEmitter {
         peerHash
       );
     }
-    // While locked, Hub holds and fetches no keys: it loads them at unlock.
-    if (!actsHere() || this.e2eLocked) return;
-    if (
-      this.markRecentOrDuplicate(
-        this.groupKeyNoticesEmitted,
-        `${groupId}:${notice.scope}:${notice.keyNumber}:${notice.fingerprint}`,
-        RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
-        RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
-      )
-    ) {
-      return;
-    }
     const event: ReticulumChatGroupKeyNoticeEvent = {
       groupId,
       scope: notice.scope,
@@ -12541,7 +12584,166 @@ export class ReticulumChatManager extends EventEmitter {
       signer: notice.signer,
       receivedAt: this.now(),
     };
+    if (!actsHere()) {
+      const account = keptHere() ? this.mayHaveBeenMadeAdmin(groupId) : null;
+      if (account) {
+        this.holdForPromotion(groupId, account, (hold) =>
+          hold.keyNotices.push(event)
+        );
+      }
+      return;
+    }
+    this.emitGroupKeyNotice(event);
+  }
+
+  /**
+   * A checked key notice to Hub's window, once per key every few minutes.
+   * While locked, Hub holds and fetches no keys: it loads them at unlock.
+   */
+  private emitGroupKeyNotice(event: ReticulumChatGroupKeyNoticeEvent): void {
+    if (this.e2eLocked) return;
+    if (
+      this.markRecentOrDuplicate(
+        this.groupKeyNoticesEmitted,
+        `${event.groupId}:${event.scope}:${event.keyNumber}:${event.fingerprint}`,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
+      )
+    ) {
+      return;
+    }
     this.emit('groupKeyNotice', event);
+  }
+
+  /**
+   * The account this Hub holds the group for, while the window hasn't said
+   * it administers it; null otherwise.
+   */
+  private mayHaveBeenMadeAdmin(groupId: number): string | null {
+    const account = this.localGroupAddresses.get(groupId) ?? '';
+    if (
+      !account ||
+      !this.localGroupIds.has(groupId) ||
+      this.localGroupAdminIds.has(groupId)
+    )
+      return null;
+    return account;
+  }
+
+  /**
+   * Keeps what an admin's Hub sent for a group whose admin the window hasn't
+   * said this account is (bounded, for this account, for
+   * RETICULUM_CHAT_PROMOTION_HOLD_MS), and asks the window to read the
+   * account's admin groups again: the account may just have been made an
+   * admin. Acted on once the window says so.
+   */
+  private holdForPromotion(
+    groupId: number,
+    account: string,
+    keep: (hold: ReticulumChatPromotionHold) => void
+  ): void {
+    const now = this.now();
+    for (const [heldGroupId, held] of [...this.promotionHolds]) {
+      if (held.until <= now) this.promotionHolds.delete(heldGroupId);
+    }
+    let hold = this.promotionHolds.get(groupId);
+    if (!hold || hold.account !== account) {
+      hold = {
+        account,
+        until: 0,
+        keyNotices: [],
+        adminNotices: [],
+        adminDigests: [],
+      };
+    }
+    this.promotionHolds.delete(groupId);
+    this.promotionHolds.set(groupId, hold);
+    hold.until = now + RETICULUM_CHAT_PROMOTION_HOLD_MS;
+    keep(hold);
+    for (const items of [
+      hold.keyNotices,
+      hold.adminNotices,
+      hold.adminDigests,
+    ] as unknown[][]) {
+      if (items.length > RETICULUM_CHAT_PROMOTION_HOLD_ITEMS_MAX)
+        items.splice(0, items.length - RETICULUM_CHAT_PROMOTION_HOLD_ITEMS_MAX);
+    }
+    while (
+      this.promotionHolds.size > RETICULUM_CHAT_PROMOTION_HOLD_GROUPS_MAX
+    ) {
+      const oldest = this.promotionHolds.keys().next().value as
+        | number
+        | undefined;
+      if (oldest === undefined) break;
+      this.promotionHolds.delete(oldest);
+    }
+    this.askWindowForAdminGroups(groupId, account);
+  }
+
+  /**
+   * Asks Hub's window to read the account's admin groups again now, rather
+   * than at its next regular read: at most once per
+   * RETICULUM_CHAT_ADMIN_GROUPS_ASK_INTERVAL_MS per group and account.
+   */
+  private askWindowForAdminGroups(groupId: number, account: string): void {
+    const key = `${groupId}:${account}`;
+    const now = this.now();
+    const askedAt = this.adminGroupsAskedAt.get(key);
+    if (
+      askedAt !== undefined &&
+      now - askedAt < RETICULUM_CHAT_ADMIN_GROUPS_ASK_INTERVAL_MS
+    )
+      return;
+    this.adminGroupsAskedAt.delete(key);
+    this.adminGroupsAskedAt.set(key, now);
+    while (
+      this.adminGroupsAskedAt.size > RETICULUM_CHAT_PROMOTION_HOLD_GROUPS_MAX
+    ) {
+      const oldest = this.adminGroupsAskedAt.keys().next().value as
+        | string
+        | undefined;
+      if (oldest === undefined) break;
+      this.adminGroupsAskedAt.delete(oldest);
+    }
+    this.logAdminSync(`admin_groups_reread_asked group=${groupId}`);
+    this.emit('adminGroupsStale', { groupId, account });
+  }
+
+  /**
+   * The window said this account administers the group: what admins' Hubs
+   * sent before, for the same account and not yet expired, is acted on as
+   * if it had come now.
+   */
+  private replayPromotionHold(groupId: number): void {
+    const hold = this.promotionHolds.get(groupId);
+    if (!hold) return;
+    this.promotionHolds.delete(groupId);
+    if (
+      hold.until <= this.now() ||
+      hold.account !== this.localGroupAddresses.get(groupId) ||
+      !this.localAccountAdminsGroup(groupId)
+    )
+      return;
+    this.logAdminSync(
+      `promotion_hold_replayed group=${groupId} key_notices=${hold.keyNotices.length} admin_notices=${hold.adminNotices.length} admin_digests=${hold.adminDigests.length}`
+    );
+    for (const notice of hold.keyNotices) this.emitGroupKeyNotice(notice);
+    for (const notice of hold.adminNotices) {
+      this.pullAdminNoticeEvent(
+        groupId,
+        notice.eventId,
+        notice.sourcePeerHash,
+        notice.authorAddress
+      );
+    }
+    for (const digest of hold.adminDigests) {
+      void this.handleAdminDigest(
+        groupId,
+        digest.wire,
+        digest.peerHash,
+        digest.linkId
+      );
+    }
   }
 
   /**
@@ -38158,8 +38360,10 @@ export class ReticulumChatManager extends EventEmitter {
 
   /**
    * An admin notice arrived. Only an admin's Hub acts on it, by pulling the
-   * event from the Hub that holds it; nobody passes it on, and a Hub whose
-   * account isn't an admin drops it unread.
+   * event from the Hub that holds it; nobody passes it on. A Hub whose
+   * account isn't in the group drops it unread. One whose account is in it
+   * but whose window hasn't said it is an admin keeps it, when Core lists
+   * its signer as an admin: the account may just have been made one.
    */
   private async handleAdminEventNotice(
     groupId: number,
@@ -38167,7 +38371,10 @@ export class ReticulumChatManager extends EventEmitter {
     peerHash: string
   ): Promise<void> {
     if (
-      !this.localAccountAdminsGroup(groupId) ||
+      !(
+        this.localAccountAdminsGroup(groupId) ||
+        this.mayHaveBeenMadeAdmin(groupId)
+      ) ||
       !this.subscribedGroups.has(groupId)
     )
       return;
@@ -38206,15 +38413,53 @@ export class ReticulumChatManager extends EventEmitter {
       )
     )
       return;
-    if (!this.localAccountAdminsGroup(groupId)) return;
-    if (this.db.hasEvent(eventId)) return;
+    if (!this.localAccountAdminsGroup(groupId)) {
+      const account = this.mayHaveBeenMadeAdmin(groupId);
+      if (!account) return;
+      const signerStatus = await this.getCoreGroupAdminStatus(
+        groupId,
+        material.authorAddress
+      );
+      if (this.isClosed || signerStatus !== 'admin') {
+        // Core couldn't be asked: a later copy may try again.
+        if (signerStatus === 'unknown')
+          this.recentAdminNotices.delete(`${groupId}:${eventId}`);
+        return;
+      }
+      if (this.mayHaveBeenMadeAdmin(groupId) !== account) return;
+      this.holdForPromotion(groupId, account, (hold) =>
+        hold.adminNotices.push({
+          eventId,
+          sourcePeerHash,
+          authorAddress: material.authorAddress,
+        })
+      );
+      return;
+    }
+    this.pullAdminNoticeEvent(
+      groupId,
+      eventId,
+      sourcePeerHash,
+      material.authorAddress
+    );
+  }
+
+  /** An admin notice's event, pulled from the Hub that holds it. */
+  private pullAdminNoticeEvent(
+    groupId: number,
+    eventId: string,
+    sourcePeerHash: string,
+    authorAddress: string
+  ): void {
+    if (!this.subscribedGroups.has(groupId) || this.db.hasEvent(eventId))
+      return;
     this.noteEventSourcePeer(eventId, sourcePeerHash);
     this.noteAdminOnlyEventPull(groupId, eventId);
     this.enqueueEventPull(sourcePeerHash, {
       groupId,
       eventId,
       channelId: RETICULUM_CHAT_ALL_CHANNELS_ID,
-      authorAddress: material.authorAddress,
+      authorAddress,
       authorSeq: 0,
       payloadHash: '',
       eventType: 'message',
@@ -38486,6 +38731,9 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * An admin digest arrived. A Hub whose account isn't an admin drops it;
    * so does one that can't tie the sending Hub to an admin by a bound lease.
+   * (One whose account is in the group but whose window hasn't said it is an
+   * admin keeps it, from an admin's Hub over a link: the account may just
+   * have been made one.)
    * A different tree starts a manifest sync of admin streams from that Hub
    * (after this Hub's own digest went to it, so it knows this Hub opens
    * envelopes, and can fetch from here what it lacks), and a newer full
@@ -38502,7 +38750,10 @@ export class ReticulumChatManager extends EventEmitter {
       this.logAdminSync(
         `admin_digest_dropped group=${groupId} peer=${from} reason=${reason}`
       );
-    if (!this.localAccountAdminsGroup(groupId)) {
+    if (
+      !this.localAccountAdminsGroup(groupId) &&
+      !this.mayHaveBeenMadeAdmin(groupId)
+    ) {
       dropped('not_admin_here');
       return;
     }
@@ -38553,6 +38804,23 @@ export class ReticulumChatManager extends EventEmitter {
     }
     if (!(await this.isAdminHubPeer(groupId, peer))) {
       dropped('sender_not_admin_hub');
+      return;
+    }
+    if (!this.localAccountAdminsGroup(groupId)) {
+      const account = this.mayHaveBeenMadeAdmin(groupId);
+      if (account) {
+        this.holdForPromotion(groupId, account, (hold) => {
+          const others = hold.adminDigests.filter(
+            (held) => held.peerHash !== peer
+          );
+          hold.adminDigests.splice(0, hold.adminDigests.length, ...others, {
+            peerHash: peer,
+            wire,
+            linkId,
+          });
+        });
+      }
+      dropped(account ? 'not_admin_here_kept' : 'not_admin_here');
       return;
     }
     // This Hub reads what it fetches as its account may: until Core says the

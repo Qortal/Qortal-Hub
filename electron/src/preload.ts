@@ -2014,6 +2014,18 @@ try {
           ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
         };
       },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -3326,6 +3338,18 @@ try {
         return () => {
           ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
           ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
         };
       },
       getSilence: async (

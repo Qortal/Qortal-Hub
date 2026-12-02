@@ -608,4 +608,181 @@ describe("a private group's keys in Reticulum chat", () => {
     await waitFor(() => expect(chat.props?.groupKeyState).toBeTruthy());
     expect(prompt.props).toBeNull();
   });
+
+  // Main takes the account's admin status from the list of groups it
+  // administers, read every few minutes. A member just made an admin
+  // shouldn't wait for that read.
+  describe('when the account may just have been made an admin', () => {
+    const OTHER = 'QanotherAccountSignedInLater000000';
+    const main = (overrides: Record<string, unknown>) => {
+      (window as unknown as Record<string, unknown>).reticulumChat = new Proxy(
+        {},
+        {
+          get: (_target, prop) =>
+            prop in overrides
+              ? overrides[prop as string]
+              : prop === 'isEnabled'
+                ? async () => true
+                : prop === 'then'
+                  ? undefined
+                  : String(prop).startsWith('on')
+                    ? () => () => undefined
+                    : async () => ({ success: false }),
+        }
+      );
+    };
+    const adminGroupReads = (account = ME) =>
+      vi
+        .mocked(global.fetch)
+        .mock.calls.filter(([url]) =>
+          String(url).includes(`/groups/member/${account}?adminOnly=true`)
+        ).length;
+    const answerAdminGroups = (groups: () => unknown[]) => {
+      const answer = global.fetch;
+      global.fetch = vi.fn(async (url: string) =>
+        String(url).includes('?adminOnly=true')
+          ? new Response(JSON.stringify(groups()))
+          : answer(url)
+      ) as unknown as typeof fetch;
+    };
+    const adminsWithMe = {
+      names: ['Me', 'Admin One'],
+      addresses: [ME, 'QadminOne'],
+      both: [
+        { name: 'Me', address: ME },
+        { name: 'Admin One', address: 'QadminOne' },
+      ],
+    };
+
+    it("hands main the account as the group's admin as soon as the group's admin list has it, not at the next regular read", async () => {
+      const memberships: unknown[] = [];
+      main({
+        setLocalGroupMemberships: async (list: unknown) => {
+          memberships.push(list);
+          return { success: true };
+        },
+      });
+      let adminGroups: unknown[] = [];
+      answerAdminGroups(() => adminGroups);
+      vi.mocked(getGroupAdmins).mockResolvedValue(adminsWithMe);
+      const store = renderHub();
+      await receiveGroups([
+        { groupId: GROUP, groupName: 'Five', timestamp: 1 },
+      ]);
+      await waitFor(() =>
+        expect(memberships[memberships.length - 1]).toEqual([
+          expect.objectContaining({ groupId: GROUP, isAdmin: false }),
+        ])
+      );
+      // Made an admin since that read: Core's lists say so now.
+      adminGroups = [{ groupId: GROUP, groupName: 'Five' }];
+      const readsBefore = adminGroupReads();
+      await act(async () => {
+        await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+      });
+      await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+        timeout: 3_000,
+      });
+      await waitFor(
+        () =>
+          expect(memberships[memberships.length - 1]).toEqual([
+            expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+          ]),
+        { timeout: 3_000 }
+      );
+      expect(adminGroupReads()).toBe(readsBefore + 1);
+    });
+
+    it('reads them again when main asks, for the signed-in account only, at most once in 30 s for a group', async () => {
+      type Ask = { groupId: number; account: string };
+      const subscribed: { listener: ((ask: Ask) => void) | null } = {
+        listener: null,
+      };
+      const stale = (ask: Ask) => subscribed.listener?.(ask);
+      main({
+        onAdminGroupsStale: (listener: (ask: Ask) => void) => {
+          subscribed.listener = listener;
+          return () => {
+            subscribed.listener = null;
+          };
+        },
+      });
+      await openPrivateGroup();
+      await waitFor(() => expect(subscribed.listener).toBeTruthy());
+      const readsBefore = adminGroupReads();
+      act(() => stale({ groupId: GROUP, account: OTHER }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore);
+      act(() => stale({ groupId: GROUP, account: ME }));
+      await waitFor(() => expect(adminGroupReads()).toBe(readsBefore + 1));
+      act(() => stale({ groupId: GROUP, account: ME }));
+      act(() => stale({ groupId: GROUP, account: ME }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore + 1);
+    });
+
+    it('reads them again when the window gets focus and the last read is a minute old', async () => {
+      await openPrivateGroup();
+      const readsBefore = adminGroupReads();
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore);
+      const realNow = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000);
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(adminGroupReads()).toBe(readsBefore + 1));
+    });
+
+    it("doesn't read them for an account no longer signed in when the group's admin list comes late", async () => {
+      let release: (admins: typeof adminsWithMe) => void = () => undefined;
+      vi.mocked(getGroupAdmins).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          })
+      );
+      const store = createStore();
+      const hubFor = (account: string) => (
+        <Provider store={store}>
+          <ThemeProvider theme={lightTheme}>
+            <I18nextProvider i18n={i18n}>
+              <Group
+                desktopViewMode="apps"
+                myAddress={account}
+                setDesktopViewMode={vi.fn()}
+              />
+              <JoinGroup />
+            </I18nextProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+      const view = render(hubFor(ME));
+      await receiveGroups([
+        { groupId: GROUP, groupName: 'Five', timestamp: 1 },
+      ]);
+      await waitFor(() =>
+        expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: false }])
+      );
+      await act(async () => {
+        await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+      });
+      await waitFor(() =>
+        expect(vi.mocked(getGroupAdmins).mock.calls.length).toBeGreaterThan(0)
+      );
+      // Another account signs in; then the group's admin list (with the
+      // first account in it) comes.
+      view.rerender(hubFor(OTHER));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const readsBefore = adminGroupReads();
+      await act(async () => {
+        release(adminsWithMe);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(adminGroupReads()).toBe(readsBefore);
+    });
+  });
 });

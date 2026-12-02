@@ -196,6 +196,7 @@ import {
 } from './reticulum-chat';
 import {
   registerReticulumChatE2eIpc,
+  reticulumChatAdminGroupsStaleForRenderer,
   reticulumChatGroupKeyNoticeForRenderer,
   reticulumChatKeysNeededForRenderer,
 } from './reticulum-chat-e2e-ipc';
@@ -4728,6 +4729,8 @@ const reticulumChatKeysNeededSubscription =
   createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumChatGroupKeyNoticeSubscription =
   createRefcountedSubscriberSet<Electron.WebContents>();
+const reticulumChatAdminGroupsStaleSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumCalendarSubscribers = new Set<Electron.WebContents>();
 const reticulumCalendarReminderSubscribers = new Set<Electron.WebContents>();
 const reticulumGroupAccessRequestSubscribers = new Set<Electron.WebContents>();
@@ -4940,6 +4943,21 @@ export function attachReticulumChatListeners(
         'destroyed'
       ) {
         reticulumChatGroupKeyNoticeSubscription.drop(wc);
+      }
+    }
+  });
+
+  // What only admins' Hubs get came for a group the window doesn't take the
+  // account for an admin of: the window reads the account's admin groups.
+  manager.on('adminGroupsStale', (payload: unknown) => {
+    const stale = reticulumChatAdminGroupsStaleForRenderer(payload, manager);
+    if (!stale) return;
+    for (const wc of reticulumChatAdminGroupsStaleSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:adminGroupsStale', stale) ===
+        'destroyed'
+      ) {
+        reticulumChatAdminGroupsStaleSubscription.drop(wc);
       }
     }
   });
@@ -5188,6 +5206,17 @@ ipcMain.on('reticulumChat:groupKeyNotice:subscribe', (event) => {
 });
 ipcMain.on('reticulumChat:groupKeyNotice:unsubscribe', (event) => {
   reticulumChatGroupKeyNoticeSubscription.unsubscribe(event.sender);
+});
+ipcMain.on('reticulumChat:adminGroupsStale:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatAdminGroupsStaleSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:adminGroupsStale:unsubscribe', (event) => {
+  reticulumChatAdminGroupsStaleSubscription.unsubscribe(event.sender);
 });
 
 ipcMain.handle(

@@ -298,6 +298,13 @@ type ReticulumNotificationSummary = {
 const RETICULUM_BACKGROUND_PROCESSED_EVENT_TTL_MS = 2 * 60 * 60_000;
 const RETICULUM_BACKGROUND_PROCESSED_EVENT_MAX = 10_000;
 const RETICULUM_DIRECT_NAME_RETRY_DELAY_MS = 5 * 60_000;
+/**
+ * The account's admin groups are read again at once when something says it
+ * may just have been made an admin of a group, at most this often per group.
+ */
+const ADMIN_GROUPS_REREAD_INTERVAL_MS = 30_000;
+/** On focus or when shown again, read again if the last read is this old. */
+const ADMIN_GROUPS_STALE_AFTER_MS = 60_000;
 const authorNameCache = new Map<string, string>();
 
 const getGroupIdFromGroupLike = (group: unknown): number | null => {
@@ -1376,6 +1383,120 @@ export const Group = ({
   const reticulumAdminGroupIds = useMemo(
     () => new Set(getGroupIdsFromGroupLikeList(myGroupsWhereIAmAdmin)),
     [myGroupsWhereIAmAdmin]
+  );
+  const reticulumAdminGroupIdsRef = useRef(reticulumAdminGroupIds);
+  reticulumAdminGroupIdsRef.current = reticulumAdminGroupIds;
+  // The account's admin groups (what main takes its admin status from) are
+  // read every few minutes and on a group list push. When something says the
+  // account may just have been made an admin of a group (the group's own
+  // admin list has it, or main got what only admins' Hubs get), they are
+  // read again at once: at most once per group every
+  // ADMIN_GROUPS_REREAD_INTERVAL_MS (one more read once that passed), and
+  // only for the account that asked (getGroupsWhereIAmAMember ignores an
+  // answer that comes after a switch).
+  const getGroupsWhereIAmAMemberRef = useRef<
+    (groups: any[]) => Promise<boolean>
+  >(async () => false);
+  const adminGroupsRereadRef = useRef({
+    account: '',
+    readAt: 0,
+    lastAt: new Map<string, number>(),
+    timers: new Map<string, number>(),
+  });
+  const adminGroupsRereadState = useCallback((account: string) => {
+    if (adminGroupsRereadRef.current.account !== account) {
+      for (const timer of adminGroupsRereadRef.current.timers.values())
+        window.clearTimeout(timer);
+      adminGroupsRereadRef.current = {
+        account,
+        readAt: 0,
+        lastAt: new Map(),
+        timers: new Map(),
+      };
+    }
+    return adminGroupsRereadRef.current;
+  }, []);
+  const rereadAdminGroups = useCallback(
+    (account: string, key: string) => {
+      const run = (): void => {
+        if (!account || myAddressRef.current !== account) return;
+        const state = adminGroupsRereadState(account);
+        const now = Date.now();
+        const last = state.lastAt.get(key);
+        if (
+          last !== undefined &&
+          now - last < ADMIN_GROUPS_REREAD_INTERVAL_MS
+        ) {
+          if (!state.timers.has(key)) {
+            state.timers.set(
+              key,
+              window.setTimeout(
+                () => {
+                  state.timers.delete(key);
+                  run();
+                },
+                last + ADMIN_GROUPS_REREAD_INTERVAL_MS - now
+              )
+            );
+          }
+          return;
+        }
+        state.lastAt.set(key, now);
+        void getGroupsWhereIAmAMemberRef.current(memberGroupsRef.current || []);
+      };
+      run();
+    },
+    [adminGroupsRereadState]
+  );
+  /** A group's admin list has the account; the admin groups don't (yet). */
+  const rereadAdminGroupsIfListed = useCallback(
+    (account: string, groupId: unknown, addresses: unknown) => {
+      const id = Number(groupId);
+      if (
+        !account ||
+        myAddressRef.current !== account ||
+        !Array.isArray(addresses) ||
+        !addresses.includes(account) ||
+        !Number.isInteger(id) ||
+        id <= 0 ||
+        reticulumAdminGroupIdsRef.current.has(id)
+      )
+        return;
+      rereadAdminGroups(account, String(id));
+    },
+    [rereadAdminGroups]
+  );
+  useEffect(() => {
+    if (!myAddress) return;
+    const account = myAddress;
+    const rereadIfOld = () => {
+      if (document.visibilityState === 'hidden') return;
+      const state = adminGroupsRereadState(account);
+      const lastRead = Math.max(state.readAt, state.lastAt.get('window') ?? 0);
+      if (Date.now() - lastRead < ADMIN_GROUPS_STALE_AFTER_MS) return;
+      rereadAdminGroups(account, 'window');
+    };
+    // Main got what only admins' Hubs get for a group it doesn't take the
+    // account for an admin of.
+    const unsubscribe = window.reticulumChat?.onAdminGroupsStale?.((stale) => {
+      if (stale?.account !== account) return;
+      rereadAdminGroups(account, String(stale.groupId));
+    });
+    window.addEventListener('focus', rereadIfOld);
+    document.addEventListener('visibilitychange', rereadIfOld);
+    return () => {
+      unsubscribe?.();
+      window.removeEventListener('focus', rereadIfOld);
+      document.removeEventListener('visibilitychange', rereadIfOld);
+    };
+  }, [adminGroupsRereadState, myAddress, rereadAdminGroups]);
+  useEffect(
+    () => () => {
+      for (const timer of adminGroupsRereadRef.current.timers.values())
+        window.clearTimeout(timer);
+      adminGroupsRereadRef.current.timers.clear();
+    },
+    []
   );
   const isPrivate = useMemo(() => {
     if (selectedGroup?.groupId === '0') return false;
@@ -2653,11 +2774,19 @@ export const Group = ({
           String(selectedGroupRef.current?.groupId || '') ===
           String(prevGroupId || '');
 
+        const adminsReadFor = myAddressRef.current;
         const { names, addresses, both } =
           adminsFromStorage || (await getGroupAdmins(selectedGroup?.groupId));
         if (!selectedGroupIsCurrent()) return;
         setAdmins(addresses);
         setAdminsWithNames(both);
+        if (!adminsFromStorage) {
+          rereadAdminGroupsIfListed(
+            adminsReadFor,
+            selectedGroup?.groupId,
+            addresses
+          );
+        }
 
         if (!names.length) throw new Error('Network error');
 
@@ -2774,6 +2903,7 @@ export const Group = ({
       setAdminsWithNames,
       setSecretKeyPublishDate,
       reticulumChatEnabled,
+      rereadAdminGroupsIfListed,
     ]
   );
 
@@ -3456,9 +3586,12 @@ export const Group = ({
     processReticulumBackgroundEvent,
   ]);
 
+  const rereadAdminGroupsIfListedRef = useRef(rereadAdminGroupsIfListed);
+  rereadAdminGroupsIfListedRef.current = rereadAdminGroupsIfListed;
   const getAdminsForGroup = useCallback(async (selectedGroup) => {
     try {
       const groupId = selectedGroup?.groupId;
+      const account = myAddressRef.current;
       const { names, addresses, both } = await getGroupAdmins(groupId);
       if (
         String(selectedGroupRef.current?.groupId || '') !==
@@ -3468,6 +3601,7 @@ export const Group = ({
       }
       setAdmins(addresses);
       setAdminsWithNames(both);
+      rereadAdminGroupsIfListedRef.current(account, groupId, addresses);
     } catch (error) {
       console.log(error);
     }
@@ -3657,6 +3791,7 @@ export const Group = ({
             : groupsAsAdmin
         );
         setReticulumAdminGroupsLoadedAddress(requestedAddress);
+        adminGroupsRereadState(requestedAddress).readAt = Date.now();
         return true;
       } catch (error) {
         console.error(
@@ -3673,8 +3808,9 @@ export const Group = ({
         return false;
       }
     },
-    [myAddress, setMyGroupsWhereIAmAdmin]
+    [adminGroupsRereadState, myAddress, setMyGroupsWhereIAmAdmin]
   );
+  getGroupsWhereIAmAMemberRef.current = getGroupsWhereIAmAMember;
 
   useEffect(() => {
     // Handler function for incoming messages

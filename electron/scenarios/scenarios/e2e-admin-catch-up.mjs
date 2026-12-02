@@ -18,15 +18,16 @@
  *   Hub's about his account;
  * - Core lists Bob as an admin; once Alice's kept answer has expired, the next
  *   group digest from Bob's Hub makes hers send him her admin digest. Bob's
- *   window hasn't read his admin list again yet, so his Hub drops it;
+ *   window hasn't read his admin list again yet, so his Hub doesn't act on
+ *   it: it keeps it and asks the window to read the list again;
  * - Bob's window then tells his Hub he is an admin, without the flag that
  *   says its list is confirmed, so his Hub asks Core about him itself.
  *
- * His Hub sends its admin digest to the admins' Hubs it knows; Dave's holds
- * no admin stream (the same tree), Alice's answers with a different one,
- * although it sent him one a moment before (once the minimum interval has
- * passed), and Bob's Hub fetches her admin stream's manifest and events,
- * before it holds the admin key. The key list, handed over later, then opens
+ * His Hub acts on Alice's kept digest and sends its own to the admins' Hubs
+ * it knows; Dave's holds no admin stream (the same tree), Alice's answers
+ * with a different one, although it sent him one a moment before (once the
+ * minimum interval has passed), and Bob's Hub fetches her admin stream's
+ * manifest and events, before it holds the admin key. The key list, handed over later, then opens
  * the message. No later event from Alice is made, and no history page is
  * needed.
  *
@@ -207,7 +208,7 @@ export default {
         (session) => session.audience === 'admin'
       );
     await ctx.check(
-      "Core makes Bob an admin: Alice's Hub tells his before his window knows, and his drops it",
+      "Core makes Bob an admin: Alice's Hub tells his before his window knows, and his keeps it unread",
       async () => {
         // Asked just before the promotion: kept answers say he isn't one.
         await aliceManager.maybeSendAdminDigestToHub(GROUP, bob.presence);
@@ -224,11 +225,22 @@ export default {
           throw new Error("bob's Hub kept no answer about him");
         }
         admins.add(bob.address);
+        const asked = [];
+        bobManager.on('adminGroupsStale', (ask) => asked.push(ask));
         // Alice's kept answer has expired (Core's answers are kept 30 s);
         // the next group digest from Bob's Hub.
         kept.expiresAt = Date.now() - 1;
         await aliceManager.maybeSendAdminDigestToHub(GROUP, bob.presence);
         await ctx.settle(300);
+        if (
+          asked.length !== 1 ||
+          asked[0].groupId !== GROUP ||
+          asked[0].account !== bob.address
+        ) {
+          throw new Error(
+            `his window asked to read his admin groups: ${asked.length}`
+          );
+        }
         const toBob = digests().filter(
           (item) => item.from === alice.presence && item.to === bob.presence
         );
@@ -238,7 +250,7 @@ export default {
         if (adminSyncsAt(bobManager).length > 0) {
           throw new Error("bob's Hub acted on it");
         }
-        return 'sent, dropped';
+        return 'sent, kept unread, his window asked to read his admin groups';
       }
     );
 
@@ -264,12 +276,14 @@ export default {
             `not stored (admin digests ${digests().length}, page requests ${asked})`
           );
         }
-        const fromAlice = digests().filter(
-          (item) => item.from === alice.presence && item.to === bob.presence
-        );
-        if (fromAlice.length < 2) {
+        // Alice's Hub still answers his (once the minimum interval passed).
+        const fromAlice = () =>
+          digests().filter(
+            (item) => item.from === alice.presence && item.to === bob.presence
+          );
+        if (!(await waitFor(ctx, () => fromAlice().length >= 2))) {
           throw new Error(
-            `admin digests from Alice's: ${fromAlice.length} (no answer)`
+            `admin digests from Alice's: ${fromAlice().length} (no answer)`
           );
         }
         return `stored; admin digests ${digests().length}, page requests ${asked}`;
