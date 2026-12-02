@@ -92,6 +92,16 @@ export async function reusableGet(endpoint) {
   return data;
 }
 
+/** The node's own copy of a transaction it holds, or null if not read. */
+async function transactionOnNode(signature) {
+  try {
+    const tx = await reusableGet(`/transactions/signature/${signature}`);
+    return tx?.signature === signature ? tx : null;
+  } catch {
+    return null;
+  }
+}
+
 async function reusablePost(endpoint, _body) {
   // const validApi = await findUsableApi();
   const url = await createEndpoint(endpoint);
@@ -317,22 +327,24 @@ export const publishData = async ({
         { identifier, name: registeredName, service }
       );
     } catch (error) {
+      if (!isAlreadyOnNode(error)) throw error;
       // An earlier try reached the node and its answer was lost: the
       // transaction is there all the same (its signature is the last 64
-      // bytes signed), so the ongoing transactions window shows it. It names
-      // the account whose key signed it, as the node's answer does, so it
-      // goes only on that account's list, and when it was first sent.
-      if (isAlreadyOnNode(error))
-        noteSentTransaction({
-          type: 'ARBITRARY',
-          signature: Base58.encode(bytes.slice(-64)),
-          creatorAddress: publicKeyToAddress(publicKey),
-          timestamp: sentAt,
-          name: registeredName,
-          service,
-          identifier,
-        });
-      throw error;
+      // bytes signed), so the publish is done, as it would be with that
+      // answer. The node's own copy takes its place. If it can't be read,
+      // what was signed does: the account whose key signed it (so it goes
+      // only on that account's list in the window) and when it was first
+      // sent.
+      const signature = Base58.encode(bytes.slice(-64));
+      answer = (await transactionOnNode(signature)) ?? {
+        type: 'ARBITRARY',
+        signature,
+        creatorAddress: publicKeyToAddress(publicKey),
+        timestamp: sentAt,
+        name: registeredName,
+        service,
+        identifier,
+      };
     }
     // Taken by the node: into the ongoing transactions window.
     noteSentTransaction(answer);

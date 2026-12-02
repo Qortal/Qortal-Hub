@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // publishData against a fake node: once the node takes the QDN transaction,
 // it is announced to Hub's ongoing transactions window.
@@ -100,63 +100,103 @@ describe('a QDN publish the node took', () => {
 });
 
 describe('a QDN publish whose first answer was lost', () => {
-  it('is still announced once the node says it already has it', async () => {
+  // The node takes the transaction, its answer is lost on the way, and the
+  // try 25 seconds later hears that the node already has it. `copy` is the
+  // node's answer for the transaction by its signature, if it gives one.
+  let tries = 0;
+  const stubLostAnswer = (copy?: (signature: string) => object) => {
+    tries = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = String(url).slice(NODE.length);
+        if (path.startsWith('/names/'))
+          return new Response(JSON.stringify({ name: 'Publisher' }));
+        if (path.startsWith('/arbitrary/'))
+          return new Response(Base58.encode(new Uint8Array([1, 2, 3, 4])));
+        if (path === '/transactions/convert')
+          return new Response(Base58.encode(new Uint8Array([5, 6, 7, 8])));
+        if (path.startsWith('/transactions/process')) {
+          tries += 1;
+          if (tries === 1)
+            return new Response('<html>504 Gateway Time-out</html>', {
+              status: 504,
+            });
+          return new Response(
+            JSON.stringify({
+              error: 312,
+              message:
+                'transaction invalid: transaction already exists (TRANSACTION_ALREADY_EXISTS)',
+            }),
+            { status: 400 }
+          );
+        }
+        if (copy && path.startsWith('/transactions/signature/'))
+          return new Response(
+            JSON.stringify(copy(path.slice('/transactions/signature/'.length)))
+          );
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+  };
+  /** The publish's outcome, once the try after the lost answer is made. */
+  const publishThroughLostAnswer = async () => {
+    const outcome = publish().then(
+      (value) => ({ published: true as const, value }),
+      (error: unknown) => ({ published: false as const, error })
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    return await outcome;
+  };
+  const announcedTx = () =>
+    vi
+      .mocked(executeEvent)
+      .mock.calls.find(([event]) => event === SENT_TRANSACTION_EVENT)?.[1]?.tx;
+
+  beforeEach(() => {
     vi.useFakeTimers();
-    try {
-      let tries = 0;
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string) => {
-          const path = String(url).slice(NODE.length);
-          if (path.startsWith('/names/'))
-            return new Response(JSON.stringify({ name: 'Publisher' }));
-          if (path.startsWith('/arbitrary/'))
-            return new Response(Base58.encode(new Uint8Array([1, 2, 3, 4])));
-          if (path === '/transactions/convert')
-            return new Response(Base58.encode(new Uint8Array([5, 6, 7, 8])));
-          if (path.startsWith('/transactions/process')) {
-            tries += 1;
-            if (tries === 1)
-              return new Response('<html>504 Gateway Time-out</html>', {
-                status: 504,
-              });
-            return new Response(
-              JSON.stringify({
-                error: 312,
-                message:
-                  'transaction invalid: transaction already exists (TRANSACTION_ALREADY_EXISTS)',
-              }),
-              { status: 400 }
-            );
-          }
-          throw new Error(`unexpected request ${url}`);
-        })
-      );
-      const sentAt = Date.now();
-      const done = publish().catch((error) => error);
-      await vi.advanceTimersByTimeAsync(30_000);
-      await done;
-      expect(tries).toBe(2);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is published, with the node’s own copy as its answer', async () => {
+    const copyOf = (signature: string) => ({
+      ...TAKEN,
+      signature,
+      creatorAddress: publicKeyToAddress(pair.publicKey),
+      timestamp: 1_700_000_000_000,
+      fee: '0.01000000',
+    });
+    stubLostAnswer(copyOf);
+    const outcome = await publishThroughLostAnswer();
+    expect(tries).toBe(2);
+    // Not a failure: trying again would be a second transaction and fee.
+    expect(outcome).toEqual({
+      published: true,
+      value: copyOf(announcedTx()?.signature),
+    });
+    expect(announcedTx()).toEqual(copyOf(announcedTx()?.signature));
+  });
+
+  it('is published and announced as it was signed when the copy can’t be read', async () => {
+    stubLostAnswer();
+    const sentAt = Date.now();
+    const outcome = await publishThroughLostAnswer();
+    expect(tries).toBe(2);
+    expect(outcome).toEqual({ published: true, value: announcedTx() });
+    expect(announcedTx()).toEqual({
+      type: 'ARBITRARY',
+      name: 'Publisher',
+      service: 'BLOG_POST',
+      identifier: 'post-1',
+      signature: expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{86,90}$/),
+      // Whose it is: the account whose key signed it.
+      creatorAddress: publicKeyToAddress(pair.publicKey),
       // When it was first sent, not when the node said it already had it.
-      const announced = vi
-        .mocked(executeEvent)
-        .mock.calls.find(([event]) => event === SENT_TRANSACTION_EVENT);
-      const timestamp = Number(announced?.[1]?.tx?.timestamp);
-      expect(timestamp).toBeGreaterThanOrEqual(sentAt);
-      expect(timestamp).toBeLessThan(sentAt + 25_000);
-      expect(executeEvent).toHaveBeenCalledWith(SENT_TRANSACTION_EVENT, {
-        tx: expect.objectContaining({
-          type: 'ARBITRARY',
-          name: 'Publisher',
-          service: 'BLOG_POST',
-          identifier: 'post-1',
-          signature: expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{86,90}$/),
-          // Whose it is: the account whose key signed it.
-          creatorAddress: publicKeyToAddress(pair.publicKey),
-        }),
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+      timestamp: expect.any(Number),
+    });
+    expect(announcedTx()?.timestamp).toBeGreaterThanOrEqual(sentAt);
+    expect(announcedTx()?.timestamp).toBeLessThan(sentAt + 25_000);
   });
 });
