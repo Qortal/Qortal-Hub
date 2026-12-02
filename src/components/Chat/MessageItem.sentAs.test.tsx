@@ -1,5 +1,11 @@
 import { ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { createContext } from 'react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,13 +46,14 @@ const renderMessage = (
   message: Record<string, unknown>,
   reply: Record<string, unknown> | null = null,
   reactions: Record<string, Array<Record<string, unknown>>> | null = null,
-  replyExpiredMeta: Record<string, unknown> | null = null
+  replyExpiredMeta: Record<string, unknown> | null = null,
+  handleReaction = vi.fn()
 ) =>
   render(
     <Provider store={createStore()}>
       <ThemeProvider theme={lightTheme}>
         <MessageItem
-          handleReaction={vi.fn()}
+          handleReaction={handleReaction}
           isLast={false}
           isPrivate={false}
           isShowingAsReply={false}
@@ -212,5 +219,111 @@ describe('a group reaction sent as another of its sender’s names', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await within(reactors).findByText('Primary Name')).toBeTruthy();
     expect(within(reactors).queryByText('Unknown Name')).toBeNull();
+  });
+});
+
+describe('who reacted, shown on hover over a reaction chip', () => {
+  const READER = 'QReaderAddress00000000000000000000';
+  const OTHER = 'QOtherAddress0000000000000000000';
+
+  beforeEach(() => {
+    resetSentAsNameCache();
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const readersMessage = {
+    sender: READER,
+    senderName: 'Reader',
+    signature: 'sig-9',
+    text: '<p>my post</p>',
+    timestamp: 1_700_000_000_000,
+  };
+
+  const chipOf = (emoji: string) =>
+    screen
+      .getAllByRole('button')
+      .find((element) => element.textContent?.startsWith(emoji)) as HTMLElement;
+
+  /** Hovers the chip; resolves to the tooltip it opens. */
+  const hover = async (chip: HTMLElement) => {
+    fireEvent.mouseOver(chip);
+    await waitFor(
+      () => expect(chip.getAttribute('aria-describedby')).toBeTruthy(),
+      { timeout: 5_000 }
+    );
+    return document.getElementById(
+      chip.getAttribute('aria-describedby') as string
+    ) as HTMLElement;
+  };
+
+  const lines = (tooltip: HTMLElement) =>
+    Array.from(tooltip.querySelectorAll('span > span')).map(
+      (line) => line.textContent
+    );
+
+  it('names the account as You first, then the others by the name Core confirms', async () => {
+    renderMessage(readersMessage, null, {
+      '👍': [
+        { sender: OTHER, senderName: 'Other Primary', asName: 'Unknown Name' },
+        { sender: SENDER, senderName: 'Primary Name', asName: 'Second Name' },
+        { sender: READER, senderName: 'Reader' },
+      ],
+    });
+
+    const tooltip = await hover(chipOf('👍'));
+
+    await waitFor(() =>
+      expect(lines(tooltip)).toEqual(['You', 'Other Primary', 'Second Name'])
+    );
+    expect(tooltip.textContent).not.toContain('Primary Name');
+    expect(tooltip.textContent).not.toContain('Unknown Name');
+  });
+
+  it('names the first ten and counts the rest', async () => {
+    const others = Array.from({ length: 12 }, (_, index) => ({
+      sender: `QReactor${String(index).padStart(24, '0')}`,
+      senderName: `Reactor ${index + 1}`,
+    }));
+    renderMessage(readersMessage, null, {
+      '🎉': [...others, { sender: READER, senderName: 'Reader' }],
+    });
+
+    const tooltip = await hover(chipOf('🎉'));
+
+    expect(lines(tooltip)).toEqual([
+      'You',
+      ...others.slice(0, 9).map((item) => item.senderName),
+      'and 3 more',
+    ]);
+  });
+
+  it('gives way to the list a right-click opens; a click still toggles the reaction', async () => {
+    const handleReaction = vi.fn();
+    renderMessage(
+      readersMessage,
+      null,
+      { '👍': [{ sender: READER, senderName: 'Reader' }] },
+      null,
+      handleReaction
+    );
+    const chip = chipOf('👍');
+    await hover(chip);
+
+    fireEvent.click(chip);
+    expect(handleReaction).toHaveBeenCalledWith(
+      '👍',
+      expect.objectContaining({ signature: 'sig-9' }),
+      false
+    );
+
+    fireEvent.contextMenu(chip);
+    expect(screen.getByRole('list')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(chip.getAttribute('aria-describedby')).toBeNull()
+    );
   });
 });

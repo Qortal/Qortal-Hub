@@ -901,6 +901,10 @@
     "open_failed": "Käyttöjärjestelmä ei voinut avata tätä tiedostoa.",
     "open_file": "Avaa tiedosto",
     "quick_reactions": "Pikareaktiot",
+    "reactors": {
+      "more": "ja vielä {{number}}",
+      "you": "Sinä"
+    },
     "replied_to_deleted": "Vastasi poistettuun viestiin",
     "replying_to_you": "Vastaa sinulle",
     "try_again": "Yritä uudelleen",

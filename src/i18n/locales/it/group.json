@@ -901,6 +901,10 @@
     "open_failed": "Il sistema operativo non è riuscito ad aprire questo file.",
     "open_file": "Apri file",
     "quick_reactions": "Reazioni rapide",
+    "reactors": {
+      "more": "e altri {{number}}",
+      "you": "Tu"
+    },
     "replied_to_deleted": "Ha risposto a un messaggio eliminato",
     "replying_to_you": "Ti sta rispondendo",
     "try_again": "Riprova",

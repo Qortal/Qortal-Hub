@@ -901,6 +901,10 @@
     "open_failed": "Операционная система не смогла открыть этот файл.",
     "open_file": "Открыть файл",
     "quick_reactions": "Быстрые реакции",
+    "reactors": {
+      "more": "и ещё {{number}}",
+      "you": "Вы"
+    },
     "replied_to_deleted": "Ответил на удалённое сообщение",
     "replying_to_you": "Отвечает вам",
     "try_again": "Повторить",

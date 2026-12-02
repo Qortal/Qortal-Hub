@@ -901,6 +901,10 @@
     "open_failed": "Das Betriebssystem konnte diese Datei nicht öffnen.",
     "open_file": "Datei öffnen",
     "quick_reactions": "Schnellreaktionen",
+    "reactors": {
+      "more": "und {{number}} weitere",
+      "you": "Du"
+    },
     "replied_to_deleted": "Hat auf eine gelöschte Nachricht geantwortet",
     "replying_to_you": "Antwortet dir",
     "try_again": "Erneut versuchen",

@@ -901,6 +901,10 @@
     "open_failed": "تعذّر على نظام التشغيل فتح هذا الملف.",
     "open_file": "فتح الملف",
     "quick_reactions": "تفاعلات سريعة",
+    "reactors": {
+      "more": "و{{number}} آخرون",
+      "you": "أنت"
+    },
     "replied_to_deleted": "ردّ على رسالة محذوفة",
     "replying_to_you": "يردّ عليك",
     "try_again": "حاول مرة أخرى",

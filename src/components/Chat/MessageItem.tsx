@@ -301,20 +301,26 @@ const UserBadge = memo(({ userInfo }) => {
   );
 });
 
+type Reactor = ReactionsMap[string][number];
+
 /**
- * Someone in a reaction's list, under the name they reacted as once Core
- * confirms they own it, like their messages.
+ * A reactor's name: the name they reacted as once Core confirms they own it,
+ * like their messages, and otherwise their primary name.
  */
-const ReactorListItem = ({
-  reaction,
-}: {
-  reaction: ReactionsMap[string][number];
-}) => {
-  const theme = useTheme();
+const useReactorName = (reaction: Reactor) => {
   const reactor = useMessageSentAs(reaction);
-  const hasUnsafeReactionName = Boolean(
-    reactor.senderName && hasInvisibleCharacters(reactor.senderName)
-  );
+  return {
+    name: reactor.senderName || reactor.sender,
+    unsafe: Boolean(
+      reactor.senderName && hasInvisibleCharacters(reactor.senderName)
+    ),
+  };
+};
+
+/** Someone in a reaction's list. */
+const ReactorListItem = ({ reaction }: { reaction: Reactor }) => {
+  const theme = useTheme();
+  const { name, unsafe: hasUnsafeReactionName } = useReactorName(reaction);
 
   return (
     <ListItem
@@ -329,7 +335,7 @@ const ReactorListItem = ({
       }}
     >
       <ListItemText
-        primary={reactor.senderName || reactor.sender}
+        primary={name}
         primaryTypographyProps={{
           sx: {
             fontSize: '14px',
@@ -346,6 +352,72 @@ const ReactorListItem = ({
         sx={{ py: '8px', px: '12px' }}
       />
     </ListItem>
+  );
+};
+
+/** Reactors a reaction chip's tooltip names; the rest are counted. */
+const REACTORS_NAMED_ON_HOVER = 10;
+
+const ReactorOnHover = ({ reaction }: { reaction: Reactor }) => {
+  const theme = useTheme();
+  const { name, unsafe } = useReactorName(reaction);
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: 'block',
+        ...(unsafe
+          ? {
+              textDecorationLine: 'line-through',
+              textDecorationThickness: '2px',
+              textDecorationColor: theme.palette.error.main,
+            }
+          : {}),
+      }}
+    >
+      {name}
+    </Box>
+  );
+};
+
+/**
+ * Who reacted, as a reaction chip shows them on hover and keyboard focus:
+ * the account itself first, as "You", then the others by name, and how many
+ * more there are past the first few.
+ */
+const ReactorsOnHover = ({
+  myAddress,
+  reactors,
+}: {
+  myAddress: string;
+  reactors: Reactor[];
+}) => {
+  const { t } = useTranslation(['group']);
+  const isOwn = (item: Reactor) =>
+    Boolean(myAddress) && item?.sender === myAddress;
+  const reactedMyself = reactors.some(isOwn);
+  const others = reactors.filter((item) => !isOwn(item));
+  const named = others.slice(
+    0,
+    REACTORS_NAMED_ON_HOVER - (reactedMyself ? 1 : 0)
+  );
+  const more = others.length - named.length;
+  return (
+    <Box component="span" sx={{ display: 'block' }}>
+      {reactedMyself && (
+        <Box component="span" sx={{ display: 'block' }}>
+          {t('group:message_item.reactors.you')}
+        </Box>
+      )}
+      {named.map((item, index) => (
+        <ReactorOnHover key={item?.sender || index} reaction={item} />
+      ))}
+      {more > 0 && (
+        <Box component="span" sx={{ display: 'block' }}>
+          {t('group:message_item.reactors.more', { number: more })}
+        </Box>
+      )}
+    </Box>
   );
 };
 
@@ -4019,57 +4091,77 @@ export const MessageItemComponent = ({
                     const isMine = !!reactions[reaction]?.find(
                       (item) => item?.sender === myAddress
                     );
+                    // Right-click opens the full list; the tooltip gives way.
+                    const isListOpen =
+                      Boolean(anchorEl) && selectedReaction === reaction;
                     return (
-                      <ButtonBase
+                      <Tooltip
                         key={reaction}
-                        sx={{
-                          background: isMine
-                            ? `${theme.palette.primary.main}22`
-                            : theme.palette.background.surface,
-                          border: '1px solid',
-                          borderColor: isMine
-                            ? theme.palette.primary.main
-                            : theme.palette.divider,
-                          borderRadius: '14px',
-                          height: '28px',
-                          minWidth: '44px',
-                          padding: '0 10px',
-                          transition:
-                            'background-color 0.1s ease, border-color 0.1s ease',
-                          '&:hover': {
-                            backgroundColor: theme.palette.action.hover,
-                          },
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleReaction(reaction, message, !isMine);
-                        }}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setAnchorEl(event.currentTarget);
-                          setSelectedReaction(reaction);
-                        }}
+                        describeChild
+                        // On touch, a long press opens the list, as before.
+                        disableTouchListener
+                        placement="top"
+                        title={
+                          isListOpen ? (
+                            ''
+                          ) : (
+                            <ReactorsOnHover
+                              myAddress={myAddress}
+                              reactors={reactions[reaction] || []}
+                            />
+                          )
+                        }
                       >
-                        <span style={{ fontSize: '14px', lineHeight: 1 }}>
-                          {reaction}
-                        </span>
-                        {numberOfReactions > 1 && (
-                          <Typography
-                            sx={{
-                              color: isMine
-                                ? theme.palette.primary.main
-                                : theme.palette.text.secondary,
-                              fontFamily: 'Inter',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              marginLeft: '4px',
-                            }}
-                          >
-                            {numberOfReactions}
-                          </Typography>
-                        )}
-                      </ButtonBase>
+                        <ButtonBase
+                          sx={{
+                            background: isMine
+                              ? `${theme.palette.primary.main}22`
+                              : theme.palette.background.surface,
+                            border: '1px solid',
+                            borderColor: isMine
+                              ? theme.palette.primary.main
+                              : theme.palette.divider,
+                            borderRadius: '14px',
+                            height: '28px',
+                            minWidth: '44px',
+                            padding: '0 10px',
+                            transition:
+                              'background-color 0.1s ease, border-color 0.1s ease',
+                            '&:hover': {
+                              backgroundColor: theme.palette.action.hover,
+                            },
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleReaction(reaction, message, !isMine);
+                          }}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setAnchorEl(event.currentTarget);
+                            setSelectedReaction(reaction);
+                          }}
+                        >
+                          <span style={{ fontSize: '14px', lineHeight: 1 }}>
+                            {reaction}
+                          </span>
+                          {numberOfReactions > 1 && (
+                            <Typography
+                              sx={{
+                                color: isMine
+                                  ? theme.palette.primary.main
+                                  : theme.palette.text.secondary,
+                                fontFamily: 'Inter',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                marginLeft: '4px',
+                              }}
+                            >
+                              {numberOfReactions}
+                            </Typography>
+                          )}
+                        </ButtonBase>
+                      </Tooltip>
                     );
                   })}
                 </Box>
