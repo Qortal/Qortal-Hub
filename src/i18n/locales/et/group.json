@@ -786,6 +786,7 @@
       "group_promotion": "reklaami avaldamine ebaõnnestus. Palun proovi uuesti",
       "group_secret_key": "rühma salavõtit ei saa kätte",
       "name_required": "palun anna nimi",
+      "no_admin_names": "selle rühma ühelgi administraatoril pole registreeritud nime, seega pole rühmal võtmefaili",
       "notify_admins": "proovi teavitada administraatorit allolevast administraatorite nimekirjast:",
       "qortals_required": "sõnumi saatmiseks vajad sa vähemalt {{ quantity }} QORT-i",
       "thread_id": "ei suuda teema ID-d leida",

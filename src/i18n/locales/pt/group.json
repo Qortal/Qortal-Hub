@@ -786,6 +786,7 @@
       "group_promotion": "erro ao publicar a promoção. Por favor, tente novamente",
       "group_secret_key": "não é possível obter a chave secreta do grupo",
       "name_required": "por favor, forneça um nome",
+      "no_admin_names": "nenhum administrador deste grupo tem um nome registrado, então ele não tem arquivo de chaves",
       "notify_admins": "tente notificar um administrador da lista abaixo:",
       "qortals_required": "você precisa de pelo menos {{ quantity }} QORTs para enviar uma mensagem",
       "thread_id": "não foi possível localizar o ID do tópico",
