@@ -119,6 +119,7 @@
     "composer_admins_only": "Message aux admins (seuls les admins le verront)",
     "seal_failed": "Impossible de chiffrer ceci, il n'a donc pas été envoyé.",
     "send_wait": {
+      "awaiting_admin_key": "La nouvelle clé des admins n'est pas arrivée à temps, rien n'a donc été envoyé.",
       "awaiting_key": "La nouvelle clé du groupe n'est pas arrivée à temps, rien n'a donc été envoyé.",
       "check_failed": "Impossible de vérifier la clé du groupe, rien n'a donc été envoyé.",
       "checking": "Hub récupère encore la clé du groupe, rien n'a donc été envoyé. Réessayez dans un instant.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Vous pourrez lire et écrire ici dès qu'un admin vous aura ajouté à la clé du groupe.",
     "notice": {
+      "awaiting_admin_key": "Récupération de la nouvelle clé des admins…",
       "awaiting_key": "Récupération de la nouvelle clé du groupe…",
       "check_failed": "Impossible de vérifier la clé du groupe, les messages ne peuvent donc pas encore être envoyés ici.",
       "checking": "Vérification de la clé du groupe…",

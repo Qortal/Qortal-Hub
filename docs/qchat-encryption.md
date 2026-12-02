@@ -802,7 +802,9 @@ How a Hub sends Reticulum Q-Chat events in a private group
   doesn't hold yet (it is reloading after a group switch) waits as well,
   since its read mode isn't known. After a key notice
   names a newer key, new messages wait up to 2 minutes for it ("Getting the
-  new group key…"), then go with the newest key held. A member whom the
+  new group key…", or "Getting the new admin key…" for an admins-only
+  message, and if the send's own wait runs out first, that key "didn't
+  arrive in time"), then go with the newest key held. A member whom the
   newest key file doesn't name can't send: the newest key isn't known to it
   (the loader sets no sending key then), so it waits with "Notify the
   admins". With the send switch on this holds whether or not the group is

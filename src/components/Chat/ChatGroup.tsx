@@ -4938,7 +4938,15 @@ export const ChatGroup = ({
         });
       } catch (error) {
         if (isGroupSendWaitError(error)) {
-          throw new Error(t(`group:chat_e2e.send_wait.${error.reason}`));
+          // An admins-only event waited for a newer admin key, not the
+          // group key.
+          throw new Error(
+            t(
+              wantScope === 'a' && error.reason === 'awaiting_key'
+                ? 'group:chat_e2e.send_wait.awaiting_admin_key'
+                : `group:chat_e2e.send_wait.${error.reason}`
+            )
+          );
         }
         throw error;
       }

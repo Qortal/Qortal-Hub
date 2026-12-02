@@ -119,6 +119,7 @@
     "composer_admins_only": "Nachricht an die Admins (nur Admins sehen sie)",
     "seal_failed": "Das konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
     "send_wait": {
+      "awaiting_admin_key": "Der neue Admin-Schlüssel kam nicht rechtzeitig an, daher wurde nichts gesendet.",
       "awaiting_key": "Der neue Gruppenschlüssel kam nicht rechtzeitig an, daher wurde nichts gesendet.",
       "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher wurde nichts gesendet.",
       "checking": "Hub holt noch den Gruppenschlüssel, daher wurde nichts gesendet. Versuche es gleich noch einmal.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Du kannst hier lesen und schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
     "notice": {
+      "awaiting_admin_key": "Der neue Admin-Schlüssel wird geholt…",
       "awaiting_key": "Der neue Gruppenschlüssel wird geholt…",
       "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher können hier noch keine Nachrichten gesendet werden.",
       "checking": "Gruppenschlüssel wird geprüft…",

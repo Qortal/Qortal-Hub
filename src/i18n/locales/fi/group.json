@@ -119,6 +119,7 @@
     "composer_admins_only": "Viesti ylläpitäjille (vain ylläpitäjät näkevät sen)",
     "seal_failed": "Tätä ei voitu salata, joten sitä ei lähetetty.",
     "send_wait": {
+      "awaiting_admin_key": "Ylläpitäjien uusi avain ei saapunut ajoissa, joten mitään ei lähetetty.",
       "awaiting_key": "Uusi ryhmäavain ei saapunut ajoissa, joten mitään ei lähetetty.",
       "check_failed": "Ryhmäavainta ei voitu tarkistaa, joten mitään ei lähetetty.",
       "checking": "Hub hakee vielä ryhmäavainta, joten mitään ei lähetetty. Yritä hetken päästä uudelleen.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Voit lukea ja kirjoittaa täällä, kun ylläpitäjä lisää sinut ryhmän avaimeen.",
     "notice": {
+      "awaiting_admin_key": "Haetaan ylläpitäjien uutta avainta…",
       "awaiting_key": "Haetaan ryhmän uutta avainta…",
       "check_failed": "Ryhmän avainta ei voitu tarkistaa, joten täällä ei voi vielä lähettää viestejä.",
       "checking": "Tarkistetaan ryhmän avainta…",

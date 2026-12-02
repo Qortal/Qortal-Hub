@@ -220,8 +220,10 @@ describe("the wait while the newest key is a former admin's", () => {
   });
 });
 
-describe('the notices of a message that must be sealed', () => {
+describe("the notices of a message that must be sealed, and of the admin key's wait", () => {
   const KEYS = [
+    'chat_e2e.send_wait.awaiting_admin_key',
+    'chat_e2e_ui.notice.awaiting_admin_key',
     'chat_e2e_ui.notice.not_encrypted_admins_only',
     'chat_e2e_ui.notice.not_encrypted_target',
   ];

@@ -119,6 +119,7 @@
     "composer_admins_only": "Message the admins (only admins will see it)",
     "seal_failed": "This couldn't be encrypted, so it wasn't sent.",
     "send_wait": {
+      "awaiting_admin_key": "The new admin key didn't arrive in time, so nothing was sent.",
       "awaiting_key": "The new group key didn't arrive in time, so nothing was sent.",
       "check_failed": "Couldn't check the group key, so nothing was sent.",
       "checking": "Hub is still getting the group key, so nothing was sent. Try again in a moment.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "You'll be able to read and write here once an admin adds you to the group key.",
     "notice": {
+      "awaiting_admin_key": "Getting the new admin key…",
       "awaiting_key": "Getting the new group key…",
       "check_failed": "Couldn't check the group key, so messages can't be sent here yet.",
       "checking": "Checking the group key…",

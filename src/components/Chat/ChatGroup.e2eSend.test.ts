@@ -878,6 +878,43 @@ describe('ChatGroup seal point', () => {
     });
   });
 
+  it.each([
+    [
+      'an admins-only message',
+      true,
+      'group:chat_e2e.send_wait.awaiting_admin_key',
+    ],
+    ['a message', false, 'group:chat_e2e.send_wait.awaiting_key'],
+  ])(
+    "says which newer key didn't arrive in time for %s",
+    async (_label, adminsOnly, text) => {
+      holdKey('g', 3, GROUP_KEY);
+      holdKey('a', 1, ADMIN_KEY);
+      const until = Date.now() + 120_000;
+      const mock = publisher({
+        keyState: {
+          g: covered({ awaitingKey: { keyNumber: 4, until } }),
+          a: covered({ keyNumber: 1, awaitingKey: { keyNumber: 2, until } }),
+        },
+      });
+      // The send's own cap on the wait (130 s), made short.
+      const publish = lift('publishReticulumGroupChatEvent', {
+        ...mock.scope,
+        resolveGroupSendPlan: (
+          options: Parameters<typeof resolveGroupSendPlan>[0]
+        ) => resolveGroupSendPlan({ ...options, maxWaitMs: 30 }),
+      });
+      await expect(
+        publish({
+          payload: '{"messageText":"x"}',
+          eventType: 'message',
+          adminsOnly,
+        })
+      ).rejects.toThrow(text);
+      expect(mock.reserveAuthorSequence).not.toHaveBeenCalled();
+    }
+  );
+
   it('stays plain in a group that does not encrypt, as today', async () => {
     const setups: Setup[] = [
       { isPrivate: false },

@@ -119,6 +119,7 @@
     "composer_admins_only": "发给管理员的消息（只有管理员能看到）",
     "seal_failed": "无法加密，因此未发送。",
     "send_wait": {
+      "awaiting_admin_key": "新的管理员密钥未及时到达，因此未发送任何内容。",
       "awaiting_key": "新的群组密钥未及时到达，因此未发送任何内容。",
       "check_failed": "无法检查群组密钥，因此未发送任何内容。",
       "checking": "Hub 仍在获取群组密钥，因此未发送任何内容。请稍后再试。",
@@ -149,6 +150,7 @@
     },
     "not_covered": "管理员把你加入群组密钥后，你就可以在这里阅读和发送消息。",
     "notice": {
+      "awaiting_admin_key": "正在获取新的管理员密钥…",
       "awaiting_key": "正在获取新的群组密钥…",
       "check_failed": "无法检查群组密钥，因此暂时无法在这里发送消息。",
       "checking": "正在检查群组密钥…",

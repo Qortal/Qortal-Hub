@@ -119,6 +119,7 @@
     "composer_admins_only": "Messaggio agli amministratori (solo gli amministratori lo vedranno)",
     "seal_failed": "Non è stato possibile cifrarlo, quindi non è stato inviato.",
     "send_wait": {
+      "awaiting_admin_key": "La nuova chiave degli amministratori non è arrivata in tempo, quindi non è stato inviato nulla.",
       "awaiting_key": "La nuova chiave del gruppo non è arrivata in tempo, quindi non è stato inviato nulla.",
       "check_failed": "Impossibile verificare la chiave del gruppo, quindi non è stato inviato nulla.",
       "checking": "Hub sta ancora ottenendo la chiave del gruppo, quindi non è stato inviato nulla. Riprova tra un momento.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Potrai leggere e scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
     "notice": {
+      "awaiting_admin_key": "Recupero della nuova chiave degli amministratori…",
       "awaiting_key": "Recupero della nuova chiave del gruppo…",
       "check_failed": "Impossibile verificare la chiave del gruppo, quindi qui non si possono ancora inviare messaggi.",
       "checking": "Verifica della chiave del gruppo…",

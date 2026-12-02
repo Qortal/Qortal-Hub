@@ -97,7 +97,12 @@ export function GroupE2eComposerNotice({
       break;
     case 'awaiting_key':
       busy = true;
-      text = t('group:chat_e2e_ui.notice.awaiting_key');
+      // An admins-only message waits for the newer admin key.
+      text = t(
+        scope === 'a'
+          ? 'group:chat_e2e_ui.notice.awaiting_admin_key'
+          : 'group:chat_e2e_ui.notice.awaiting_key'
+      );
       break;
     case 'check_failed':
       warning = true;

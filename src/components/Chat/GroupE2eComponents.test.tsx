@@ -139,6 +139,25 @@ describe('GroupE2eComposerNotice', () => {
   );
 
   it.each([
+    ['a', 'Getting the new admin key…'],
+    ['g', 'Getting the new group key…'],
+  ] as const)(
+    'names the key a newer key wait is for (scope %s)',
+    async (scope, text) => {
+      await show(
+        <GroupE2eComposerNotice
+          groupId={GROUP}
+          isAdmin
+          reason="awaiting_key"
+          scope={scope}
+        />
+      );
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.queryByRole('button')).toBeNull();
+    }
+  );
+
+  it.each([
     [
       'a',
       "This group isn't encrypted, so admins-only messages can't be sent here.",

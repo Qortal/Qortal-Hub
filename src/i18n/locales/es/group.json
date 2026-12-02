@@ -119,6 +119,7 @@
     "composer_admins_only": "Mensaje a los admins (solo los admins lo verán)",
     "seal_failed": "No se pudo cifrar, así que no se envió.",
     "send_wait": {
+      "awaiting_admin_key": "La nueva clave de admins no llegó a tiempo, así que no se envió nada.",
       "awaiting_key": "La nueva clave del grupo no llegó a tiempo, así que no se envió nada.",
       "check_failed": "No se pudo comprobar la clave del grupo, así que no se envió nada.",
       "checking": "Hub aún está obteniendo la clave del grupo, así que no se envió nada. Inténtalo de nuevo en un momento.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Podrás leer y escribir aquí cuando un admin te añada a la clave del grupo.",
     "notice": {
+      "awaiting_admin_key": "Obteniendo la nueva clave de admins…",
       "awaiting_key": "Obteniendo la nueva clave del grupo…",
       "check_failed": "No se pudo comprobar la clave del grupo, así que aún no se pueden enviar mensajes aquí.",
       "checking": "Comprobando la clave del grupo…",

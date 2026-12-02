@@ -119,6 +119,7 @@
     "composer_admins_only": "Sõnum administraatoritele (näevad ainult administraatorid)",
     "seal_failed": "Seda ei õnnestunud krüpteerida, seega seda ei saadetud.",
     "send_wait": {
+      "awaiting_admin_key": "Uus administraatorite võti ei jõudnud õigel ajal kohale, seega midagi ei saadetud.",
       "awaiting_key": "Uus rühmavõti ei jõudnud õigel ajal kohale, seega midagi ei saadetud.",
       "check_failed": "Rühmavõtit ei õnnestunud kontrollida, seega midagi ei saadetud.",
       "checking": "Hub hangib veel rühmavõtit, seega midagi ei saadetud. Proovi hetke pärast uuesti.",
@@ -149,6 +150,7 @@
     },
     "not_covered": "Saad siin lugeda ja kirjutada, kui administraator lisab sind rühma võtmesse.",
     "notice": {
+      "awaiting_admin_key": "Uue administraatorite võtme hankimine…",
       "awaiting_key": "Uue rühma võtme hankimine…",
       "check_failed": "Rühma võtit ei õnnestunud kontrollida, seega ei saa siin veel sõnumeid saata.",
       "checking": "Rühma võtme kontrollimine…",
