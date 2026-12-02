@@ -162,6 +162,8 @@
       "no_file": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Puedes crear la clave del grupo o volver a buscarla.",
       "no_file_member": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Un admin tiene que crearla.",
       "not_covered": "Podrás escribir aquí cuando un admin te añada a la clave del grupo.",
+      "not_encrypted_admins_only": "Este grupo no está cifrado, así que aquí no se pueden enviar mensajes solo para admins.",
+      "not_encrypted_target": "Este grupo no está cifrado ahora, así que aquí no se puede enviar una respuesta a un mensaje cifrado ni una edición de uno.",
       "privacy_unknown": "Comprobando si este grupo es privado…"
     }
   },

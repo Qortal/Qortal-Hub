@@ -162,6 +162,8 @@
       "no_file": "This group's key wasn't found, so messages can't be sent here yet. You can make the group key, or look for it again.",
       "no_file_member": "This group's key wasn't found, so messages can't be sent here yet. An admin needs to make it.",
       "not_covered": "You'll be able to write here once an admin adds you to the group key.",
+      "not_encrypted_admins_only": "This group isn't encrypted, so admins-only messages can't be sent here.",
+      "not_encrypted_target": "This group isn't encrypted now, so a reply to or an edit of an encrypted message can't be sent here.",
       "privacy_unknown": "Checking whether this group is private…"
     }
   },

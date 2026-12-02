@@ -138,6 +138,33 @@ describe('GroupE2eComposerNotice', () => {
     }
   );
 
+  it.each([
+    [
+      'a',
+      "This group isn't encrypted, so admins-only messages can't be sent here.",
+    ],
+    [
+      'g',
+      "This group isn't encrypted now, so a reply to or an edit of an encrypted message can't be sent here.",
+    ],
+  ] as const)(
+    'says a message that must be sealed (scope %s) can not be sent where the group does not encrypt',
+    async (scope, text) => {
+      await show(
+        <GroupE2eComposerNotice
+          groupId={GROUP}
+          isAdmin
+          reason="not_encrypted"
+          scope={scope}
+        />
+      );
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByTestId('notify-admins')).toBeNull();
+      expect(screen.queryByTestId('publish-button')).toBeNull();
+    }
+  );
+
   it('offers Retry when the key could not be checked', async () => {
     const onRetry = vi.fn();
     await show(notice('check_failed', false, onRetry));

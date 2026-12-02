@@ -162,6 +162,8 @@
       "no_file": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Puoi creare la chiave del gruppo o cercarla di nuovo.",
       "no_file_member": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Un amministratore deve crearla.",
       "not_covered": "Potrai scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
+      "not_encrypted_admins_only": "Questo gruppo non è crittografato, quindi qui non si possono inviare messaggi solo per amministratori.",
+      "not_encrypted_target": "Questo gruppo ora non è crittografato, quindi qui non si può inviare una risposta a un messaggio crittografato né una sua modifica.",
       "privacy_unknown": "Verifica se questo gruppo è privato…"
     }
   },

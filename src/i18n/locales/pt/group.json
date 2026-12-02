@@ -162,6 +162,8 @@
       "no_file": "A chave deste grupo não foi encontrada, então ainda não dá para enviar mensagens aqui. Você pode criar a chave do grupo ou procurá-la de novo.",
       "no_file_member": "A chave deste grupo não foi encontrada, então ainda não dá para enviar mensagens aqui. Um administrador precisa criá-la.",
       "not_covered": "Você poderá escrever aqui assim que um administrador adicionar você à chave do grupo.",
+      "not_encrypted_admins_only": "Este grupo não está criptografado, por isso não é possível enviar mensagens só para administradores aqui.",
+      "not_encrypted_target": "Este grupo não está criptografado agora, por isso não é possível enviar aqui uma resposta a uma mensagem criptografada nem uma edição dela.",
       "privacy_unknown": "Verificando se este grupo é privado…"
     }
   },

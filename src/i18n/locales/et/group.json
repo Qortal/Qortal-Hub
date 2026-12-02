@@ -162,6 +162,8 @@
       "no_file": "Selle rühma võtit ei leitud, seega ei saa siin veel sõnumeid saata. Saad rühma võtme luua või seda uuesti otsida.",
       "no_file_member": "Selle rühma võtit ei leitud, seega ei saa siin veel sõnumeid saata. Administraator peab selle looma.",
       "not_covered": "Saad siin kirjutada, kui administraator lisab sind rühma võtmesse.",
+      "not_encrypted_admins_only": "See rühm pole krüpteeritud, seega ei saa siin ainult administraatoritele mõeldud sõnumeid saata.",
+      "not_encrypted_target": "See rühm pole praegu krüpteeritud, seega ei saa siin krüpteeritud sõnumile vastust ega selle muudatust saata.",
       "privacy_unknown": "Kontrollin, kas see rühm on privaatne…"
     }
   },

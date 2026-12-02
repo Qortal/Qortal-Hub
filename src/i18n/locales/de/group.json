@@ -162,6 +162,8 @@
       "no_file": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Du kannst den Gruppenschlüssel erstellen oder erneut danach suchen.",
       "no_file_member": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Ein Admin muss ihn erstellen.",
       "not_covered": "Du kannst hier schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
+      "not_encrypted_admins_only": "Diese Gruppe ist nicht verschlüsselt, daher können hier keine Nachrichten nur für Admins gesendet werden.",
+      "not_encrypted_target": "Diese Gruppe ist gerade nicht verschlüsselt, daher können hier keine Antwort auf eine verschlüsselte Nachricht und keine Bearbeitung einer solchen gesendet werden.",
       "privacy_unknown": "Es wird geprüft, ob diese Gruppe privat ist…"
     }
   },

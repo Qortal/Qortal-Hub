@@ -162,6 +162,8 @@
       "no_file": "Tämän ryhmän avainta ei löytynyt, joten täällä ei voi vielä lähettää viestejä. Voit luoda ryhmän avaimen tai etsiä sitä uudelleen.",
       "no_file_member": "Tämän ryhmän avainta ei löytynyt, joten täällä ei voi vielä lähettää viestejä. Ylläpitäjän on luotava se.",
       "not_covered": "Voit kirjoittaa täällä, kun ylläpitäjä lisää sinut ryhmän avaimeen.",
+      "not_encrypted_admins_only": "Tätä ryhmää ei ole salattu, joten vain ylläpitäjille tarkoitettuja viestejä ei voi lähettää täällä.",
+      "not_encrypted_target": "Tätä ryhmää ei nyt ole salattu, joten salattuun viestiin vastaamista tai sen muokkausta ei voi lähettää täällä.",
       "privacy_unknown": "Tarkistetaan, onko tämä ryhmä yksityinen…"
     }
   },

@@ -7,7 +7,8 @@ import ShieldRoundedIcon from '@mui/icons-material/ShieldRounded';
 import { useTranslation } from 'react-i18next';
 import { GroupKeyPublishButton } from '../Group/GroupKeyPublishButton';
 import { NotifyAdminsButton } from '../Group/NotifyAdminsButton';
-import type { GroupSendScope, GroupSendWaitReason } from './groupE2eSendPolicy';
+import type { GroupComposerWaitReason } from './groupE2eSend';
+import type { GroupSendScope } from './groupE2eSendPolicy';
 import {
   canCreateAdminKey,
   canPublishNewKey,
@@ -18,7 +19,7 @@ import {
 } from './groupE2eUi';
 
 export type GroupE2eComposerNoticeProps = {
-  reason: GroupSendWaitReason;
+  reason: GroupComposerWaitReason;
   groupId: number;
   isAdmin: boolean;
   onRetry?: () => void;
@@ -33,6 +34,9 @@ export type GroupE2eComposerNoticeProps = {
 /**
  * Why a message can't be sent yet in a group that encrypts, in plain words,
  * with the one action that helps: Retry when the key couldn't be checked;
+ * where a message that must be sealed meets a group that doesn't encrypt
+ * (`not_encrypted`), that it can't be sent there (an "Admins only" mark is
+ * turned off with its toggle);
  * where no key file was found, Retry and the button that makes the group key
  * for an admin and "Notify the admins" for a member; where the
  * newest key is no longer published by a current admin, the button that
@@ -188,6 +192,21 @@ export function GroupE2eComposerNotice({
     case 'locked':
       icon = <LockRoundedIcon aria-hidden fontSize="small" />;
       text = t('group:chat_e2e_ui.notice.locked');
+      break;
+    case 'not_encrypted':
+      // Never sent plain in place of an encrypted message: the draft stays.
+      warning = true;
+      icon =
+        scope === 'a' ? (
+          <ShieldRoundedIcon aria-hidden fontSize="small" />
+        ) : (
+          <ErrorOutlineRoundedIcon aria-hidden fontSize="small" />
+        );
+      text = t(
+        scope === 'a'
+          ? 'group:chat_e2e_ui.notice.not_encrypted_admins_only'
+          : 'group:chat_e2e_ui.notice.not_encrypted_target'
+      );
       break;
     default:
       busy = true;

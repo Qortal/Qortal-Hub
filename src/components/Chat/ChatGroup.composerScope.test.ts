@@ -189,6 +189,7 @@ const composer = ({
     previewScope
   )();
   const state = hookFunction('reticulumComposerE2e', {
+    ...inputs,
     canCreateAdminKey,
     groupComposerE2eState,
     groupE2eEncrypts: true,
@@ -505,8 +506,12 @@ describe("the chat's header and composer notice from ChatGroup's own code", () =
       canCreateAdminKey,
       groupComposerE2eState,
       groupE2eEncrypts,
+      groupEnvelopeScopeOf,
       groupKeyState,
       isPrivate: true,
+      onEditMessage: null,
+      replyMessage: null,
+      reticulumAdminsOnlyMessage: false,
       isReticulumChannelAdmin: true,
       qchatE2eGroupSend: true,
       RETICULUM_CHANNEL_READ_MODE_ADMINS: 'admins',

@@ -794,7 +794,11 @@ How a Hub sends Reticulum Q-Chat events in a private group
   as not sent. The "Admins only" mark
   stays on until its sender turns it off (or the channel changes with an
   empty composer): while the admin key can't seal, the message waits rather
-  than go to everyone. An event in a channel this group's channel list
+  than go to everyone. Taken with its draft into a group that doesn't
+  encrypt, the mark refuses Send there ("admins-only messages can't be sent
+  here"; turning it off sends to everyone), as does an edit of or reply to
+  an encrypted message: the seal point never sends those plain. An event in
+  a channel this group's channel list
   doesn't hold yet (it is reloading after a group switch) waits as well,
   since its read mode isn't known. After a key notice
   names a newer key, new messages wait up to 2 minutes for it ("Getting the

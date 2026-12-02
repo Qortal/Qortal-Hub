@@ -2586,7 +2586,8 @@ export const ChatGroup = ({
   // key can't seal (a newer key on its way, Hub locked, keys reloading, no
   // admin key) the message waits, never sent to everyone instead. It belongs
   // to the draft, which is kept when the channel or group changes, so it is
-  // cleared there only when the composer holds no draft; and a reply to an
+  // cleared there only when the composer holds no draft (in a group that
+  // doesn't encrypt, Send is refused while it is on); and a reply to an
   // admins-only message, whose target belongs to the channel left, carries
   // its scope over as the mark.
   const [reticulumAdminsOnlyMessage, setReticulumAdminsOnlyMessage] =
@@ -2824,6 +2825,14 @@ export const ChatGroup = ({
     channelAdminsOnly:
       selectedReticulumChannel?.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS,
     composer: reticulumComposerSendPreview,
+    // As the seal point refuses plain: the mark (kept with a draft taken
+    // into a group that doesn't encrypt), or an encrypted edit or reply
+    // target.
+    sealRequired:
+      (!onEditMessage && reticulumAdminsOnlyMessage) ||
+      groupEnvelopeScopeOf(
+        onEditMessage ? onEditMessage?.e2eScope : replyMessage?.e2eScope
+      ) !== null,
     admin: reticulumAdminScopePreview,
     group: reticulumGroupKeyPreview,
   });

@@ -37,7 +37,8 @@
  * - Scope `a` (admins only) is sealed only with the admin key: never with the
  *   group key, never plain. In a group that doesn't encrypt the decision is
  *   `plain` whatever the scope: the caller doesn't offer an admins-only
- *   message there.
+ *   message there, and refuses one marked elsewhere (the composer's
+ *   `not_encrypted`).
  * - The key sealing new data is the registry's sending key: the highest key a
  *   current admin's file holds, set only while the newest current admin's
  *   file covers this account. A member the newest file doesn't name waits
