@@ -390,8 +390,9 @@ How a Hub decides whether a Reticulum DM is sent sealed
 - **The send switch** `qchatE2eDmSend` (`src/constants/featureFlags.ts`):
   `'off'` never starts encrypting a conversation; `'when_ready'` starts once
   the peer used at least one stream in it in the last 30 days and every one is
-  ready (Saved Messages: your own streams); `'always'` seals whenever the
-  peer's key is known. With none of this, a DM goes plain with `e2eReady`.
+  ready (Saved Messages: your own streams); `'always'` seals at once, even
+  before the peer's key is known (a message then waits for it, see "No key
+  yet"). With none of this, a DM goes plain with `e2eReady`.
 - **When main can't answer**, nothing is sent (never "plain" by default).
 - **The peer's key**: the caller's, then the one on the peer's newest stored
   DM (checked against the address; in a conversation that encrypts but holds
