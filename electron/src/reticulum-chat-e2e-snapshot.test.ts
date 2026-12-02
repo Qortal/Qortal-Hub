@@ -1125,3 +1125,159 @@ describe('a channel admins-only by an envelope', () => {
     manager.close();
   });
 });
+
+// A member's Hub reads the newest public snapshot's silence about a channel
+// as "no longer public", unless the channel is one no snapshot can carry
+// (docs/qchat-encryption.md, "Snapshots"): there the row and the admins-only
+// flag say who reads it.
+describe("a member's Hub beside the newest public snapshot", () => {
+  it('lists members channels whose settings came sealed, and not an admins-only or a dropped plain one', async () => {
+    const local = identity();
+    const admin = identity();
+    const manager = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      signLocalFields: testSigner(local) as any,
+      validateGroupMember: async () => true,
+      validateGroupAdmin: async () => true,
+    });
+    manager.setLocalDmAddresses([local.address]);
+    manager.setLocalGroupMemberships([
+      { groupId: GROUP_ID, isAdmin: false, localAddress: local.address } as any,
+    ]);
+    expect(
+      manager.setE2eKeys({
+        group: [
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: GROUP_KEY },
+        ],
+      }).ok
+    ).toBe(true);
+    const db = (manager as any).db as ReticulumChatDatabase;
+    const t0 = Date.now() - 60_000;
+    let seq = 0;
+    const create = async (channelId: string, sealed: boolean) =>
+      project(
+        manager,
+        signGroupEvent(admin, {
+          eventId: `ms-${channelId}-create`,
+          channelId,
+          eventType: 'channel_create',
+          timestamp: t0 + ++seq * 1_000,
+          authorSeq: seq,
+          settings: {
+            channelId,
+            name: channelId,
+            position: 2,
+            readMode: 'members',
+            writeMode: 'members',
+          },
+          sealed,
+        })
+      );
+    // Settings sealed for members, as every channel made in a group that
+    // encrypts.
+    expect(await create('ch-sealed', true)).not.toBe('deferred');
+    // Sealed too, then made admins only by an envelope's scope.
+    expect(await create('ch-board', true)).not.toBe('deferred');
+    // Plain: an admin's newer snapshot leaves it out.
+    expect(await create('ch-plain-gone', false)).not.toBe('deferred');
+    // Plain row, but its newest settings event is held here as an envelope
+    // (an older build sharing this database left no record of it).
+    expect(await create('ch-held', false)).not.toBe('deferred');
+    // Sealed, then reordered by an older admin's Hub, which can't seal: its
+    // newest settings event is plain, only the record says it came sealed.
+    expect(await create('ch-reordered', true)).not.toBe('deferred');
+    expect(
+      await project(
+        manager,
+        signGroupEvent(identity(), {
+          eventId: 'ms-ch-reordered-reorder',
+          channelId: 'ch-reordered',
+          eventType: 'channel_reorder',
+          timestamp: t0 + ++seq * 1_000,
+          authorSeq: 1,
+          settings: { channelId: 'ch-reordered', position: 3 },
+        })
+      )
+    ).not.toBe('deferred');
+    const reordered = db.getMetadataEntityRevision(
+      GROUP_ID,
+      'channel',
+      'ch-reordered'
+    );
+    expect(reordered?.eventId).toBe('ms-ch-reordered-reorder');
+    expect(db.isEventHeldAsEnvelope(reordered?.eventId)).toBe(false);
+    db.isE2eChannelAdminOnly = (groupId: number, channelId: string) =>
+      groupId === GROUP_ID && channelId === 'ch-board';
+    const held = db.isEventHeldAsEnvelope.bind(db);
+    db.isEventHeldAsEnvelope = (eventId) =>
+      eventId === 'ms-ch-held-create' || held(eventId);
+    expect([...db.getE2eSnapshotExcludedKeys(GROUP_ID)].sort()).toEqual([
+      'channel:ch-board',
+      'channel:ch-reordered',
+      'channel:ch-sealed',
+    ]);
+    const listed = () =>
+      manager.getChannels(GROUP_ID).map((item) => item.channelId);
+    expect(listed()).toEqual(
+      expect.arrayContaining([
+        'ch-sealed',
+        'ch-held',
+        'ch-reordered',
+        'ch-plain-gone',
+      ])
+    );
+    expect(listed()).not.toContain('ch-board');
+
+    // The newest public snapshot, made after all of them: it can't carry
+    // sealed settings, and it no longer carries the plain channel.
+    const createdAt = t0 + 10_000;
+    for (const channelId of [
+      'ch-sealed',
+      'ch-held',
+      'ch-reordered',
+      'ch-plain-gone',
+    ]) {
+      expect(
+        db.getMetadataEntityRevision(GROUP_ID, 'channel', channelId)?.timestamp
+      ).toBeLessThan(createdAt);
+    }
+    expect(
+      db.upsertMetadataSnapshot({
+        groupId: GROUP_ID,
+        snapshotId: 'public-newer',
+        scope: 'public',
+        parentSnapshotHash: '',
+        version: 2,
+        createdAt,
+        latestEventId: '',
+        latestFeedTimestamp: 0,
+        snapshotHash: 'b'.repeat(64),
+        adminAddress: admin.address,
+        adminPublicKey: admin.publicKey,
+        signature: 'sig',
+        channels: [],
+        categories: [],
+        revisions: [],
+      })
+    ).toBe(true);
+    expect(listed()).toEqual(
+      expect.arrayContaining(['ch-sealed', 'ch-held', 'ch-reordered'])
+    );
+    expect(listed()).not.toContain('ch-plain-gone');
+    expect(listed()).not.toContain('ch-board');
+    const bundled = manager
+      .getChannelMetadataBundle(GROUP_ID)
+      .channels.map((item) => item.channelId);
+    expect(bundled).toEqual(
+      expect.arrayContaining(['ch-sealed', 'ch-held', 'ch-reordered'])
+    );
+    expect(bundled).not.toContain('ch-plain-gone');
+    expect(bundled).not.toContain('ch-board');
+    expect(
+      manager.getHistory(GROUP_ID, 'ch-sealed').map((event) => event.eventId)
+    ).toContain('ms-ch-sealed-create');
+    expect(manager.getHistory(GROUP_ID, 'ch-plain-gone')).toEqual([]);
+    expect(manager.getHistory(GROUP_ID, 'ch-board')).toEqual([]);
+    manager.close();
+  });
+});

@@ -30714,6 +30714,7 @@ export class ReticulumChatManager extends EventEmitter {
         )
       : null;
     const decisions = new Map<string, boolean>();
+    let sealedEntityKeys: Set<string> | null = null;
     return (channelId: string): boolean => {
       const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
       const cached = decisions.get(normalizedChannelId);
@@ -30759,8 +30760,16 @@ export class ReticulumChatManager extends EventEmitter {
           normalizedChannelId
         );
         // Metadata newer than the snapshot is live state that has not yet been
-        // captured by the next snapshot. Older omitted state is no longer public.
-        readable = !!revision && revision.timestamp > publicSnapshot!.createdAt;
+        // captured by the next snapshot. Older omitted state is no longer
+        // public, except where no snapshot can carry the channel: settings
+        // that came sealed stay out of every snapshot (as the snapshot
+        // builder decides), so there the row and the admins-only flag say
+        // who reads it.
+        sealedEntityKeys ??= this.db.getE2eSnapshotExcludedKeys(groupId);
+        readable =
+          (!!revision && revision.timestamp > publicSnapshot!.createdAt) ||
+          sealedEntityKeys.has(`channel:${normalizedChannelId}`) ||
+          (!!revision && this.db.isEventHeldAsEnvelope(revision.eventId));
       }
       decisions.set(normalizedChannelId, readable);
       return readable;

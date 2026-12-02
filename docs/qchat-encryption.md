@@ -244,7 +244,11 @@ account's keys) and hands main copies of the keys it needs.
   made admins only (`rchat_e2e_channel_flags`), whatever head it names, and
   a rebuild gives such a channel back to its events. A settings envelope
   still waiting for its key counts as sealed too: the channel is left out of
-  the snapshot, and the snapshot is still built. The shared database keeps a
+  the snapshot, and the snapshot is still built. A snapshot leaving such a
+  channel out therefore says nothing about who reads it: for an account that
+  isn't an admin, main lists it by its row and its admins-only flag, where a
+  plain channel an older snapshot carried and a newer one leaves out is no
+  longer listed. The shared database keeps a
   sealed entity's opened settings, but its stored revision carries a hash of
   the sealed head (`sealedMetadataEntityStateHash`), never of the opened
   settings: an older Hub sharing the database checks each row against its
