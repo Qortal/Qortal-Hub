@@ -145,8 +145,31 @@ import {
   useReticulumGroupChat,
 } from '../../hooks/useReticulumGroupChat';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
-import { MessageSizeLimitLip } from './MessageSizeLimitLip';
+import {
+  MessageSizeLimitLip,
+  type MessageSplitError,
+} from './MessageSizeLimitLip';
 import { DraftBadge } from './DraftBadge';
+import { guardQueuedMessageParts } from './queuedMessageParts';
+import {
+  type ChatGroupComposerMeasure,
+  type ChatGroupMessagePart,
+  buildChatGroupMessageParts,
+  buildChatGroupPartPayload,
+  fitChatGroupPartsToWire,
+  measureChatGroupComposer,
+} from './chatGroupMessageParts';
+import {
+  type ComposerMessageSplit,
+  COMPOSER_MESSAGE_SPLIT_NONE,
+  getComposerSizeLine,
+} from './composerSizeLine';
+import {
+  type ChatDocNode,
+  type SplitChatDocumentError,
+  jsonPayloadSize,
+  utf8ByteLength,
+} from '../../utils/chat/splitLongMessage';
 import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
 import {
   attachmentParkingKey,
@@ -1588,6 +1611,19 @@ export const ChatGroup = ({
   const [isDeleteImage, setIsDeleteImage] = useState(false);
   const [messageSize, setMessageSize] = useState(0);
   const [messageSizeLimitShakeKey, setMessageSizeLimitShakeKey] = useState(0);
+  // How an over-limit text would be sent: as N messages, or not at all. Stays
+  // COMPOSER_MESSAGE_SPLIT_NONE within the limit so typing does not re-render.
+  const [messageSplit, setMessageSplitState] = useState<ComposerMessageSplit>(
+    COMPOSER_MESSAGE_SPLIT_NONE
+  );
+  const setMessageSplit = useCallback((next: ComposerMessageSplit) => {
+    setMessageSplitState((prev) =>
+      prev.parts === next.parts && prev.error === next.error ? prev : next
+    );
+  }, []);
+  // Composer measurements are async (legacy private groups encrypt to
+  // measure); a result is applied only when nothing started later has been.
+  const composerMeasureSeqRef = useRef({ applied: 0, started: 0 });
   const groupNameLabelRef = useRef<HTMLSpanElement | null>(null);
   const [isGroupNameTruncated, setIsGroupNameTruncated] = useState(false);
   const [chatImagesToSave, setChatImagesToSave] = useState([]);
@@ -3805,12 +3841,30 @@ export const ChatGroup = ({
     onSwitch: onComposerDraftSwitch,
     onRestored: () => {
       // Restoring emits no editor update: measure the text that came in, not
-      // keep the size of what the composer held before. After this commit's
-      // effects, which set up the measuring for a new editor.
+      // keep the size of what the composer held before.
+      resetComposerMeasure();
       setMessageSize(0);
-      setTimeout(() => void handleUpdateRef.current?.(), 0);
+      void measureComposerRef.current?.();
     },
   });
+  // Over the limit: why the composer text cannot be sent, or how many
+  // messages it will be sent as.
+  const composerSplitError: MessageSplitError | null =
+    messageSize > MAX_SIZE_MESSAGE
+      ? onEditMessage
+        ? 'edit'
+        : messageSplit.error
+      : null;
+  const composerSplitParts = composerSplitError ? null : messageSplit.parts;
+  const composerSizeLine =
+    messageSize >= 3200
+      ? getComposerSizeLine({
+          maximum: MAX_SIZE_MESSAGE,
+          size: messageSize,
+          splitError: composerSplitError,
+          splitParts: composerSplitParts,
+        })
+      : null;
   // The channels of this group with a draft, marked in the channel list.
   const chatDraftKeys = useChatDraftKeys(myAddress);
   const draftChannelIds = useMemo(
@@ -5364,22 +5418,33 @@ export const ChatGroup = ({
     reticulumDiscussionRootId,
   ]);
 
+  // Sends a thread reply, or the replies one long text was split into, in
+  // order; the thread's files go with the first. Resolves to how many went.
   const sendReticulumDiscussionReply = useCallback(
-    async (draft: ReticulumDiscussionDraft) => {
+    async (drafts: ReticulumDiscussionDraft[]): Promise<number> => {
       if (!reticulumDiscussionRootId || !canWriteSelectedReticulumChannel) {
-        return false;
+        return 0;
       }
+      const rootId = reticulumDiscussionRootId;
       let ownsSendingState = false;
+      let sent = 0;
       try {
-        if (isSending) return false;
-        if (
-          new TextEncoder().encode(JSON.stringify(draft.messageText))
-            .byteLength > MAX_SIZE_MESSAGE
-        ) {
-          throw new Error(
-            `Message is too long (maximum ${MAX_SIZE_MESSAGE} bytes)`
-          );
+        if (isSending || drafts.length === 0) return 0;
+        for (const draft of drafts) {
+          const size = new TextEncoder().encode(
+            JSON.stringify(draft.messageText)
+          ).byteLength;
+          if (size > MAX_SIZE_MESSAGE) {
+            throw new Error(
+              t('core:message.error.message_size', {
+                maximum: MAX_SIZE_MESSAGE,
+                size,
+                postProcess: 'capitalizeFirstChar',
+              })
+            );
+          }
         }
+        const sentFiles = reticulumDiscussionFiles;
         setIsSending(true);
         ownsSendingState = true;
         stopReticulumTyping();
@@ -5469,54 +5534,63 @@ export const ChatGroup = ({
               };
             })
         );
-        const mentionedAddresses = resolveMentionedAddresses(
-          draft.htmlContent || ''
-        );
-        const mentionTargets = resolveMentionTargets(draft.htmlContent || '');
-        const mentionedAddressHashes =
-          await buildMentionAddressHashes(mentionedAddresses);
-        const messageExpiryPayload = buildReticulumMessageExpiryPayload(
-          draft.expiryDurationMs,
-          selectedReticulumChannelExpiryDurationMs
-        );
-        const encryptedPayload = JSON.stringify({
-          ...(attachments.length > 0 ? { attachments } : {}),
-          repliedTo: reticulumDiscussionRootId,
-          type: '',
-          specialId: uid.rnd(),
-          images,
-          mentionedAddresses,
-          mentionTargets,
-          isEdited: false,
-          messageText: draft.messageText,
-          ...messageExpiryPayload,
-          version: 3,
-        });
-        const result = await publishReticulumGroupChatEvent({
-          encryptedPayload,
-          eventType: 'message',
-          mentionAddressHashes: mentionedAddressHashes,
-          mentionTargets,
-          replyToEventId: reticulumDiscussionRootId,
-        });
-        if (!result?.success) {
-          throw new Error(
-            result?.error || t('group:chat_group.discussion_reply_failed')
+        for (const draft of drafts) {
+          const first = sent === 0;
+          const mentionedAddresses = resolveMentionedAddresses(
+            draft.htmlContent || ''
           );
-        }
-        setReticulumDiscussionFiles((current) => {
-          current.forEach((file) => {
-            if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-            if (file.temporaryFilePath) {
-              void window.reticulumResources?.releaseConvertedMedia?.(
-                file.temporaryFilePath
-              );
-            }
+          const mentionTargets = resolveMentionTargets(draft.htmlContent || '');
+          const mentionedAddressHashes =
+            await buildMentionAddressHashes(mentionedAddresses);
+          const messageExpiryPayload = buildReticulumMessageExpiryPayload(
+            draft.expiryDurationMs,
+            selectedReticulumChannelExpiryDurationMs
+          );
+          const encryptedPayload = JSON.stringify({
+            ...(first && attachments.length > 0 ? { attachments } : {}),
+            repliedTo: rootId,
+            type: '',
+            specialId: uid.rnd(),
+            images: first ? images : [],
+            mentionedAddresses,
+            mentionTargets,
+            isEdited: false,
+            messageText: draft.messageText,
+            ...messageExpiryPayload,
+            version: 3,
           });
-          return [];
-        });
-        await loadReticulumDiscussion(reticulumDiscussionRootId, false);
-        return true;
+          const result = await publishReticulumGroupChatEvent({
+            encryptedPayload,
+            eventType: 'message',
+            mentionAddressHashes: mentionedAddressHashes,
+            mentionTargets,
+            replyToEventId: rootId,
+          });
+          if (!result?.success) {
+            throw new Error(
+              result?.error || t('group:chat_group.discussion_reply_failed')
+            );
+          }
+          sent += 1;
+          if (first) {
+            // The files went with the first reply. Files picked since stay.
+            const sentFileSet = new Set(sentFiles);
+            setReticulumDiscussionFiles((current) => {
+              current.forEach((file) => {
+                if (!sentFileSet.has(file)) return;
+                if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+                if (file.temporaryFilePath) {
+                  void window.reticulumResources?.releaseConvertedMedia?.(
+                    file.temporaryFilePath
+                  );
+                }
+              });
+              return current.filter((file) => !sentFileSet.has(file));
+            });
+          }
+        }
+        await loadReticulumDiscussion(rootId, false);
+        return sent;
       } catch (error) {
         setInfoSnack({
           type: 'error',
@@ -5526,7 +5600,9 @@ export const ChatGroup = ({
               : t('group:chat_group.discussion_reply_failed'),
         });
         setOpenSnack(true);
-        return false;
+        // The replies that went out show in the thread.
+        if (sent > 0) void loadReticulumDiscussion(rootId, false);
+        return sent;
       } finally {
         if (ownsSendingState) setIsSending(false);
       }
@@ -6363,12 +6439,35 @@ export const ChatGroup = ({
     selectedReticulumChannelId,
   ]);
 
+  // Drops any measurement still running and forgets the split, for when the
+  // composer is emptied or its size is set from elsewhere.
+  const resetComposerMeasure = () => {
+    const seq = composerMeasureSeqRef.current;
+    seq.started += 1;
+    seq.applied = seq.started;
+    setMessageSplit(COMPOSER_MESSAGE_SPLIT_NONE);
+  };
+
+  // The legacy private-group size rule: the encrypted HTML, plus overhead.
+  const measureEncryptedChatHtml = async (
+    html: string,
+    secretKeyObject: any
+  ): Promise<number> => {
+    const message64 = await objectToBase64(JSON.stringify(html));
+    const encryptSingle: any = await encryptChatMessage(
+      message64,
+      secretKeyObject
+    );
+    return (encryptSingle?.length || 0) + 200;
+  };
+
   // Empties the composer once its text was sent or thrown away. While a
   // message is being edited the composer holds that message instead: the
   // draft waited in storage and comes back.
   const clearEditorContent = () => {
     if (editorRef.current) {
       setMessageSize(0);
+      resetComposerMeasure();
       editorRef.current.chain().focus().clearContent().run();
       if (onEditMessage) composerDraft.restore();
       else composerDraft.discard();
@@ -6443,10 +6542,6 @@ export const ChatGroup = ({
 
   const sendMessage = async () => {
     try {
-      if (messageSize > MAX_SIZE_MESSAGE) {
-        setMessageSizeLimitShakeKey((key) => key + 1);
-        return;
-      }
       if (
         reticulumChatEnabled &&
         (isCompressingReticulumImage || isCompressingReticulumGif)
@@ -6526,6 +6621,81 @@ export const ChatGroup = ({
         const secretKeyObject = reticulumPlainPayload
           ? null
           : await getSecretKey(false, true);
+        // The document a new text is split from, read together with
+        // htmlContent. Edits are never split.
+        const splittableDoc = (
+          htmlContent && !onEditMessage
+            ? reticulumPlainPayload
+              ? message
+              : editorRef.current.getJSON()
+            : null
+        ) as ChatDocNode | null;
+        const composerSchema = editorRef.current.schema;
+        const encryptedSize = reticulumPlainPayload
+          ? null
+          : (partHtml: string) =>
+              measureEncryptedChatHtml(partHtml, secretKeyObject);
+        // Keeps the text in the composer and says why it cannot be sent.
+        const blockTooLong = (
+          size: number,
+          error: SplitChatDocumentError | null
+        ) => {
+          resetComposerMeasure();
+          setMessageSize(size);
+          if (error) setMessageSplit({ parts: null, error });
+          setMessageSizeLimitShakeKey((key) => key + 1);
+        };
+
+        // An edit replaces one message, so it is never split and cannot go
+        // over the limit. Measured now, on what is sent: the throttled
+        // composer size can lag a paste.
+        if (onEditMessage) {
+          const editSize = encryptedSize
+            ? await encryptedSize(htmlContent || '')
+            : jsonPayloadSize(message);
+          if (editSize > MAX_SIZE_MESSAGE) {
+            blockTooLong(editSize, null);
+            return;
+          }
+        }
+
+        // A text over the size limit goes out as several consecutive
+        // messages, measured by the composer's own rule.
+        let messageParts: ChatGroupMessagePart[] = [
+          { html: htmlContent, message },
+        ];
+        let splitMeasure: ChatGroupComposerMeasure | null = null;
+        if (splittableDoc) {
+          const doc = splittableDoc;
+          const measured = await measureChatGroupComposer({
+            doc,
+            html: htmlContent,
+            encryptedSize,
+            schema: composerSchema,
+          });
+          if (measured.error) {
+            // Too long even when split: keep the text and show why.
+            blockTooLong(measured.size, measured.error);
+            return;
+          }
+          splitMeasure = measured;
+          if (measured.parts[0] !== doc) {
+            messageParts = buildChatGroupMessageParts({
+              doc,
+              html: htmlContent,
+              parts: measured.parts,
+              plainPayload: reticulumPlainPayload,
+              schema: composerSchema,
+            });
+            if (
+              messageParts.every((part) => !part.html) &&
+              !hasImage &&
+              !hasPendingReticulumFiles &&
+              !deleteImage
+            )
+              return;
+          }
+        }
 
         let repliedTo = replyMessage?.signature;
 
@@ -6547,6 +6717,127 @@ export const ChatGroup = ({
               isEdited: chatReference ? true : false,
             }
           : {};
+
+        // What one part sends: its own mentions, its payload, and the string
+        // that goes out (JSON on plain payloads, encrypted otherwise).
+        const buildPart = async (
+          part: ChatGroupMessagePart,
+          partIndex: number,
+          media: { attachments: unknown[]; images: unknown[] }
+        ) => {
+          const partHtml = part.html;
+          const mentionedAddresses = resolveMentionedAddresses(partHtml || '');
+          const mentionTargets = resolveMentionTargets(partHtml || '');
+          const mentionedAddressHashes =
+            await buildMentionAddressHashes(mentionedAddresses);
+          const {
+            otherData,
+            objectMessage,
+            repliedTo: partRepliedTo,
+          } = buildChatGroupPartPayload({
+            attachments: media.attachments,
+            decryptedData: onEditMessage?.decryptedData,
+            images: media.images,
+            isEdit: Boolean(chatReference),
+            mentionedAddresses,
+            mentionTargets,
+            message: part.message,
+            messageExpiryPayload,
+            partIndex,
+            plainPayload: reticulumPlainPayload,
+            publicData,
+            repliedTo,
+            specialId: uid.rnd(),
+          });
+          const encryptSingle: string = reticulumPlainPayload
+            ? JSON.stringify(objectMessage)
+            : ((await encryptChatMessage(
+                (await objectToBase64(objectMessage)) as string,
+                secretKeyObject
+              )) as string);
+          return {
+            encryptSingle,
+            mentionTargets,
+            mentionedAddressHashes,
+            otherData,
+            partHtml,
+            partRepliedTo,
+          };
+        };
+        const buildParts = async (
+          parts: ChatGroupMessagePart[],
+          media: { attachments: unknown[]; images: unknown[] }
+        ) => {
+          const built: Awaited<ReturnType<typeof buildPart>>[] = [];
+          for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+            built.push(await buildPart(parts[partIndex], partIndex, media));
+          }
+          return built;
+        };
+
+        // Made up front so the size check below can count the image pointer
+        // the first part carries before the image is published.
+        // 1 represents public group, 0 is private
+        const legacyImageIdentifier =
+          chatImagesToSave?.length > 0 && !reticulumChatEnabled
+            ? `grp-q-manager_${isPrivate ? 0 : 1}_group_${selectedGroup}_${uidImages.rnd()}`
+            : null;
+
+        // Legacy groups send every part as an on-chain CHAT transaction, and
+        // Core refuses one with more than MAX_SIZE_MESSAGE bytes of data. The
+        // composer rule counts only the text, so check what each part really
+        // sends, with the reply, image and mentions it carries, and split
+        // tighter where needed, before anything is published.
+        if (splittableDoc && splitMeasure?.parts && !reticulumChatEnabled) {
+          const doc = splittableDoc;
+          const toMessageParts = (parts: ChatDocNode[]) =>
+            buildChatGroupMessageParts({
+              doc,
+              html: htmlContent,
+              parts,
+              plainPayload: reticulumPlainPayload,
+              schema: composerSchema,
+            });
+          // The first part's pointers, as `images` below will be built.
+          const media = {
+            attachments: [],
+            images: legacyImageIdentifier
+              ? [
+                  {
+                    name: myName,
+                    identifier: legacyImageIdentifier,
+                    service: 'IMAGE',
+                    timestamp: Date.now(),
+                  },
+                ]
+              : [],
+          };
+          const fitted = await fitChatGroupPartsToWire({
+            build: (parts) => buildParts(toMessageParts(parts), media),
+            parts: splitMeasure.parts,
+            split: (budget) =>
+              measureChatGroupComposer({
+                doc,
+                html: htmlContent,
+                encryptedSize,
+                maxBytes: budget,
+                schema: composerSchema,
+              }),
+            wireSize: (built) => utf8ByteLength(built.encryptSingle || ''),
+          });
+          if (fitted.error) {
+            if (splitMeasure.size > MAX_SIZE_MESSAGE) {
+              blockTooLong(splitMeasure.size, fitted.error);
+              return;
+            }
+            throw new Error(
+              t('core:message.error.long_message_unsplittable', {
+                postProcess: 'capitalizeFirstChar',
+              })
+            );
+          }
+          messageParts = toMessageParts(fitted.parts);
+        }
 
         interface ImageToPublish {
           service: string;
@@ -6616,11 +6907,9 @@ export const ChatGroup = ({
             ? await encryptChatMessage(imageToSave, secretKeyObject)
             : imageToSave;
 
-          // 1 represents public group, 0 is private
-          const identifier = `grp-q-manager_${isPrivate ? 0 : 1}_group_${selectedGroup}_${uidImages.rnd()}`;
           imagesToPublish.push({
             service: 'IMAGE',
-            identifier,
+            identifier: legacyImageIdentifier,
             name: myName,
             base64: base64ToSave,
           });
@@ -6814,66 +7103,76 @@ export const ChatGroup = ({
                 : onEditMessage?.images || []
               : [];
 
-        const mentionedAddresses = resolveMentionedAddresses(htmlContent || '');
-        const mentionTargets = resolveMentionTargets(htmlContent || '');
-        const mentionedAddressHashes =
-          await buildMentionAddressHashes(mentionedAddresses);
-        const otherData = {
-          repliedTo,
-          ...(onEditMessage?.decryptedData || {}),
-          type: chatReference ? 'edit' : '',
-          specialId: uid.rnd(),
-          images: images,
-          ...(reticulumAttachments.length > 0
-            ? { attachments: reticulumAttachments }
-            : {}),
-          mentionedAddresses,
-          mentionTargets,
-          ...publicData,
-        };
-        const objectMessage = {
-          ...(otherData || {}),
-          [reticulumPlainPayload ? 'messageText' : 'message']: message,
-          ...messageExpiryPayload,
-          version: 3,
-        };
-        const message64: any = await objectToBase64(objectMessage);
-
-        const encryptSingle = reticulumPlainPayload
-          ? JSON.stringify(objectMessage)
-          : await encryptChatMessage(message64, secretKeyObject);
-
-        const sendMessageFunc = async () => {
-          if (reticulumChatEnabled) {
-            const result = await publishReticulumGroupChatEvent({
-              encryptedPayload: encryptSingle,
-              eventType: chatReference ? 'edit' : 'message',
-              targetEventId: chatReference || undefined,
-              replyToEventId: repliedTo || undefined,
-              mentionAddressHashes: mentionedAddressHashes,
+        // One queue item per part, all built before any is queued, so the
+        // parts go out in order and a failure while building queues none.
+        const builtParts = await buildParts(messageParts, {
+          attachments: reticulumAttachments,
+          images,
+        });
+        // The parts read as one message: once the queue gives up on one, the
+        // rest is not sent after the gap but goes back into the composer (or
+        // this channel's draft) to be sent again.
+        const queuedSends = guardQueuedMessageParts(
+          builtParts.map((builtPart) => async () => {
+            const {
+              encryptSingle,
               mentionTargets,
+              mentionedAddressHashes,
+              partRepliedTo,
+            } = builtPart;
+            if (reticulumChatEnabled) {
+              const result = await publishReticulumGroupChatEvent({
+                encryptedPayload: encryptSingle,
+                eventType: chatReference ? 'edit' : 'message',
+                targetEventId: chatReference || undefined,
+                replyToEventId: partRepliedTo || undefined,
+                mentionAddressHashes: mentionedAddressHashes,
+                mentionTargets,
+              });
+              return { ...result, clearQueueOnSuccess: true };
+            }
+            return await sendChatGroup({
+              groupId: selectedGroup,
+              messageText: encryptSingle,
+              chatReference,
             });
-            return { ...result, clearQueueOnSuccess: true };
-          }
-          return await sendChatGroup({
-            groupId: selectedGroup,
-            messageText: encryptSingle,
+          }),
+          (fromIndex) =>
+            composerDraft.keepUnsent(
+              sentDraft,
+              messageParts
+                .slice(fromIndex)
+                .map((part) => part.html || '')
+                .join('')
+            )
+        );
+        let lastPartTimestamp = 0;
+        builtParts.forEach(({ otherData, partHtml }, partIndex) => {
+          // Parts get increasing timestamps so their rows keep their order
+          // while they are sent.
+          const partTimestamp =
+            partIndex === 0
+              ? Date.now()
+              : Math.max(Date.now(), lastPartTimestamp + 1);
+          lastPartTimestamp = partTimestamp;
+          // Add the function to the queue
+          const messageObj = {
+            message: {
+              text: partHtml,
+              timestamp: partTimestamp,
+              senderName: myName,
+              sender: myAddress,
+              ...(otherData || {}),
+            },
             chatReference,
-          });
-        };
-
-        // Add the function to the queue
-        const messageObj = {
-          message: {
-            text: htmlContent,
-            timestamp: Date.now(),
-            senderName: myName,
-            sender: myAddress,
-            ...(otherData || {}),
-          },
-          chatReference,
-        };
-        addToQueue(sendMessageFunc, messageObj, 'chat', reticulumChatQueueId);
+          };
+          addToQueue(
+            queuedSends[partIndex],
+            messageObj,
+            'chat',
+            reticulumChatQueueId
+          );
+        });
         if (!onEditMessage) {
           setTimeout(() => {
             executeEvent('sent-new-message-group', {});
@@ -6930,30 +7229,60 @@ export const ChatGroup = ({
     }
   };
 
+  // Sets messageSize, and while over the limit how many messages the text
+  // would be sent as (or why it cannot be), from the editor's current text.
+  const measureComposer = async () => {
+    const editor = editorRef.current;
+    if (!editor || editor.isDestroyed) return;
+    const seq = composerMeasureSeqRef.current;
+    const token = ++seq.started;
+    try {
+      const encrypted = Boolean(isPrivate && !reticulumChatEnabled);
+      // The group key already loaded, never getSecretKey(): measuring must
+      // not start a key download or drive the group's loading state, as
+      // while a draft is restored. Sending fetches the key itself.
+      const secretKeyObject = encrypted ? secretKey : null;
+      if (encrypted && !secretKeyObject) {
+        if (token <= seq.applied) return;
+        seq.applied = token;
+        setMessageSize(0);
+        setMessageSplit(COMPOSER_MESSAGE_SPLIT_NONE);
+        return;
+      }
+      const doc = editor.getJSON() as ChatDocNode;
+      const html = encrypted ? editor.getHTML() : undefined;
+      const measured = await measureChatGroupComposer({
+        doc,
+        html,
+        encryptedSize: encrypted
+          ? (partHtml) => measureEncryptedChatHtml(partHtml, secretKeyObject)
+          : null,
+        schema: editor.schema,
+      });
+      if (token <= seq.applied) return;
+      seq.applied = token;
+      setMessageSize(measured.size);
+      setMessageSplit(
+        measured.size <= MAX_SIZE_MESSAGE
+          ? COMPOSER_MESSAGE_SPLIT_NONE
+          : measured.error
+            ? { parts: null, error: measured.error }
+            : { parts: measured.parts.length, error: null }
+      );
+    } catch (error) {
+      // calc size error
+    }
+  };
+  const measureComposerRef = useRef(measureComposer);
+  measureComposerRef.current = measureComposer;
+
   useEffect(() => {
     if (!editorRef?.current) return;
 
-    handleUpdateRef.current = throttle(async () => {
-      try {
-        if (isPrivate && !reticulumChatEnabled) {
-          const htmlContent = editorRef.current.getHTML();
-          const message64 = await objectToBase64(JSON.stringify(htmlContent));
-          const secretKeyObject = await getSecretKey(false, true);
-          const encryptSingle = await encryptChatMessage(
-            message64,
-            secretKeyObject
-          );
-          setMessageSize((encryptSingle?.length || 0) + 200);
-        } else {
-          const htmlContent = editorRef.current.getJSON();
-          const message = JSON.stringify(htmlContent);
-          const size = new Blob([message]).size;
-          setMessageSize(size + 300);
-        }
-      } catch (error) {
-        // calc size error
-      }
-    }, 1200);
+    handleUpdateRef.current = throttle(
+      () => measureComposerRef.current(),
+      1200
+    );
 
     const currentEditor = editorRef.current;
 
@@ -10325,6 +10654,8 @@ export const ChatGroup = ({
                       maximum={MAX_SIZE_MESSAGE}
                       shakeKey={messageSizeLimitShakeKey}
                       size={messageSize}
+                      splitError={composerSplitError}
+                      splitParts={composerSplitParts}
                     />
                   )}
                   <Box
@@ -10665,7 +10996,7 @@ export const ChatGroup = ({
                         }
                       />
                     </SpellCheckContextMenu>
-                    {messageSize >= 3200 && (
+                    {composerSizeLine && (
                       <Box
                         sx={{
                           display: 'flex',
@@ -10678,16 +11009,14 @@ export const ChatGroup = ({
                           sx={{
                             fontSize: '12px',
                             color:
-                              messageSize > MAX_SIZE_MESSAGE
+                              composerSizeLine.tone === 'error'
                                 ? theme.palette.other.danger
-                                : 'unset',
+                                : composerSizeLine.tone === 'notice'
+                                  ? theme.palette.primary.main
+                                  : 'unset',
                           }}
                         >
-                          {t('core:message.error.message_size', {
-                            maximum: MAX_SIZE_MESSAGE,
-                            size: messageSize,
-                            postProcess: 'capitalizeFirstChar',
-                          })}
+                          {t(composerSizeLine.key, composerSizeLine.options)}
                         </Typography>
                       </Box>
                     )}

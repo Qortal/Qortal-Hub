@@ -1,0 +1,366 @@
+import { ThemeProvider } from '@mui/material/styles';
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import type { ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { darkTheme } from '../../styles/theme-dark';
+// A real i18n instance, so `t` keeps its identity between renders.
+import '../../i18n/i18n';
+import { MAX_SIZE_MESSAGE } from '../../constants/constants';
+import { MessageQueueProvider } from '../../messaging/MessageQueueContext';
+import { ChatGroup } from './ChatGroup';
+
+// A text over the size limit, sent from ChatGroup's composer the way Group
+// mounts it: a real editor, the real message queue, and the node's answers
+// read through window.reticulumChat.
+
+const captured = vi.hoisted(() => ({
+  tiptap: null as any,
+  chatList: null as any,
+  editor: null as any,
+  // What the chat published, in order.
+  published: [] as any[],
+  // Whether the node takes the nth publish (1-based); all by default.
+  accepts: null as null | ((count: number) => boolean),
+  publishCalls: 0,
+}));
+
+function none() {
+  return null;
+}
+
+vi.mock('./TipTap', async () => {
+  const { useEffect } = await import('react');
+  function MockTiptap(props: any) {
+    captured.tiptap = props;
+    useEffect(() => {
+      props.setEditorRef(captured.editor);
+    }, [props.setEditorRef]);
+    return null;
+  }
+  return { default: MockTiptap };
+});
+vi.mock('./ChatList', () => ({
+  ChatList: (props: any) => {
+    captured.chatList = props;
+    return null;
+  },
+}));
+vi.mock('./SpellCheckContextMenu', () => ({
+  SpellCheckContextMenu: ({ children }: any) => children,
+}));
+vi.mock('../../App', async () => {
+  const { createContext } = await import('react');
+  return {
+    getBaseApiReact: () => 'http://127.0.0.1:12391',
+    getBaseApiReactSocket: () => 'ws://127.0.0.1:12391',
+    pauseAllQueues: () => undefined,
+    resumeAllQueues: () => undefined,
+    QORTAL_APP_CONTEXT: createContext({ show: async () => undefined }),
+  };
+});
+vi.mock('../../background/background.ts', () => ({
+  getFee: async () => ({ fee: '0' }),
+  isExtMsg: () => false,
+}));
+vi.mock('../../hooks/useReticulumGroupChat', () => {
+  const noop = async () => undefined;
+  const chat = {
+    enabled: true,
+    events: [],
+    initialHistoryReady: true,
+    hasOlder: false,
+    hasNewer: false,
+    historyWindowRevision: 0,
+    loadingOlder: false,
+    loadingNewer: false,
+    loadOlder: noop,
+    loadNewer: noop,
+    jumpToLatest: noop,
+    openAroundEvent: noop,
+    publishEvent: async (event: unknown) => {
+      captured.publishCalls += 1;
+      if (captured.accepts && !captured.accepts(captured.publishCalls)) {
+        return { success: false, error: 'offline' };
+      }
+      captured.published.push(event);
+      return { success: true };
+    },
+    sendTyping: noop,
+    typing: {},
+    visibilityChange: null,
+    discussionIndex: { rootByEventId: {}, replyCounts: {} },
+    getDiscussionMessages: async () => [],
+  };
+  return { isDisabledTyping: true, useReticulumGroupChat: () => chat };
+});
+vi.mock('../Group/groupApi', () => ({
+  getGroupMembers: async () => ({ members: [] }),
+  getGroupAdminsAddress: async () => [],
+  getPrimaryNamesForAddresses: async () => ({}),
+}));
+vi.mock('./MessageItem', () => ({ ReplyPreview: none }));
+vi.mock('../ReactionPicker', () => ({ ReactionPicker: none }));
+vi.mock('./ReticulumLargeImageDialog', () => ({
+  ReticulumLargeImageDialog: none,
+}));
+vi.mock('./ReticulumMessageExpiryButton', () => ({
+  ReticulumMessageExpiryButton: none,
+}));
+vi.mock('./ReticulumGifCompressionStatus', () => ({
+  ReticulumGifCompressionStatus: none,
+}));
+vi.mock('./MessageSizeLimitLip', () => ({ MessageSizeLimitLip: none }));
+vi.mock('./ReticulumDiscussionDialog', () => ({
+  ReticulumDiscussionDialog: none,
+}));
+vi.mock('./ReticulumGroupCalendarDialog', () => ({
+  ReticulumGroupCalendarDialog: none,
+}));
+vi.mock('./AdminSpaceInner', () => ({ AdminSpaceInner: none }));
+vi.mock('../Apps/AppViewerContainer', () => ({ default: none }));
+vi.mock('../Snackbar/LoadingSnackbar', () => ({ LoadingSnackbar: none }));
+vi.mock('../Snackbar/Snackbar', () => ({ CustomizedSnackbars: none }));
+vi.mock('emoji-picker-react', () => ({
+  default: none,
+  EmojiStyle: { NATIVE: 'native' },
+  Theme: { DARK: 'dark', LIGHT: 'light' },
+}));
+vi.mock('./reticulumImagePreparation', () => ({
+  compressReticulumImageFile: async (file: File) => file,
+  convertReticulumGifFile: async () => null,
+  isReticulumCompressibleImage: () => false,
+  isReticulumGifFile: async () => false,
+}));
+
+const ME = 'QaU2XUB6iMgM9YUJnYRkxwVKJd322hJh91';
+
+const channel = (groupId: number, channelId: string) => ({
+  channelId,
+  groupId,
+  name: channelId,
+  categoryId: null,
+  position: 0,
+  archived: false,
+});
+
+// Anything the chat asks the node answers "nothing", but the channel list.
+const stubReticulum = (groupId: number) => {
+  const known: Record<string, unknown> = {
+    isEnabled: async () => true,
+    listSilences: async () => [],
+    getCalendarEvents: async () => [],
+    getMessageHistory: async () => [],
+    search: async () => ({ results: [] }),
+    subscribeGroup: async () => ({ success: true }),
+    reserveAuthorSequence: async () => ({
+      authorStreamId: 'a'.repeat(32),
+      authorSeq: 1,
+    }),
+    getChannelMetadataBundle: async () => ({
+      ready: true,
+      categories: [],
+      channels: [channel(groupId, 'general')],
+    }),
+  };
+  (window as any).reticulumChat = new Proxy(known, {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      if (typeof prop === 'string' && /^on[A-Z]/.test(prop)) {
+        return () => () => undefined;
+      }
+      return async () => null;
+    },
+  });
+  (window as any).reticulumResources = new Proxy(
+    {} as Record<string, unknown>,
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return async () => null;
+      },
+    }
+  );
+};
+
+class NoopObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+beforeEach(() => {
+  // Driven by React's scheduler, as the app runs it (see the drafts test).
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+  vi.stubGlobal('ResizeObserver', NoopObserver);
+  vi.stubGlobal('IntersectionObserver', NoopObserver);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: false,
+      status: 404,
+      json: async () => null,
+      text: async () => '',
+    }))
+  );
+  localStorage.clear();
+  captured.tiptap = null;
+  captured.chatList = null;
+  captured.published = [];
+  captured.accepts = null;
+  captured.publishCalls = 0;
+  captured.editor = new Editor({ extensions: [StarterKit], content: '' });
+  stubReticulum(101);
+  (window as any).sendMessage = async (type: string) =>
+    type === 'signReticulumChatEvent'
+      ? {
+          authorAddress: ME,
+          authorPublicKey: `public-key-${ME}`,
+          signature: 'signature',
+        }
+      : {};
+});
+
+afterEach(() => {
+  root?.unmount();
+  root = null;
+  container?.remove();
+  container = null;
+  captured.editor?.destroy();
+  vi.unstubAllGlobals();
+  delete (window as any).reticulumChat;
+  delete (window as any).reticulumResources;
+  delete (window as any).sendMessage;
+});
+
+const show = () => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  root.render(
+    <ThemeProvider theme={darkTheme}>
+      <MessageQueueProvider>
+        <ChatGroup
+          {...({
+            myAddress: ME,
+            selectedGroup: 101,
+            selectedGroupName: 'Group 101',
+            getSecretKey: async () => null,
+            secretKey: null,
+            isPrivate: false,
+            isActive: true,
+            hide: false,
+            hideView: false,
+            triedToFetchSecretKey: true,
+            handleSecretKeyCreationInProgress: () => undefined,
+            getTimestampEnterChatParent: () => undefined,
+          } as unknown as ComponentProps<typeof ChatGroup>)}
+        />
+      </MessageQueueProvider>
+    </ThemeProvider>
+  );
+};
+
+const settle = (ms = 100) => new Promise<void>((done) => setTimeout(done, ms));
+
+const waitUntil = async (check: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await settle(50);
+  }
+};
+
+// Paragraphs of distinct words, about 1,000 bytes each.
+const PARAGRAPHS = Array.from({ length: 10 }, (_, paragraph) =>
+  Array.from({ length: 140 }, (_, word) => `p${paragraph}w${word}`).join(' ')
+);
+
+const type = (paragraphs: string[]) => {
+  captured.editor.commands.setContent(
+    paragraphs.map((text) => `<p>${text}</p>`).join(''),
+    true
+  );
+};
+
+/** The words a document holds, in order. */
+const wordsOf = (node: any): string[] =>
+  node?.type === 'text'
+    ? String(node.text).split(/\s+/).filter(Boolean)
+    : (node?.content || []).flatMap(wordsOf);
+
+const sentDocs = () =>
+  captured.published.map(
+    (event) => JSON.parse(event.encryptedPayload).messageText
+  );
+
+describe('ChatGroup: a text over the size limit', () => {
+  it('goes out as consecutive messages, in order, each within the limit', async () => {
+    show();
+    await settle(300);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.editor.isEmpty);
+    await settle(300);
+
+    expect(captured.published.length).toBeGreaterThan(1);
+    for (const event of captured.published) {
+      expect(event.eventType).toBe('message');
+      expect(
+        new TextEncoder().encode(
+          JSON.stringify(JSON.parse(event.encryptedPayload).messageText)
+        ).byteLength
+      ).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
+    expect(sentDocs().flatMap(wordsOf)).toEqual(
+      PARAGRAPHS.flatMap((text) => text.split(' '))
+    );
+  });
+
+  it('puts the rest back in the composer once the queue gives up on a part', async () => {
+    // The node takes the first message and never the second.
+    captured.accepts = (count) => count === 1;
+    show();
+    await settle(300);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    // Three tries of the second part, 750 ms apart, then the rest comes back.
+    await waitUntil(() => !captured.editor.isEmpty, 8000);
+    await settle(300);
+
+    expect(captured.published).toHaveLength(1);
+    const sent = sentDocs().flatMap(wordsOf);
+    const all = PARAGRAPHS.flatMap((text) => text.split(' '));
+    expect(sent).toEqual(all.slice(0, sent.length));
+    // Nothing after the gap went out: the composer holds all of the rest.
+    expect(wordsOf(captured.editor.getJSON())).toEqual(all.slice(sent.length));
+    expect(captured.publishCalls).toBe(4);
+  }, 15000);
+
+  it('keeps an edit over the limit in the composer, unsent', async () => {
+    show();
+    await settle(300);
+    captured.chatList.onEdit({
+      signature: 'sig-earlier',
+      sender: ME,
+      messageText: '<p>earlier message</p>',
+      text: '<p>earlier message</p>',
+    });
+    await settle(200);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await settle(300);
+
+    expect(captured.publishCalls).toBe(0);
+    expect(wordsOf(captured.editor.getJSON())).toEqual(
+      PARAGRAPHS.flatMap((text) => text.split(' '))
+    );
+  });
+});

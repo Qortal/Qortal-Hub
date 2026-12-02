@@ -16,6 +16,9 @@ export const MessageQueueProvider = ({ children }) => {
   const messageQueueRef = useRef([]);
   const [queueChats, setQueueChats] = useState({}); // Stores chats and status for display
   const maxRetries = 2;
+  // Between the attempts of one send, so a failure that comes back at once
+  // is not retried in a tight loop.
+  const retryDelayMs = 750;
 
   const clearStatesMessageQueueProvider = useCallback(() => {
     setQueueChats({});
@@ -59,6 +62,23 @@ export const MessageQueueProvider = ({ children }) => {
     []
   );
 
+  /**
+   * Changes the display row of a message still being sent. The row can be
+   * gone by then (the chat was left, or the confirmed message replaced it):
+   * a missing row is left alone.
+   */
+  const patchQueuedChat = useCallback((groupDirectId, identifier, patch) => {
+    setQueueChats((prev) => {
+      const chats = prev[groupDirectId];
+      if (!chats) return prev;
+      const index = chats.findIndex((item) => item.identifier === identifier);
+      if (index === -1) return prev;
+      const updated = chats.slice();
+      updated[index] = { ...updated[index], ...patch };
+      return { ...prev, [groupDirectId]: updated };
+    });
+  }, []);
+
   // Function to process the message queue
   const processQueue = useCallback((newMessages = [], groupDirectId) => {
     processingPromiseRef.current = processingPromiseRef.current
@@ -77,20 +97,12 @@ export const MessageQueueProvider = ({ children }) => {
     while (messageQueueRef.current.length > 0) {
       const currentMessage = messageQueueRef.current[0]; // Get the first message in the queue
       const { groupDirectId, identifier } = currentMessage;
+      // Counted on the message itself, not in React state: the loop decides
+      // at once whether to try again or move on.
+      currentMessage.attempts = (currentMessage.attempts || 0) + 1;
 
       // Update the chat status to 'sending'
-      setQueueChats((prev) => {
-        const updatedChats = { ...prev };
-        if (updatedChats[groupDirectId]) {
-          const chatIndex = updatedChats[groupDirectId].findIndex(
-            (item) => item.identifier === identifier
-          );
-          if (chatIndex !== -1) {
-            updatedChats[groupDirectId][chatIndex].status = 'sending';
-          }
-        }
-        return updatedChats;
-      });
+      patchQueuedChat(groupDirectId, identifier, { status: 'sending' });
 
       try {
         // Execute the function stored in the messageQueueRef
@@ -121,28 +133,21 @@ export const MessageQueueProvider = ({ children }) => {
         console.error('Message sending failed', error);
 
         // Retry logic
-        setQueueChats((prev) => {
-          const updatedChats = { ...prev };
-          const chatIndex = updatedChats[groupDirectId]?.findIndex(
-            (item) => item.identifier === identifier
-          );
-          if (chatIndex !== -1) {
-            const retries = updatedChats[groupDirectId][chatIndex].retries;
-            if (retries < maxRetries) {
-              // Increment retry count and set status to 'failed'
-              updatedChats[groupDirectId][chatIndex].retries += 1;
-              updatedChats[groupDirectId][chatIndex].status = 'failed';
-            } else {
-              // Max retries reached, set status to 'failed-permanent'
-              updatedChats[groupDirectId][chatIndex].status =
-                'failed-permanent';
-
-              // Remove the message from the queue after max retries
-              messageQueueRef.current.shift();
-            }
-          }
-          return updatedChats;
+        const retries = currentMessage.attempts - 1;
+        if (retries < maxRetries) {
+          patchQueuedChat(groupDirectId, identifier, {
+            retries: retries + 1,
+            status: 'failed',
+          });
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
+        // Max retries reached: the message is given up on, and the next one
+        // is sent.
+        patchQueuedChat(groupDirectId, identifier, {
+          status: 'failed-permanent',
         });
+        messageQueueRef.current.shift();
       }
 
       // Optional delay between processing messages

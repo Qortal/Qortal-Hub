@@ -273,6 +273,68 @@ describe('useComposerDraft', () => {
     expect(getChatDraft(ME, DEV)).toBe('<p>abc</p>');
   });
 
+  it('puts text that did not go out back ahead of what is typed since', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'typed since');
+    act(() => {
+      view.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.getHTML()).toBe('<p>not sent</p><p>typed since</p>');
+    act(() => vi.advanceTimersByTime(500));
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p><p>typed since</p>');
+  });
+
+  it('puts text that did not go out into an empty composer', () => {
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    act(() => {
+      view.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.getHTML()).toBe('<p>not sent</p>');
+    act(() => vi.advanceTimersByTime(500));
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p>');
+  });
+
+  it("keeps text that did not go out in its conversation's draft", () => {
+    setChatDraft(ME, DEV, '<p>dev draft</p>');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: GENERAL, editor });
+    type(editor, 'for general');
+    act(() => {
+      view.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.getHTML()).toBe('<p>for general</p>');
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p><p>dev draft</p>');
+  });
+
+  it('keeps text that did not go out in the draft while editing', () => {
+    setChatDraft(ME, DEV, '<p>my draft</p>');
+    const editor = newEditor();
+    const view = renderDraft({ account: ME, draftKey: DEV, editor });
+    view.rerender({ account: ME, draftKey: DEV, editor, isEditing: true });
+    act(() => {
+      editor.commands.setContent('<p>an older message</p>');
+    });
+    act(() => {
+      view.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.getHTML()).toBe('<p>an older message</p>');
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p><p>my draft</p>');
+  });
+
   it('stores the last keystrokes when the composer goes away', () => {
     const editor = newEditor();
     const view = renderDraft({ account: ME, draftKey: DEV, editor });

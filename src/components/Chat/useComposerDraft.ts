@@ -4,6 +4,7 @@ import { throttle } from 'lodash';
 import {
   clearChatDraft,
   getChatDraft,
+  isEmptyChatHtml,
   setChatDraft,
 } from '../../utils/chatDrafts';
 
@@ -244,5 +245,45 @@ export function useComposerDraft({
     return putDraftIn(current, context);
   }, [putDraftIn]);
 
-  return { currentTarget, isCurrent, discard, discardFor, restore };
+  /**
+   * Text that did not go out (the rest of a split message) goes back ahead
+   * of what its conversation holds now: into the composer while it is on that
+   * conversation and can be typed in, otherwise into the stored draft.
+   */
+  const keepUnsent = useCallback(
+    (draftTarget: ComposerDraftTarget | null, html: string) => {
+      if (!draftTarget || isEmptyChatHtml(html)) return;
+      const current = editorRef.current;
+      if (
+        usable(current) &&
+        current.isEditable &&
+        !isEditingRef.current &&
+        sameTarget(contextRef.current, draftTarget)
+      ) {
+        // A typed change: the composer stores it as the draft itself.
+        if (current.isEmpty) current.commands.setContent(html, true);
+        else current.commands.insertContentAt(0, html);
+        return;
+      }
+      if (sameTarget(contextRef.current, draftTarget)) {
+        saveRef.current?.flush();
+      }
+      const saved = getChatDraft(draftTarget.account, draftTarget.key);
+      setChatDraft(
+        draftTarget.account,
+        draftTarget.key,
+        html + (isEmptyChatHtml(saved) ? '' : saved)
+      );
+    },
+    []
+  );
+
+  return {
+    currentTarget,
+    isCurrent,
+    discard,
+    discardFor,
+    restore,
+    keepUnsent,
+  };
 }

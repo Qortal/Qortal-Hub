@@ -82,7 +82,10 @@ import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
 import { useReticulumDirectChat } from '../../hooks/useReticulumDirectChat';
 import { fileToBase64 } from '../../utils/fileReading';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
-import { MessageSizeLimitLip } from './MessageSizeLimitLip';
+import {
+  MessageSizeLimitLip,
+  type MessageSplitError,
+} from './MessageSizeLimitLip';
 import { useComposerDraft, type ComposerDraftSwitch } from './useComposerDraft';
 import {
   attachmentParkingKey,
@@ -90,6 +93,20 @@ import {
   type ComposerAttachments,
 } from './composerAttachmentParking';
 import { directDraftKey } from '../../utils/chatDrafts';
+import { throttle } from 'lodash';
+import {
+  type DirectMessagePart,
+  type DirectMessageSplitState,
+  NO_MESSAGE_SPLIT,
+  buildDirectMessagePartPayloads,
+  directMessageHtmlSize,
+  measureDirectComposerSplit,
+  nextMessageSplit,
+  planDirectComposerMessages,
+  sendDirectMessagePartsInOrder,
+} from './directMessageParts';
+import { guardQueuedMessageParts } from './queuedMessageParts';
+import { getComposerSizeLine } from './composerSizeLine';
 import {
   compressReticulumImageFile,
   convertReticulumGifFile,
@@ -185,9 +202,9 @@ type DirectComposerAttachments = ComposerAttachments<
   never
 >;
 
-/** The size the DM composer counts for its HTML. */
-const directMessageSize = (html: string) =>
-  new Blob([JSON.stringify(html)]).size + 200;
+/** The HTML of the parts of one send, as one text. */
+const joinedPartsHtml = (parts: DirectMessagePart[]) =>
+  parts.map((part) => part.html).join('');
 
 const sha256Hex = async (value: string): Promise<string> => {
   const bytes = new TextEncoder().encode(value);
@@ -492,6 +509,9 @@ export const ChatDirect = ({
   const timeoutIdRef = useRef(null);
   const [messageSize, setMessageSize] = useState(0);
   const [messageSizeLimitShakeKey, setMessageSizeLimitShakeKey] = useState(0);
+  // How an over-limit text would be sent: as N messages, or not at all.
+  const [messageSplit, setMessageSplit] =
+    useState<DirectMessageSplitState>(NO_MESSAGE_SPLIT);
   const [showDmExpiryNotice, setShowDmExpiryNotice] = useState(false);
   const groupSocketTimeoutRef = useRef(null);
   const [replyMessage, setReplyMessage] = useState(null);
@@ -913,7 +933,12 @@ export const ChatDirect = ({
     onSwitch: onComposerDraftSwitch,
     onRestored: (editor, html) => {
       // Restoring emits no editor update: measure the text that came in.
-      setMessageSize(html ? directMessageSize(editor.getHTML()) : 0);
+      const restoredHtml = editor.getHTML();
+      const size = html ? directMessageHtmlSize(restoredHtml) : 0;
+      setMessageSize(size);
+      setMessageSplit(
+        nextMessageSplit(measureDirectComposerSplit(editor, restoredHtml, size))
+      );
     },
   });
   const publicKeyOfRecipientRef = useRef(null);
@@ -1925,6 +1950,7 @@ export const ChatDirect = ({
   const clearEditorContent = () => {
     if (editorRef.current) {
       setMessageSize(0);
+      setMessageSplit(NO_MESSAGE_SPLIT);
       editorRef.current.chain().focus().clearContent().run();
       if (onEditMessage) composerDraft.restore();
       else composerDraft.discard();
@@ -2750,8 +2776,26 @@ export const ChatDirect = ({
 
   useEffect(() => {
     if (!editorRef?.current) return;
+    // Over the limit, how many messages the text would be sent as.
+    const measureSplit = throttle(() => {
+      const editor = editorRef.current;
+      if (!editor || editor.isDestroyed) return;
+      const html = editor.getHTML();
+      setMessageSplit(
+        nextMessageSplit(
+          measureDirectComposerSplit(editor, html, directMessageHtmlSize(html))
+        )
+      );
+    }, 400);
     const handleUpdate = () => {
-      setMessageSize(directMessageSize(editorRef?.current.getHTML()));
+      const size = directMessageHtmlSize(editorRef?.current.getHTML());
+      setMessageSize(size);
+      if (size > MAX_SIZE_MESSAGE) {
+        measureSplit();
+      } else {
+        measureSplit.cancel();
+        setMessageSplit(nextMessageSplit(NO_MESSAGE_SPLIT));
+      }
     };
 
     // Add a listener for the editorRef?.current's content updates
@@ -2760,6 +2804,7 @@ export const ChatDirect = ({
     // Cleanup the listener on unmount
     return () => {
       editorRef?.current.off('update', handleUpdate);
+      measureSplit.cancel();
     };
   }, [editorRef?.current]);
 
@@ -2813,10 +2858,6 @@ export const ChatDirect = ({
 
   const sendMessage = async () => {
     try {
-      if (messageSize > MAX_SIZE_MESSAGE) {
-        setMessageSizeLimitShakeKey((key) => key + 1);
-        return;
-      }
       if (
         reticulumDirectEnabled &&
         (isCompressingReticulumGif || isCompressingReticulumImage)
@@ -2850,6 +2891,24 @@ export const ChatDirect = ({
           !hasPendingReticulumResources
         )
           return;
+        // A text over the limit goes out as consecutive messages. Planned from
+        // the editor itself, since the size shown can lag behind the text.
+        const messagePlan = planDirectComposerMessages(
+          editorRef.current,
+          htmlContent,
+          Boolean(onEditMessage)
+        );
+        if (messagePlan.error) {
+          setMessageSize(directMessageHtmlSize(htmlContent));
+          if (messagePlan.error !== 'edit') {
+            setMessageSplit(
+              nextMessageSplit({ parts: null, error: messagePlan.error })
+            );
+          }
+          setMessageSizeLimitShakeKey((key) => key + 1);
+          return;
+        }
+        const messageParts = messagePlan.parts;
         if (reticulumDirectUiEnabled) {
           setFormattingTrayResetKey((key) => key + 1);
         }
@@ -2858,17 +2917,47 @@ export const ChatDirect = ({
         const message = JSON.stringify(htmlContent);
 
         if (isNewChat) {
-          await sendChatDirect(
-            {
-              messageText: htmlContent,
-              ...(reticulumDirectUiEnabled
-                ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
-                : {}),
+          // The first message opens the conversation; the rest of a split
+          // text follows it there.
+          let newChatRecipient: string | null = null;
+          await sendDirectMessagePartsInOrder({
+            sends: messageParts.map((part, index) => async () => {
+              const result = (await sendChatDirect(
+                {
+                  messageText: part.html,
+                  ...(reticulumDirectUiEnabled
+                    ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
+                    : {}),
+                },
+                newChatRecipient,
+                null,
+                index === 0
+              )) as { recipient?: string } | undefined;
+              if (index === 0) {
+                newChatRecipient =
+                  result?.recipient || resolvedNewChatTarget?.address || null;
+              }
+            }),
+            // A Reticulum DM is shown in whichever conversation this view has
+            // open, so the rest waits once another one has been opened.
+            canContinue: () => {
+              const shownPeer = reticulumDirectPeerRef.current;
+              return (
+                !reticulumDirectEnabled ||
+                !shownPeer ||
+                shownPeer === newChatRecipient
+              );
             },
-            null,
-            null,
-            true
-          );
+            // Until the first message has gone the text is still in the
+            // composer; after it, the rest goes to the new conversation.
+            keepUnsent: (fromIndex) => {
+              if (fromIndex === 0 || !myAddress || !newChatRecipient) return;
+              composerDraft.keepUnsent(
+                { account: myAddress, key: directDraftKey(newChatRecipient) },
+                joinedPartsHtml(messageParts.slice(fromIndex))
+              );
+            },
+          });
           return;
         }
         let repliedTo = replyMessage?.signature;
@@ -2882,54 +2971,83 @@ export const ChatDirect = ({
           ? await buildReticulumDirectResourcePayload()
           : { images: [], attachments: [] };
 
-        const otherData = {
-          ...(onEditMessage?.decryptedData || {}),
-          specialId: uid.rnd(),
+        // The first message carries the reply, images and attachments; the
+        // rest of a split text follows as plain messages.
+        const partPayloads = buildDirectMessagePartPayloads({
+          texts: messageParts.map((part) => part.html),
+          createSpecialId: () => uid.rnd(),
+          editData: onEditMessage?.decryptedData,
+          isEdit: Boolean(chatReference),
           repliedTo: onEditMessage ? onEditMessage?.repliedTo : repliedTo,
-          type: chatReference ? 'edit' : '',
-          ...(reticulumResources.images.length > 0
-            ? { images: reticulumResources.images }
-            : {}),
-          ...(reticulumResources.attachments.length > 0
-            ? { attachments: reticulumResources.attachments }
-            : {}),
-        };
-        const sendMessageFunc = async () => {
-          return await sendChatDirect(
-            {
-              chatReference,
-              messageText: htmlContent,
-              otherData,
-              ...(reticulumDirectEnabled && !onEditMessage
-                ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
-                : {}),
-            },
-            selectedDirect?.address,
-            publicKeyOfRecipient,
-            false
-          );
-        };
-
-        // Add the function to the queue
-        const messageObj = {
-          message: {
-            timestamp: Date.now(),
-            senderName: myName,
-            sender: myAddress,
-            ...(otherData || {}),
-            text: htmlContent,
+          images: reticulumResources.images,
+          attachments: reticulumResources.attachments,
+        });
+        const partSends = partPayloads.map(({ messageText, otherData }) => ({
+          sendMessageFunc: async () => {
+            return await sendChatDirect(
+              {
+                chatReference,
+                messageText,
+                otherData,
+                ...(reticulumDirectEnabled && !onEditMessage
+                  ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
+                  : {}),
+              },
+              selectedDirect?.address,
+              publicKeyOfRecipient,
+              false
+            );
           },
-          chatReference,
-        };
-        if (reticulumDirectEnabled) {
-          await sendMessageFunc();
-        } else {
-          addToQueue(
-            sendMessageFunc,
-            messageObj,
-            'chat-direct',
-            selectedDirect?.address
+          // Add the function to the queue
+          messageObj: {
+            message: {
+              timestamp: Date.now(),
+              senderName: myName,
+              sender: myAddress,
+              ...(otherData || {}),
+              text: messageText,
+            },
+            chatReference,
+          },
+        }));
+        // What did not go out of a split text goes back into the composer, or
+        // this DM's draft, to be sent again.
+        const keepUnsentFrom = (fromIndex: number) =>
+          composerDraft.keepUnsent(
+            sentDraft,
+            joinedPartsHtml(messageParts.slice(fromIndex))
           );
+        // The parts of a split text being sent over Reticulum.
+        let partsSending: Promise<boolean> | null = null;
+        if (reticulumDirectEnabled && partSends.length === 1) {
+          await partSends[0].sendMessageFunc();
+        } else if (reticulumDirectEnabled) {
+          // One after another, to keep their order. The composer is handed
+          // back at once (the DM shows each message as it goes); a failure
+          // stops the rest.
+          const sendPeer = String(selectedDirect?.address || '').trim();
+          partsSending = sendDirectMessagePartsInOrder({
+            sends: partSends.map(({ sendMessageFunc }) => sendMessageFunc),
+            // A Reticulum DM is shown in whichever conversation this view has
+            // open, so the rest waits in this DM's draft once another one is.
+            canContinue: () => reticulumDirectPeerRef.current === sendPeer,
+            keepUnsent: keepUnsentFrom,
+          });
+        } else {
+          // Each part is its own CHAT transaction. When the queue gives up on
+          // one, the rest is not sent after the gap but kept.
+          const queuedSends = guardQueuedMessageParts(
+            partSends.map(({ sendMessageFunc }) => sendMessageFunc),
+            keepUnsentFrom
+          );
+          partSends.forEach(({ messageObj }, index) => {
+            addToQueue(
+              queuedSends[index],
+              messageObj,
+              'chat-direct',
+              selectedDirect?.address
+            );
+          });
         }
         setTimeout(() => {
           executeEvent('sent-new-message-group', {});
@@ -2959,6 +3077,9 @@ export const ChatDirect = ({
           setReplyMessage(null);
           setOnEditMessage(null);
         }
+        // Sending ends once every part has gone; a failure shows as any
+        // other send failure, the rest already back in the composer.
+        if (partsSending) await partsSending;
       }
       // send chat message
     } catch (error) {
@@ -2980,6 +3101,25 @@ export const ChatDirect = ({
       resumeAllQueues();
     }
   };
+
+  // Over the limit: why the composer text cannot be sent, or how many
+  // messages it will be sent as.
+  const composerSplitError: MessageSplitError | null =
+    messageSize > MAX_SIZE_MESSAGE
+      ? onEditMessage
+        ? 'edit'
+        : messageSplit.error
+      : null;
+  const composerSplitParts = composerSplitError ? null : messageSplit.parts;
+  const composerSizeLine =
+    messageSize > MESSAGE_LIMIT_WARNING
+      ? getComposerSizeLine({
+          maximum: MAX_SIZE_MESSAGE,
+          size: messageSize,
+          splitError: composerSplitError,
+          splitParts: composerSplitParts,
+        })
+      : null;
 
   const onReply = useCallback(
     (message) => {
@@ -3836,6 +3976,8 @@ export const ChatDirect = ({
             maximum={MAX_SIZE_MESSAGE}
             shakeKey={messageSizeLimitShakeKey}
             size={messageSize}
+            splitError={composerSplitError}
+            splitParts={composerSplitParts}
           />
         )}
         <Box
@@ -3971,7 +4113,7 @@ export const ChatDirect = ({
               </IconButton>
             </Box>
           )}
-          {messageSize > MESSAGE_LIMIT_WARNING && (
+          {composerSizeLine && (
             <Box
               sx={{
                 display: 'flex',
@@ -3984,16 +4126,14 @@ export const ChatDirect = ({
                 sx={{
                   fontSize: '12px',
                   color:
-                    messageSize > MAX_SIZE_MESSAGE
+                    composerSizeLine.tone === 'error'
                       ? theme.palette.other.danger
-                      : 'unset',
+                      : composerSizeLine.tone === 'notice'
+                        ? theme.palette.primary.main
+                        : 'unset',
                 }}
               >
-                {t('core:message.error.message_size', {
-                  maximum: MAX_SIZE_MESSAGE,
-                  size: messageSize,
-                  postProcess: 'capitalizeFirstChar',
-                })}
+                {t(composerSizeLine.key, composerSizeLine.options)}
               </Typography>
             </Box>
           )}
