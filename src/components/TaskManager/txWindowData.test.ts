@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detailRowsOf,
   familyOf,
-  newTasksSince,
   readHeight,
   readTransaction,
   recordKey,
@@ -323,48 +322,5 @@ describe('readHeight', () => {
       vi.fn(async () => new Response('not a number'))
     );
     await expect(readHeight('http://node.test')).resolves.toBeNull();
-  });
-});
-
-describe('newTasksSince', () => {
-  const pending = { signature: SIG, type: 'register-name', done: false };
-  const joining = { type: 'joining-group', groupId: 7, done: false };
-  const joined = {
-    signature: '3'.repeat(88),
-    type: 'joined-group',
-    groupId: 7,
-    done: false,
-  };
-
-  it('finds a task on its way it hasn’t seen, and remembers it', () => {
-    const first = newTasksSince(null, ADDRESS, [pending]);
-    expect(first.hasNew).toBe(true);
-    expect(newTasksSince(first.next, ADDRESS, [pending]).hasNew).toBe(false);
-  });
-
-  it('doesn’t count a task that is done', () => {
-    expect(
-      newTasksSince(null, ADDRESS, [{ ...pending, done: true }]).hasNew
-    ).toBe(false);
-  });
-
-  it('doesn’t count the signed record that replaces a join it saw', () => {
-    const seen = newTasksSince(null, ADDRESS, [joining]).next;
-    expect(newTasksSince(seen, ADDRESS, [joined]).hasNew).toBe(false);
-    // While the unsigned one is still there, another join's record is new.
-    expect(newTasksSince(seen, ADDRESS, [joined, joining]).hasNew).toBe(true);
-  });
-
-  it('starts afresh for another account', () => {
-    const seen = newTasksSince(null, ADDRESS, [pending]).next;
-    expect(newTasksSince(seen, `Q${'R'.repeat(33)}`, [pending]).hasNew).toBe(
-      true
-    );
-  });
-
-  it('forgets tasks that left the list, so the same one coming back is new', () => {
-    const seen = newTasksSince(null, ADDRESS, [pending]).next;
-    const emptied = newTasksSince(seen, ADDRESS, []).next;
-    expect(newTasksSince(emptied, ADDRESS, [pending]).hasNew).toBe(true);
   });
 });

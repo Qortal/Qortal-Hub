@@ -18,7 +18,7 @@ import PendingIcon from '@mui/icons-material/Pending';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
-import { useAtom, useSetAtom, useStore } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
 import { memberGroupsAtom, txListAtom, userInfoAtom } from '../../atoms/global';
 import { useTranslation } from 'react-i18next';
 import { TIME_MINUTES_1_IN_MILLISECONDS } from '../../constants/constants';
@@ -29,13 +29,12 @@ import {
 import { windowPaperSx } from '../NodeManager/nodeManagerLook';
 import { TransactionsPanel } from './TransactionsPanel';
 import {
-  newTasksSince,
   readTransaction,
   sectionsOf,
   SENT_KIND,
   signatureOf,
 } from './txWindowData';
-import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
+import { taskWindowOpenAtom } from './taskWindowState';
 import { statusColor } from './txWindowLook';
 import { useTxChainStatus } from './useTxChainStatus';
 
@@ -60,19 +59,14 @@ export const TaskManager = ({
   const [memberGroups, setMemberGroups] = useAtom(memberGroupsAtom);
   const [txList, setTxList] = useAtom(txListAtom);
   const [userInfo] = useAtom(userInfoAtom);
-  // The window: beside Hub, not over it. It opens by itself for a new task
-  // on its way and stays until the user closes it.
+  // The window: beside Hub, not over it. Only the button opens it; a new
+  // task never does.
   const [windowOpen, setWindowOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  // Opened with its button, the keyboard goes into the window, so Escape
-  // closes it; opened by itself, the keyboard stays where the user is.
-  const focusOnOpenRef = useRef(false);
+  // The keyboard goes into the window as it opens, so Escape closes it.
   const windowRef = useCallback((paper: HTMLDivElement | null) => {
-    if (!paper || !focusOnOpenRef.current) return;
-    focusOnOpenRef.current = false;
-    paper.focus({ preventScroll: true });
+    paper?.focus({ preventScroll: true });
   }, []);
-  const store = useStore();
   const intervals = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   const membershipIntervals = useRef<
     Record<string, ReturnType<typeof setInterval>>
@@ -93,18 +87,6 @@ export const TaskManager = ({
   useEffect(() => {
     if (!hasTasks) setWindowOpen(false);
   }, [hasTasks]);
-  // A new task on its way opens the window; one it has seen doesn't, so a
-  // window the user closed stays closed until the next.
-  const account = userInfo?.address ?? null;
-  useEffect(() => {
-    const { hasNew, next } = newTasksSince(
-      store.get(taskWindowSeenAtom),
-      account,
-      txList || []
-    );
-    store.set(taskWindowSeenAtom, next);
-    if (hasNew) setWindowOpen(true);
-  }, [account, store, txList]);
   // Where each transaction stands, read only while the window is open.
   const chain = useTxChainStatus(
     (txList || []).map(signatureOf).filter(Boolean),
@@ -119,18 +101,20 @@ export const TaskManager = ({
   }, [doneFlags, refreshChain]);
 
   const handleIconClick = () => {
-    focusOnOpenRef.current = !popoverOpen;
     setWindowOpen((open) => !open);
   };
 
+  // Closed from inside the window (Escape, its close button), the keyboard
+  // goes back to the button.
   const handleClosePopover = () => {
     setWindowOpen(false);
+    buttonRef.current?.focus();
   };
 
   /**
    * A sent transaction (useSentTransactions) is done once it is in a block,
    * or when the node no longer knows it long after it was sent: dropped, so
-   * it never happened. A drop opens the window, so it doesn't pass unseen.
+   * it never happened.
    */
   const watchUntilInBlock = (record: Record<string, any>) => {
     const signature = record.signature;
@@ -149,12 +133,6 @@ export const TaskManager = ({
         if ((read.state === 'found' && read.tx.blockHeight) || dropped) {
           clearInterval(intervals.current[signature]);
           delete intervals.current[signature];
-          if (dropped) {
-            // Open before the list says it is done, so the bar keeps the
-            // button and its window even when this was the last task.
-            setTaskWindowOpen(true);
-            setWindowOpen(true);
-          }
           setTxList((current) =>
             current.map((candidate) =>
               candidate?.type === SENT_KIND &&
@@ -543,7 +521,6 @@ export const TaskManager = ({
             // doesn't hear it.
             event.stopPropagation();
             handleClosePopover();
-            buttonRef.current?.focus();
           }}
         >
           <TransactionsPanel

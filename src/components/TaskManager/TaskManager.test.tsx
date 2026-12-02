@@ -153,7 +153,7 @@ const renderTasks = (records: object[], theme: Theme = lightTheme) => {
   return store;
 };
 
-/** The window: open by itself for a task on its way, else opened. */
+/** The window, opened with its button. */
 const openWindow = () => {
   if (!screen.queryByRole('dialog'))
     fireEvent.click(
@@ -394,7 +394,6 @@ describe('reading the node', () => {
     node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
     renderTasks([nameRecord, groupRecord]);
 
-    // Open by itself for the task on its way.
     const dialog = openWindow();
     await within(dialog).findByText('Waiting for a block');
     expect(txReads(SIG_NAME)).toBe(1);
@@ -756,20 +755,19 @@ describe('when the last task is done', () => {
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(store.get(taskWindowOpenAtom)).toBe(false);
-    // A new task later opens it again, under its button.
+    // A new task later shows the button again, with the window closed.
     act(() => {
       store.set(txListAtom, [nameRecord] as never);
     });
     expect(
       screen.getByRole('button', { name: 'Ongoing transactions' })
     ).toBeTruthy();
-    expect(
-      await screen.findByRole('dialog', { name: 'Ongoing transactions' })
-    ).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
-describe('opening by itself', () => {
+describe('opening', () => {
   const nextTask = {
     signature: SIG_SHARE,
     type: 'add-rewardShare',
@@ -779,11 +777,22 @@ describe('opening by itself', () => {
     timestamp: SENT,
   };
 
-  it('opens for a task on its way, and stays when Hub is used elsewhere', async () => {
-    renderTasks([nameRecord]);
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Ongoing transactions',
+  it('never opens by itself, for a task on its way or the next one', async () => {
+    const store = renderTasks([nameRecord]);
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      store.set(txListAtom, [nextTask, nameRecord] as never);
     });
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Its button opens it.
+    expect(openWindow()).toBeTruthy();
+  });
+
+  it('stays open when Hub is used elsewhere', () => {
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
     fireEvent.mouseDown(document.body);
     fireEvent.click(document.body);
     expect(screen.getByRole('dialog')).toBe(dialog);
@@ -794,61 +803,38 @@ describe('opening by itself', () => {
     expect(document.querySelector('[aria-hidden="true"] button')).toBeNull();
   });
 
-  it('stays closed once closed, until a new task is on its way', async () => {
-    const store = renderTasks([nameRecord]);
-    await screen.findByRole('dialog');
-    await closeWindow();
-
-    // The same tasks, a new list (a task updated): still closed.
-    act(() => {
-      store.set(txListAtom, [{ ...nameRecord }] as never);
-    });
-    await act(async () => {});
-    expect(screen.queryByRole('dialog')).toBeNull();
-
-    act(() => {
-      store.set(txListAtom, [nextTask, nameRecord] as never);
-    });
-    expect(await screen.findByRole('dialog')).toBeTruthy();
-  });
-
   it('closes on Escape', async () => {
     renderTasks([nameRecord]);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = openWindow();
     fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Close' }), {
       key: 'Escape',
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('closes on Escape right after its button opened it', async () => {
+  it('takes the keyboard as it opens, and gives it back to its button on Escape or its close button', async () => {
     const user = userEvent.setup();
-    const field = document.createElement('input');
-    document.body.appendChild(field);
-    try {
-      field.focus();
-      renderTasks([nameRecord]);
-      await screen.findByRole('dialog');
-      // Opened by itself: the keyboard stays where the user is.
-      expect(document.activeElement).toBe(field);
-      await user.click(
-        within(screen.getByRole('dialog')).getByRole('button', {
-          name: 'Close',
-        })
-      );
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    renderTasks([nameRecord]);
+    const button = screen.getByRole('button', {
+      name: 'Ongoing transactions',
+    });
+    await user.click(button);
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(
+      true
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(button);
 
-      const button = screen.getByRole('button', {
-        name: 'Ongoing transactions',
-      });
-      await user.click(button);
-      expect(screen.getByRole('dialog')).toBeTruthy();
-      await user.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(document.activeElement).toBe(button);
-    } finally {
-      field.remove();
-    }
+    await user.click(button);
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(
+      true
+    );
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(button);
   });
 
   it('closes only itself on Escape, not what Hub has open under it', async () => {
@@ -862,7 +848,7 @@ describe('opening by itself', () => {
     try {
       const user = userEvent.setup();
       renderTasks([nameRecord]);
-      const dialog = await screen.findByRole('dialog');
+      const dialog = openWindow();
       within(dialog).getByRole('button', { name: 'Close' }).focus();
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -870,47 +856,6 @@ describe('opening by itself', () => {
     } finally {
       window.removeEventListener('keydown', onKeyDown);
     }
-  });
-
-  it('stays closed when the node’s answer replaces a join’s record', async () => {
-    const store = renderTasks([
-      {
-        type: 'joining-group',
-        label: 'Joining group Second',
-        done: false,
-        groupId: 7,
-      },
-    ]);
-    await screen.findByRole('dialog');
-    await closeWindow();
-    act(() => {
-      store.set(txListAtom, [{ ...groupRecord, done: false }] as never);
-    });
-    await act(async () => {});
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('stays closed when the bar shows the button anew', async () => {
-    const store = createStore();
-    store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
-    store.set(txListAtom, [nameRecord] as never);
-    const tree = () => (
-      <Provider store={store}>
-        <ThemeProvider theme={lightTheme}>
-          <TaskManager getUserInfo={vi.fn(async () => {})} />
-        </ThemeProvider>
-      </Provider>
-    );
-    const { unmount } = render(tree());
-    await screen.findByRole('dialog');
-    await closeWindow();
-    unmount();
-    render(tree());
-    await act(async () => {});
-    expect(
-      screen.getByRole('button', { name: 'Ongoing transactions' })
-    ).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
@@ -987,7 +932,7 @@ describe('a transaction Hub only knows as sent', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = {};
     const store = renderTasks([sent()]);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = openWindow();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(
         SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
@@ -1010,31 +955,18 @@ describe('a transaction Hub only knows as sent', () => {
     ).toBeTruthy();
   });
 
-  it('opens the window when the node dropped it, also as the last task', async () => {
+  it('doesn’t open the window when the node dropped it', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = {};
     const store = renderTasks([sent()]);
-    await screen.findByRole('dialog');
-    await closeWindow();
-    // The bar keeps the button while the window is open: it has to be open
-    // by the time the list says the last task is done.
-    let openWhenDone: boolean | null = null;
-    store.sub(txListAtom, () => {
-      if (doneOf(store) && openWhenDone === null)
-        openWhenDone = store.get(taskWindowOpenAtom);
-    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(
         SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
       );
     });
-    expect(openWhenDone).toBe(true);
-    const dialog = await screen.findByRole('dialog');
-    expect(
-      within(sectionOf(dialog, 'Dropped')).getByText(
-        'Payment of 5 QORT to QRRRRR…RRRRR'
-      )
-    ).toBeTruthy();
+    expect(doneOf(store)).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(store.get(taskWindowOpenAtom)).toBe(false);
   });
 
   it('waits as long for one whose answer said nothing of when it was sent', async () => {
