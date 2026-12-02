@@ -2346,6 +2346,7 @@ describe('the public settings snapshot', () => {
     });
   });
 
+  // 521 signed inserts take several seconds on a slow machine.
   it("finds members' newest settings past any number of admins-only ones", async () => {
     const admin = identity('admin');
     const { hub } = network(
@@ -2399,7 +2400,7 @@ describe('the public settings snapshot', () => {
       eventId: members.eventId,
       feedTimestamp: members.timestamp,
     });
-  });
+  }, 30_000);
 
   it("signs the kept public snapshot again once its signer isn't an admin", async () => {
     const alice = identity('alice-admin');
