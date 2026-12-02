@@ -312,8 +312,14 @@ export const HomeGrid = ({
     return () => unsubscribeFromEvent(HOME_EDIT_LAYOUT_EVENT, start);
   }, []);
   // Asked for while Home was hidden (the settings window opens elsewhere too).
+  // `canEdit` still has the width Home was last shown at, and Hub's window
+  // may have been resized since: the width Home shows at decides.
   useEffect(() => {
-    if (active && takeHomeLayoutEditRequest() && canEdit) setEditing(true);
+    if (!active || !takeHomeLayoutEditRequest()) return;
+    const shownWidth = gridRef.current?.clientWidth ?? 0;
+    if (shownWidth > 0 ? shownWidth >= HOME_GRID_MIN_WIDTH_PX : canEdit) {
+      setEditing(true);
+    }
   }, [active, canEdit]);
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
