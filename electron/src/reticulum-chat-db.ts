@@ -1370,6 +1370,9 @@ function eventWireBytes(event: ReticulumChatEvent): number {
   return Buffer.byteLength(JSON.stringify(event), 'utf8');
 }
 
+/** How every delete marker starts (`deleted` is its first key). */
+const DELETED_PAYLOAD_SCRUB_PREFIX = '{"deleted":true,';
+
 function deletedPayloadScrubMarker(
   eventId: string,
   deletedEventId: string | null
@@ -6505,6 +6508,27 @@ export class ReticulumChatDatabase {
       return expired + orphaned;
     });
     return tx();
+  }
+
+  /**
+   * Whether an event is an admins-only one (scope `a`) whose envelope a
+   * delete has replaced with the delete marker. Its row keeps the scope, so
+   * it stays out of what members' Hubs are told, as before the delete.
+   */
+  isScrubbedAdminScopeEvent(
+    event: Pick<ReticulumChatEvent, 'eventId' | 'encryptedPayload'>
+  ): boolean {
+    if (
+      typeof event.encryptedPayload !== 'string' ||
+      !event.encryptedPayload.startsWith(DELETED_PAYLOAD_SCRUB_PREFIX) ||
+      !isDeletedPayloadScrubMarker(event.encryptedPayload)
+    ) {
+      return false;
+    }
+    const row = this.e2eStatement(
+      `SELECT e2e_scope FROM reticulum_chat_events WHERE event_id = ?`
+    ).get(event.eventId) as { e2e_scope?: string | null } | undefined;
+    return row?.e2e_scope === 'a';
   }
 
   isEventPayloadScrubbed(eventId: string): boolean {

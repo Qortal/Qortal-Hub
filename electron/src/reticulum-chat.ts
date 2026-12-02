@@ -26876,23 +26876,36 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   /**
+   * An admins-only event as this Hub holds it: an envelope with scope `a`,
+   * or one stored as such whose envelope a delete has since replaced (its
+   * row keeps the scope; members' Hubs never held it).
+   */
+  private isHeldAdminScopeEvent(
+    event: ReticulumChatEvent | null | undefined
+  ): boolean {
+    if (!event) return false;
+    return (
+      ReticulumChatManager.isAdminScopeEvent(event) ||
+      this.db.isScrubbedAdminScopeEvent(event)
+    );
+  }
+
+  /**
    * Whether the signed-in account may see this event in its own views:
    * admins-only events (scope `a`) only when it administers the group. The
    * database is shared, so another account or an older version may have
    * stored them.
    */
   /**
-   * Served only to admins: an admins-only event, or one whose target or
-   * reply parent this Hub holds as admins-only (an edit, reaction, delete or
-   * reply that came before the rule could see its target).
+   * Served only to admins: an admins-only event (a deleted one too), or one
+   * whose target or reply parent this Hub holds as admins-only (an edit,
+   * reaction, delete or reply that came before the rule could see its
+   * target).
    */
   private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
-    if (ReticulumChatManager.isAdminScopeEvent(event)) return true;
+    if (this.isHeldAdminScopeEvent(event)) return true;
     for (const targetId of [event.targetEventId, event.replyToEventId]) {
-      if (
-        targetId &&
-        ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
-      ) {
+      if (targetId && this.isHeldAdminScopeEvent(this.db.getEvent(targetId))) {
         return true;
       }
     }
@@ -37734,8 +37747,9 @@ export class ReticulumChatManager extends EventEmitter {
     );
     const add = (event: ReticulumChatEvent): void => {
       if (event.groupId !== groupId) return;
-      // Admins-only events, settings included, never reach members' Hubs.
-      if (ReticulumChatManager.isAdminScopeEvent(event)) return;
+      // Admins-only events, settings and deleted ones included, never reach
+      // members' Hubs (the digest worker leaves out rows of scope `a`).
+      if (this.isHeldAdminScopeEvent(event)) return;
       if (
         !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
         adminPrivateChannels.has(
