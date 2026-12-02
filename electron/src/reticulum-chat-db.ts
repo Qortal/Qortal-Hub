@@ -9160,6 +9160,25 @@ export class ReticulumChatDatabase {
       ORDER BY timestamp DESC, event_id DESC
       LIMIT 25
     `);
+    const events = (
+      this.stmtMembersChannelHeadEvents.all(
+        groupId,
+        normalizedChannelId,
+        now
+      ) as EventRow[]
+    ).map(rowToEvent);
+    return {
+      events,
+      latest: this.getMembersChannelLatestCursor(groupId, channelId, now),
+    };
+  }
+
+  /** The feed cursor of a channel's newest event that isn't admins-only. */
+  getMembersChannelLatestCursor(
+    groupId: number,
+    channelId: string,
+    now = Date.now()
+  ): ReticulumChatFeedCursor | null {
     this.stmtMembersChannelLatestCursor ??= this.db.prepare(`
       SELECT event_id, feed_timestamp FROM reticulum_chat_events
       WHERE group_id = ? AND channel_id = ?
@@ -9168,28 +9187,17 @@ export class ReticulumChatDatabase {
       ORDER BY feed_timestamp DESC, event_id DESC
       LIMIT 1
     `);
-    const events = (
-      this.stmtMembersChannelHeadEvents.all(
-        groupId,
-        normalizedChannelId,
-        now
-      ) as EventRow[]
-    ).map(rowToEvent);
     const latest = this.stmtMembersChannelLatestCursor.get(
       groupId,
-      normalizedChannelId,
+      normalizeReticulumChatChannelId(channelId),
       now
     ) as { event_id?: string; feed_timestamp?: number } | undefined;
-    return {
-      events,
-      latest:
-        latest?.event_id && Number.isFinite(latest.feed_timestamp)
-          ? {
-              eventId: latest.event_id,
-              feedTimestamp: Number(latest.feed_timestamp),
-            }
-          : null,
-    };
+    return latest?.event_id && Number.isFinite(latest.feed_timestamp)
+      ? {
+          eventId: latest.event_id,
+          feedTimestamp: Number(latest.feed_timestamp),
+        }
+      : null;
   }
 
   getOldestFeedCursor(

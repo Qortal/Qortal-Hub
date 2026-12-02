@@ -1949,6 +1949,259 @@ describe("admins' settings and requests", () => {
   });
 });
 
+// Every history page request main sends goes through one rule: only an
+// admin's Hub learns of what only admins read. What each Hub is asked is
+// what reaches it (its `authorizeResource`).
+describe("history requests to members' Hubs", () => {
+  async function adminHoldingAdminsOnly() {
+    const alice = identity('alice-admin');
+    const bob = identity('bob-admin');
+    const carol = identity('carol-member');
+    const { hub } = network(
+      [{ who: alice }, { who: bob }, { who: carol }],
+      new Set([alice.address, bob.address]),
+      new Set([alice.address, bob.address, carol.address])
+    );
+    const atAlice = hub(alice).manager as any;
+    expect(
+      await waitFor(() =>
+        atAlice.getInterestedPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+    const now = Date.now();
+    // In general: a members' message, then an admins-only one; Carol's Hub
+    // holds a newer members' message Alice's doesn't.
+    const members = signGroupEvent(carol, {
+      eventId: 'asked-g-1',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 1,
+      scope: 'g',
+      timestamp: now - 60_000,
+    });
+    expect(atAlice.acceptEvent(members, false)).toBe(true);
+    const sequence = hub(alice).db.reserveAuthorSequence(
+      GROUP_ID,
+      alice.address,
+      'a'
+    );
+    const secret = signGroupEvent(alice, {
+      eventId: 'asked-a-1',
+      authorStreamId: sequence.authorStreamId,
+      authorSeq: sequence.authorSeq,
+      scope: 'a',
+      timestamp: now - 30_000,
+      plaintext: JSON.stringify({ messageText: 'board talk' }),
+    });
+    expect((await hub(alice).manager.publishEvent(secret)).ok).toBe(true);
+    const newer = signGroupEvent(carol, {
+      eventId: 'asked-g-2',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 2,
+      scope: 'g',
+      timestamp: now - 10_000,
+    });
+    await settle(200);
+    expect(hub(carol).db.hasEvent(secret.eventId)).toBe(false);
+    const asked = new Map<string, any[]>();
+    for (const who of [bob, carol]) {
+      const manager = hub(who).manager as any;
+      const authorize = manager.authorizeResource.bind(manager);
+      const pages: any[] = [];
+      asked.set(who.presence, pages);
+      manager.authorizeResource = async (payload: any) => {
+        if (payload?.auth?.type === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST')
+          pages.push(payload.auth);
+        return authorize(payload);
+      };
+    }
+    // Asked by Alice's Hub, of a Hub.
+    const askedOf = (who: Identity) =>
+      asked.get(who.presence)!.filter((auth) => auth.a === alice.address);
+    const namesSecret = (auth: any) =>
+      [auth.before, auth.after].some(
+        (cursor) =>
+          !!cursor &&
+          (cursor.id === secret.eventId || cursor.ts === secret.timestamp)
+      );
+    const cursorOf = (event: ReticulumChatEvent) => ({
+      id: event.eventId,
+      ts: event.timestamp,
+    });
+    const digestRepair = (wire: Record<string, unknown>, latest = null) => ({
+      key: `test-${carol.presence}`,
+      peerHash: carol.presence,
+      providerPeerHash: carol.presence,
+      candidatePeerHashes: [carol.presence],
+      groupId: GROUP_ID,
+      wire,
+      remoteGroupLatest: latest,
+      remoteDigestHash: '',
+      enqueuedAt: Date.now(),
+      coalescedCount: 0,
+      localRevision: 0,
+    });
+    return {
+      alice,
+      bob,
+      carol,
+      hub,
+      atAlice,
+      members,
+      secret,
+      newer,
+      asked,
+      askedOf,
+      namesSecret,
+      cursorOf,
+      digestRepair,
+    };
+  }
+
+  it("names no admins-only message nor its time in a recovery asked of a member's Hub", async () => {
+    const s = await adminHoldingAdminsOnly();
+    // Notices past the live-hint allowance from Carol's Hub (and Bob's).
+    s.atAlice.scheduleCoalescedEventRecovery(
+      GROUP_ID,
+      s.carol.address,
+      s.carol.presence
+    );
+    s.atAlice.scheduleCoalescedEventRecovery(
+      GROUP_ID,
+      s.bob.address,
+      s.bob.presence
+    );
+    expect(
+      await waitFor(
+        () => s.askedOf(s.carol).length > 0 && s.askedOf(s.bob).length > 0,
+        3_000
+      )
+    ).toBe(true);
+    expect(s.asked.get(s.carol.presence)!.filter(s.namesSecret)).toEqual([]);
+    expect(s.askedOf(s.carol)[0].after).toEqual(s.cursorOf(s.members));
+    // An admin's Hub is asked from the newest message, as before.
+    expect(s.askedOf(s.bob).map((auth) => auth.after)).toContainEqual(
+      s.cursorOf(s.secret)
+    );
+  });
+
+  it("compares a member's channel digest with members' events only, and names no admins-only message in the repair", async () => {
+    const s = await adminHoldingAdminsOnly();
+    // A digest whose channel list says Carol's Hub holds newer in general
+    // (3.0.x digests carry it).
+    s.atAlice.processGroupDigestRepair(
+      s.digestRepair({
+        channels: [
+          {
+            c: 'general',
+            latest: s.cursorOf(s.newer),
+            wh: 'f'.repeat(64),
+          },
+        ],
+      })
+    );
+    expect(await waitFor(() => s.askedOf(s.carol).length > 0, 3_000)).toBe(
+      true
+    );
+    await settle(200);
+    expect(s.asked.get(s.carol.presence)!.filter(s.namesSecret)).toEqual([]);
+    expect(
+      s
+        .askedOf(s.carol)
+        .map((auth) => auth.after)
+        .filter(Boolean)
+    ).toEqual([s.cursorOf(s.members)]);
+  });
+
+  it("names no admins-only message in a group digest repair asked of a member's Hub", async () => {
+    const s = await adminHoldingAdminsOnly();
+    // The newest event's pull already ran out of attempts, and a newest-group
+    // repair was just asked of Carol's Hub: each channel is asked from what
+    // Alice's Hub holds.
+    s.atAlice.enqueueDigestLatestEventPull = () => false;
+    s.atAlice.shouldRequestGroupRepair(s.carol.presence, GROUP_ID, '*');
+    s.atAlice.processGroupDigestRepair(
+      s.digestRepair({}, {
+        eventId: s.newer.eventId,
+        feedTimestamp: s.newer.timestamp,
+      } as any)
+    );
+    expect(await waitFor(() => s.askedOf(s.carol).length > 0, 3_000)).toBe(
+      true
+    );
+    await settle(200);
+    expect(s.asked.get(s.carol.presence)!.filter(s.namesSecret)).toEqual([]);
+    expect(
+      s.askedOf(s.carol).find((auth) => auth.c === 'general')?.after
+    ).toEqual(s.cursorOf(s.members));
+  });
+
+  it("asks of an admin's Hub only about a channel only admins read, or from an event fetched as admins-only", async () => {
+    const s = await adminHoldingAdminsOnly();
+    s.hub(s.alice).db.upsertChannel({
+      groupId: GROUP_ID,
+      channelId: 'ch-board',
+      name: 'Board',
+      position: 1,
+      archived: false,
+      writeMode: 'admins',
+      readMode: 'admins',
+      createdBy: s.alice.address,
+      createdAt: 10_000,
+      updatedAt: 10_000,
+    } as any);
+    for (const who of [s.carol, s.bob]) {
+      void s.atAlice.requestLinkedHistoryPage(
+        who.presence,
+        GROUP_ID,
+        'ch-board',
+        null,
+        'before',
+        false,
+        'event-resource-continuation'
+      );
+    }
+    expect(
+      await waitFor(
+        () => s.askedOf(s.bob).some((auth) => auth.c === 'ch-board'),
+        3_000
+      )
+    ).toBe(true);
+    await settle(200);
+    expect(s.askedOf(s.carol).filter((auth) => auth.c === 'ch-board')).toEqual(
+      []
+    );
+
+    // An admin notice's event Alice's Hub is fetching: a fallback page asked
+    // from it of Carol's Hub names neither it nor its time.
+    const fetchedAt = Date.now() - 5_000;
+    s.atAlice.noteAdminOnlyEventPull(GROUP_ID, 'ask-a-pulled');
+    void s.atAlice.requestLinkedHistoryPage(
+      s.carol.presence,
+      GROUP_ID,
+      '*',
+      { eventId: 'ask-a-pulled', feedTimestamp: fetchedAt },
+      'before',
+      true,
+      'latest-event-pull-fallback'
+    );
+    expect(
+      await waitFor(
+        () => s.askedOf(s.carol).some((auth) => auth.c === '*' && auth.before),
+        3_000
+      )
+    ).toBe(true);
+    const fallback = s
+      .askedOf(s.carol)
+      .filter((auth) => auth.c === '*' && auth.before);
+    expect(
+      fallback.filter(
+        (auth) =>
+          auth.before.id === 'ask-a-pulled' || auth.before.ts === fetchedAt
+      )
+    ).toEqual([]);
+  });
+});
+
 describe('the public settings snapshot', () => {
   it("counts members' settings only: its version and latest event don't move with admins' settings", async () => {
     const admin = identity('admin');

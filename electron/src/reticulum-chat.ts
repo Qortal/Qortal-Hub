@@ -17050,14 +17050,61 @@ export class ReticulumChatManager extends EventEmitter {
     ) {
       return cursor;
     }
-    const point = { timestamp: cursor.feedTimestamp, eventId: cursor.eventId };
+    return this.membersCursorAround(
+      groupId,
+      channelId,
+      { timestamp: cursor.feedTimestamp, eventId: cursor.eventId },
+      side
+    );
+  }
+
+  /**
+   * A cursor members' Hubs may be given for a read in `direction` from a
+   * point they mustn't learn of: the nearest members' message past it
+   * (newer for a read of older messages, older for a read of newer ones),
+   * so the page still covers what lies between; failing that, the nearest
+   * on its near side.
+   */
+  private membersCursorAround(
+    groupId: number,
+    channelId: string | null,
+    point: { timestamp: number; eventId: string },
+    direction: 'before' | 'after'
+  ): ReticulumChatFeedCursor | null {
     return (
       this.nearestMembersMessageCursor(
         groupId,
         channelId,
         point,
-        side === 'before' ? 'after' : 'before'
-      ) ?? this.nearestMembersMessageCursor(groupId, channelId, point, side)
+        direction === 'before' ? 'after' : 'before'
+      ) ??
+      this.nearestMembersMessageCursor(groupId, channelId, point, direction)
+    );
+  }
+
+  /**
+   * Whether a history request's cursor names something only admins read:
+   * an event held here that members' Hubs don't hold, or one being fetched
+   * as admins-only.
+   */
+  private cursorNamesAdminsOnly(
+    groupId: number,
+    cursor: ReticulumChatFeedCursor
+  ): boolean {
+    const held = this.db.getEvent(cursor.eventId);
+    if (held) return !this.membersHoldEvent(held);
+    return this.isAdminOnlyEventPull(groupId, cursor.eventId);
+  }
+
+  /** A channel members' Hubs don't hold: one only admins read, not archived. */
+  private isAdminsOnlyChannelForRequest(
+    groupId: number,
+    channelId: string
+  ): boolean {
+    return (
+      channelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
+      this.isChannelAdminPrivate(groupId, channelId) &&
+      !this.isMembersKnownEnvelopeAdminChannel(groupId, channelId)
     );
   }
 
@@ -26240,10 +26287,12 @@ export class ReticulumChatManager extends EventEmitter {
       );
       stats.channelStatesUpdated += 1;
       if (newestGroupRepairRequested) continue;
-      const localLatest = this.db.getLatestFeedCursor(groupId, channelId);
-      const localWindowHash = this.db.computeWindowHash(
-        this.db.getRecentEvents(groupId, 25, channelId)
-      );
+      // The channel as members' Hubs hold it, as its heads are built: with
+      // admins-only events in it, every member's window would look different
+      // and the newest of them go out as the cursor.
+      const localHead = this.db.getMembersChannelHead(groupId, channelId);
+      const localLatest = localHead.latest;
+      const localWindowHash = this.db.computeWindowHash(localHead.events);
       const remoteWindowHash = typeof channel.wh === 'string' ? channel.wh : '';
       const channelWindowMismatch =
         !!remoteWindowHash && remoteWindowHash !== localWindowHash;
@@ -26341,7 +26390,7 @@ export class ReticulumChatManager extends EventEmitter {
           .filter(
             (channelId) =>
               channelId !== RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
-              this.db.getLatestFeedCursor(
+              this.db.getMembersChannelLatestCursor(
                 groupId,
                 RETICULUM_CHAT_DEFAULT_CHANNEL_ID
               ) != null
@@ -26355,7 +26404,7 @@ export class ReticulumChatManager extends EventEmitter {
           const localLatest =
             channelId === RETICULUM_CHAT_ALL_CHANNELS_ID
               ? null
-              : this.db.getLatestFeedCursor(groupId, channelId);
+              : this.db.getMembersChannelLatestCursor(groupId, channelId);
           const afterCursor = remoteGroupLatest ? localLatest : null;
           if (remoteGroupLatest && !afterCursor) {
             void this.requestLinkedHistoryPage(
@@ -30141,7 +30190,7 @@ export class ReticulumChatManager extends EventEmitter {
     peerHash: string,
     groupId: number,
     channelId: string,
-    cursor: ReticulumChatFeedCursor | null,
+    requestedCursor: ReticulumChatFeedCursor | null,
     direction: 'after' | 'before',
     includeCursor: boolean,
     reason: string,
@@ -30156,6 +30205,47 @@ export class ReticulumChatManager extends EventEmitter {
       channelId === RETICULUM_CHAT_ALL_CHANNELS_ID
         ? RETICULUM_CHAT_ALL_CHANNELS_ID
         : normalizeReticulumChatChannelId(channelId);
+    // Whatever asks, only an admin's Hub learns of what only admins read: a
+    // channel members' Hubs don't hold isn't asked of any other Hub, and a
+    // cursor on an admins-only event goes to it as the nearest members'
+    // message instead, so neither that event's ID nor its time does.
+    let cursor = requestedCursor;
+    const adminsChannel = this.isAdminsOnlyChannelForRequest(
+      groupId,
+      normalizedChannelId
+    );
+    if (
+      adminsChannel ||
+      (cursor && this.cursorNamesAdminsOnly(groupId, cursor))
+    ) {
+      const adminHub = await this.isAdminHubPeer(
+        groupId,
+        this.normalizeResourcePeerHash(peer) ?? peer
+      );
+      if (this.isClosed) return;
+      if (!adminHub) {
+        if (adminsChannel) {
+          loggerLog(
+            `[ReticulumChat] history_page_link_withheld group=${groupId} peer=${peer.slice(0, 16)} reason=${reason}`
+          );
+          return;
+        }
+        const held = cursor ? this.db.getEvent(cursor.eventId) : null;
+        cursor = cursor
+          ? this.membersCursorAround(
+              groupId,
+              normalizedChannelId === RETICULUM_CHAT_ALL_CHANNELS_ID
+                ? null
+                : normalizedChannelId,
+              {
+                timestamp: held?.timestamp ?? cursor.feedTimestamp,
+                eventId: cursor.eventId,
+              },
+              direction
+            )
+          : null;
+      }
+    }
     const requestKey = this.directHistoryPageRequestKey(
       peer,
       groupId,
