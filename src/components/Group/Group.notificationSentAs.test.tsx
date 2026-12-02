@@ -139,6 +139,29 @@ vi.mock('./ManageMembers', () => ({ ManageMembers: none }));
 vi.mock('./BlockedUsersModal', () => ({ BlockedUsersModal: none }));
 vi.mock('../QortalLand/QortalLand', () => ({ QortalLand: none }));
 
+// The name check Group awaits, and how long it may take before Group names
+// the primary name instead.
+const nameCheck = vi.hoisted(() => ({
+  answers: [] as Promise<unknown>[],
+  waitMs: 3_000,
+}));
+vi.mock('../Chat/sentAsName', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../Chat/sentAsName')>();
+  return {
+    ...actual,
+    get SENT_AS_NAME_NOTIFY_WAIT_MS() {
+      return nameCheck.waitMs;
+    },
+    confirmedSentAsName: (
+      ...args: Parameters<typeof actual.confirmedSentAsName>
+    ) => {
+      const answer = actual.confirmedSentAsName(...args);
+      nameCheck.answers.push(answer);
+      return answer;
+    },
+  };
+});
+
 import { groupsPropertiesAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
@@ -148,13 +171,18 @@ import { Group } from './Group';
 i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { core: {} } } });
 
 const ME = 'QtestAddressOfTheSignedInAccount00';
+const ANOTHER_ACCOUNT = 'QtestAddressOfAnotherAccountHere0';
 const PEER = 'QtestAddressOfAnotherGroupMember0';
 const GROUP = 7;
+
+/** When set, Core answers who owns "Second Name" only once this settles. */
+let ownerAnswer: Promise<void> | null = null;
 
 /** Core's answers: who owns a name, and the account's groups. */
 const fetchMock = vi.fn(async (url: string) => {
   const path = String(url);
   if (path.endsWith('/names/Second%20Name')) {
+    if (ownerAnswer) await ownerAnswer;
     return new Response(JSON.stringify({ name: 'Second Name', owner: PEER }));
   }
   if (path.includes('/names/')) return new Response('{}', { status: 404 });
@@ -203,19 +231,39 @@ const renderHub = () => {
   store.set(groupsPropertiesAtom, {
     [String(GROUP)]: { groupId: GROUP, isOpen: true },
   });
-  render(
+  const hub = (account: string) => (
     <Provider store={store}>
       <ThemeProvider theme={lightTheme}>
         <I18nextProvider i18n={i18n}>
           <Group
             desktopViewMode="home"
-            myAddress={ME}
+            myAddress={account}
             setDesktopViewMode={vi.fn()}
           />
         </I18nextProvider>
       </ThemeProvider>
     </Provider>
   );
+  const view = render(hub(ME));
+  return {
+    switchAccount: (account: string) =>
+      act(async () => {
+        view.rerender(hub(account));
+      }),
+  };
+};
+
+const stopCollecting: Array<() => void> = [];
+
+/** Every detail of a Q-Chat notification event, until the test ends. */
+const collect = (eventName: string) => {
+  const details: Record<string, unknown>[] = [];
+  const listener = (event: CustomEvent) => {
+    details.push(event.detail);
+  };
+  subscribeToEvent(eventName, listener);
+  stopCollecting.push(() => unsubscribeFromEvent(eventName, listener));
+  return details;
 };
 
 /** The next detail of a Q-Chat notification event. */
@@ -247,6 +295,9 @@ const receive = async (event: Record<string, unknown>) => {
 describe('Q-Chat notifications for a post or reaction sent as another name', () => {
   beforeEach(() => {
     resetSentAsNameCache();
+    nameCheck.answers = [];
+    nameCheck.waitMs = 3_000;
+    ownerAnswer = null;
     deliver = null;
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
@@ -257,6 +308,7 @@ describe('Q-Chat notifications for a post or reaction sent as another name', () 
   });
 
   afterEach(() => {
+    stopCollecting.splice(0).forEach((stop) => stop());
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -310,6 +362,92 @@ describe('Q-Chat notifications for a post or reaction sent as another name', () 
       eventType: 'message',
       encryptedPayload: JSON.stringify({
         asName: 'Unknown Name',
+        messageText: '<p>hello all</p>',
+      }),
+    });
+
+    expect(await notified).toMatchObject({ senderName: 'Primary Name' });
+  });
+
+  // Core is slow to say who owns the name, and the account changes before
+  // it answers.
+  const holdOwnerAnswer = () => {
+    let answer = () => undefined as void;
+    ownerAnswer = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    return async (switchAccount: (account: string) => Promise<void>) => {
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            String(url).endsWith('/names/Second%20Name')
+          )
+        ).toBe(true)
+      );
+      await switchAccount(ANOTHER_ACCOUNT);
+      answer();
+      // Group awaits the check first, so it has moved on once this settles.
+      await act(async () => {
+        await Promise.all(nameCheck.answers);
+      });
+    };
+  };
+
+  it('drops a reaction notification when the account changed while Core was asked', async () => {
+    nameCheck.waitMs = 60_000;
+    const answerAfterSwitch = holdOwnerAnswer();
+    const { switchAccount } = renderHub();
+    const notified = collect('q-chat-reaction-notification');
+
+    await receive({
+      eventId: 'reaction-2',
+      eventType: 'reaction_add',
+      targetEventId: 'my-post',
+      encryptedPayload: JSON.stringify({
+        asName: 'Second Name',
+        content: '👍',
+        type: 'reaction',
+      }),
+    });
+    await answerAfterSwitch(switchAccount);
+
+    expect(nameCheck.answers).toHaveLength(1);
+    expect(await nameCheck.answers[0]).toBe('Second Name');
+    expect(notified).toEqual([]);
+  });
+
+  it('drops a post notification when the account changed while Core was asked', async () => {
+    nameCheck.waitMs = 60_000;
+    const answerAfterSwitch = holdOwnerAnswer();
+    const { switchAccount } = renderHub();
+    const notified = collect('q-chat-message-notification');
+
+    await receive({
+      eventId: 'post-3',
+      eventType: 'message',
+      encryptedPayload: JSON.stringify({
+        asName: 'Second Name',
+        messageText: '<p>hello all</p>',
+      }),
+    });
+    await answerAfterSwitch(switchAccount);
+
+    expect(nameCheck.answers).toHaveLength(1);
+    expect(await nameCheck.answers[0]).toBe('Second Name');
+    expect(notified).toEqual([]);
+  });
+
+  it('names the primary name when Core doesn’t answer in time', async () => {
+    nameCheck.waitMs = 50;
+    ownerAnswer = new Promise<void>(() => undefined);
+    renderHub();
+    const notified = nextNotification('q-chat-message-notification');
+
+    await receive({
+      eventId: 'post-4',
+      eventType: 'message',
+      encryptedPayload: JSON.stringify({
+        asName: 'Second Name',
         messageText: '<p>hello all</p>',
       }),
     });

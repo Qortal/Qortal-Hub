@@ -145,7 +145,10 @@ import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard
 import { ReturningUserCaughtUpState } from './ReturningUserCaughtUpState';
 import { startReticulumGroupScoreScheduler } from './reticulumGroupScore';
 import { reticulumVisibleSearchTextFromPayload } from './reticulumSearchText';
-import { confirmedSentAsName } from '../Chat/sentAsName';
+import {
+  confirmedSentAsName,
+  SENT_AS_NAME_NOTIFY_WAIT_MS,
+} from '../Chat/sentAsName';
 import { useAtom, useSetAtom, useAtomValue } from 'jotai';
 import { useGroupCallContext } from '../../contexts/GroupCallContext';
 import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
@@ -3012,11 +3015,13 @@ export const Group = ({
                     }
                   }
                   // Sent as another of the reactor's names: named so once
-                  // Core confirms it.
+                  // Core confirms it. A slow answer doesn't hold the
+                  // notification up; it names the primary name.
                   senderName =
                     (await confirmedSentAsName(
                       reactionPayload,
-                      event.authorAddress
+                      event.authorAddress,
+                      { waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS }
                     )) || senderName;
                   // That answer can come after a switch to another account.
                   if (myAddressRef.current !== processingAccount) return;
@@ -3235,10 +3240,12 @@ export const Group = ({
         notificationPlan.message
       ) {
         // Sent as another of the author's names: named so once Core
-        // confirms it.
+        // confirms it. A slow answer doesn't hold the notification up; it
+        // names the primary name.
         senderName =
-          (await confirmedSentAsName(payload, event.authorAddress)) ||
-          senderName;
+          (await confirmedSentAsName(payload, event.authorAddress, {
+            waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS,
+          })) || senderName;
         // That answer can come after a switch to another account.
         if (myAddressRef.current !== processingAccount) return;
       }

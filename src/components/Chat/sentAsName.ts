@@ -116,20 +116,39 @@ export const checkSentAsName = async (
 };
 
 /**
+ * How long a notification waits for Core to confirm the name its post or
+ * reaction was sent as, before it names the sender by the primary name.
+ */
+export const SENT_AS_NAME_NOTIFY_WAIT_MS = 3_000;
+
+/**
  * The name an event's payload says it was sent as, when Core confirms that
  * `sender` (the event's verified author, never a payload field) owns it;
- * otherwise null.
+ * otherwise null. With `waitMs`, also null when Core hasn't answered by then
+ * (a late answer is still kept for the next event).
  */
 export const confirmedSentAsName = async (
   payload: unknown,
-  sender: unknown
+  sender: unknown,
+  { waitMs }: { waitMs?: number } = {}
 ): Promise<string | null> => {
   const asName =
     payload && typeof payload === 'object'
       ? (payload as Record<string, unknown>).asName
       : undefined;
   const claim = sentAsNameClaim({ asName, sender });
-  return claim ? verifySentAsName(claim) : null;
+  if (!claim) return null;
+  const check = verifySentAsName(claim);
+  if (waitMs === undefined) return check;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), waitMs);
+  });
+  try {
+    return await Promise.race([check, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /**

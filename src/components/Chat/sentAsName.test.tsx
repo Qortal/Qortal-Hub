@@ -4,6 +4,7 @@ import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
 import {
   confirmedSentAsName,
   resetSentAsNameCache,
+  SENT_AS_NAME_NOTIFY_WAIT_MS,
   sentAsNameClaim,
   sentAsNamePayload,
   useMessageSentAs,
@@ -51,6 +52,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -133,6 +135,55 @@ describe('confirmedSentAsName (an event outside the message list)', () => {
     await expect(
       confirmedSentAsName({ asName: 'Second Name' }, SENDER)
     ).resolves.toBeNull();
+  });
+
+  it('is the name when Core answers within the time given', async () => {
+    names['second name'] = { name: 'Second Name', owner: SENDER };
+    await expect(
+      confirmedSentAsName({ asName: 'Second Name' }, SENDER, {
+        waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS,
+      })
+    ).resolves.toBe('Second Name');
+  });
+
+  it('is null once the time given has passed without an answer, and keeps the later answer for the next event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let answer: (response: Response) => void = () => undefined;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+    );
+    const options = { waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS };
+    let settled: string | null | undefined;
+    const check = confirmedSentAsName(
+      { asName: 'Second Name' },
+      SENDER,
+      options
+    ).then((name) => {
+      settled = name;
+      return name;
+    });
+
+    await vi.advanceTimersByTimeAsync(SENT_AS_NAME_NOTIFY_WAIT_MS - 1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(check).resolves.toBeNull();
+
+    answer({
+      ok: true,
+      status: 200,
+      json: async () => ({ name: 'Second Name', owner: SENDER }),
+    } as Response);
+    // The late read finishes before the next event asks, so that event gets
+    // the kept answer, not the read still under way.
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await expect(
+      confirmedSentAsName({ asName: 'Second Name' }, SENDER, options)
+    ).resolves.toBe('Second Name');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
