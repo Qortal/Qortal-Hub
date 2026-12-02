@@ -69,6 +69,21 @@ class Statement {
     );
   }
 
+  /** A channel's visible events that aren't admins-only (scope `a`). */
+  private membersChannelRows(
+    groupId: unknown,
+    channelId: unknown,
+    now: unknown
+  ): ReticulumChatRow[] {
+    return this.store.reticulumChatEvents.filter(
+      (row) =>
+        row.group_id === groupId &&
+        row.channel_id === channelId &&
+        (row.expires_at == null || Number(row.expires_at) > Number(now)) &&
+        row.e2e_scope !== 'a'
+    );
+  }
+
   /** `rchat_admin_author_streams` (admins' own streams), or null. */
   private adminAuthorStreamsAll(args: any[]): ReticulumChatRow[] | null {
     if (!this.sql.includes('FROM rchat_admin_author_streams')) return null;
@@ -1021,6 +1036,21 @@ class Statement {
           )
           .slice(0, Number(limit) || Infinity);
       }
+      if (
+        this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&
+        this.sql.includes('WHERE group_id = ? AND channel_id = ?') &&
+        this.sql.includes('LIMIT 25')
+      ) {
+        // A channel's head from members' events: the newest 25.
+        const [groupId, channelId, now] = args;
+        return this.membersChannelRows(groupId, channelId, now)
+          .sort(
+            (a, b) =>
+              Number(b.timestamp) - Number(a.timestamp) ||
+              String(b.event_id).localeCompare(String(a.event_id))
+          )
+          .slice(0, 25);
+      }
       if (this.sql.includes('privileged_mention_status = 2')) {
         const limit = Number(args[0]) || Infinity;
         return this.store.reticulumChatEvents
@@ -1868,6 +1898,21 @@ class Statement {
       );
     }
     if (this.sql.includes('FROM reticulum_chat_events')) {
+      if (
+        this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&
+        this.sql.includes('SELECT event_id, feed_timestamp')
+      ) {
+        // The newest members' event of a channel, by feed time.
+        const [groupId, channelId, now] = args;
+        const row = this.membersChannelRows(groupId, channelId, now).sort(
+          (a, b) =>
+            Number(b.feed_timestamp) - Number(a.feed_timestamp) ||
+            String(b.event_id).localeCompare(String(a.event_id))
+        )[0];
+        return row
+          ? { event_id: row.event_id, feed_timestamp: row.feed_timestamp }
+          : undefined;
+      }
       if (this.sql.includes('SELECT MIN(expires_at) AS expires_at')) {
         const [groupId, channelId, now] = args;
         const expiries = this.store.reticulumChatEvents
@@ -3855,6 +3900,19 @@ class Statement {
         (item) => item.event_id === eventId
       );
       if (row) row.last_served_at = lastServedAt;
+      return { changes: row ? 1 : 0, lastInsertRowid: 0 };
+    }
+    if (
+      this.sql.includes(
+        'UPDATE reticulum_chat_events SET e2e_scope = ? WHERE event_id = ?'
+      )
+    ) {
+      // An envelope row's scope, as markGroupEnvelope records it.
+      const [scope, eventId] = [params, second];
+      const row = this.store.reticulumChatEvents.find(
+        (item) => item.event_id === eventId
+      );
+      if (row) row.e2e_scope = scope;
       return { changes: row ? 1 : 0, lastInsertRowid: 0 };
     }
     if (

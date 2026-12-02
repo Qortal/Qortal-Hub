@@ -35174,38 +35174,18 @@ export class ReticulumChatManager extends EventEmitter {
   }> {
     // Served to any member: only the channels members' Hubs hold, from
     // members' events, so an admin's Hub gives the same heads as a member's.
+    // Built as the digest worker builds them (the newest 25 members' events),
+    // which in a plain group is what 3.0.x and GO hash.
     return this.db
       .getChannels(groupId, true)
       .filter((channel) => this.membersKnowChannel(groupId, channel))
       .map((channel) => {
         const channelId = normalizeReticulumChatChannelId(channel.channelId);
-        const membersEvents = this.db
-          .getRecentEvents(groupId, 200, channelId)
-          .filter((event) => !ReticulumChatManager.isAdminScopeEvent(event));
-        let latest = this.db.getLatestFeedCursor(groupId, channelId);
-        if (
-          latest &&
-          ReticulumChatManager.isAdminScopeEvent(
-            this.db.getEvent(latest.eventId)
-          )
-        ) {
-          latest = membersEvents.reduce<ReticulumChatFeedCursor | null>(
-            (best, event) => {
-              const cursor = this.eventCursor(event);
-              return !best ||
-                cursor.feedTimestamp > best.feedTimestamp ||
-                (cursor.feedTimestamp === best.feedTimestamp &&
-                  cursor.eventId > best.eventId)
-                ? cursor
-                : best;
-            },
-            null
-          );
-        }
+        const head = this.db.getMembersChannelHead(groupId, channelId);
         return {
           channelId,
-          latest,
-          hash: this.db.computeWindowHash(membersEvents.slice(0, 25)),
+          latest: head.latest,
+          hash: this.db.computeWindowHash(head.events),
         };
       })
       .sort((a, b) => a.channelId.localeCompare(b.channelId));

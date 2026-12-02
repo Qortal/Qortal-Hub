@@ -1819,6 +1819,8 @@ export class ReticulumChatDatabase {
   private stmtDeleteMessageProjection: Statement;
   private stmtGetChannelMetadataEvents: Statement;
   private stmtMembersMetadataEventsBefore: Statement | null = null;
+  private stmtMembersChannelHeadEvents: Statement | null = null;
+  private stmtMembersChannelLatestCursor: Statement | null = null;
   private stmtGetChannelMetadataPageAfter: Statement;
   private stmtGetChannelMetadataPageBefore: Statement;
   private stmtGetChannelMetadataPageAtOrBefore: Statement;
@@ -9137,6 +9139,57 @@ export class ReticulumChatDatabase {
       if (this.compareFeedCursors(next, cursor) > 0) cursor = next;
     }
     return cursor;
+  }
+
+  /**
+   * A channel's head from members' events (not admins-only, scope `a`), as
+   * the digest worker builds it: the newest 25 of them, and the newest one's
+   * feed cursor. In a plain group that is what 3.0.x and GO hash.
+   */
+  getMembersChannelHead(
+    groupId: number,
+    channelId: string,
+    now = Date.now()
+  ): { events: ReticulumChatEvent[]; latest: ReticulumChatFeedCursor | null } {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    this.stmtMembersChannelHeadEvents ??= this.db.prepare(`
+      SELECT * FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+      ORDER BY timestamp DESC, event_id DESC
+      LIMIT 25
+    `);
+    this.stmtMembersChannelLatestCursor ??= this.db.prepare(`
+      SELECT event_id, feed_timestamp FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+      ORDER BY feed_timestamp DESC, event_id DESC
+      LIMIT 1
+    `);
+    const events = (
+      this.stmtMembersChannelHeadEvents.all(
+        groupId,
+        normalizedChannelId,
+        now
+      ) as EventRow[]
+    ).map(rowToEvent);
+    const latest = this.stmtMembersChannelLatestCursor.get(
+      groupId,
+      normalizedChannelId,
+      now
+    ) as { event_id?: string; feed_timestamp?: number } | undefined;
+    return {
+      events,
+      latest:
+        latest?.event_id && Number.isFinite(latest.feed_timestamp)
+          ? {
+              eventId: latest.event_id,
+              feedTimestamp: Number(latest.feed_timestamp),
+            }
+          : null,
+    };
   }
 
   getOldestFeedCursor(
