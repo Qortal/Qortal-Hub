@@ -19,8 +19,12 @@ export const MessageQueueProvider = ({ children }) => {
   // Between the attempts of one send, so a failure that comes back at once
   // is not retried in a tight loop.
   const retryDelayMs = 750;
+  // Counts the clears (sign-out): a send started before one must not queue
+  // anything after it (queueSession).
+  const clearsRef = useRef(0);
 
   const clearStatesMessageQueueProvider = useCallback(() => {
+    clearsRef.current += 1;
     setQueueChats({});
     // Nothing queued is sent or tried again: each message is told, also the
     // one still being sent.
@@ -28,6 +32,14 @@ export const MessageQueueProvider = ({ children }) => {
     messageQueueRef.current = [];
     dropped.forEach((message) => message.onAbandoned?.());
   }, []);
+
+  /**
+   * The queue's session, which ends when it is cleared (sign-out). A send
+   * that waits for something before it queues its messages takes it at the
+   * start, and queues nothing once it has changed: whatever is queued is
+   * signed with the key of the account signed in when it goes out.
+   */
+  const queueSession = useCallback(() => clearsRef.current, []);
 
   // Promise-based lock to prevent concurrent executions
   const processingPromiseRef = useRef(Promise.resolve());
@@ -244,6 +256,7 @@ export const MessageQueueProvider = ({ children }) => {
         queueChats,
         clearStatesMessageQueueProvider,
         processWithNewMessages,
+        queueSession,
       }}
     >
       {children}

@@ -273,4 +273,26 @@ describe('MessageQueueProvider after the queue is cleared', () => {
     expect(second).not.toHaveBeenCalled();
     expect(dropped[0]).toHaveBeenCalledTimes(1);
   });
+
+  it('starts a new session at each clear, and only then', async () => {
+    const { result } = renderQueue();
+    const started = result.current.queueSession();
+
+    const send = vi.fn(async () => ({ clearQueueOnSuccess: true }));
+    queue(result, send, 'm');
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.queueChats).toEqual({}));
+    expect(result.current.queueSession()).toBe(started);
+
+    act(() => {
+      result.current.clearStatesMessageQueueProvider();
+    });
+    const afterClear = result.current.queueSession();
+    expect(afterClear).not.toBe(started);
+
+    act(() => {
+      result.current.clearStatesMessageQueueProvider();
+    });
+    expect(result.current.queueSession()).not.toBe(afterClear);
+  });
 });

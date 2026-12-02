@@ -61,6 +61,15 @@ type UseComposerDraftOptions = {
 
 const DRAFT_SAVE_THROTTLE_MS = 400;
 
+// Text that did not go out, for whichever composer has its conversation open
+// (keepUnsent): the one it was sent from can be gone by then.
+const UNSENT_TEXT_EVENT = 'qchat-composer-unsent-text';
+type UnsentText = {
+  target: ComposerDraftTarget;
+  html: string;
+  taken: boolean;
+};
+
 const tokenOf = (target: ComposerDraftTarget | null) =>
   target ? `${target.account}\n${target.key}` : '';
 
@@ -291,29 +300,62 @@ export function useComposerDraft({
     return putDraftIn(current, context);
   }, [putDraftIn]);
 
+  // Puts text that did not go out ahead of what the composer holds, when it
+  // is on that conversation and can be typed in. A typed change: the
+  // composer stores it as the draft itself.
+  const takeUnsent = useCallback(
+    (draftTarget: ComposerDraftTarget, html: string): boolean => {
+      const current = editorRef.current;
+      if (
+        !usable(current) ||
+        !current.isEditable ||
+        isEditingRef.current ||
+        !sameTarget(contextRef.current, draftTarget)
+      ) {
+        return false;
+      }
+      if (current.isEmpty) current.commands.setContent(html, true);
+      else current.commands.insertContentAt(0, html);
+      return true;
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onUnsentText = (event: Event) => {
+      const unsent = (event as CustomEvent<UnsentText>).detail;
+      if (unsent.taken) return;
+      if (takeUnsent(unsent.target, unsent.html)) {
+        unsent.taken = true;
+      } else if (sameTarget(contextRef.current, unsent.target)) {
+        // The text goes to the stored draft: this composer's last
+        // keystrokes are stored first, so they are not lost and do not
+        // overwrite it.
+        saveRef.current?.flush();
+      }
+    };
+    window.addEventListener(UNSENT_TEXT_EVENT, onUnsentText);
+    return () => {
+      window.removeEventListener(UNSENT_TEXT_EVENT, onUnsentText);
+    };
+  }, [takeUnsent]);
+
   /**
    * Text that did not go out (the rest of a split message) goes back ahead
-   * of what its conversation holds now: into the composer while it is on that
-   * conversation and can be typed in, otherwise into the stored draft.
+   * of what its conversation holds now: into a composer that is on that
+   * conversation and can be typed in, this one or another (a new DM's first
+   * message goes from a view that is gone once the DM opens in its own),
+   * otherwise into the stored draft.
    */
   const keepUnsent = useCallback(
     (draftTarget: ComposerDraftTarget | null, html: string) => {
       if (!draftTarget || isEmptyChatHtml(html)) return;
-      const current = editorRef.current;
-      if (
-        usable(current) &&
-        current.isEditable &&
-        !isEditingRef.current &&
-        sameTarget(contextRef.current, draftTarget)
-      ) {
-        // A typed change: the composer stores it as the draft itself.
-        if (current.isEmpty) current.commands.setContent(html, true);
-        else current.commands.insertContentAt(0, html);
-        return;
-      }
-      if (sameTarget(contextRef.current, draftTarget)) {
-        saveRef.current?.flush();
-      }
+      if (takeUnsent(draftTarget, html)) return;
+      const unsent: UnsentText = { target: draftTarget, html, taken: false };
+      window.dispatchEvent(
+        new CustomEvent<UnsentText>(UNSENT_TEXT_EVENT, { detail: unsent })
+      );
+      if (unsent.taken) return;
       const saved = getChatDraft(draftTarget.account, draftTarget.key);
       setChatDraft(
         draftTarget.account,
@@ -321,7 +363,7 @@ export function useComposerDraft({
         html + (isEmptyChatHtml(saved) ? '' : saved)
       );
     },
-    []
+    [takeUnsent]
   );
 
   return {

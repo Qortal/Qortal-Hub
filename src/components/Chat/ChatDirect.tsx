@@ -484,7 +484,8 @@ export const ChatDirect = ({
     'reticulum',
   ]);
   const p2pHealthBadTooltip = t('core:p2p_health_bad_call_tooltip');
-  const { queueChats, addToQueue, processWithNewMessages } = useMessageQueue();
+  const { queueChats, addToQueue, processWithNewMessages, queueSession } =
+    useMessageQueue();
   const [isFocusedParent, setIsFocusedParent] = useState(false);
   const [onEditMessage, setOnEditMessage] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -2916,9 +2917,83 @@ export const ChatDirect = ({
         pauseAllQueues();
         const message = JSON.stringify(htmlContent);
 
+        if (isNewChat && !reticulumDirectEnabled) {
+          // On-chain the first message opens the conversation, which Group
+          // then shows in a view of its own: this one goes. The rest of a
+          // split text goes there through the message queue, which outlives
+          // this view; what does not go out goes back into that
+          // conversation's composer, or its draft.
+          const sessionAtEnter = queueSession();
+          const first = (await sendChatDirect(
+            {
+              messageText: messageParts[0].html,
+              ...(reticulumDirectUiEnabled
+                ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
+                : {}),
+            },
+            null,
+            null,
+            true
+          )) as { recipient?: string } | undefined;
+          const recipient =
+            first?.recipient || resolvedNewChatTarget?.address || null;
+          const rest = messageParts.slice(1);
+          if (rest.length > 0 && recipient && myAddress) {
+            const restTarget = {
+              account: myAddress,
+              key: directDraftKey(recipient),
+            };
+            if (queueSession() !== sessionAtEnter) {
+              // Signed out while the first message was out: the rest would
+              // go out signed by whichever account is signed in by then. It
+              // waits in this DM's draft of the account that wrote it.
+              composerDraft.keepUnsent(restTarget, joinedPartsHtml(rest));
+              return;
+            }
+            const restPayloads = buildDirectMessagePartPayloads({
+              texts: rest.map((part) => part.html),
+              createSpecialId: () => uid.rnd(),
+            });
+            const queuedRest = guardQueuedMessageParts(
+              restPayloads.map(
+                ({ messageText, otherData }) =>
+                  () =>
+                    sendChatDirect(
+                      { messageText, otherData },
+                      recipient,
+                      null,
+                      false
+                    )
+              ),
+              (fromIndex) =>
+                composerDraft.keepUnsent(
+                  restTarget,
+                  joinedPartsHtml(rest.slice(fromIndex))
+                )
+            );
+            restPayloads.forEach(({ messageText, otherData }, index) => {
+              addToQueue(
+                queuedRest[index].send,
+                {
+                  message: {
+                    timestamp: Date.now(),
+                    senderName: myName,
+                    sender: myAddress,
+                    ...otherData,
+                    text: messageText,
+                  },
+                },
+                'chat-direct',
+                recipient,
+                queuedRest[index].onAbandoned
+              );
+            });
+          }
+          return;
+        }
         if (isNewChat) {
-          // The first message opens the conversation; the rest of a split
-          // text follows it there.
+          // Over Reticulum the first message opens the conversation in this
+          // view; the rest of a split text follows it there.
           let newChatRecipient: string | null = null;
           await sendDirectMessagePartsInOrder({
             sends: messageParts.map((part, index) => async () => {
@@ -2942,11 +3017,7 @@ export const ChatDirect = ({
             // open, so the rest waits once another one has been opened.
             canContinue: () => {
               const shownPeer = reticulumDirectPeerRef.current;
-              return (
-                !reticulumDirectEnabled ||
-                !shownPeer ||
-                shownPeer === newChatRecipient
-              );
+              return !shownPeer || shownPeer === newChatRecipient;
             },
             // Until the first message has gone the text is still in the
             // composer; after it, the rest goes to the new conversation.

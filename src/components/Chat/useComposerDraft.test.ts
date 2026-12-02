@@ -343,6 +343,49 @@ describe('useComposerDraft', () => {
     expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p><p>my draft</p>');
   });
 
+  it('puts text that did not go out into another composer that has its conversation open', () => {
+    // The composer the text was sent from is gone (a new DM, shown in a view
+    // of its own once its first message went); its conversation is open in
+    // another composer.
+    const sentFrom = renderDraft({
+      account: ME,
+      draftKey: null,
+      editor: newEditor(),
+    });
+    const editor = newEditor();
+    renderDraft({ account: ME, draftKey: DEV, editor });
+    type(editor, 'typed since');
+    act(() => {
+      sentFrom.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.getHTML()).toBe('<p>not sent</p><p>typed since</p>');
+    type(editor, '!');
+    act(() => vi.advanceTimersByTime(500));
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p><p>typed since!</p>');
+  });
+
+  it("keeps text that did not go out in the draft of another account's open composer", () => {
+    const sentFrom = renderDraft({
+      account: ME,
+      draftKey: null,
+      editor: newEditor(),
+    });
+    const editor = newEditor();
+    renderDraft({ account: OTHER, draftKey: DEV, editor });
+    act(() => {
+      sentFrom.result.current.keepUnsent(
+        { account: ME, key: DEV },
+        '<p>not sent</p>'
+      );
+    });
+    expect(editor.isEmpty).toBe(true);
+    expect(getChatDraft(ME, DEV)).toBe('<p>not sent</p>');
+    expect(getChatDraft(OTHER, DEV)).toBe('');
+  });
+
   describe('when the conversation left is gone', () => {
     const gone = () => true;
 
