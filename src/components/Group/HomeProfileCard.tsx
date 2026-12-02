@@ -189,6 +189,10 @@ const readStoredBoolean = (key: string, fallback: boolean) => {
 // read them from storage, so neither holds an old copy to write back.
 const STORED_BOOLEAN_CHANGE_EVENT = 'hub-stored-boolean-change';
 
+// A switch storage refused to keep (it is full) still works, in both cards,
+// until Hub closes or storage takes a later change.
+const unstoredBooleans = new Map<string, boolean>();
+
 const subscribeStoredBooleans = (onChange: () => void) => {
   window.addEventListener(STORED_BOOLEAN_CHANGE_EVENT, onChange);
   window.addEventListener('storage', onChange);
@@ -203,6 +207,8 @@ const useStoredBoolean = (
   fallback: boolean
 ): [boolean, (next: boolean | ((current: boolean) => boolean)) => void] => {
   const read = useCallback(() => {
+    const unstored = unstoredBooleans.get(key);
+    if (unstored !== undefined) return unstored;
     const stored = readStoredBoolean(key, fallback);
     return typeof stored === 'boolean' ? stored : fallback;
   }, [key, fallback]);
@@ -216,8 +222,10 @@ const useStoredBoolean = (
       const resolved = typeof next === 'function' ? next(read()) : next;
       try {
         window.localStorage.setItem(key, JSON.stringify(resolved));
+        unstoredBooleans.delete(key);
       } catch (error) {
         console.warn(`Unable to store ${key}.`, error);
+        unstoredBooleans.set(key, resolved);
       }
       window.dispatchEvent(new Event(STORED_BOOLEAN_CHANGE_EVENT));
     },
