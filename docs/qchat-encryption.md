@@ -341,8 +341,9 @@ becomes ready.
   names a key number above the highest it holds (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2
   minutes for up to 30 minutes until the key is held). At most 3 loads run at
-  a time. While Hub is locked it loads nothing and holds no opened key; a
-  sign-out or another account drops everything.
+  a time. While Hub is locked it loads nothing and holds no opened key, and
+  every list is `loading` until it is loaded again; a sign-out or another
+  account drops everything.
 - Each list is handed to main in its own call, at most its 1,024 highest keys
   (all main keeps). A hand-over main refuses (Reticulum chat starting, the
   account not registered there yet) is tried again every 15 seconds, 8 times,

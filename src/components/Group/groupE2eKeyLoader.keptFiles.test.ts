@@ -161,4 +161,50 @@ describe('the group key loader with kept key files', () => {
     await runs(3);
     expect(states['5'].g?.state).toBe('covered');
   });
+
+  it("after an unlock, a list whose file doesn't download again isn't covered", async () => {
+    // The account's kept files already fill its 1 MiB with other groups'
+    // files, so this group's file isn't kept.
+    const other = (groupId: number) => [
+      {
+        publisher: 'Admin One',
+        identifier: `symmetric-qchat-group-${groupId}`,
+        publishedAt: 50,
+        data: 'B'.repeat(262_000),
+      },
+    ];
+    storage.set('group-key-files-QaccountOne', {
+      '11:g': other(11),
+      '12:g': other(12),
+      '13:g': other(13),
+      '14:g': other(14),
+    });
+    search = [publish('Admin One', 100)];
+    files['Admin One/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+    });
+    makeLoader().setGroups([{ groupId: GROUP, isAdmin: false }]);
+    await runs(1);
+    expect(states['5'].g?.state).toBe('covered');
+    expect(
+      (storage.get('group-key-files-QaccountOne') as Record<string, unknown>)[
+        '5:g'
+      ]
+    ).toBeUndefined();
+
+    // Hub locks (every key is dropped) and unlocks; the first download after
+    // the unlock fails.
+    loader?.setLocked(true);
+    expect(states['5'].g?.state).toBe('loading');
+    delete files['Admin One/' + ID_G];
+    const handedBeforeUnlock = handed.length;
+    loader?.setLocked(false);
+    await runs(2);
+
+    expect(handed.length - handedBeforeUnlock).toBe(0);
+    expect(states['5'].g).toMatchObject({
+      state: 'error',
+      errorReason: 'network',
+    });
+  });
 });
