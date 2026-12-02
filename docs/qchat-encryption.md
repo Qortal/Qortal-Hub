@@ -202,12 +202,14 @@ account's keys) and hands main copies of the keys it needs.
   instance's notification sees only rows written since. It keeps what it
   worked out from opened text in `rchat_e2e_derived`, and puts it back at
   start and after another instance's notification, since older versions
-  reset it from the raw envelope. Those rows go with their message (expiry,
-  delete, pruning), and rows whose message an older version removed are
-  dropped at the next pass. The database holds opened text for the accounts
-  on that PC (search index, `rchat_e2e_derived`): an updated Hub shows a
-  snippet only to an account that opens the event, but a 3.0.x Hub on the
-  same PC searches without that check.
+  reset it from the raw envelope (after a notification, only where one query
+  finds such a reset: "has files" not as worked out, or a missing search or
+  mention row). Those rows go with their message (expiry, delete, pruning),
+  and rows whose message an older version removed are dropped at the next
+  pass. The database holds opened text for the accounts on that PC (search
+  index, `rchat_e2e_derived`): an updated Hub shows a snippet only to an
+  account that opens the event, but a 3.0.x Hub on the same PC searches
+  without that check.
 - **Admins only**: scope `a` is the readable signal. Such events are served,
   imported and put in digests only for admins, and an account that isn't an
   admin never sees one in its history, counts or summaries, even when another

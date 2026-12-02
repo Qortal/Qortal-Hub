@@ -1697,6 +1697,33 @@ const E2E_ENVELOPE_SQL_PREFIX = '{"e2e":1,';
 // after this many (the rest waits for the next pass).
 const E2E_MARK_BATCH_ROWS = 2_000;
 const E2E_MARK_MAX_BATCHES = 10;
+// What an older version's reset from the raw envelope leaves on an opened
+// message (`rchat_message_projection` as `projection`, `rchat_e2e_derived` as
+// `derived`): has_attachment not what was worked out, no search row, or a
+// mention row missing.
+const E2E_DERIVED_RESET_SQL = `AND (
+  COALESCE(projection.has_attachment, 0) <>
+    CASE WHEN projection.root_event_type = 'attachment_manifest'
+           OR derived.has_attachment = 1 THEN 1 ELSE 0 END
+  OR (
+    COALESCE(derived.search_text, '') <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_search_index AS search
+      WHERE search.event_id = projection.root_event_id
+    )
+  )
+  OR EXISTS (
+    SELECT 1 FROM json_each(
+      CASE WHEN json_valid(derived.mentioned_addresses)
+        THEN derived.mentioned_addresses ELSE '[]' END
+    ) AS wanted
+    WHERE NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_mentions AS mention
+      WHERE mention.event_id = projection.root_event_id
+        AND mention.mentioned_address = wanted.value
+    )
+  )
+)`;
 
 function parseStoredAddressList(value: unknown): string[] | null {
   if (typeof value !== 'string' || !value) return null;
@@ -16931,7 +16958,10 @@ export class ReticulumChatDatabase {
    */
   backfillE2eRows(now = Date.now()): { marked: number; reapplied: number } {
     const { marked } = this.markUnmarkedE2eRows(now);
-    return { marked, reapplied: this.reapplyE2eDerived() };
+    return {
+      marked,
+      reapplied: this.reapplyE2eDerived({ onlyWhereReset: true }),
+    };
   }
 
   /**
@@ -17125,9 +17155,13 @@ export class ReticulumChatDatabase {
 
   /**
    * Puts back has_attachment, search rows and mention rows that an older
-   * version reset from the raw envelope.
+   * version reset from the raw envelope. At start it looks at every opened
+   * message. After another instance's notification (`onlyWhereReset`) it
+   * looks only at those one query finds with what such a reset leaves
+   * (`E2E_DERIVED_RESET_SQL`), instead of checking every opened message
+   * kept, row by row, after each notification.
    */
-  reapplyE2eDerived(): number {
+  reapplyE2eDerived(options: { onlyWhereReset?: boolean } = {}): number {
     this.dropOrphanE2eRows();
     const rows = this.e2eStatement(
       `SELECT projection.*, derived.has_attachment AS derived_has_attachment,
@@ -17136,7 +17170,8 @@ export class ReticulumChatDatabase {
        FROM rchat_message_projection AS projection
        JOIN rchat_e2e_derived AS derived
          ON derived.event_id = projection.current_event_id
-       WHERE projection.deleted_at IS NULL`
+       WHERE projection.deleted_at IS NULL
+         ${options.onlyWhereReset ? E2E_DERIVED_RESET_SQL : ''}`
     ).all() as Array<
       MessageProjectionRow & {
         derived_has_attachment?: number | null;
