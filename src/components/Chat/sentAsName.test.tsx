@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
 import {
+  confirmedSentAsName,
   resetSentAsNameCache,
   sentAsNameClaim,
   sentAsNamePayload,
@@ -90,6 +91,48 @@ describe('the name a message says it was sent as', () => {
       name: 'Second Name',
       sender: SENDER,
     });
+  });
+});
+
+describe('confirmedSentAsName (an event outside the message list)', () => {
+  it('is the name once Core says the event’s author owns it', async () => {
+    names['second name'] = { name: 'Second Name', owner: SENDER };
+    await expect(
+      confirmedSentAsName({ asName: 'second name' }, SENDER)
+    ).resolves.toBe('Second Name');
+  });
+
+  it('is null for a name someone else owns', async () => {
+    names['other name'] = { name: 'Other Name', owner: SOMEONE };
+    await expect(
+      confirmedSentAsName({ asName: 'Other Name' }, SENDER)
+    ).resolves.toBeNull();
+  });
+
+  it('checks the author it is given, not one named in the payload', async () => {
+    names['other name'] = { name: 'Other Name', owner: SOMEONE };
+    await expect(
+      confirmedSentAsName(
+        { asName: 'Other Name', sender: SOMEONE, senderAddress: SOMEONE },
+        SENDER
+      )
+    ).resolves.toBeNull();
+  });
+
+  it('is null without asking Core when there is no name or no author', async () => {
+    await expect(confirmedSentAsName({}, SENDER)).resolves.toBeNull();
+    await expect(confirmedSentAsName('text', SENDER)).resolves.toBeNull();
+    await expect(
+      confirmedSentAsName({ asName: 'Second Name' }, undefined)
+    ).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('is null when Core cannot say', async () => {
+    names['second name'] = 'fail';
+    await expect(
+      confirmedSentAsName({ asName: 'Second Name' }, SENDER)
+    ).resolves.toBeNull();
   });
 });
 

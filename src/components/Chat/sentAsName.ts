@@ -105,6 +105,23 @@ export const verifySentAsName = async (
 ): Promise<string | null> => ownedName(await readOwner(claim.name), claim);
 
 /**
+ * The name an event's payload says it was sent as, when Core confirms that
+ * `sender` (the event's verified author, never a payload field) owns it;
+ * otherwise null.
+ */
+export const confirmedSentAsName = async (
+  payload: unknown,
+  sender: unknown
+): Promise<string | null> => {
+  const asName =
+    payload && typeof payload === 'object'
+      ? (payload as Record<string, unknown>).asName
+      : undefined;
+  const claim = sentAsNameClaim({ asName, sender });
+  return claim ? verifySentAsName(claim) : null;
+};
+
+/**
  * `message` with the name it was sent as in `senderName`, once Core confirms
  * the sender owns that name. Until then, and for any other name, the message
  * as it is.
