@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   findCreatedGroup,
   GROUP_CREATION_DROPPED_LIMIT_MS,
+  GROUP_CREATION_FAILED_RECHECK_MS,
   GROUP_CREATION_UNSEEN_LIMIT_MS,
   groupCreationStorageKey,
+  isFailedCreationStillAsked,
   loadGroupCreations,
   memberGroupForCreation,
   nextPendingCreation,
@@ -147,15 +149,38 @@ describe('nextPendingCreation', () => {
     ).toBe(entry);
   });
 
-  it('leaves confirmed and failed entries alone', () => {
+  it('leaves confirmed entries alone', () => {
     const confirmed = creation({ groupId: 5, status: 'confirmed' });
-    const failed = creation({ status: 'failed' });
     expect(
       nextPendingCreation(confirmed, { kind: 'unknown' }, 99_000_000)
     ).toBe(confirmed);
+  });
+
+  it('takes a failed entry back once the node knows its transaction again', () => {
+    const failed = creation({ seenAt: 1_100_000, status: 'failed' });
     expect(
-      nextPendingCreation(failed, { kind: 'confirmed', groupId: 9 }, 1)
+      nextPendingCreation(failed, { kind: 'confirmed', groupId: 9 }, 3_000_000)
+    ).toMatchObject({ groupId: 9, seenAt: 3_000_000, status: 'confirmed' });
+    expect(
+      nextPendingCreation(failed, { kind: 'unconfirmed' }, 3_000_000)
+    ).toMatchObject({ seenAt: 3_000_000, status: 'pending' });
+    expect(nextPendingCreation(failed, { kind: 'unknown' }, 3_000_000)).toBe(
+      failed
+    );
+    expect(
+      nextPendingCreation(failed, { kind: 'unreachable' }, 3_000_000)
     ).toBe(failed);
+  });
+
+  it('asks about a failed entry for a day after Create', () => {
+    const failed = creation({ status: 'failed' });
+    const dayLater = failed.createdAt + GROUP_CREATION_FAILED_RECHECK_MS;
+    expect(GROUP_CREATION_FAILED_RECHECK_MS).toBe(24 * 60 * 60_000);
+    expect(isFailedCreationStillAsked(failed, dayLater - 1)).toBe(true);
+    expect(isFailedCreationStillAsked(failed, dayLater)).toBe(false);
+    expect(isFailedCreationStillAsked(creation(), failed.createdAt)).toBe(
+      false
+    );
   });
 });
 

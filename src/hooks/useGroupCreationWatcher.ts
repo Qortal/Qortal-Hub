@@ -14,8 +14,10 @@ import {
   createdGroupAvatarPreviewsAtom,
   creationsForAddress,
   findCreatedGroup,
+  GROUP_CREATION_FAILED_POLL_MS,
   GROUP_CREATION_POLL_MS,
   groupCreationsAtom,
+  isFailedCreationStillAsked,
   loadGroupCreations,
   memberGroupForCreation,
   nextPendingCreation,
@@ -104,8 +106,8 @@ const readMemberGroups = async (
 };
 
 /**
- * One step for one entry: ask Core about a pending transaction, or publish the
- * avatar of a confirmed group. Kept apart from React so each path can be
+ * One step for one entry: ask Core about a pending (or failed) transaction, or
+ * publish the avatar of a confirmed group. Kept apart from React so each path can be
  * tested on its own. `isCurrent` says whether the run that started the step
  * still holds (same account, Hub not locked); the publish is sent only then.
  */
@@ -114,9 +116,7 @@ export const runGroupCreationStep = async (
   deps: GroupCreationStepDeps,
   isCurrent: () => boolean = () => true
 ): Promise<GroupCreationStepResult> => {
-  if (entry.status === 'failed') return { entry };
-
-  if (entry.status === 'pending') {
+  if (entry.status === 'pending' || entry.status === 'failed') {
     let check;
     try {
       const { status, body } = await deps.getJson(
@@ -127,7 +127,12 @@ export const runGroupCreationStep = async (
       check = { kind: 'unreachable' as const };
     }
     let next = nextPendingCreation(entry, check, deps.now());
-    if (next.status === 'failed') return { entry: next, outcome: 'failed' };
+    if (next.status === 'failed') {
+      // Told once, when it turned failed.
+      return entry.status === 'failed'
+        ? { entry: next }
+        : { entry: next, outcome: 'failed' };
+    }
     if (next.status === 'pending' && check.kind !== 'confirmed') {
       return { entry: next };
     }
@@ -276,6 +281,8 @@ export function useGroupCreationWatcher(
    * `avatarStepsInFlight`, which outlives this watcher.
    */
   const inFlightRef = useRef(new Set<string>());
+  /** When this watcher last asked about each failed entry. */
+  const failedAskedAtRef = useRef(new Map<string, number>());
 
   useEffect(() => {
     if (!myAddress) {
@@ -311,8 +318,10 @@ export function useGroupCreationWatcher(
     saveGroupCreations(myAddress, creations);
   }, [creations, loadedAddress, myAddress]);
 
+  const renderedAt = Date.now();
   const hasWork = creationsForAddress(creations, myAddress).some(
-    (entry) => entry.status !== 'failed'
+    (entry) =>
+      entry.status !== 'failed' || isFailedCreationStillAsked(entry, renderedAt)
   );
 
   useEffect(() => {
@@ -349,9 +358,12 @@ export function useGroupCreationWatcher(
       running = true;
       try {
         const stepDeps = depsRef.current ?? defaultDeps(() => nameRef.current);
+        const now = Date.now();
         const own = creationsForAddress(creationsRef.current, myAddress).filter(
-          (entry) => entry.status !== 'failed'
+          (entry) =>
+            entry.status !== 'failed' || isFailedCreationStillAsked(entry, now)
         );
+        const failedAskedAt = failedAskedAtRef.current;
         for (const listed of own) {
           if (cancelled) return;
           // Read it again: while this run waited on the node about an earlier
@@ -362,6 +374,16 @@ export function useGroupCreationWatcher(
             .get(groupCreationsAtom)
             .find((candidate) => candidate.signature === listed.signature);
           if (!entry) continue;
+          if (entry.status === 'failed') {
+            const askedAt = failedAskedAt.get(entry.signature);
+            if (
+              askedAt !== undefined &&
+              now - askedAt < GROUP_CREATION_FAILED_POLL_MS
+            ) {
+              continue;
+            }
+            failedAskedAt.set(entry.signature, now);
+          }
           const inFlight =
             entry.status === 'confirmed' && entry.avatar
               ? avatarStepsInFlight
@@ -381,6 +403,9 @@ export function useGroupCreationWatcher(
             result = await runGroupCreationStep(entry, stepDeps, isCurrent);
           } finally {
             inFlight.delete(entry.signature);
+          }
+          if (result.outcome === 'failed') {
+            failedAskedAt.set(entry.signature, Date.now());
           }
           // An entry the user removed meanwhile stays removed.
           if (

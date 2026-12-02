@@ -15,12 +15,15 @@ import { useBumpNewlyJoinedGroups } from './useBumpNewlyJoinedGroups';
 import { appLockedAtom } from '../atoms/presence';
 import {
   createdGroupAvatarPreviewsAtom,
+  GROUP_CREATION_FAILED_POLL_MS,
+  GROUP_CREATION_FAILED_RECHECK_MS,
   GROUP_CREATION_POLL_MS,
   GROUP_CREATION_UNSEEN_LIMIT_MS,
   groupCreationsAtom,
   groupCreationStorageKey,
   loadGroupCreations,
   saveGroupCreations,
+  visibleGroupCreations,
   type GroupCreation,
 } from '../components/Group/groupCreation';
 import {
@@ -295,11 +298,24 @@ describe('runGroupCreationStep', () => {
     });
   });
 
-  it('leaves failed entries alone', async () => {
+  it('keeps a failed entry failed, without a second note, while the node still lacks it', async () => {
     const entry = creation({ status: 'failed' });
     const { deps, getJson } = fakeDeps({});
     expect(await runGroupCreationStep(entry, deps)).toEqual({ entry });
-    expect(getJson).not.toHaveBeenCalled();
+    expect(getJson).toHaveBeenCalledWith(txPath());
+  });
+
+  it('turns a failed entry into the group once the node has its block', async () => {
+    const { deps } = fakeDeps({
+      [txPath()]: confirmedTx(),
+      [membersPath]: nodeGroups,
+    });
+    const result = await runGroupCreationStep(
+      creation({ status: 'failed' }),
+      deps
+    );
+    expect(result.outcome).toBe('confirmed');
+    expect(result.memberGroup).toMatchObject({ groupId: 42 });
   });
 });
 
@@ -460,7 +476,7 @@ describe('useGroupCreationWatcher', () => {
     ]);
   });
 
-  it('marks a dropped transaction failed, says so, and stops asking', async () => {
+  it('marks a dropped transaction failed, says so, and then asks only once a minute', async () => {
     const store = createStore();
     store.set(groupCreationsAtom, [creation()]);
     const { deps, getJson } = fakeDeps({ [txPath()]: unconfirmedTx }, () =>
@@ -490,6 +506,65 @@ describe('useGroupCreationWatcher', () => {
     expect(getJson).not.toHaveBeenCalled();
     // A failed entry stays listed (and stored) until the user removes it.
     expect(loadGroupCreations(ME)[0].status).toBe('failed');
+
+    await flush(GROUP_CREATION_FAILED_POLL_MS);
+    expect(getJson).toHaveBeenCalledTimes(1);
+    expect(getJson).toHaveBeenCalledWith(txPath());
+    expect(snackbars).toHaveLength(1);
+  });
+
+  it('a failed creation becomes the group once the node Hub reads from has its block', async () => {
+    const store = createStore();
+    store.set(memberGroupsAtom, [{ groupId: 7, groupName: 'Old' }]);
+    store.set(memberGroupsLoadedAddressAtom, ME);
+    store.set(groupCreationsAtom, [creation()]);
+    const answers: Answers = { [txPath()]: unconfirmedTx };
+    const { deps } = fakeDeps(answers, () => Date.now());
+    mount(store, deps);
+    await flush();
+
+    // The node Hub reads from lacks the transaction for over a minute: it
+    // is still behind the one that took it (another node was picked).
+    answers[txPath()] = { status: 404, body: { error: 311 } };
+    await flush(70_000);
+    expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
+
+    // That node catches up: the block with the transaction is there.
+    answers[txPath()] = confirmedTx();
+    answers[membersPath] = nodeGroups;
+    await flush(GROUP_CREATION_FAILED_POLL_MS);
+
+    expect(store.get(memberGroupsAtom).map((g: any) => g.groupId)).toEqual([
+      42, 7,
+    ]);
+    expect(
+      visibleGroupCreations(
+        store.get(groupCreationsAtom),
+        ME,
+        store.get(memberGroupsAtom)
+      )
+    ).toEqual([]);
+    expect(loadGroupCreations(ME)).toEqual([]);
+    expect(snackbars.map((note) => note.message)).toEqual([
+      'group:add_group.failed_message|Night Owls',
+      'group:add_group.ready_message|Night Owls',
+    ]);
+  });
+
+  it('a failed creation is asked about from the next sign-in, for a day after Create', async () => {
+    saveGroupCreations(ME, [creation({ status: 'failed' })]);
+    const store = createStore();
+    const { deps, getJson } = fakeDeps({}, () => Date.now());
+    mount(store, deps);
+    await flush();
+    expect(getJson).toHaveBeenCalledTimes(1);
+
+    // A day after Create, Core can no longer put it in a block.
+    vi.setSystemTime(START + GROUP_CREATION_FAILED_RECHECK_MS);
+    getJson.mockClear();
+    await flush(GROUP_CREATION_FAILED_POLL_MS * 2);
+    expect(getJson).not.toHaveBeenCalled();
+    expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
   });
 
   it('picks up stored creations after a restart, only for this account', async () => {

@@ -38,7 +38,7 @@ export type GroupCreation = {
   /**
    * `pending`: waiting for a block. `confirmed`: the group has its id and is
    * in the member list; the entry stays only while its avatar is published.
-   * `failed`: Core dropped the transaction.
+   * `failed`: the node lost the transaction (see GROUP_CREATION_FAILED_*).
    */
   status: 'pending' | 'confirmed' | 'failed';
   groupId?: number;
@@ -66,6 +66,21 @@ export const GROUP_CREATION_POLL_MS = 5_000;
 export const GROUP_CREATION_UNSEEN_LIMIT_MS = 2 * 60_000;
 /** Core knew the transaction, then forgot it for this long: it was dropped. */
 export const GROUP_CREATION_DROPPED_LIMIT_MS = 60_000;
+/**
+ * A failed creation is still asked about this often, for a day after Create:
+ * the node Hub reads from may only have been behind (another node picked in
+ * the node settings), and then has the block with it later. Core never puts
+ * a transaction more than a day old in a block.
+ */
+export const GROUP_CREATION_FAILED_POLL_MS = 60_000;
+export const GROUP_CREATION_FAILED_RECHECK_MS = 24 * 60 * 60_000;
+
+export const isFailedCreationStillAsked = (
+  entry: GroupCreation,
+  now: number
+): boolean =>
+  entry.status === 'failed' &&
+  now - entry.createdAt < GROUP_CREATION_FAILED_RECHECK_MS;
 
 const STORAGE_PREFIX = 'qortalHub.groupCreations.v1:';
 
@@ -242,13 +257,19 @@ export const readCreateGroupTx = (
 /**
  * The next state of a pending entry after a check. A confirmed transaction
  * without a group id (an older Core) stays pending here; the watcher then
- * looks the group up by name.
+ * looks the group up by name. A failed entry that the node knows again is
+ * pending or confirmed again.
  */
 export const nextPendingCreation = (
   entry: GroupCreation,
   check: CreateGroupTxCheck,
   now: number
 ): GroupCreation => {
+  if (entry.status === 'failed') {
+    return check.kind === 'confirmed' || check.kind === 'unconfirmed'
+      ? nextPendingCreation({ ...entry, status: 'pending' }, check, now)
+      : entry;
+  }
   if (entry.status !== 'pending') return entry;
   switch (check.kind) {
     case 'confirmed':
