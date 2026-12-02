@@ -800,8 +800,9 @@ export class GroupE2eKeyLoader {
   }
 
   /**
-   * A validated key notice for a group: the group encrypts from now on, and
-   * its keys are loaded again.
+   * `GROUP_KEY_NOTICE_EVENT` for a group: the group encrypts from now on, and
+   * its keys are loaded again. Validated key notices from main go to
+   * `groupKeyNotice` instead.
    */
   async keyNotice(groupId: number): Promise<void> {
     if (!this.active() || !this.groups.has(groupId)) return;

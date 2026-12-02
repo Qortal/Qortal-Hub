@@ -24,9 +24,10 @@ import {
 export const GROUP_KEY_PROMPT_HOLD_MS = 10 * 60_000;
 
 /**
- * The event a validated group key notice raises (detail `{ groupId }`): the
- * group encrypts from now on, and its keys are loaded again. Only Hub's own
- * code raises it, after checking the notice.
+ * An event (detail `{ groupId }`) after which the group encrypts from now on
+ * and its keys are loaded again. Nothing in Hub raises it: validated key
+ * notices come from main through `subscribeGroupKeyNotices`, to the loader's
+ * `groupKeyNotice`.
  */
 export const GROUP_KEY_NOTICE_EVENT = 'qchatGroupKeyNotice';
 

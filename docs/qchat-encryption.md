@@ -394,9 +394,11 @@ becomes ready.
   minutes while, in a group that encrypts (or whose record couldn't be read),
   the list doesn't cover this account, couldn't be checked, has no file or has
   no sending key (its keys not loaded again since an unlock, or its newest key
-  held only in a former admin's kept file); on a validated key notice (the
-  `qchatGroupKeyNotice` event); and when main names a key number above the
-  highest it holds, or a key by fingerprint (at most once per group every
+  held only in a former admin's kept file); when main passes on a validated
+  key notice (IPC `reticulumChat:groupKeyNotice`, through
+  `subscribeGroupKeyNotices` to the loader's `groupKeyNotice`; below); and
+  when main names a key number above the highest it holds, or a key by
+  fingerprint (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2
   minutes for up to 30 minutes until a current admin's file holds that number
   or a higher one, or that key under that number: a former admin's kept key
