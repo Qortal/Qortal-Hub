@@ -779,7 +779,13 @@ How a Hub sends Reticulum Q-Chat events in a private group
   (privacy not known yet, the key list loading or not checkable, no key file,
   this account not in the newest key, no admin key for an admins-only
   message, Hub locked), nothing is signed or sent: the composer keeps the
-  draft and says why, with the one action that helps. The "Admins only" mark
+  draft and says why, with the one action that helps. A reaction that would
+  wait for anything but a newer key on its way isn't queued, and a snack
+  says why; for a newer key it waits at the seal point, as a message does.
+  A message or reaction already queued decides when its turn comes, with its
+  own group's state (also once another group is open); if it must wait
+  then, the queue tries it at most twice more, a moment apart, and shows it
+  as not sent. The "Admins only" mark
   stays on until its sender turns it off (or the channel changes with an
   empty composer): while the admin key can't seal, the message waits rather
   than go to everyone. An event in a channel this group's channel list
