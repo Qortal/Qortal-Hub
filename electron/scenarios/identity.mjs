@@ -12,15 +12,11 @@
 
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { ELECTRON_DIR, resolveBuild } from './builds.mjs';
 
-const ELECTRON_DIR = new URL('..', import.meta.url).pathname;
 const req = createRequire(join(ELECTRON_DIR, 'package.json'));
 
 const nacl = req('tweetnacl');
-const presence = req('./build/src/presence.js');
-
-const { deriveAddressFromPublicKey, canonicalizeForSigning, base58Encode } =
-  presence;
 
 /**
  * Presence hashes must normalise as hex, 16–64 chars. `localPeerHash()` returns
@@ -32,16 +28,25 @@ export function hexPresence() {
 }
 
 /**
- * @param {{ presence?: string, label?: string }} [options]
+ * @param {object} [options]
+ * @param {string} [options.presence]
+ * @param {string} [options.label]
+ * @param {string | object} [options.build] the Hub build whose `presence.js`
+ *   derives the address and canonicalises what this identity signs, as
+ *   `makeManager` takes it (such as `ctx.legacyBuild` for an older Hub).
+ *   Default: this checkout's.
  */
 export function makeIdentity(options = {}) {
+  const build = resolveBuild(options.build);
+  const { deriveAddressFromPublicKey, canonicalizeForSigning, base58Encode } =
+    build.presence;
   const keyPair = nacl.sign.keyPair();
   const publicKey = base58Encode(keyPair.publicKey);
   const address = deriveAddressFromPublicKey(publicKey);
   const presenceHash = options.presence ?? hexPresence();
   const label = options.label ?? address.slice(0, 6);
 
-  return {
+  const identity = {
     label,
     keyPair,
     publicKey,
@@ -82,10 +87,17 @@ export function makeIdentity(options = {}) {
       };
     },
   };
+  Object.defineProperty(identity, 'scenarioBuild', {
+    value: build,
+    enumerable: false,
+    configurable: true,
+  });
+  return identity;
 }
 
 /**
- * Build a signed group-chat event as `identity`.
+ * Build a signed group-chat event as `identity`, in the canonical form of the
+ * build the identity was made with.
  *
  * `payloadHash` is derived from `encryptedPayload` because the manager
  * recomputes it during shape validation; a placeholder hash is rejected as
@@ -97,6 +109,9 @@ export function makeIdentity(options = {}) {
  * dropping them made scenarios resolve to "generic message" with no error.
  */
 export function signEvent(identity, chat, overrides = {}) {
+  const { canonicalizeForSigning, base58Encode } = resolveBuild(
+    identity.scenarioBuild
+  ).presence;
   const eventId = overrides.eventId ?? `evt-${hexPresence()}`;
   const encryptedPayload = overrides.encryptedPayload ?? `payload-${eventId}`;
   const timestamp = overrides.timestamp ?? Date.now();
