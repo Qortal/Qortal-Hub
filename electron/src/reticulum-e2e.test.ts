@@ -826,6 +826,26 @@ describe('reticulum-e2e envelope', () => {
     });
   });
 
+  it('reports a long canonical ciphertext that does not open, without throwing', () => {
+    // 4,800,000 base64 characters (3,600,000 bytes): past the length where a
+    // regex that repeats a group of four runs out of stack.
+    const long = withField(sealGroup('x'), { c: 'A'.repeat(4_800_000) });
+    expect(parseE2eEnvelope(long)).not.toBeNull();
+    expect(isE2eEnvelope(long)).toBe(true);
+    expect(openPayload(long, GROUP_KEY, GROUP_INFO)).toEqual({
+      ok: false,
+      reason: 'failed',
+    });
+  }, 120_000);
+
+  it('opens a payload of several MB that it sealed', () => {
+    const plaintext = JSON.stringify({ messageText: 'y'.repeat(3_500_000) });
+    expect(openPayload(sealGroup(plaintext), GROUP_KEY, GROUP_INFO)).toEqual({
+      ok: true,
+      plaintext,
+    });
+  }, 120_000);
+
   it('refuses text that UTF-8 would change, and keeps every other text', () => {
     for (const plaintext of [
       '{"messageText":"a\uD800b"}',
@@ -954,6 +974,14 @@ describe('reticulum-e2e isE2eEnvelope', () => {
         c: bytesToBase64(new Uint8Array(17)).replace(/=+$/, ''),
       }),
       'ciphertext with loose bits': serializeE2eEnvelope({ ...dm, c: loose }),
+      'padding inside the ciphertext': serializeE2eEnvelope({
+        ...dm,
+        c: `AA==${bytesToBase64(new Uint8Array(15))}`,
+      }),
+      'three padding characters': serializeE2eEnvelope({
+        ...dm,
+        c: `${'A'.repeat(21)}===`,
+      }),
     };
     expect(Buffer.from(loose, 'base64')).toEqual(Buffer.alloc(16));
     for (const [name, text] of Object.entries(cases)) {
