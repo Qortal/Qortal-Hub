@@ -69,6 +69,7 @@ import {
 } from '../Group/groupActivityColorSystem';
 import { getGroupUnreadCountConsideringMute } from '../../utils/qChatNotificationSettings';
 import { GroupActivityEmptyStateGraphic } from '../Group/GroupActivityEmptyStateGraphic';
+import { GROUP_ROLES_CHANGED_EVENT } from '../Group/useOpenGroupRoles';
 import {
   orderReticulumGroups,
   readReticulumGroupOrder,
@@ -1664,6 +1665,7 @@ export const GroupsWidget = ({
           throw new Error(response.error);
         }
 
+        executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId: request.groupId });
         setRequests((current) =>
           current.filter((currentRequest) => currentRequest.id !== request.id)
         );

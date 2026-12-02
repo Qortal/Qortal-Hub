@@ -30,6 +30,7 @@ import { QORTAL_PROTOCOL } from '../constants/constants.ts';
 import { CustomizedSnackbars } from './Snackbar/Snackbar';
 import { GroupScoreBadge } from './Group/ReticulumGroupLevel';
 import { replyFailureMessage } from './Group/messageChannelReply';
+import { GROUP_ROLES_CHANGED_EVENT } from './Group/useOpenGroupRoles';
 import { NotificationSettingsSubmenu } from './NotificationSettingsSubmenu';
 import { MuteSubmenu } from './MuteSubmenu';
 import { SortGroupsSubmenu } from './Group/SortGroupsSubmenu';
@@ -289,6 +290,9 @@ export const ContextMenu = ({
       // shared helper checks both and is tested.
       const failure = replyFailureMessage(response);
       if (failure) throw new Error(failure);
+      executeEvent(GROUP_ROLES_CHANGED_EVENT, {
+        groupId: displayedGroupInfo.groupId,
+      });
       setTxList((previous) => [
         {
           ...(typeof response === 'object' && response ? response : {}),

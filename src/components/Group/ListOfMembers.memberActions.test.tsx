@@ -1,8 +1,9 @@
 /**
  * The owner's actions on a member in the members list (kick, ban, make admin,
  * remove admin). The rows move while the list is open (a member comes online
- * or goes offline in Q-Chat's list, the list is read again), so the open
- * actions must stay with the member they were opened for.
+ * or goes offline in Q-Chat's list, Group reads the roles again), so the open
+ * actions must stay with the member they were opened for, and a sent change
+ * asks Group to read the roles again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -48,6 +49,7 @@ vi.mock('../WrapperUserAction', () => ({
 
 import ListOfMembers from './ListOfMembers';
 import { statusMapAtom, type UserStatus } from '../../atoms/presence';
+import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 const GROUP = 7;
 const OWNER = 'QownerAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -98,7 +100,7 @@ const openList = (
   );
   const view = render(list(members));
   return {
-    /** The list's next read reaches it. */
+    /** Group's next read reaches the open list. */
     receive: (next: ReturnType<typeof membersWith>) =>
       view.rerender(list(next)),
     /** Members come online (their status arrives). */
@@ -129,6 +131,58 @@ afterEach(() => {
 });
 
 describe('ListOfMembers: the owner changing a member', () => {
+  it.each([
+    ['group:action.make_admin', 'makeAdmin'],
+    ['group:action.remove_admin', 'removeAdmin'],
+    ['group:action.kick_member', 'kickFromGroup'],
+    ['group:action.ban', 'banFromGroup'],
+  ])('asks for the roles again once "%s" was sent', async (label, action) => {
+    const changed = vi.fn();
+    document.addEventListener(GROUP_ROLES_CHANGED_EVENT, changed);
+    try {
+      openList(membersWith([]));
+      openActionsFor(BEA);
+      fireEvent.click(screen.getByRole('button', { name: label }));
+
+      await waitFor(() =>
+        expect(sendMessage).toHaveBeenCalledWith(
+          action,
+          expect.objectContaining({ groupId: GROUP, qortalAddress: BEA })
+        )
+      );
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+      expect((changed.mock.calls[0][0] as CustomEvent).detail).toEqual({
+        groupId: GROUP,
+      });
+    } finally {
+      document.removeEventListener(GROUP_ROLES_CHANGED_EVENT, changed);
+    }
+  });
+
+  it('does not ask for the roles again when the node refused the change', async () => {
+    const changed = vi.fn();
+    document.addEventListener(GROUP_ROLES_CHANGED_EVENT, changed);
+    sendMessage.mockImplementationOnce(
+      async () =>
+        ({
+          error: 'refused',
+        }) as never
+    );
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      openList(membersWith([]));
+      openActionsFor(BEA);
+      fireEvent.click(
+        screen.getByRole('button', { name: 'group:action.make_admin' })
+      );
+      await waitFor(() => expect(sendMessage).toHaveBeenCalled());
+      await act(async () => undefined);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener(GROUP_ROLES_CHANGED_EVENT, changed);
+    }
+  });
+
   it('keeps the open actions on their member when the list moves', async () => {
     const view = openList(membersWith([]));
     // Owner, then name-ada, name-bea, name-cal, name-dot.
@@ -137,7 +191,7 @@ describe('ListOfMembers: the owner changing a member', () => {
       screen.getByRole('button', { name: 'group:action.kick_member' })
     ).toBeInTheDocument();
 
-    // The next read: name-dot was made an admin and moves up.
+    // Group's next read: name-dot was made an admin and moves up.
     view.receive(membersWith([DOT]));
     fireEvent.click(
       screen.getByRole('button', { name: 'group:action.kick_member' })

@@ -39,6 +39,7 @@ import {
 import { QortalLandAvailabilityTags } from '../QortalLand/QortalLandAvailabilityTags';
 import { MemberCategoryHeader } from './MemberCategoryHeader';
 import { executeEvent } from '../../utils/events';
+import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 const MEMBER_ROW_HEIGHT = 64;
 const QORTAL_LAND_REMOTE_TTL_MS = 30_000;
@@ -427,6 +428,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -488,6 +490,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -545,6 +548,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -602,6 +606,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
