@@ -39,7 +39,8 @@ const fetchMock = vi.fn(async (url: string) =>
 const renderMessage = (
   message: Record<string, unknown>,
   reply: Record<string, unknown> | null = null,
-  reactions: Record<string, Array<Record<string, unknown>>> | null = null
+  reactions: Record<string, Array<Record<string, unknown>>> | null = null,
+  replyExpiredMeta: Record<string, unknown> | null = null
 ) =>
   render(
     <Provider store={createStore()}>
@@ -62,6 +63,7 @@ const renderMessage = (
           reactions={reactions as never}
           // MessageItemProps types `reply` as a string; it is the message.
           reply={reply as never}
+          replyExpiredMeta={replyExpiredMeta}
           replyIndex={-1}
           scrollToItem={vi.fn()}
           selectedGroup={1}
@@ -106,6 +108,32 @@ describe('a message sent as another of its sender’s names', () => {
         timestamp: 1_700_000_000_001,
       },
       sentAs('Second Name')
+    );
+    expect(
+      await screen.findByText(/replied to Second Name/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/replied to Primary Name/i)).toBeNull();
+  });
+
+  it('names a reply to it by that name when it is not in the loaded list', async () => {
+    renderMessage(
+      {
+        repliedTo: 'sig-1',
+        sender: 'QReplierAddress00000000000000000',
+        senderName: 'Replier',
+        signature: 'sig-2',
+        text: '<p>hi back</p>',
+        timestamp: 1_700_000_000_001,
+      },
+      null,
+      null,
+      // What the list knows of a message that is not loaded: its edit.
+      {
+        asName: 'Second Name',
+        messageText: '<p>hello, edited</p>',
+        sender: SENDER,
+        senderName: 'Primary Name',
+      }
     );
     expect(
       await screen.findByText(/replied to Second Name/i)

@@ -438,7 +438,7 @@ export const MessageItemComponent = ({
   reactions,
   reply: rawReply,
   replyIndex,
-  replyExpiredMeta,
+  replyExpiredMeta: rawReplyExpiredMeta,
   reticulumChatEnabled = false,
   reticulumDiscussionReplyCount = 0,
   onOpenReticulumDiscussion,
@@ -456,6 +456,7 @@ export const MessageItemComponent = ({
   // Sent as another of the sender's names: shown once Core confirms it.
   const message = useMessageSentAs(rawMessage);
   const reply = useMessageSentAs(rawReply);
+  const replyExpiredMeta = useMessageSentAs(rawReplyExpiredMeta);
   const { getIndividualUserInfo } = useContext(QORTAL_APP_CONTEXT);
   const highlightOwnReticulumMessages = useAtomValue(
     reticulumHighlightOwnMessagesAtom
