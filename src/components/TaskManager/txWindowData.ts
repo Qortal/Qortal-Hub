@@ -204,6 +204,30 @@ export function isSettled(record: TaskRecord, status: TxStatus) {
   return Boolean(record?.done);
 }
 
+/**
+ * The window's sections: the records on their way and the ones done, each
+ * by where its transaction stands (isSettled). The window's header and the
+ * bar's button both go by them, so they never disagree.
+ */
+export function sectionsOf(
+  records: TaskRecord[],
+  reads: Record<string, ChainRead>,
+  height: number | null
+) {
+  const pending: TaskRecord[] = [];
+  const done: TaskRecord[] = [];
+  for (const record of (records || []).filter(Boolean)) {
+    const signature = signatureOf(record);
+    const status = statusOf(
+      record,
+      signature ? reads[signature] : undefined,
+      height
+    );
+    (isSettled(record, status) ? done : pending).push(record);
+  }
+  return { pending, done };
+}
+
 /** One fact of the transaction, for a label and value row. */
 export type DetailRow =
   | { id: 'type'; coreType: string }

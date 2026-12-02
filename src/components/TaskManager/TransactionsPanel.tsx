@@ -56,6 +56,7 @@ import {
   familyOf,
   isSettled,
   recordKey,
+  sectionsOf,
   shortSignature,
   signatureOf,
   statusOf,
@@ -189,17 +190,8 @@ export function TransactionsPanel({
   const now = useNow();
 
   const records = (txList || []).filter(Boolean);
-  const statusOfRecord = (record: TaskRecord) => {
-    const signature = signatureOf(record);
-    return statusOf(record, signature ? reads[signature] : undefined, height);
-  };
   // Sections by where the transaction stands, so they agree with its status.
-  const pending = records.filter(
-    (record) => !isSettled(record, statusOfRecord(record))
-  );
-  const done = records.filter((record) =>
-    isSettled(record, statusOfRecord(record))
-  );
+  const { pending, done } = sectionsOf(records, reads, height);
 
   // The open row. A group join's record is replaced by the signed one once
   // the node answers: its details stay open on the record that took its place.

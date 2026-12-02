@@ -30,6 +30,7 @@ import { TransactionsPanel } from './TransactionsPanel';
 import {
   newTasksSince,
   readTransaction,
+  sectionsOf,
   SENT_KIND,
   signatureOf,
 } from './txWindowData';
@@ -438,6 +439,11 @@ export const TaskManager = ({
   // Nothing on its way: no button, unless its window is open.
   if (!hasTasks || (!popoverOpen && txList.every((item) => item?.done)))
     return null;
+  // The button says what the window's header says: a transaction in a block
+  // counts as done even before Hub's own check says so, and one waiting for
+  // a block as on its way.
+  const onItsWay =
+    sectionsOf(txList, chain.reads, chain.height).pending.length > 0;
 
   const triggerButton = (
     <IconButton
@@ -453,7 +459,7 @@ export const TaskManager = ({
       onClick={handleIconClick}
       size="small"
       sx={{
-        color: txList.some((item) => !item.done)
+        color: onItsWay
           ? theme.palette.primary.light
           : theme.palette.text.secondary,
         '&.MuiIconButton-root': {
@@ -463,7 +469,7 @@ export const TaskManager = ({
         ...(buttonSx || {}),
       }}
     >
-      {txList.some((item) => !item.done) ? (
+      {onItsWay ? (
         <PendingIcon sx={iconSx || undefined} />
       ) : (
         <TaskAltIcon sx={iconSx || undefined} />

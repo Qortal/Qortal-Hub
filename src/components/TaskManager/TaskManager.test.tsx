@@ -526,6 +526,41 @@ describe('the sections', () => {
     ).toBeTruthy();
   });
 
+  it('are what the bar’s button shows: done once in a block, open or closed', async () => {
+    // In a block before Hub's own check calls the registration done.
+    node.txs = { [SIG_NAME]: { ...nameTx, blockHeight: 2_816_749 } };
+    renderTasks([nameRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByRole('heading', { name: 'Done' });
+    expect(within(dialog).queryByText(/on its way/)).toBeNull();
+    const button = () =>
+      screen.getByRole('button', { name: 'Ongoing transactions' });
+    expect(within(button()).queryByTestId('PendingIcon')).toBeNull();
+    expect(within(button()).getByTestId('TaskAltIcon')).toBeTruthy();
+
+    await closeWindow();
+    expect(within(button()).queryByTestId('PendingIcon')).toBeNull();
+    expect(within(button()).getByTestId('TaskAltIcon')).toBeTruthy();
+  });
+
+  it('are what the bar’s button shows: on its way while it waits for a block', async () => {
+    node.txs = { [SIG_NAME]: nameTx };
+    const store = renderTasks([nameRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    // Hub's own check calls it done while it still waits for a block.
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    await act(async () => {});
+    expect(within(dialog).getByText('1 on its way')).toBeTruthy();
+    const button = screen.getByRole('button', {
+      name: 'Ongoing transactions',
+    });
+    expect(within(button).getByTestId('PendingIcon')).toBeTruthy();
+    expect(within(button).queryByTestId('TaskAltIcon')).toBeNull();
+  });
+
   it('go by the task until the node has answered', () => {
     node.txs = { [SIG_NAME]: 'hang', [SIG_GROUP]: 'hang' };
     renderTasks([nameRecord, groupRecord]);
