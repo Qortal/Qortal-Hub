@@ -6,6 +6,7 @@ import { getArbitrarySearchSimpleEndpointReact } from '../utils/globalApi';
 import {
   memberGroupsAtom,
   memberGroupsLoadedAddressAtom,
+  reticulumChatEnabledAtom,
   userInfoAtom,
 } from '../atoms/global';
 import { appLockedAtom } from '../atoms/presence';
@@ -481,15 +482,24 @@ export function useGroupCreationWatcher(
             );
           }
           if (result.avatar && !result.avatar.ok) {
+            const values = {
+              group_name: entry.groupName,
+              error:
+                result.avatar.error || translate('core:message.error.generic'),
+            };
+            // "Update group" is only in the menu of the group's Reticulum
+            // chat: the note points to it only when that is on.
             notify(
-              translate('group:add_group.avatar_publish_failed', {
-                group_name: entry.groupName,
-                error:
-                  result.avatar.error ||
-                  translate('core:message.error.generic'),
-                // The menu item that sets a group's avatar, by its own label.
-                menu_item: translate('group:context_menu.update_group'),
-              }),
+              store.get(reticulumChatEnabledAtom)
+                ? translate('group:add_group.avatar_publish_failed', {
+                    ...values,
+                    // The menu item that sets a group's avatar, by its label.
+                    menu_item: translate('group:context_menu.update_group'),
+                  })
+                : translate(
+                    'group:add_group.avatar_publish_failed_no_update_group',
+                    values
+                  ),
               'error'
             );
           }

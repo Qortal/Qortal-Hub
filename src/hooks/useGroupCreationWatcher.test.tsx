@@ -6,6 +6,7 @@ import {
   groupJoinBumpTimestampsAtom,
   memberGroupsAtom,
   memberGroupsLoadedAddressAtom,
+  reticulumChatEnabledAtom,
 } from '../atoms/global';
 import {
   persistReticulumGroupOrder,
@@ -471,6 +472,27 @@ describe('useGroupCreationWatcher', () => {
     expect(snackbars).toEqual([
       {
         message: 'group:add_group.avatar_publish_failed|Night Owls',
+        type: 'error',
+      },
+    ]);
+  });
+
+  it('with Reticulum chat off, the failed note does not point to Update group', async () => {
+    const store = createStore();
+    // Update group is only in the menu of the group's Reticulum chat.
+    store.set(reticulumChatEnabledAtom, false);
+    store.set(groupCreationsAtom, [
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    publishAvatar.mockRejectedValueOnce(new Error('node busy'));
+    mount(store, deps);
+
+    await flush();
+    expect(snackbars).toEqual([
+      {
+        message:
+          'group:add_group.avatar_publish_failed_no_update_group|Night Owls',
         type: 'error',
       },
     ]);
