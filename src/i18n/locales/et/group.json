@@ -1115,7 +1115,7 @@
   "thread_posts": "uued teemapostitused",
   "whats_new": {
     "close": "Sulge uudised",
-    "closing_note": "See on uue Q-Chati algus. Rohkem sotsiaalseid kogemusi, kogukonnatööriistu ja täiustusi on juba tulekul.",
+    "closing_note": "Rohkem sotsiaalseid kogemusi, kogukonnatööriistu ja täiustusi on juba tulekul.",
     "comparison": {
       "aria_label": "Vana Q-Chati ja Reticulum Q-Chati võrdlus",
       "body": "Vana Q-Chat rajas Qortali sees detsentraliseeritud sotsiaalse suhtluse. Reticulumi väljaanne ehitab sellele saavutusele võrgu ja liidese, mis on loodud kiiremaks ja interaktiivsemaks igapäevaseks vestluseks.",
@@ -1172,7 +1172,7 @@
     },
     "highlights_title": "Esiletõstetud",
     "intro_body": "Q-Chat ühendab Qortali kogukonna identiteedi Reticulumi partnervõrguga: sõnumid liiguvad Hubist Hubi, ilma et iga sõnum vajaks töötõendit või plokiahela tehingut. See on kiirem kasutada, lihtsam korraldada ja loodud rikkalikumaks koos veedetud ajaks.",
-    "intro_title": "Uus alus Qortali vestlustele",
+    "intro_title": "Alus Qortali vestlustele",
     "title": "Mis on Q-Chatis uut",
     "version": "Versioon {{version}}"
   }

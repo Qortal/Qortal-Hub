@@ -1115,7 +1115,7 @@
   "thread_posts": "新しいスレッド投稿",
   "whats_new": {
     "close": "新着情報を閉じる",
-    "closing_note": "これは新しいQ-Chatの始まりです。さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
+    "closing_note": "さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
     "comparison": {
       "aria_label": "旧Q-ChatとReticulum Q-Chatの比較",
       "body": "旧Q-ChatはQortal内で分散型のソーシャルコミュニケーションを確立しました。Reticulum版はその成果の上に、より速く対話的な日常の会話のために設計されたネットワークとインターフェースを築いています。",
@@ -1172,7 +1172,7 @@
     },
     "highlights_title": "ハイライト",
     "intro_body": "Q-ChatはQortalのコミュニティとしてのアイデンティティと、Reticulumのピアツーピアネットワークを組み合わせています。メッセージはHubからHubへ届き、1件ごとにプルーフ・オブ・ワークやブロックチェーンのトランザクションを必要としません。使うのが速く、整理しやすく、仲間と一緒に過ごす、より豊かな時間のために作られています。",
-    "intro_title": "Qortalでの会話の新しい基盤",
+    "intro_title": "Qortalでの会話の基盤",
     "title": "Q-Chatの新着情報",
     "version": "バージョン {{version}}"
   }

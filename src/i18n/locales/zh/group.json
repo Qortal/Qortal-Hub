@@ -1115,7 +1115,7 @@
   "thread_posts": "新主题消息",
   "whats_new": {
     "close": "关闭新功能介绍",
-    "closing_note": "这只是新 Q-Chat 的开始。更多社交体验、社区工具和优化已经在路上。",
+    "closing_note": "更多社交体验、社区工具和优化已经在路上。",
     "comparison": {
       "aria_label": "旧版 Q-Chat 与 Reticulum Q-Chat 的对比",
       "body": "旧版 Q-Chat 在 Qortal 内部确立了去中心化的社交沟通。Reticulum 版本在此成就之上，构建了为更快速、更具互动性的日常交流而设计的网络与界面。",
@@ -1172,7 +1172,7 @@
     },
     "highlights_title": "亮点",
     "intro_body": "Q-Chat 将 Qortal 的社区身份与 Reticulum 的点对点网络结合起来：消息在 Hub 与 Hub 之间传递，每条消息都无需工作量证明或区块链交易。它使用更快、组织更方便，并为更丰富的相处方式而打造。",
-    "intro_title": "Qortal 对话的全新基础",
+    "intro_title": "Qortal 对话的基础",
     "title": "Q-Chat 新功能",
     "version": "版本 {{version}}"
   }

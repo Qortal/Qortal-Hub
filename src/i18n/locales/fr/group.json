@@ -1115,7 +1115,7 @@
   "thread_posts": "nouveaux messages du fil",
   "whats_new": {
     "close": "Fermer les nouveautés",
-    "closing_note": "Ce n'est que le début du nouveau Q-Chat. D'autres expériences sociales, outils communautaires et améliorations sont déjà en préparation.",
+    "closing_note": "D'autres expériences sociales, outils communautaires et améliorations sont déjà en préparation.",
     "comparison": {
       "aria_label": "Comparaison entre l'ancien Q-Chat et Reticulum Q-Chat",
       "body": "L'ancien Q-Chat a établi la communication sociale décentralisée au sein de Qortal. L'édition Reticulum s'appuie sur cette réussite avec un réseau et une interface conçus pour des conversations quotidiennes plus rapides et plus interactives.",
@@ -1172,7 +1172,7 @@
     },
     "highlights_title": "Points forts",
     "intro_body": "Q-Chat associe l'identité communautaire de Qortal au réseau pair-à-pair de Reticulum : les messages passent de Hub à Hub, sans preuve de travail ni transaction sur la blockchain pour chacun. Il est plus rapide à utiliser, plus facile à organiser et conçu pour des moments partagés plus riches.",
-    "intro_title": "Une nouvelle base pour les conversations Qortal",
+    "intro_title": "Une base pour les conversations Qortal",
     "title": "Nouveautés de Q-Chat",
     "version": "Version {{version}}"
   }

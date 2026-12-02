@@ -1115,7 +1115,7 @@
   "thread_posts": "uudet ketjun julkaisut",
   "whats_new": {
     "close": "Sulje uutuudet",
-    "closing_note": "Tämä on uuden Q-Chatin alku. Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
+    "closing_note": "Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
     "comparison": {
       "aria_label": "Vanhan Q-Chatin ja Reticulum Q-Chatin vertailu",
       "body": "Vanha Q-Chat loi hajautetun sosiaalisen viestinnän Qortalin sisälle. Reticulum-versio rakentaa tuon saavutuksen päälle verkon ja käyttöliittymän, jotka on suunniteltu nopeampaan ja vuorovaikutteisempaan päivittäiseen keskusteluun.",
@@ -1172,7 +1172,7 @@
     },
     "highlights_title": "Kohokohdat",
     "intro_body": "Q-Chat yhdistää Qortalin yhteisöidentiteetin Reticulumin vertaisverkkoon: viestit kulkevat Hubista Hubiin ilman, että jokainen viesti vaatii työtodisteen tai lohkoketjutapahtuman. Se on nopeampi käyttää, helpompi järjestää ja rakennettu monipuolisempaan yhdessäoloon.",
-    "intro_title": "Uusi perusta Qortal-keskusteluille",
+    "intro_title": "Perusta Qortal-keskusteluille",
     "title": "Mitä uutta Q-Chatissa",
     "version": "Versio {{version}}"
   }

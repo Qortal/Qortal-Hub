@@ -128,10 +128,12 @@ describe('QChatWhatsNewDialog', () => {
     }
   });
 
-  it('has no card or intro that only holds for one release', () => {
+  it('has no card, intro or closing note that only holds for one release', () => {
     const stale = /\bnew\b|this release|introducing|dependable/i;
 
-    expect(text('en', 'intro_body')).not.toMatch(stale);
+    for (const key of ['intro_title', 'intro_body', 'closing_note']) {
+      expect(text('en', key)).not.toMatch(stale);
+    }
     for (const id of [
       'network',
       'channels',
@@ -142,6 +144,35 @@ describe('QChatWhatsNewDialog', () => {
     ]) {
       expect(text('en', `highlights.${id}.title`)).not.toMatch(stale);
       expect(text('en', `highlights.${id}.description`)).not.toMatch(stale);
+    }
+  });
+
+  it('does not call Q-Chat new in the intro heading or closing note, in any language', () => {
+    // Each language's word for "new", as the old heading and note used it.
+    const newWord: Record<string, RegExp> = {
+      ar: /جديد/,
+      de: /\bneu/i,
+      en: /\bnew\b/i,
+      es: /\bnuev/i,
+      et: /\buu[est]\b/i,
+      fi: /\buu(si|den|tta)\b/i,
+      fr: /\bnouv/i,
+      it: /\bnuov/i,
+      ja: /新/,
+      pt: /\bnov[ao]s?\b/i,
+      ru: /(?<!\p{L})нов/iu,
+      zh: /新/,
+    };
+
+    expect(Object.keys(newWord).sort()).toEqual([...LANGUAGES].sort());
+    for (const lng of LANGUAGES) {
+      for (const key of ['intro_title', 'closing_note']) {
+        expect({ lng, key, value: text(lng, key) }).toEqual({
+          lng,
+          key,
+          value: expect.not.stringMatching(newWord[lng]),
+        });
+      }
     }
   });
 
