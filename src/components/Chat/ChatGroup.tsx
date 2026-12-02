@@ -7062,6 +7062,7 @@ export const ChatGroup = ({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
         const objectMessage = {
           message,
@@ -7097,7 +7098,7 @@ export const ChatGroup = ({
           message: {
             text: message,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -7128,6 +7129,8 @@ export const ChatGroup = ({
       balance,
       convertReticulumEventToChatItem,
       isPrivate,
+      myAddress,
+      myName,
       publishReticulumGroupChatEvent,
       reticulumChatEnabled,
     ]

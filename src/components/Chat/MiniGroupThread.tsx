@@ -586,6 +586,7 @@ export function MiniGroupThread({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
         const objectMessage = { message, ...(otherData || {}) };
         const message64: string = await objectToBase64(objectMessage);
@@ -615,7 +616,7 @@ export function MiniGroupThread({
           message: {
             text: message,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },

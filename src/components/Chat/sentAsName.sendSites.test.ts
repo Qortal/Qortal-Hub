@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// Every Q-Chat composer sends a new message with the name chosen in the
-// account panel, and an edit with the name its message was sent as. The
-// composers are too large to drive in a test, so this reads their source.
+// Every Q-Chat composer sends a new message or a reaction with the name
+// chosen in the account panel, and an edit with the name its message was
+// sent as. The composers are too large to drive in a test, so this reads
+// their source; ChatDirect.reactionSentAs.test.tsx drives a DM reaction.
 const source = (file: string) =>
   readFileSync(resolve(__dirname, file), 'utf8').replace(/\s+/g, ' ');
 
@@ -29,6 +30,19 @@ describe('Q-Chat composers send the chosen name', () => {
     expect(source('ChatGroup.tsx')).toContain(
       'messageText: draft.messageText, ...messageExpiryPayload, ...sentAsNamePayload(myAddress, myName),'
     );
+  });
+
+  it.each([
+    'ChatGroup.tsx',
+    'ChatDirect.tsx',
+    'MiniGroupThread.tsx',
+    'MiniDirectThread.tsx',
+  ])('%s: with reactions, added and taken back', (file) => {
+    const code = source(file);
+    expect(code).toContain(
+      "type: 'reaction', content: reaction, contentState: reactionState, ...sentAsNamePayload(myAddress, myName), };"
+    );
+    expect(code).toContain('senderName: otherData.asName || myName,');
   });
 
   it('ChatDirect.tsx: with the first message of a new chat', () => {

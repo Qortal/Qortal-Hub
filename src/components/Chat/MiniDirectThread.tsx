@@ -399,6 +399,7 @@ export function MiniDirectThread({
         type: 'reaction',
         content: reaction,
         contentState: reactionState,
+        ...sentAsNamePayload(myAddress, myName),
       };
       const sendMessageFunc = async () =>
         new Promise<void>((resolve, reject) => {
@@ -421,7 +422,7 @@ export function MiniDirectThread({
       const messageObj = {
         message: {
           timestamp: Date.now(),
-          senderName: myName,
+          senderName: otherData.asName || myName,
           sender: myAddress,
           ...(otherData || {}),
         },

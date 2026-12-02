@@ -301,6 +301,54 @@ const UserBadge = memo(({ userInfo }) => {
   );
 });
 
+/**
+ * Someone in a reaction's list, under the name they reacted as once Core
+ * confirms they own it, like their messages.
+ */
+const ReactorListItem = ({
+  reaction,
+}: {
+  reaction: ReactionsMap[string][number];
+}) => {
+  const theme = useTheme();
+  const reactor = useMessageSentAs(reaction);
+  const hasUnsafeReactionName = Boolean(
+    reactor.senderName && hasInvisibleCharacters(reactor.senderName)
+  );
+
+  return (
+    <ListItem
+      disablePadding
+      sx={{
+        borderRadius: '8px',
+        marginBottom: '2px',
+        '&:last-of-type': { marginBottom: 0 },
+        '&:hover': {
+          backgroundColor: theme.palette.action.hover,
+        },
+      }}
+    >
+      <ListItemText
+        primary={reactor.senderName || reactor.sender}
+        primaryTypographyProps={{
+          sx: {
+            fontSize: '14px',
+            fontWeight: 500,
+            ...(hasUnsafeReactionName
+              ? {
+                  textDecorationLine: 'line-through',
+                  textDecorationThickness: '2px',
+                  textDecorationColor: theme.palette.error.main,
+                }
+              : {}),
+          },
+        }}
+        sx={{ py: '8px', px: '12px' }}
+      />
+    </ListItem>
+  );
+};
+
 const getQchatFileTransfer = (message: any) => {
   if (message?.decryptedData?.type === 'qchat-dm-file-transfer') {
     return {
@@ -4152,48 +4200,12 @@ export const MessageItemComponent = ({
                         overflow: 'auto',
                       }}
                     >
-                      {reactions[selectedReaction]?.map((reactionItem) => {
-                        const hasUnsafeReactionName = Boolean(
-                          reactionItem.senderName &&
-                          hasInvisibleCharacters(reactionItem.senderName)
-                        );
-
-                        return (
-                          <ListItem
-                            key={reactionItem.sender}
-                            disablePadding
-                            sx={{
-                              borderRadius: '8px',
-                              marginBottom: '2px',
-                              '&:last-of-type': { marginBottom: 0 },
-                              '&:hover': {
-                                backgroundColor: theme.palette.action.hover,
-                              },
-                            }}
-                          >
-                            <ListItemText
-                              primary={
-                                reactionItem.senderName || reactionItem.sender
-                              }
-                              primaryTypographyProps={{
-                                sx: {
-                                  fontSize: '14px',
-                                  fontWeight: 500,
-                                  ...(hasUnsafeReactionName
-                                    ? {
-                                        textDecorationLine: 'line-through',
-                                        textDecorationThickness: '2px',
-                                        textDecorationColor:
-                                          theme.palette.error.main,
-                                      }
-                                    : {}),
-                                },
-                              }}
-                              sx={{ py: '8px', px: '12px' }}
-                            />
-                          </ListItem>
-                        );
-                      })}
+                      {reactions[selectedReaction]?.map((reactionItem) => (
+                        <ReactorListItem
+                          key={reactionItem.sender}
+                          reaction={reactionItem}
+                        />
+                      ))}
                     </List>
                   </Box>
                 </ClickAwayListener>

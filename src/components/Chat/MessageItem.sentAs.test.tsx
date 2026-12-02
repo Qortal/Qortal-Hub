@@ -1,11 +1,12 @@
 import { ThemeProvider } from '@mui/material/styles';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { createContext } from 'react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../i18n/i18n';
 import { lightTheme } from '../../styles/theme-light';
+import { projectReticulumReactionReferences } from '../../utils/reticulumReactionProjection';
 import { resetSentAsNameCache } from './sentAsName';
 
 vi.mock('../../App', () => ({
@@ -37,7 +38,8 @@ const fetchMock = vi.fn(async (url: string) =>
 
 const renderMessage = (
   message: Record<string, unknown>,
-  reply: Record<string, unknown> | null = null
+  reply: Record<string, unknown> | null = null,
+  reactions: Record<string, Array<Record<string, unknown>>> | null = null
 ) =>
   render(
     <Provider store={createStore()}>
@@ -56,7 +58,8 @@ const renderMessage = (
           onEdit={vi.fn()}
           onReply={vi.fn()}
           onSeen={vi.fn()}
-          reactions={null}
+          // ReactionsMap types each reactor's sender as required text.
+          reactions={reactions as never}
           // MessageItemProps types `reply` as a string; it is the message.
           reply={reply as never}
           replyIndex={-1}
@@ -115,5 +118,71 @@ describe('a message sent as another of its sender’s names', () => {
     expect(await screen.findByText('Primary Name')).toBeInTheDocument();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.queryByText('Unknown Name')).not.toBeInTheDocument();
+  });
+});
+
+describe('a group reaction sent as another of its sender’s names', () => {
+  beforeEach(() => {
+    resetSentAsNameCache();
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // A reaction event as the group's event stream holds it, and the reactions
+  // ChatGroup draws from it.
+  const reactionsFrom = (asName: string) =>
+    projectReticulumReactionReferences([
+      {
+        authorAddress: SENDER,
+        authorPrimaryName: 'Primary Name',
+        authorSeq: 1,
+        authorStreamId: 'a'.repeat(32),
+        encryptedPayload: JSON.stringify({
+          asName,
+          content: '👍',
+          contentState: true,
+          message: '',
+          type: 'reaction',
+        }),
+        eventId: 'reaction-1',
+        eventType: 'reaction_add',
+        targetEventId: 'sig-9',
+        timestamp: 1_700_000_000_100,
+      },
+    ])['sig-9'].reactions;
+
+  /** Who reacted with 👍, as the list opened from its chip names them. */
+  const openReactors = () => {
+    const chip = screen
+      .getAllByRole('button')
+      .find((element) => element.textContent === '👍');
+    fireEvent.contextMenu(chip as HTMLElement);
+    return screen.getByRole('list');
+  };
+
+  const readersMessage = {
+    sender: 'QReaderAddress00000000000000000000',
+    senderName: 'Reader',
+    signature: 'sig-9',
+    text: '<p>my post</p>',
+    timestamp: 1_700_000_000_000,
+  };
+
+  it('lists the reactor under that name once Core confirms they own it', async () => {
+    renderMessage(readersMessage, null, reactionsFrom('Second Name'));
+    const reactors = openReactors();
+    expect(await within(reactors).findByText('Second Name')).toBeTruthy();
+    expect(within(reactors).queryByText('Primary Name')).toBeNull();
+  });
+
+  it('lists the reactor under the primary name for a name they do not own', async () => {
+    renderMessage(readersMessage, null, reactionsFrom('Unknown Name'));
+    const reactors = openReactors();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(await within(reactors).findByText('Primary Name')).toBeTruthy();
+    expect(within(reactors).queryByText('Unknown Name')).toBeNull();
   });
 });

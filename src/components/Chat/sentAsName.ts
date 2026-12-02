@@ -3,14 +3,14 @@ import { chosenNameFor } from '../../utils/chosenName';
 import { getBaseApiReact } from '../../utils/globalApi';
 
 /**
- * Q-Chat messages sent while the account uses another of its names (chosen
- * in the account panel) carry that name in their payload as `asName`.
- * Readers show it in place of the sender's primary name once Core says the
- * sender owns it, spelled as Core spells it. Older Hubs ignore the field and
- * keep showing the primary name.
+ * Q-Chat messages and reactions sent while the account uses another of its
+ * names (chosen in the account panel) carry that name in their payload as
+ * `asName`. Readers show it in place of the sender's primary name once Core
+ * says the sender owns it, spelled as Core spells it. Older Hubs ignore the
+ * field and keep showing the primary name.
  */
 
-/** Payload fields for a new message from `address`: its chosen name. */
+/** Payload fields for a new message or reaction: the sender's chosen name. */
 export const sentAsNamePayload = (
   address: string | null | undefined,
   primaryName: string | null | undefined

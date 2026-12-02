@@ -847,6 +847,7 @@ export const ChatDirect = ({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
 
         const sendMessageFunc = async () => {
@@ -866,7 +867,7 @@ export const ChatDirect = ({
         const messageObj = {
           message: {
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
