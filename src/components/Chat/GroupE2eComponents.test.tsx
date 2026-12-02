@@ -291,7 +291,8 @@ describe('GroupE2eComposerNotice', () => {
           'Admins-only messages need the admin key. Another admin can add you to it.'
         )
       ).toBeTruthy();
-      expect(screen.getByTestId('notify-admins')).toBeTruthy();
+      // Not for the admin key: the note would ask for the group key.
+      expect(screen.queryByTestId('notify-admins')).toBeNull();
       expect(screen.queryByTestId('publish-button')).toBeNull();
     });
   });
@@ -327,15 +328,20 @@ describe('GroupE2eComposerNotice', () => {
         "Admins-only messages need an admin key, and this group doesn't have one yet.",
       ],
     ] as const)(
-      'is asked to ask an admin who has one where %s would offer the button, with "Notify the admins"',
+      'is asked to ask an admin who has one where %s would offer the button, with "Notify the admins" for the group key',
       async (reason, pair, text) => {
         setKeyStates(pair as { g?: GroupKeyStateInfo; a?: GroupKeyStateInfo });
         await show(notice(reason, true, vi.fn()));
         expect(screen.getByText(text)).toBeTruthy();
         expect(screen.getByText(askText)).toBeTruthy();
-        expect(
-          screen.getByTestId('notify-admins').getAttribute('data-reason')
-        ).toBe('r');
+        // Not for the admin key: the note would ask for the group key.
+        if (reason === 'no_admin_key') {
+          expect(screen.queryByTestId('notify-admins')).toBeNull();
+        } else {
+          expect(
+            screen.getByTestId('notify-admins').getAttribute('data-reason')
+          ).toBe('r');
+        }
         expect(screen.queryByTestId('publish-button')).toBeNull();
         // Not "You can make the group key…"
         expect(screen.queryByText(/You can make|Make a new/)).toBeNull();
@@ -425,7 +431,7 @@ describe('GroupE2eComposerNotice', () => {
           'Admins-only messages need the admin key. Another admin can add you to it.'
         )
       ).toBeTruthy();
-      expect(screen.getByTestId('notify-admins')).toBeTruthy();
+      expect(screen.queryByTestId('notify-admins')).toBeNull();
       cleanup();
     }
   });

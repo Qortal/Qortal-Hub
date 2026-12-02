@@ -202,6 +202,17 @@ describe('the key prompt in a private group', () => {
     });
   });
 
+  it('offers no "Notify the admins" where only the admin key is asked for (the r note names the group key)', async () => {
+    view({
+      g: covered(['Qowner', ME]),
+      a: { state: 'not_covered', marked: true },
+    });
+    expect(
+      await screen.findByText('group:key_prompt.ask_another_admin_admin_key')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^notify:/)).not.toBeInTheDocument();
+  });
+
   it('offers no "Notify the admins" where the admin can update the key', async () => {
     view({ g: covered(['Qowner', ME]) });
     expect(await screen.findByText('publish:g:update')).toBeInTheDocument();

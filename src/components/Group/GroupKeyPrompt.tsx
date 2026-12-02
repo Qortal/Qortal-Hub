@@ -176,10 +176,11 @@ export function GroupKeyPrompt({
   }
 
   if (hidden || prompts.length === 0) return null;
-  // "Ask another admin" comes with "Notify the admins" (the `r` note,
-  // one per group and reason): once, however many keys it is about.
+  // "Ask another admin" for the group key comes with "Notify the admins"
+  // (the `r` note, one per group and reason). Not for the admin key alone:
+  // the note says only that its sender waits for the group key.
   const notifyScope = prompts.find(
-    ({ prompt }) => prompt.action === 'ask'
+    ({ scope, prompt }) => scope === 'g' && prompt.action === 'ask'
   )?.scope;
 
   return (

@@ -41,8 +41,11 @@ export type GroupE2eComposerNoticeProps = {
  * the admins" for a member waiting for the key. An admin without a
  * registered name can't make a key (it is published under one): where the
  * button would be, they are told so and get "Notify the admins", as the key
- * prompt does. It is the one place the chat says a key check failed. Nothing
- * here sends anything plain.
+ * prompt does. Never where the wait is for the admin key: the note says
+ * only that its sender waits for the group key (and with no admin's Hub
+ * reached, the owner is asked to make a new group key), so it would ask for
+ * the wrong key. It is the one place the chat says a key check failed.
+ * Nothing here sends anything plain.
  */
 export function GroupE2eComposerNotice({
   reason,
@@ -146,8 +149,8 @@ export function GroupE2eComposerNotice({
           />
         );
       } else if (isAdmin && withheld === 'a') {
+        // No "Notify the admins": its note would ask for the group key.
         text = t('group:chat_e2e_ui.notice.no_admin_key_ask');
-        action = notifyAdmins;
       } else {
         text = t('group:chat_e2e_ui.notice.newest_key_not_current_member');
         action = notifyAdmins;
@@ -164,9 +167,10 @@ export function GroupE2eComposerNotice({
       if (!isAdmin) {
         text = t('group:chat_e2e_ui.notice.no_admin_key_member');
       } else if (canCreateAdminKey(keyStates) && nameless) {
+        // No "Notify the admins" for the admin key: its note would ask for
+        // the group key.
         text = t('group:chat_e2e_ui.notice.no_admin_key_create');
         nameNote = askWithName();
-        action = notifyAdmins;
       } else if (canCreateAdminKey(keyStates)) {
         text = t('group:chat_e2e_ui.notice.no_admin_key_create');
         action = (
@@ -179,7 +183,6 @@ export function GroupE2eComposerNotice({
         );
       } else {
         text = t('group:chat_e2e_ui.notice.no_admin_key_ask');
-        action = notifyAdmins;
       }
       break;
     case 'locked':

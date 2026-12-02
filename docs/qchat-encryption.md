@@ -845,7 +845,9 @@ How a Hub sends Reticulum Q-Chat events in a private group
   only admins whose Hub kept the former admin's file get the key prompt, so
   where none did, the notice the admins get from "Notify the admins" says
   that a new key is made in the group's admin panel; on the admin key list,
-  an admin who can't is told another admin can add them to the admin key.
+  an admin who can't is told another admin can add them to the admin key,
+  with no "Notify the admins" (its `r` note says only that its sender waits
+  for the group key).
   Q-Apps' `ENCRYPT_QORTAL_GROUP_DATA` keeps the key it picks today, as on
   develop: a question for the devs.
 - **An admin without a registered name** can't make a key: a key file is
@@ -854,8 +856,9 @@ How a Hub sends Reticulum Q-Chat events in a private group
   notice, a thread's reply box, Q-Land's status line, "Create the admin
   key"), such an admin sees what members see, is told a registered name is
   needed and to ask an admin who has one, and gets "Notify the admins", as
-  the admins' key prompt does. While the account's name isn't known yet, the
-  button shows.
+  the admins' key prompt does (not where the wait is for the admin key: the
+  note names only the group key). While the account's name isn't known yet,
+  the button shows.
 - **The key**: the highest key a current admin's key file holds
   (`getGroupSendingKey`, a copy zeroed after sealing); keys known only from
   kept files open older messages but never seal new ones.
@@ -974,7 +977,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
 - **"Create the admin key"** is offered to an admin whom the group key covers
   when no admin key file was found, and who has a registered name; any other
   admin without the admin key is told another admin can add them (or that a
-  registered name is needed), with "Notify the admins".
+  registered name is needed). "Notify the admins" isn't offered there, nor
+  beside the key prompt's "ask another admin" for the admin key alone: its
+  `r` note tells the admins that its sender waits for the group key, and
+  with no admin's Hub reached it also asks the owner for a new group key.
 - **Find groups** calls a private group "end-to-end encrypted" only when the
   signed-in account is in it and this PC knows it encrypts, and (like the
   chat header) only with the send switch on; every other private group is
