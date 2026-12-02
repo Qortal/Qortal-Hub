@@ -229,9 +229,32 @@ account's keys) and hands main copies of the keys it needs.
   they reach plain messages. When a known channel's newest settings wait for
   their key, their clear `expiryDurationMs` (0 = none) is the channel's
   expiry meanwhile.
-- **Snapshots**: channels and categories whose newest settings are envelopes
-  are left out of the v3 snapshots a Hub builds, and a v3 snapshot never
-  replaces one this Hub holds as an envelope.
+- **Snapshots**: v3 snapshots carry settings, and a hash of them, in the
+  clear. A Hub records every channel and category whose projected settings
+  took anything from an opened envelope (`rchat_e2e_sealed_metadata`, never
+  removed, so the record outlives the event, which the cache may evict), and
+  leaves those out of the v3 snapshots it builds, with their revisions, as
+  well as any whose newest settings event it holds as an envelope. A plain
+  later event (an older admin's Hub can't seal, for instance a reorder) doesn't
+  bring a channel back. Channels filed under a category left out are left
+  out too (a snapshot naming a category it doesn't hold isn't valid). A
+  sealed built-in channel goes in as its default row, without a revision:
+  Hubs apply only rows with a revision, so nothing changes where it arrives,
+  and members keep listing it. A v3 snapshot never replaces a channel or
+  category this Hub records as sealed, or a channel whose newest settings
+  event is an envelope (`rchat_e2e_channel_flags`), whatever head it names,
+  and a rebuild gives such a channel back to its events. A settings envelope
+  still waiting for its key counts as sealed too: the channel is left out of
+  the snapshot, and the snapshot is still built. A snapshot leaving such a
+  channel out, or one filed under such a category, therefore says nothing
+  about who reads it: for an account that isn't an admin, main lists it by
+  its row and its admins-only flag, where a plain channel an older snapshot
+  carried and a newer one leaves out is no longer listed. The shared
+  database keeps a sealed entity's opened settings, but its stored revision
+  carries a hash of the sealed head (`sealedMetadataEntityStateHash`), never
+  of the opened settings: an older Hub sharing the database checks each row
+  against its revision before it signs a snapshot, so it signs none for that
+  group and keeps serving its older one.
 - **Hello**: Hubs that open envelopes advertise the optional feature `e2`.
 
 In the renderer, every reader of a payload (the group and DM chat, reactions,
