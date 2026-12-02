@@ -337,28 +337,80 @@ export function buildGroupDigestState(
           envelopeAdminChannels.add(channelId);
         }
       }
-      // Admins' channels as every version reads them (plain settings): their
-      // events are left out whole.
-      const adminPrivateChannels = new Set(
-        channels
-          .filter((channel) => channel.read_mode === 'admins')
-          .map((channel) => normalizeChannelId(channel.channel_id))
-          .filter((channelId) => !envelopeAdminChannels.has(channelId))
-      );
       const membersSettingsOfChannel = db.prepare(`
-      SELECT 1 AS found FROM reticulum_chat_events
+      SELECT event_type, encrypted_payload FROM reticulum_chat_events
       WHERE group_id = ? AND channel_id = ?
         AND event_type IN ('channel_create', 'channel_update', 'channel_archive', 'channel_restore', 'channel_reorder')
         AND (e2e_scope IS NULL OR e2e_scope <> 'a')
-      LIMIT 1
+      ORDER BY timestamp ASC, event_id ASC
     `);
+      const membersReadModes = new Map<string, string | null>();
+      // A channel's read mode as members' Hubs hold it, as main reads it
+      // (membersReadModeOfChannel): its settings that aren't admins-only, in
+      // turn (null without any); a plain create or update says it, and one
+      // sealed with the group key means members.
+      const membersReadModeOf = (channelId: string): string | null => {
+        if (membersReadModes.has(channelId)) {
+          return membersReadModes.get(channelId) ?? null;
+        }
+        let readMode: string | null = null;
+        for (const row of membersSettingsOfChannel.all(
+          groupId,
+          channelId
+        ) as Array<{ event_type: string; encrypted_payload: string }>) {
+          let data: unknown;
+          try {
+            data = JSON.parse(row.encrypted_payload);
+          } catch {
+            data = null;
+          }
+          const fields =
+            data && typeof data === 'object' && !Array.isArray(data)
+              ? (data as Record<string, unknown>)
+              : {};
+          // A row another Hub instance stored may not be marked yet.
+          if (fields.e2e === 1 && fields.s === 'a') continue;
+          readMode ??= 'members';
+          if (
+            row.event_type !== 'channel_create' &&
+            row.event_type !== 'channel_update'
+          )
+            continue;
+          if (fields.e2e === 1) {
+            readMode = 'members';
+          } else if (
+            fields.readMode === 'admins' ||
+            fields.readMode === 'members'
+          ) {
+            readMode = fields.readMode;
+          }
+        }
+        membersReadModes.set(channelId, readMode);
+        return readMode;
+      };
+      // Admins' channels as every version reads them (plain settings): their
+      // events are left out whole. For a channel also admins-only by an
+      // envelope, the settings of it members' Hubs hold decide.
+      const adminPrivateChannels = new Set(
+        channels
+          .map((channel) => ({
+            channelId: normalizeChannelId(channel.channel_id),
+            readMode: channel.read_mode,
+          }))
+          .filter(({ channelId, readMode }) =>
+            envelopeAdminChannels.has(channelId)
+              ? membersReadModeOf(channelId) === 'admins'
+              : readMode === 'admins'
+          )
+          .map(({ channelId }) => channelId)
+      );
       // In the heads, an envelope-admins-only channel only while members'
-      // Hubs hold settings of it: one made admins-only from the start is
-      // unknown to them.
+      // Hubs hold settings of it that say members read it: one made
+      // admins-only from the start is unknown to them.
       const membersKnowChannel = (channelId: string): boolean =>
         !adminPrivateChannels.has(channelId) &&
         (!envelopeAdminChannels.has(channelId) ||
-          !!membersSettingsOfChannel.get(groupId, channelId));
+          membersReadModeOf(channelId) === 'members');
       const candidates = new Map<
         string,
         ReturnType<typeof digestEventFromRow>

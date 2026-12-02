@@ -35247,34 +35247,90 @@ export class ReticulumChatManager extends EventEmitter {
     );
   }
 
-  /** An admins' channel as every version reads it: plain settings say so. */
+  /**
+   * An admins' channel as every version reads it: plain settings say so.
+   * For a channel also admins-only by an envelope (an admins' channel made
+   * the old way, then changed by an admin in a group that encrypts), the
+   * settings of it members' Hubs hold decide.
+   */
   private isPlainAdminChannel(
     groupId: number,
     channel: ReticulumGroupChannel
   ): boolean {
-    return (
-      channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS &&
-      !this.db.isE2eChannelAdminOnly(groupId, channel.channelId)
-    );
+    if (this.db.isE2eChannelAdminOnly(groupId, channel.channelId)) {
+      return (
+        this.membersReadModeOfChannel(groupId, channel.channelId) ===
+        RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
+      );
+    }
+    return channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS;
   }
 
   /**
    * Whether members' Hubs hold a channel, for the state every Hub compares:
    * not an admins' channel, and a channel admins-only by an envelope only
-   * while members' settings of it are held (a members channel made
-   * admins-only, which members see archived). One made admins-only from the
-   * start is unknown to them.
+   * while members' settings of it are held that say members read it (a
+   * members channel made admins-only, which members see archived). One made
+   * admins-only from the start is unknown to them.
    */
   private membersKnowChannel(
     groupId: number,
     channel: ReticulumGroupChannel
   ): boolean {
     if (this.db.isE2eChannelAdminOnly(groupId, channel.channelId)) {
-      return this.db
-        .getChannelMetadataEventsForChannel(groupId, channel.channelId)
-        .some((event) => !ReticulumChatManager.isAdminScopeEvent(event));
+      return (
+        this.membersReadModeOfChannel(groupId, channel.channelId) ===
+        RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS
+      );
     }
     return channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS;
+  }
+
+  /**
+   * A channel's read mode as members' Hubs hold it, from its settings that
+   * aren't admins-only, in turn (null without any): what a plain create or
+   * update says, and members for one sealed with the group key (settings
+   * only admins read are sealed with the admin key). The digest worker reads
+   * it the same way.
+   */
+  private membersReadModeOfChannel(
+    groupId: number,
+    channelId: string
+  ): ReticulumGroupChannelReadMode | null {
+    let readMode: ReticulumGroupChannelReadMode | null = null;
+    for (const event of this.db.getChannelMetadataEventsForChannel(
+      groupId,
+      channelId
+    )) {
+      if (ReticulumChatManager.isAdminScopeEvent(event)) continue;
+      readMode ??= RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS;
+      if (
+        event.eventType !== 'channel_create' &&
+        event.eventType !== 'channel_update'
+      )
+        continue;
+      if (parseE2eEnvelope(event.encryptedPayload)) {
+        readMode = RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS;
+        continue;
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(event.encryptedPayload);
+      } catch {
+        continue;
+      }
+      const next =
+        data && typeof data === 'object'
+          ? (data as { readMode?: unknown }).readMode
+          : undefined;
+      if (
+        next === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS ||
+        next === RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS
+      ) {
+        readMode = next;
+      }
+    }
+    return readMode;
   }
 
   private buildChannelHeads(groupId: number): Array<{
@@ -37373,9 +37429,10 @@ export class ReticulumChatManager extends EventEmitter {
     const candidates = new Map<string, ReticulumChatEvent>();
     const channels = this.db.getChannels(groupId, true);
     // Admins' channels as every version reads them. A channel admins-only by
-    // an envelope isn't one: its admins-only events go by scope, and the
-    // members' events it holds (a members channel made admins-only, which
-    // members see archived) count as everywhere else.
+    // an envelope is one only while the settings of it members' Hubs hold
+    // say so; otherwise its admins-only events go by scope, and the members'
+    // events it holds (a members channel made admins-only, which members see
+    // archived) count as everywhere else.
     const adminPrivateChannels = new Set(
       channels
         .filter((channel) => this.isPlainAdminChannel(groupId, channel))

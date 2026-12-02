@@ -725,6 +725,92 @@ describe("what members' Hubs are served", () => {
       { authorAddress: admin.address, authorStreamId: adminStream, maxSeq: 2 },
     ]);
   });
+
+  it("leaves an admins' channel made the old way out of the heads and digest window after an admin's sealed change of it", async () => {
+    const admin = identity('admin');
+    const member = identity('member');
+    const { hub } = network(
+      [{ who: admin }, { who: member }],
+      new Set([admin.address]),
+      new Set([admin.address, member.address])
+    );
+    const now = Date.now();
+    const settings = {
+      channelId: 'ch-old',
+      name: 'Admins',
+      position: 1,
+      readMode: 'admins',
+      writeMode: 'admins',
+    };
+    // Plain settings, as an admin on 3.0.x or GO (or before the group
+    // encrypted) makes an admins' channel: every member's Hub holds them.
+    const oldCreate = signGroupEvent(admin, {
+      eventId: 'old-create',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 1,
+      channelId: 'ch-old',
+      eventType: 'channel_create',
+      timestamp: now - 4_000,
+      plaintext: JSON.stringify(settings),
+    });
+    const membersTalk = signGroupEvent(admin, {
+      eventId: 'members-general',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 2,
+      scope: 'g',
+      timestamp: now - 3_000,
+    });
+    // Its plain talk, which only admins' Hubs hold.
+    const adminsTalk = signGroupEvent(admin, {
+      eventId: 'old-admins-talk',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 3,
+      channelId: 'ch-old',
+      timestamp: now - 2_000,
+    });
+    // An updated admin renames it in a group that encrypts: sealed with the
+    // admin key, so admins' Hubs flag the channel admins-only.
+    const renamed = signGroupEvent(admin, {
+      eventId: 'old-renamed',
+      authorStreamId: 'a'.repeat(32),
+      authorSeq: 1,
+      scope: 'a',
+      channelId: 'ch-old',
+      eventType: 'channel_update',
+      timestamp: now - 1_000,
+      plaintext: JSON.stringify({ ...settings, name: 'Board' }),
+    });
+    const atAdmin = hub(admin).manager as any;
+    const atMember = hub(member).manager as any;
+    for (const event of [oldCreate, membersTalk, adminsTalk, renamed]) {
+      expect(atAdmin.acceptEvent(event, false)).toBe(true);
+    }
+    for (const event of [oldCreate, membersTalk]) {
+      expect(atMember.acceptEvent(event, false)).toBe(true);
+    }
+    await atAdmin.flushChannelMetadataProjectionForGroup(GROUP_ID);
+    await atMember.flushChannelMetadataProjectionForGroup(GROUP_ID);
+    const flagged = hub(admin).db;
+    const isFlagged = flagged.isE2eChannelAdminOnly.bind(flagged);
+    flagged.isE2eChannelAdminOnly = (groupId: number, channelId: string) =>
+      channelId === 'ch-old' || isFlagged(groupId, channelId);
+
+    const heads = (manager: any) =>
+      manager
+        .buildChannelHeads(GROUP_ID)
+        .map((head: { channelId: string }) => head.channelId);
+    const window = (manager: any) =>
+      manager
+        .getGroupDigestEvents(GROUP_ID)
+        .map((event: ReticulumChatEvent) => event.eventId);
+    expect(heads(atMember)).not.toContain('ch-old');
+    expect(heads(atAdmin)).toEqual(heads(atMember));
+    expect(JSON.stringify(atAdmin.buildChannelHeads(GROUP_ID))).toBe(
+      JSON.stringify(atMember.buildChannelHeads(GROUP_ID))
+    );
+    expect(window(atAdmin)).toEqual(window(atMember));
+    expect(window(atAdmin)).not.toContain(adminsTalk.eventId);
+  });
 });
 
 describe("admins' own sync between their Hubs", () => {
