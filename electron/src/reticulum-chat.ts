@@ -5381,6 +5381,97 @@ export function verifyReticulumMetadataSnapshotRequest(
   }
 }
 
+/**
+ * General's or qortal-land's default row: the only row a v3 snapshot may
+ * carry for a built-in channel without a revision.
+ */
+function reticulumBuiltInChannelBase(
+  groupId: number,
+  channelId: string
+): ReticulumGroupChannel {
+  return {
+    groupId,
+    channelId,
+    name: channelId,
+    position: channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ? 0 : 1,
+    archived: false,
+    writeMode: RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS,
+    readMode: RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS,
+    writeModeUpdatedAt: 0,
+    expiryDurationMs:
+      channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID
+        ? RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS
+        : RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
+    createdBy: '',
+    createdAt: 0,
+    updatedAt: 0,
+  };
+}
+
+/**
+ * What a v3 metadata snapshot this Hub builds may carry
+ * (docs/qchat-encryption.md, "Snapshots"). A snapshot carries settings, and a
+ * hash of them, in the clear, so a channel or category whose settings came
+ * from an envelope (`isSealed`) is left out with its revision, and so is
+ * every channel filed under a category left out (the channel names it, and a
+ * snapshot naming a category it doesn't hold isn't valid). A sealed built-in
+ * channel goes in as its default row instead, with no revision: that is the
+ * only row a snapshot may carry for one without a revision, Hubs apply only
+ * rows with a revision, and a member's Hub stops listing a channel the
+ * newest public snapshot leaves out. Everything else is as before: built-in
+ * channels, and the channels and categories with a revision that isn't a
+ * deletion.
+ */
+export function selectV3SnapshotEntities(input: {
+  channels: ReticulumGroupChannel[];
+  categories: ReticulumGroupCategory[];
+  revisions: ReticulumChatMetadataEntityRevision[];
+  isSealed: (revision: ReticulumChatMetadataEntityRevision) => boolean;
+}): {
+  channels: ReticulumGroupChannel[];
+  categories: ReticulumGroupCategory[];
+  revisions: ReticulumChatMetadataEntityRevision[];
+} {
+  const keyOf = (revision: ReticulumChatMetadataEntityRevision): string =>
+    `${revision.entityType}:${revision.entityId}`;
+  const leftOut = new Set<string>();
+  for (const revision of input.revisions) {
+    if (input.isSealed(revision)) leftOut.add(keyOf(revision));
+  }
+  for (const channel of input.channels) {
+    const categoryId = normalizeReticulumChatCategoryId(channel.categoryId);
+    if (categoryId && leftOut.has(`category:${categoryId}`)) {
+      leftOut.add(
+        `channel:${normalizeReticulumChatChannelId(channel.channelId)}`
+      );
+    }
+  }
+  const revisions = input.revisions.filter(
+    (revision) => !leftOut.has(keyOf(revision))
+  );
+  const activeRevisionKeys = new Set(
+    revisions.filter((revision) => !revision.deleted).map(keyOf)
+  );
+  const channels = input.channels.flatMap((channel) => {
+    const channelId = normalizeReticulumChatChannelId(channel.channelId);
+    const builtIn =
+      channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
+      channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID;
+    if (leftOut.has(`channel:${channelId}`)) {
+      return builtIn
+        ? [reticulumBuiltInChannelBase(channel.groupId, channelId)]
+        : [];
+    }
+    return builtIn || activeRevisionKeys.has(`channel:${channel.channelId}`)
+      ? [channel]
+      : [];
+  });
+  const categories = input.categories.filter((category) =>
+    activeRevisionKeys.has(`category:${category.categoryId}`)
+  );
+  return { channels, categories, revisions };
+}
+
 export function metadataSnapshotHasConsistentRevisions(
   snapshot: ReticulumChatMetadataSnapshotRecord
 ): boolean {
@@ -5533,23 +5624,10 @@ export function metadataSnapshotHasConsistentRevisions(
       channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
       channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID;
     if (isBuiltIn && !revision) {
-      const canonicalChannel: ReticulumGroupChannel = {
-        groupId: snapshot.groupId,
-        channelId,
-        name: channelId,
-        position: channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ? 0 : 1,
-        archived: false,
-        writeMode: RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS,
-        readMode: RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS,
-        writeModeUpdatedAt: 0,
-        expiryDurationMs:
-          channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID
-            ? RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS
-            : RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
-        createdBy: '',
-        createdAt: 0,
-        updatedAt: 0,
-      };
+      const canonicalChannel = reticulumBuiltInChannelBase(
+        snapshot.groupId,
+        channelId
+      );
       const channelStateHash = hashReticulumChatMetadataEntityState(
         'channel',
         channelId,
@@ -13123,6 +13201,8 @@ export class ReticulumChatManager extends EventEmitter {
         (targetId) =>
           !!targetId &&
           !scopeA &&
+          // A delete has nothing to read (as at import).
+          event.eventType !== 'delete' &&
           ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       )
     ) {
@@ -24566,8 +24646,9 @@ export class ReticulumChatManager extends EventEmitter {
    */
   /**
    * Served only to admins: an admins-only event, or one whose target or
-   * reply parent this Hub holds as admins-only (an edit, reaction, delete or
-   * reply that came before the rule could see its target).
+   * reply parent this Hub holds as admins-only (a plain delete, or a plain
+   * edit, reaction or reply an older version stored, or that this Hub
+   * published before it held the target).
    */
   private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
     if (ReticulumChatManager.isAdminScopeEvent(event)) return true;
@@ -24592,12 +24673,13 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Refusals caused only by admins-only encryption, which Hubs on 3.0.x can't
    * see and so serve to anyone: scope `a` from a non-admin or for a non-admin
-   * here, a targeted event whose target is admins-only but which isn't, and
-   * an admins-only flag that came from an envelope. These are dropped
-   * quietly: never counted as a peer's violation.
+   * here, a reply, edit or reaction whose target is admins-only but which
+   * isn't, and an admins-only flag that came from an envelope. These are
+   * dropped quietly: never counted as a peer's violation.
    * - `refuse_author`: the event itself is wrong for every reader (scope `a`
-   *   from a non-admin, a non-`a` event on an admins-only target): recorded
-   *   with the rejected-event marker, as a non-member's event is.
+   *   from a non-admin, a non-`a` reply, edit or reaction on an admins-only
+   *   target): recorded with the rejected-event marker, as a non-member's
+   *   event is.
    * - `refuse_reader`: only this Hub's account may not read it now. No
    *   marker (the shared database outlives roles and accounts): the author's
    *   sequence is cleared from the gaps instead.
@@ -24608,10 +24690,14 @@ export class ReticulumChatManager extends EventEmitter {
     event: ReticulumChatEvent
   ): Promise<ReticulumChatE2eRefusal> {
     const scopeA = ReticulumChatManager.isAdminScopeEvent(event);
+    // A delete has nothing to read, and GO and older Hubs can send only plain
+    // ones: a plain delete of an admins-only event is taken whether it comes
+    // before or after its target, so every Hub ends the same.
     for (const targetId of [event.targetEventId, event.replyToEventId]) {
       if (!targetId) continue;
       if (
         !scopeA &&
+        event.eventType !== 'delete' &&
         ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       ) {
         return 'refuse_author';
@@ -28470,6 +28556,9 @@ export class ReticulumChatManager extends EventEmitter {
       if (this.openGroupEventPayload(event).state === 'waiting_key') {
         this.noteE2eKeyNeeded(event);
       }
+      if (ReticulumChatManager.isAdminScopeEvent(event)) {
+        this.refuseStoredPlainEventsOn(event);
+      }
       this.syncGroupResourceReferences(event, ownEvent);
       this.invalidateGroupDigestSnapshot(event.groupId);
       this.updateAuthorTreeCacheForEvent(event);
@@ -28496,6 +28585,31 @@ export class ReticulumChatManager extends EventEmitter {
       }
     }
     return inserted;
+  }
+
+  /**
+   * An edit, reaction or reply of an admins-only event that isn't admins-only
+   * itself is refused at import (`e2eOnlyRefusal`). One that came before its
+   * target is refused the same way once the target is stored: it gets the
+   * rejected-event marker and leaves the cache (its header stays, as for an
+   * evicted event), so both orders end the same. A plain delete stays (it
+   * has nothing to read), and so does an event this Hub published itself.
+   */
+  private refuseStoredPlainEventsOn(target: ReticulumChatEvent): void {
+    for (const event of this.db.getReceivedEventsOn(
+      target.groupId,
+      target.eventId
+    )) {
+      if (
+        event.eventType === 'delete' ||
+        ReticulumChatManager.isAdminScopeEvent(event)
+      ) {
+        continue;
+      }
+      this.markAuthoritativeRejectedEvent(event);
+      this.db.removeCachedEvent(event.eventId);
+      this.invalidateStateHeadsCache(event.groupId);
+    }
   }
 
   private async privilegedMentionStatusForEvent(
@@ -28662,12 +28776,20 @@ export class ReticulumChatManager extends EventEmitter {
         );
         return 'skipped';
       }
-      const revision = this.metadataEntityRevision(
+      const computedRevision = this.metadataEntityRevision(
         event,
         payload,
         event.eventType === 'category_delete' ? null : category
       );
-      if (!revision) return 'skipped';
+      if (!computedRevision) return 'skipped';
+      const sealedEvent = !!parseE2eEnvelope(event.encryptedPayload);
+      // Compared as stored: a sealed category's revision keeps no hash of its
+      // settings.
+      const revision = this.db.metadataEntityRevisionAsStored(
+        event.groupId,
+        computedRevision,
+        sealedEvent
+      );
       const currentRecord = this.db.getMetadataEntityRevisionRecord(
         event.groupId,
         revision.entityType,
@@ -28758,6 +28880,14 @@ export class ReticulumChatManager extends EventEmitter {
       }
       if (changed) {
         this.invalidateGroupDigestSnapshot(event.groupId);
+      }
+      if (sealedEvent) {
+        this.db.markE2eSealedMetadata(
+          event.groupId,
+          'category',
+          category.categoryId,
+          event.eventId
+        );
       }
       this.db.upsertMetadataEntityRevision(event.groupId, revision, {
         source: 'event',
@@ -28910,6 +29040,7 @@ export class ReticulumChatManager extends EventEmitter {
         )
       : null;
     const decisions = new Map<string, boolean>();
+    let sealedEntityKeys: Set<string> | null = null;
     return (channelId: string): boolean => {
       const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
       const cached = decisions.get(normalizedChannelId);
@@ -28955,8 +29086,18 @@ export class ReticulumChatManager extends EventEmitter {
           normalizedChannelId
         );
         // Metadata newer than the snapshot is live state that has not yet been
-        // captured by the next snapshot. Older omitted state is no longer public.
-        readable = !!revision && revision.timestamp > publicSnapshot!.createdAt;
+        // captured by the next snapshot. Older omitted state is no longer
+        // public, except where no snapshot can carry the channel: settings
+        // that came sealed, its own or its category's, stay out of every
+        // snapshot (as the snapshot builder decides), so there the row and
+        // the admins-only flag say who reads it.
+        sealedEntityKeys ??= this.db.getE2eSnapshotExcludedKeys(groupId);
+        const categoryId = normalizeReticulumChatCategoryId(channel.categoryId);
+        readable =
+          (!!revision && revision.timestamp > publicSnapshot!.createdAt) ||
+          sealedEntityKeys.has(`channel:${normalizedChannelId}`) ||
+          (!!categoryId && sealedEntityKeys.has(`category:${categoryId}`)) ||
+          (!!revision && this.db.isEventHeldAsEnvelope(revision.eventId));
       }
       decisions.set(normalizedChannelId, readable);
       return readable;
@@ -29315,12 +29456,48 @@ export class ReticulumChatManager extends EventEmitter {
       }
     };
     const adminStatuses = new Map<string, ReticulumChatAdminValidationStatus>();
-    // The newest admin-authored channel_create / channel_update decides the
-    // admin-only flag: scope `a` sets it, a `g` envelope clears it, plain
-    // settings decide by their read mode (docs/qchat-encryption.md).
+    // The newest admin-authored channel_create / channel_update.
     let settingsHead: { eventId: string; scope: 'g' | 'a' | 'plain' } | null =
       null;
+    // The one that decides the admin-only flag: scope `a` sets it, a `g`
+    // envelope clears it, plain settings decide by their read mode, except
+    // after scope `a`: a Hub that can't open those settings (GO, 3.0.x)
+    // sends its stale read mode with any change, so they keep the flag
+    // (docs/qchat-encryption.md).
+    let flagHead: typeof settingsHead = null;
+    // Settings with scope `a` that decided the flag here and have left the
+    // cache since (non-own events are evicted; their header stays): they
+    // count in their place among the events, so plain settings after them
+    // still keep the channel admins-only and only a newer settings envelope
+    // decides again.
+    let evictedFlagHead: { eventId: string; timestamp: number } | null = null;
+    const storedFlag = this.db.getE2eChannelFlag(groupId, normalizedChannelId);
+    if (
+      storedFlag?.headScope === 'a' &&
+      !this.db.hasEvent(storedFlag.headEventId)
+    ) {
+      const header = this.db.getStoredEventHeader(storedFlag.headEventId);
+      if (
+        header?.groupId === groupId &&
+        header.channelId === normalizedChannelId
+      ) {
+        const adminStatus = await this.getValidatedGroupAdminStatus(
+          groupId,
+          header.authorAddress
+        );
+        adminStatuses.set(header.authorAddress, adminStatus);
+        if (this.isClosed || adminStatus === 'unknown') return 'deferred';
+        if (adminStatus === 'admin') {
+          evictedFlagHead = {
+            eventId: storedFlag.headEventId,
+            timestamp: header.timestamp,
+          };
+        }
+      }
+    }
     let waitingForKey = false;
+    // An admin's settings envelope for this channel, opened or waiting.
+    let sealedEventId = '';
     // The clear expiry of the newest waiting channel_create/update envelope
     // (the channel's expiry, 0 for none), applied without its key.
     let waitingSettingsExpiry: {
@@ -29331,6 +29508,15 @@ export class ReticulumChatManager extends EventEmitter {
     for (const event of events) {
       scanned += 1;
       if (scanned % 50 === 0) await this.yieldEventPageImportTurn();
+      if (
+        evictedFlagHead &&
+        (event.timestamp > evictedFlagHead.timestamp ||
+          (event.timestamp === evictedFlagHead.timestamp &&
+            event.eventId.localeCompare(evictedFlagHead.eventId) > 0))
+      ) {
+        flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+        evictedFlagHead = null;
+      }
       const envelope = parseE2eEnvelope(event.encryptedPayload);
       const text = this.readableGroupEventPayload(event);
       let payload: unknown = null;
@@ -29373,6 +29559,7 @@ export class ReticulumChatManager extends EventEmitter {
         );
         continue;
       }
+      if (envelope) sealedEventId = event.eventId;
       if (
         event.eventType === 'channel_create' ||
         event.eventType === 'channel_update'
@@ -29381,6 +29568,9 @@ export class ReticulumChatManager extends EventEmitter {
           eventId: event.eventId,
           scope: envelope?.s === 'a' ? 'a' : envelope ? 'g' : 'plain',
         };
+        if (settingsHead.scope !== 'plain' || flagHead?.scope !== 'a') {
+          flagHead = settingsHead;
+        }
       }
       if (text === null) {
         // Parked until its key comes; its scope already counted above.
@@ -29433,19 +29623,34 @@ export class ReticulumChatManager extends EventEmitter {
       revision = nextRevision;
       projectedEventIds.push(event.eventId);
     }
+    if (evictedFlagHead) {
+      flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+    }
+    // Settings from an envelope, opened or waiting for their key, are in (or
+    // will be in) this channel's state: v3 snapshots leave it out from here
+    // on and never replace it, even once the event is gone, and its stored
+    // revision keeps no hash of its settings.
+    if (sealedEventId) {
+      this.db.markE2eSealedMetadata(
+        groupId,
+        'channel',
+        normalizedChannelId,
+        sealedEventId
+      );
+    }
     const adminOnlyFromEnvelope =
-      settingsHead?.scope === 'a' &&
+      flagHead?.scope === 'a' &&
       !isReticulumChatBuiltInChannelId(normalizedChannelId);
-    if (settingsHead && settingsHead.scope !== 'plain') {
+    if (flagHead && flagHead.scope !== 'plain') {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, {
         adminOnly: adminOnlyFromEnvelope,
-        headEventId: settingsHead.eventId,
-        headScope: settingsHead.scope,
+        headEventId: flagHead.eventId,
+        headScope: flagHead.scope,
       });
-    } else if (settingsHead) {
+    } else if (flagHead) {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, null);
     }
-    if (channel && settingsHead && settingsHead.scope !== 'plain') {
+    if (channel && flagHead && flagHead.scope !== 'plain') {
       channel = {
         ...channel,
         readMode: adminOnlyFromEnvelope
@@ -29505,12 +29710,19 @@ export class ReticulumChatManager extends EventEmitter {
     const headIsEnvelope = !!parseE2eEnvelope(
       this.db.getEvent(revision.eventId)?.encryptedPayload
     );
+    // Nor is a channel whose settings came from an envelope: a snapshot's
+    // record of it (an older Hub's, from before such snapshots were refused)
+    // gives way to its events.
+    const sealedEntity = this.db
+      .getE2eSnapshotExcludedKeys(groupId)
+      .has(`channel:${normalizedChannelId}`);
     if (
       currentRevision &&
       (revisionHeadComparison < 0 ||
         (revisionHeadComparison === 0 &&
           currentRecord?.source === 'snapshot' &&
-          !headIsEnvelope))
+          !headIsEnvelope &&
+          !sealedEntity))
     ) {
       completeProjectedEvents();
       return 'applied';
@@ -31250,7 +31462,7 @@ export class ReticulumChatManager extends EventEmitter {
     const channelsById = new Map(
       allChannels.map((channel) => [channel.channelId, channel])
     );
-    const revisions = this.db
+    const projectedRevisions = this.db
       .getMetadataEntityRevisions(groupId)
       .map((revision) => {
         if (
@@ -31270,26 +31482,20 @@ export class ReticulumChatManager extends EventEmitter {
               ),
             }
           : revision;
-      })
-      // Encrypted settings stay out of v3 snapshots: they would carry the
-      // settings (and a hash of them) in the clear.
-      .filter((revision) => !this.db.isEventHeldAsEnvelope(revision.eventId));
-    const activeRevisionKeys = new Set(
-      revisions
-        .filter((revision) => !revision.deleted)
-        .map((revision) => `${revision.entityType}:${revision.entityId}`)
-    );
-    const channels = allChannels.filter(
-      (channel) =>
-        channel.channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
-        channel.channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID ||
-        activeRevisionKeys.has(`channel:${channel.channelId}`)
-    );
-    const categories = this.db
-      .getCategories(groupId)
-      .filter((category) =>
-        activeRevisionKeys.has(`category:${category.categoryId}`)
-      );
+      });
+    // Encrypted settings stay out of v3 snapshots: they would carry the
+    // settings (and a hash of them) in the clear.
+    // Every entity whose settings came from an envelope, opened or waiting
+    // for its key (a waiting head leaves the row and its revision apart).
+    const sealedEntityKeys = this.db.getE2eSnapshotExcludedKeys(groupId);
+    const { channels, categories, revisions } = selectV3SnapshotEntities({
+      channels: allChannels,
+      categories: this.db.getCategories(groupId),
+      revisions: projectedRevisions,
+      isSealed: (revision) =>
+        sealedEntityKeys.has(`${revision.entityType}:${revision.entityId}`) ||
+        this.db.isEventHeldAsEnvelope(revision.eventId),
+    });
     const [latestMetadata] = this.db
       .getChannelMetadataEvents(groupId, 1)
       .slice(-1);
