@@ -529,9 +529,16 @@ describe('requests that never end or are too large', () => {
   // A key file sent the way Core sends `?encoding=base64`: in pieces, as they
   // are read, with no length (or, compressed, the compressed length).
   const PIECE = 1024 * 1024;
-  const serveKeyFileOf = (size: number, headers: Record<string, string>) => {
+  const serveKeyFileOf = (
+    size: number,
+    headers: Record<string, string>,
+    character = 'A'
+  ) => {
     const sent = { bytes: 0, cancelled: false };
-    const piece = new TextEncoder().encode('A'.repeat(PIECE));
+    const encoder = new TextEncoder();
+    const piece = encoder.encode(
+      character.repeat(Math.floor(PIECE / encoder.encode(character).length))
+    );
     const realFetch = fetch;
     vi.stubGlobal(
       'fetch',
@@ -547,7 +554,10 @@ describe('requests that never end or are too large', () => {
                 controller.close();
                 return;
               }
-              const next = piece.subarray(0, Math.min(PIECE, size - bytes));
+              const next = piece.subarray(
+                0,
+                Math.min(piece.length, size - bytes)
+              );
               bytes += next.length;
               sent.bytes += next.length;
               controller.enqueue(next);
@@ -583,6 +593,18 @@ describe('requests that never end or are too large', () => {
     },
     60_000
   );
+
+  it('a file whose characters take several bytes each is not downloaded past the limit', async () => {
+    search = [publish('Admin One', 200)];
+    // Three bytes a character: the limit's worth of characters would be three
+    // times its bytes.
+    const sent = serveKeyFileOf(40 * PIECE, {}, '\u20ac');
+    const result = await load();
+    expect(result.status).toBe('network');
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(sent.bytes).toBeLessThanOrEqual(KEY_FILE_MAX_CHARS + PIECE);
+    expect(sent.cancelled).toBe(true);
+  }, 60_000);
 
   it('a file version larger than the limit is not downloaded again', async () => {
     search = [publish('Admin One', 200)];

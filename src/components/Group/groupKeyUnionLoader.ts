@@ -91,7 +91,9 @@ const TOO_LARGE = Symbol('too large');
 /**
  * Reads a key file's text, and stops downloading it as soon as it passes
  * KEY_FILE_MAX_CHARS. Core sends base64 with no length (compressed when it
- * can), so the text is counted as it comes.
+ * can), so the bytes are counted as they come, after decompression: for
+ * base64 as many as its characters, and never fewer than the characters of
+ * any text, so the limit holds for whatever a node sends.
  */
 const readKeyFileText = async (
   response: Response
@@ -105,15 +107,15 @@ const readKeyFileText = async (
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   const parts: string[] = [];
-  let chars = 0;
+  let bytes = 0;
   for (;;) {
     const { done, value } = await reader.read();
     const part = done
       ? decoder.decode()
       : decoder.decode(value, { stream: true });
     parts.push(part);
-    chars += part.length;
-    if (chars > KEY_FILE_MAX_CHARS) {
+    bytes += value?.byteLength ?? 0;
+    if (bytes > KEY_FILE_MAX_CHARS) {
       await reader.cancel().catch(() => undefined);
       return TOO_LARGE;
     }
