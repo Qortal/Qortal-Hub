@@ -2026,6 +2026,11 @@
   "trades_count": "Сделки ({{count}})",
   "tutorial": "Учебник",
   "tx_window": {
+    "bar": {
+      "confirmed": "текущие операции: все подтверждены",
+      "failed": "текущие операции: одна не прошла",
+      "pending": "текущие операции: в пути"
+    },
     "copy_failed": "не удалось скопировать",
     "copy_signature": "скопировать подпись",
     "detail": {
@@ -2047,6 +2052,7 @@
       "status": "состояние",
       "type": "тип"
     },
+    "empty": "транзакций пока нет",
     "pending_count_few": "{{count}} в пути",
     "pending_count_many": "{{count}} в пути",
     "pending_count_one": "{{count}} в пути",

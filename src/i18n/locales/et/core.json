@@ -2002,6 +2002,11 @@
   "trades_count": "Tehingud ({{count}})",
   "tutorial": "õpetus",
   "tx_window": {
+    "bar": {
+      "confirmed": "kestvad tehingud: kõik kinnitatud",
+      "failed": "kestvad tehingud: üks ei läinud läbi",
+      "pending": "kestvad tehingud: teel"
+    },
     "copy_failed": "kopeerimine ebaõnnestus",
     "copy_signature": "kopeeri allkiri",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "olek",
       "type": "tüüp"
     },
+    "empty": "tehinguid veel pole",
     "pending_count_one": "{{count}} teel",
     "pending_count_other": "{{count}} teel",
     "retry": "proovi uuesti",

@@ -157,10 +157,14 @@ const renderTasks = (records: object[], theme: Theme = lightTheme) => {
 const openWindow = () => {
   if (!screen.queryByRole('dialog'))
     fireEvent.click(
-      screen.getByRole('button', { name: 'Ongoing transactions' })
+      screen.getByRole('button', { name: /^Ongoing transactions/ })
     );
   return screen.getByRole('dialog', { name: 'Ongoing transactions' });
 };
+
+/** The bar's button, whatever its state says. */
+const barButton = () =>
+  screen.getByRole('button', { name: /^Ongoing transactions/ });
 
 const closeWindow = async () => {
   fireEvent.click(
@@ -532,14 +536,12 @@ describe('the sections', () => {
     const dialog = openWindow();
     await within(dialog).findByRole('heading', { name: 'Done' });
     expect(within(dialog).queryByText(/on its way/)).toBeNull();
-    const button = () =>
-      screen.getByRole('button', { name: 'Ongoing transactions' });
-    expect(within(button()).queryByTestId('PendingIcon')).toBeNull();
-    expect(within(button()).getByTestId('TaskAltIcon')).toBeTruthy();
+    expect(within(barButton()).queryByTestId('PendingIcon')).toBeNull();
+    expect(within(barButton()).getByTestId('TaskAltIcon')).toBeTruthy();
 
     await closeWindow();
-    expect(within(button()).queryByTestId('PendingIcon')).toBeNull();
-    expect(within(button()).getByTestId('TaskAltIcon')).toBeTruthy();
+    expect(within(barButton()).queryByTestId('PendingIcon')).toBeNull();
+    expect(within(barButton()).getByTestId('TaskAltIcon')).toBeTruthy();
   });
 
   it('are what the bar’s button shows: on its way while it waits for a block', async () => {
@@ -553,11 +555,8 @@ describe('the sections', () => {
     });
     await act(async () => {});
     expect(within(dialog).getByText('1 on its way')).toBeTruthy();
-    const button = screen.getByRole('button', {
-      name: 'Ongoing transactions',
-    });
-    expect(within(button).getByTestId('PendingIcon')).toBeTruthy();
-    expect(within(button).queryByTestId('TaskAltIcon')).toBeNull();
+    expect(within(barButton()).getByTestId('PendingIcon')).toBeTruthy();
+    expect(within(barButton()).queryByTestId('TaskAltIcon')).toBeNull();
   });
 
   it('go by the task until the node has answered', () => {
@@ -645,7 +644,7 @@ describe('more of the window', () => {
     renderTasks([nameRecord]);
     expect(
       screen
-        .getByRole('button', { name: 'Ongoing transactions' })
+        .getByRole('button', { name: /^Ongoing transactions/ })
         .getAttribute('aria-haspopup')
     ).toBe('dialog');
   });
@@ -717,7 +716,7 @@ describe('more of the window', () => {
 });
 
 describe('when the last task is done', () => {
-  it('keeps the window open on Done until it is closed, then the button goes', async () => {
+  it('keeps the window open on Done until it is closed, then the button is neutral', async () => {
     node.txs = { [SIG_GROUP]: { ...groupTx, blockHeight: undefined } };
     const store = renderTasks([{ ...groupRecord, done: false }]);
     const dialog = openWindow();
@@ -738,32 +737,24 @@ describe('when the last task is done', () => {
     ).toBeTruthy();
     expect(screen.getByRole('dialog')).toBe(dialog);
 
+    // Done while the window showed it: green, until the window closes.
+    expect(barButton().getAttribute('data-state')).toBe('confirmed');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', { name: 'Ongoing transactions' })
-      ).toBeNull()
-    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(barButton().getAttribute('data-state')).toBe('idle');
     expect(store.get(taskWindowOpenAtom)).toBe(false);
   });
 
-  it('closes the window when the list is emptied (another account)', async () => {
+  it('closes the window for another account, and keeps the button', async () => {
     const store = renderTasks([nameRecord]);
     openWindow();
     act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
       store.set(txListAtom, [] as never);
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(store.get(taskWindowOpenAtom)).toBe(false);
-    // A new task later shows the button again, with the window closed.
-    act(() => {
-      store.set(txListAtom, [nameRecord] as never);
-    });
-    expect(
-      screen.getByRole('button', { name: 'Ongoing transactions' })
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(barButton().getAttribute('data-state')).toBe('idle');
   });
 });
 
@@ -798,7 +789,7 @@ describe('opening', () => {
     expect(screen.getByRole('dialog')).toBe(dialog);
     // Beside Hub, not over it: the rest stays usable and readable.
     expect(
-      screen.getByRole('button', { name: 'Ongoing transactions' })
+      screen.getByRole('button', { name: /^Ongoing transactions/ })
     ).toBeTruthy();
     expect(document.querySelector('[aria-hidden="true"] button')).toBeNull();
   });
@@ -815,9 +806,7 @@ describe('opening', () => {
   it('takes the keyboard as it opens, and gives it back to its button on Escape or its close button', async () => {
     const user = userEvent.setup();
     renderTasks([nameRecord]);
-    const button = screen.getByRole('button', {
-      name: 'Ongoing transactions',
-    });
+    const button = barButton();
     await user.click(button);
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(
       true
@@ -948,11 +937,7 @@ describe('a transaction Hub only knows as sent', () => {
     ).toBeTruthy();
     // Neither the window's header nor the bar's button.
     expect(screen.queryByTestId('TaskAltIcon')).toBeNull();
-    expect(
-      within(
-        screen.getByRole('button', { name: 'Ongoing transactions' })
-      ).getByTestId('ErrorOutlineIcon')
-    ).toBeTruthy();
+    expect(within(barButton()).getByTestId('ErrorOutlineIcon')).toBeTruthy();
   });
 
   it('doesn’t open the window when the node dropped it', async () => {
@@ -982,5 +967,153 @@ describe('a transaction Hub only knows as sent', () => {
       await vi.advanceTimersByTimeAsync(SENT_DROPPED_AFTER_MS);
     });
     expect(doneOf(store)).toBe(true);
+  });
+});
+
+describe('the bar’s button', () => {
+  const nextTask = {
+    signature: SIG_SHARE,
+    type: 'add-rewardShare',
+    label: 'Adding a reward share',
+    labelDone: 'Reward share added',
+    done: false,
+    timestamp: SENT,
+  };
+  const iconColor = () =>
+    getComputedStyle(barButton().querySelector('svg')!).color;
+  const rgb = (color: string) => {
+    const probe = document.createElement('span');
+    probe.style.color = color;
+    return probe.style.color;
+  };
+
+  it('is there with no transactions, neutral, and its window says so', () => {
+    renderTasks([]);
+    expect(barButton().getAttribute('aria-label')).toBe('Ongoing transactions');
+    expect(barButton().getAttribute('data-state')).toBe('idle');
+    const dialog = openWindow();
+    expect(within(dialog).getByText('No transactions yet')).toBeTruthy();
+  });
+
+  it.each([
+    ['light', lightTheme],
+    ['dark', darkTheme],
+  ])(
+    'is orange on its way, green once done until the window shows it, then orange for the next (%s theme)',
+    async (_mode, theme) => {
+      const store = renderTasks([nameRecord], theme);
+      expect(barButton().getAttribute('aria-label')).toBe(
+        'Ongoing transactions: on their way'
+      );
+      expect(barButton().getAttribute('data-state')).toBe('pending');
+      expect(iconColor()).toBe(rgb(theme.palette.warning.main));
+
+      act(() => {
+        store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+      });
+      expect(barButton().getAttribute('aria-label')).toBe(
+        'Ongoing transactions: all confirmed'
+      );
+      expect(barButton().getAttribute('data-state')).toBe('confirmed');
+      expect(iconColor()).toBe(rgb(theme.palette.success.main));
+
+      // Green stays until the window is opened.
+      await act(async () => {});
+      expect(barButton().getAttribute('data-state')).toBe('confirmed');
+
+      // The window shows it: neutral.
+      openWindow();
+      expect(barButton().getAttribute('data-state')).toBe('idle');
+      await closeWindow();
+      expect(barButton().getAttribute('data-state')).toBe('idle');
+
+      act(() => {
+        store.set(txListAtom, [
+          nextTask,
+          { ...nameRecord, done: true },
+        ] as never);
+      });
+      expect(barButton().getAttribute('data-state')).toBe('pending');
+      act(() => {
+        store.set(txListAtom, [
+          { ...nextTask, done: true },
+          { ...nameRecord, done: true },
+        ] as never);
+      });
+      expect(barButton().getAttribute('data-state')).toBe('confirmed');
+    }
+  );
+
+  it('stays neutral for what the window showed when the bar shows the button anew', () => {
+    const store = createStore();
+    store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+    store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    const tree = () => (
+      <Provider store={store}>
+        <ThemeProvider theme={lightTheme}>
+          <TaskManager getUserInfo={vi.fn(async () => {})} />
+        </ThemeProvider>
+      </Provider>
+    );
+    const first = render(tree());
+    expect(barButton().getAttribute('data-state')).toBe('confirmed');
+    openWindow();
+    first.unmount();
+    render(tree());
+    expect(barButton().getAttribute('data-state')).toBe('idle');
+  });
+
+  it('shows the error colour for one the node dropped, until the window shows it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    renderTasks([
+      {
+        signature: SIG_SHARE,
+        type: SENT_KIND,
+        txType: 'PAYMENT',
+        label: 'Payment of 5 QORT',
+        done: false,
+        timestamp: Date.now(),
+      },
+    ]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
+      );
+    });
+    expect(barButton().getAttribute('data-state')).toBe('failed');
+    expect(barButton().getAttribute('aria-label')).toBe(
+      "Ongoing transactions: one didn't go through"
+    );
+    expect(iconColor()).toBe(rgb(lightTheme.palette.error.main));
+    openWindow();
+    expect(barButton().getAttribute('data-state')).toBe('idle');
+  });
+
+  it('goes by Hub’s own check once the window is closed, not by what the window last read', async () => {
+    node.txs = { [SIG_NAME]: nameTx };
+    const store = renderTasks([nameRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+    await closeWindow();
+    expect(barButton().getAttribute('data-state')).toBe('pending');
+    // Nothing reads the node with the window closed: Hub's own check calls
+    // it done.
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    expect(barButton().getAttribute('data-state')).toBe('confirmed');
+  });
+
+  it('holds still when Hub’s Reduce UI Animations is on', () => {
+    renderTasks([nameRecord]);
+    const icon = barButton().querySelector('svg')!;
+    expect(getComputedStyle(icon).animation).toMatch(/infinite/);
+    document.documentElement.dataset.hubUiAnimations = 'off';
+    try {
+      expect(getComputedStyle(icon).animation).toBe('none');
+    } finally {
+      delete document.documentElement.dataset.hubUiAnimations;
+    }
   });
 });

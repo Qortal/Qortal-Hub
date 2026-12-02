@@ -16,6 +16,7 @@ import {
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import PendingIcon from '@mui/icons-material/Pending';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import { alpha, keyframes } from '@mui/material/styles';
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
 import { useAtom, useSetAtom } from 'jotai';
@@ -29,19 +30,32 @@ import {
 import { windowPaperSx } from '../NodeManager/nodeManagerLook';
 import { TransactionsPanel } from './TransactionsPanel';
 import {
+  barStateOf,
   readTransaction,
   sectionsOf,
   SENT_KIND,
+  settledKeys,
   signatureOf,
+  type BarState,
 } from './txWindowData';
-import { taskWindowOpenAtom } from './taskWindowState';
-import { statusColor } from './txWindowLook';
+import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
 import { useTxChainStatus } from './useTxChainStatus';
 
 /** How often a sent transaction is checked for its block. */
 export const SENT_CHECK_INTERVAL_MS = 20_000;
 /** A sent transaction the node no longer knows after this long was dropped. */
 export const SENT_DROPPED_AFTER_MS = 10 * 60_000;
+
+/** On its way: the icon breathes, slowly. */
+const pendingPulse = keyframes`
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+`;
+/** Done: the icon settles in once. */
+const settle = keyframes`
+  from { opacity: 0.4; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1); }
+`;
 
 export const TaskManager = ({
   getUserInfo,
@@ -54,7 +68,8 @@ export const TaskManager = ({
   buttonSx?: any;
   iconSx?: any;
   tooltipSlotProps?: TooltipProps['slotProps'];
-  tooltipTitle?: ReactNode;
+  /** The tooltip for the button's words, which say its state. */
+  tooltipTitle?: (label: string) => ReactNode;
 }) => {
   const [memberGroups, setMemberGroups] = useAtom(memberGroupsAtom);
   const [txList, setTxList] = useAtom(txListAtom);
@@ -75,23 +90,34 @@ export const TaskManager = ({
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
 
   const popoverOpen = windowOpen;
-  // The nav bar keeps this button while the window is open, so the last
-  // transaction can be seen reaching Done.
+  // The nav bar keeps this button while the window is open, also when
+  // signed out.
   const setTaskWindowOpen = useSetAtom(taskWindowOpenAtom);
   useEffect(() => {
     setTaskWindowOpen(popoverOpen);
   }, [popoverOpen, setTaskWindowOpen]);
   useEffect(() => () => setTaskWindowOpen(false), [setTaskWindowOpen]);
-  // An emptied list (another account, signed out) closes the window.
-  const hasTasks = (txList?.length ?? 0) > 0;
+  // Another account (or signed out) closes the window.
+  const account = userInfo?.address ?? null;
+  const windowAccount = useRef(account);
   useEffect(() => {
-    if (!hasTasks) setWindowOpen(false);
-  }, [hasTasks]);
+    if (windowAccount.current === account) return;
+    windowAccount.current = account;
+    setWindowOpen(false);
+  }, [account]);
   // Where each transaction stands, read only while the window is open.
+  // Closed, what was read in a block stays and Hub's own checks of each
+  // task stand for the rest.
   const chain = useTxChainStatus(
     (txList || []).map(signatureOf).filter(Boolean),
     popoverOpen
   );
+  // The window's sections, which the button shows too: orange while a task
+  // is on its way, green once the last is done, the error colour for a send
+  // the node dropped; neutral again once the window has shown them.
+  const sections = sectionsOf(txList || [], chain.reads, chain.height);
+  const [seen, setSeen] = useAtom(taskWindowSeenAtom);
+  const barState = barStateOf(sections, seen);
   // A task Hub has just called done is read again at once, so the window
   // shows it reaching Done without waiting for the next round.
   const doneFlags = (txList || []).map((tx) => (tx?.done ? 1 : 0)).join('');
@@ -100,14 +126,20 @@ export const TaskManager = ({
     refreshChain();
   }, [doneFlags, refreshChain]);
 
+  // Opening or closing the window shows what is done or dropped.
+  const showWindow = (open: boolean) => {
+    setSeen(settledKeys(sections));
+    setWindowOpen(open);
+  };
+
   const handleIconClick = () => {
-    setWindowOpen((open) => !open);
+    showWindow(!popoverOpen);
   };
 
   // Closed from inside the window (Escape, its close button), the keyboard
   // goes back to the button.
   const handleClosePopover = () => {
-    setWindowOpen(false);
+    showWindow(false);
     buttonRef.current?.focus();
   };
 
@@ -425,49 +457,78 @@ export const TaskManager = ({
     });
   }, [txList]);
 
-  // Nothing on its way: no button, unless its window is open.
-  if (!hasTasks || (!popoverOpen && txList.every((item) => item?.done)))
-    return null;
-  // The button says what the window's header says: a transaction in a block
-  // counts as done even before Hub's own check says so, and one waiting for
-  // a block as on its way. A dropped send is never shown as done.
-  const sections = sectionsOf(txList, chain.reads, chain.height);
-  const onItsWay = sections.pending.length > 0;
-  const anyDropped = sections.dropped.length > 0;
+  const barLabel = t(
+    barState === 'idle'
+      ? 'core:message.generic.ongoing_transactions'
+      : `core:tx_window.bar.${barState}`,
+    { postProcess: 'capitalizeFirstChar' }
+  );
+  const barColor: Record<BarState, string | undefined> = {
+    idle: undefined,
+    pending: theme.palette.warning.main,
+    confirmed: theme.palette.success.main,
+    failed: theme.palette.error.main,
+  };
+  const stateColor = barColor[barState];
+  const BarIcon =
+    barState === 'pending'
+      ? PendingIcon
+      : barState === 'failed'
+        ? ErrorOutlineIcon
+        : TaskAltIcon;
+  // No motion when the system or Hub's "Reduce UI Animations" asks.
+  const stillSx = {
+    '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    'html[data-hub-ui-animations="off"] &': { animation: 'none' },
+  };
 
   const triggerButton = (
     <IconButton
       disableFocusRipple
       disableRipple
-      aria-label={t('core:message.generic.ongoing_transactions', {
-        postProcess: 'capitalizeFirstChar',
-      })}
+      aria-label={barLabel}
       aria-expanded={popoverOpen ? 'true' : 'false'}
       aria-haspopup="dialog"
+      data-state={barState}
       ref={buttonRef}
       tabIndex={-1}
       onClick={handleIconClick}
       size="small"
       sx={{
-        color: onItsWay
-          ? theme.palette.primary.light
-          : anyDropped
-            ? statusColor(theme, { kind: 'dropped' })
-            : theme.palette.text.secondary,
+        color: theme.palette.text.secondary,
         '&.MuiIconButton-root': {
           width: 26,
           height: 26,
         },
         ...(buttonSx || {}),
+        // The state's colour fades in on the button's edge and ground.
+        ...(stateColor
+          ? {
+              backgroundColor: alpha(
+                stateColor,
+                theme.palette.mode === 'dark' ? 0.14 : 0.1
+              ),
+              borderColor: alpha(stateColor, 0.5),
+            }
+          : {}),
+        transition:
+          'background-color 450ms ease, border-color 450ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease',
       }}
     >
-      {onItsWay ? (
-        <PendingIcon sx={iconSx || undefined} />
-      ) : anyDropped ? (
-        <ErrorOutlineIcon sx={iconSx || undefined} />
-      ) : (
-        <TaskAltIcon sx={iconSx || undefined} />
-      )}
+      <BarIcon
+        key={barState}
+        sx={{
+          ...(iconSx || {}),
+          ...(stateColor ? { color: stateColor } : {}),
+          animation:
+            barState === 'pending'
+              ? `${pendingPulse} 1.8s ease-in-out infinite`
+              : barState === 'confirmed'
+                ? `${settle} 420ms ease-out`
+                : 'none',
+          ...stillSx,
+        }}
+      />
     </IconButton>
   );
 
@@ -479,7 +540,7 @@ export const TaskManager = ({
           disableInteractive
           placement="bottom"
           slotProps={tooltipSlotProps}
-          title={tooltipTitle}
+          title={tooltipTitle(barLabel)}
         >
           {triggerButton}
         </Tooltip>

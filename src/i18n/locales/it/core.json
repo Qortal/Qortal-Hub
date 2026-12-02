@@ -2002,6 +2002,11 @@
   "trades_count": "Scambi ({{count}})",
   "tutorial": "esercitazione guidata",
   "tx_window": {
+    "bar": {
+      "confirmed": "transazioni in corso: tutte confermate",
+      "failed": "transazioni in corso: una non è andata a buon fine",
+      "pending": "transazioni in corso: in arrivo"
+    },
     "copy_failed": "impossibile copiare",
     "copy_signature": "copia la firma",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "stato",
       "type": "tipo"
     },
+    "empty": "ancora nessuna transazione",
     "pending_count_one": "{{count}} in arrivo",
     "pending_count_other": "{{count}} in arrivo",
     "retry": "riprova",

@@ -5,6 +5,10 @@ import { readHeight, readTransaction, type ChainRead } from './txWindowData';
 /** How often the window asks again while it is open. */
 export const CHAIN_STATUS_INTERVAL_MS = 10_000;
 
+/** A read that can't change any more: the transaction is in a block. */
+const inBlock = (read: ChainRead | undefined) =>
+  read?.state === 'found' && Boolean(read.tx.blockHeight);
+
 /**
  * Where each transaction stands, read from the node only while the window
  * is open (`active`): every transaction not yet in a block, and the chain's
@@ -15,6 +19,10 @@ export const CHAIN_STATUS_INTERVAL_MS = 10_000;
  * failed read keeps what an earlier read found, and is tried again on the
  * next round or on `refresh`. Answers that come after the window closed, or
  * after the list changed, are dropped.
+ *
+ * Once the window closes only the reads of transactions in a block stay:
+ * the others would go stale with nothing reading them, so Hub's own task
+ * stands for them until the window reads them again.
  */
 export function useTxChainStatus(signatures: string[], active: boolean) {
   const [reads, setReads] = useState<Record<string, ChainRead>>({});
@@ -69,8 +77,7 @@ export function useTxChainStatus(signatures: string[], active: boolean) {
       if (!readingHeight) void readChainHeight();
       for (const signature of wanted) {
         if (reading.has(signature)) continue;
-        const read = readsRef.current[signature];
-        if (read?.state === 'found' && read.tx.blockHeight) continue;
+        if (inBlock(readsRef.current[signature])) continue;
         void readOne(signature);
       }
     };
@@ -84,6 +91,18 @@ export function useTxChainStatus(signatures: string[], active: boolean) {
       if (roundRef.current === round) roundRef.current = null;
     };
   }, [active, list]);
+
+  useEffect(() => {
+    if (active) return;
+    setReads((current) => {
+      const kept = Object.fromEntries(
+        Object.entries(current).filter(([, read]) => inBlock(read))
+      );
+      return Object.keys(kept).length === Object.keys(current).length
+        ? current
+        : kept;
+    });
+  }, [active]);
 
   /** Asks again now (Retry). */
   const refresh = useCallback(() => {

@@ -1575,10 +1575,13 @@ export function GlobalQortalNavBar({
     ml: 0.125,
     pl: 0.25,
   } as const;
-  // The ongoing transactions button stays while its window is open.
+  // The ongoing transactions button: always there while signed in, and
+  // while a task is on its way or its window is open.
   const taskWindowOpen = useAtomValue(taskWindowOpenAtom);
   const hasActiveTasks =
     taskWindowOpen || !!txList?.some((item: any) => item && !item.done);
+  const showTaskManager =
+    utilityNav?.extState === 'authenticated' || hasActiveTasks;
   const utilityLayoutTransition = {
     duration: 0.22,
     ease: [0.22, 1, 0.36, 1],
@@ -2266,7 +2269,7 @@ export function GlobalQortalNavBar({
                   />
                 </Box>
               )}
-              {hasActiveTasks && (
+              {showTaskManager && (
                 <Box
                   component={motion.span}
                   layout
@@ -2278,9 +2281,7 @@ export function GlobalQortalNavBar({
                     buttonSx={utilityModuleButtonSx}
                     iconSx={utilityModuleIconSx}
                     tooltipSlotProps={tooltipSlotProps}
-                    tooltipTitle={tooltipTitle(
-                      t('core:message.generic.ongoing_transactions')
-                    )}
+                    tooltipTitle={tooltipTitle}
                   />
                 </Box>
               )}

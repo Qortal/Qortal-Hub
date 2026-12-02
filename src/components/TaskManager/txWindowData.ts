@@ -236,6 +236,35 @@ export function sectionsOf(
   return { pending, dropped, done };
 }
 
+/** The window's sections (sectionsOf). */
+export type Sections = ReturnType<typeof sectionsOf>;
+
+/** What the bar's button shows. */
+export type BarState = 'idle' | 'pending' | 'confirmed' | 'failed';
+
+/**
+ * What the bar's button shows, from the window's own sections, given the
+ * tasks the window has shown done or dropped (`seen`): the error colour for
+ * a send the node dropped, until the window shows it; orange while one is
+ * on its way; green once the last is done, until the window shows it; else
+ * neutral.
+ */
+export function barStateOf(
+  sections: Sections,
+  seen: readonly string[]
+): BarState {
+  const unseen = (record: TaskRecord) => !seen.includes(recordKey(record));
+  if (sections.dropped.some(unseen)) return 'failed';
+  if (sections.pending.length > 0) return 'pending';
+  if (sections.done.some(unseen)) return 'confirmed';
+  return 'idle';
+}
+
+/** The tasks the window shows done or dropped now (barStateOf's `seen`). */
+export function settledKeys(sections: Sections) {
+  return [...sections.dropped, ...sections.done].map(recordKey);
+}
+
 /** One fact of the transaction, for a label and value row. */
 export type DetailRow =
   | { id: 'type'; coreType: string }

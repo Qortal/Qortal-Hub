@@ -2002,6 +2002,11 @@
   "trades_count": "Trocas ({{count}})",
   "tutorial": "tutorial",
   "tx_window": {
+    "bar": {
+      "confirmed": "transações em andamento: todas confirmadas",
+      "failed": "transações em andamento: uma não foi concluída",
+      "pending": "transações em andamento: a caminho"
+    },
     "copy_failed": "não foi possível copiar",
     "copy_signature": "copiar assinatura",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "estado",
       "type": "tipo"
     },
+    "empty": "ainda não há transações",
     "pending_count_one": "{{count}} a caminho",
     "pending_count_other": "{{count}} a caminho",
     "retry": "tentar novamente",

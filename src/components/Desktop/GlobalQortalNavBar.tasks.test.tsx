@@ -37,7 +37,7 @@ vi.mock('../Apps/AppsLauncher/useLauncherBookmarks', () => ({
   useLauncherBookmarks: () => ({ data: null, isReady: true }),
 }));
 
-const renderBar = (tasks: object[]) => {
+const renderBar = (tasks: object[], extState = 'authenticated') => {
   const store = createStore();
   store.set(userInfoAtom, { address: 'QViewer', name: 'Viewer' });
   store.set(txListAtom, tasks as never);
@@ -48,7 +48,7 @@ const renderBar = (tasks: object[]) => {
           desktopViewMode="apps"
           utilityNav={{
             desktopViewMode: 'apps',
-            extState: 'authenticated',
+            extState,
             isMainWindow: true,
             userInfo: { address: 'QViewer', name: 'Viewer' },
             onOpenSettings: vi.fn(),
@@ -75,8 +75,16 @@ describe('the ongoing transactions button in the bar', () => {
     expect(shown()).toBe(true);
   });
 
-  it('stays while its window is open with every task done, and goes once it closes', () => {
-    const store = renderBar([{ type: 'register-name', done: true }]);
+  it('is always there while signed in, also with no transactions', () => {
+    renderBar([]);
+    expect(shown()).toBe(true);
+  });
+
+  it('signed out, stays while its window is open with every task done, and goes once it closes', () => {
+    const store = renderBar(
+      [{ type: 'register-name', done: true }],
+      'not-authenticated'
+    );
     expect(shown()).toBe(false);
     act(() => store.set(taskWindowOpenAtom, true));
     expect(shown()).toBe(true);
@@ -89,7 +97,7 @@ describe('the bar and the transactions Hub sends', () => {
   it('puts each one the node takes on the task list, so its button shows', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const store = renderBar([]);
+      const store = renderBar([], 'not-authenticated');
       expect(shown()).toBe(false);
       act(() =>
         noteSentTransaction({

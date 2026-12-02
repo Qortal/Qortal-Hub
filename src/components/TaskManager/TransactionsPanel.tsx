@@ -7,7 +7,8 @@
  * status, block and confirmations, when it was sent, and its signature
  * with a copy button.
  * One opens at a time. The reads are TaskManager's (useTxChainStatus), so
- * they last while the window closes and opens again.
+ * a transaction found in a block stays so while the window closes and
+ * opens again.
  */
 import {
   useEffect,
@@ -342,6 +343,19 @@ export function TransactionsPanel({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 0.5 }}>
+        {records.length === 0 && (
+          <Typography
+            sx={{
+              color: theme.palette.text.secondary,
+              fontSize: '0.84rem',
+              px: 2,
+              py: 2.5,
+              textAlign: 'center',
+            }}
+          >
+            {t('core:tx_window.empty', cap)}
+          </Typography>
+        )}
         {section(t('core:tx_window.section.pending', cap), pending)}
         {section(t('core:tx_window.section.dropped', cap), dropped)}
         {section(t('core:tx_window.section.done', cap), done)}

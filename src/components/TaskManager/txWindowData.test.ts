@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  barStateOf,
   detailRowsOf,
   familyOf,
   readHeight,
   readTransaction,
   recordKey,
+  sectionsOf,
+  settledKeys,
   shortAddress,
   shortSignature,
   signatureOf,
   statusOf,
+  type ChainRead,
+  type TaskRecord,
 } from './txWindowData';
 
 const SIG = '2'.repeat(88);
@@ -322,5 +327,58 @@ describe('readHeight', () => {
       vi.fn(async () => new Response('not a number'))
     );
     await expect(readHeight('http://node.test')).resolves.toBeNull();
+  });
+});
+
+describe('barStateOf', () => {
+  const onItsWay = { signature: SIG, type: 'register-name', done: false };
+  const done = { ...onItsWay, done: true };
+  const next = { signature: '3'.repeat(88), type: 'joined-group', done: false };
+  const sections = (
+    records: TaskRecord[],
+    reads: Record<string, ChainRead> = {}
+  ) => sectionsOf(records, reads, 100);
+  /** What the window showed done or dropped when it opened or closed. */
+  const shown = (records: TaskRecord[]) => settledKeys(sections(records));
+
+  it('is neutral with no tasks, orange while one is on its way', () => {
+    expect(barStateOf(sections([]), [])).toBe('idle');
+    expect(barStateOf(sections([onItsWay]), [])).toBe('pending');
+    expect(barStateOf(sections([next, done]), shown([done]))).toBe('pending');
+  });
+
+  it('is green once the last is done, until the window has shown it', () => {
+    expect(barStateOf(sections([done]), [])).toBe('confirmed');
+    expect(barStateOf(sections([done]), shown([done]))).toBe('idle');
+    // Shown on its way, done since: green again.
+    expect(barStateOf(sections([done]), shown([onItsWay]))).toBe('confirmed');
+  });
+
+  it('shows one the node dropped, before one on its way, until the window has shown it', () => {
+    const dropped = { ...done, dropped: true };
+    expect(barStateOf(sections([next, dropped]), [])).toBe('failed');
+    expect(barStateOf(sections([next, dropped]), shown([dropped]))).toBe(
+      'pending'
+    );
+  });
+
+  it('files each task as the window does, by where the chain says it stands', () => {
+    // In a block before Hub's own check says so: done.
+    const inBlock: ChainRead = {
+      state: 'found',
+      tx: { signature: SIG, blockHeight: 90 },
+    };
+    expect(barStateOf(sections([onItsWay], { [SIG]: inBlock }), [])).toBe(
+      'confirmed'
+    );
+    // Called done by Hub while the node has it without a block: on its way.
+    const noBlock: ChainRead = { state: 'found', tx: { signature: SIG } };
+    expect(barStateOf(sections([done], { [SIG]: noBlock }), [])).toBe(
+      'pending'
+    );
+    // A dropped send the node has after all is on its way again.
+    expect(
+      barStateOf(sections([{ ...done, dropped: true }], { [SIG]: noBlock }), [])
+    ).toBe('pending');
   });
 });

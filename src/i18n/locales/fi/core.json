@@ -2002,6 +2002,11 @@
   "trades_count": "Kaupat ({{count}})",
   "tutorial": "opas",
   "tx_window": {
+    "bar": {
+      "confirmed": "käynnissä olevat tapahtumat: kaikki vahvistettu",
+      "failed": "käynnissä olevat tapahtumat: yksi ei mennyt läpi",
+      "pending": "käynnissä olevat tapahtumat: matkalla"
+    },
     "copy_failed": "kopiointi epäonnistui",
     "copy_signature": "kopioi allekirjoitus",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "tila",
       "type": "tyyppi"
     },
+    "empty": "ei vielä tapahtumia",
     "pending_count_one": "{{count}} matkalla",
     "pending_count_other": "{{count}} matkalla",
     "retry": "yritä uudelleen",

@@ -2002,6 +2002,11 @@
   "trades_count": "Trades ({{count}})",
   "tutorial": "Tutorial",
   "tx_window": {
+    "bar": {
+      "confirmed": "laufende Transaktionen: alle bestätigt",
+      "failed": "laufende Transaktionen: eine ist nicht durchgegangen",
+      "pending": "laufende Transaktionen: unterwegs"
+    },
     "copy_failed": "konnte nicht kopiert werden",
     "copy_signature": "Signatur kopieren",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "Stand",
       "type": "Art"
     },
+    "empty": "noch keine Transaktionen",
     "pending_count_one": "{{count}} unterwegs",
     "pending_count_other": "{{count}} unterwegs",
     "retry": "erneut versuchen",

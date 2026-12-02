@@ -2002,6 +2002,11 @@
   "trades_count": "交易 ({{count}})",
   "tutorial": "教程",
   "tx_window": {
+    "bar": {
+      "confirmed": "正在进行的交易：全部已确认",
+      "failed": "正在进行的交易：有一笔未成功",
+      "pending": "正在进行的交易：处理中"
+    },
     "copy_failed": "无法复制",
     "copy_signature": "复制签名",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "状态",
       "type": "类型"
     },
+    "empty": "暂无交易",
     "pending_count_one": "{{count}}笔处理中",
     "pending_count_other": "{{count}}笔处理中",
     "retry": "重试",

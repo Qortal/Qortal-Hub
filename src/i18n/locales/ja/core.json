@@ -2002,6 +2002,11 @@
   "trades_count": "取引 ({{count}})",
   "tutorial": "チュートリアル",
   "tx_window": {
+    "bar": {
+      "confirmed": "継続中の取引：すべて承認済み",
+      "failed": "継続中の取引：1件が完了しませんでした",
+      "pending": "継続中の取引：処理中"
+    },
     "copy_failed": "コピーできませんでした",
     "copy_signature": "署名をコピー",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "状態",
       "type": "種類"
     },
+    "empty": "まだ取引はありません",
     "pending_count_one": "{{count}}件処理中",
     "pending_count_other": "{{count}}件処理中",
     "retry": "再試行",

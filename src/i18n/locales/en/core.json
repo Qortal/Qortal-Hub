@@ -2002,6 +2002,11 @@
   "trades_count": "Trades ({{count}})",
   "tutorial": "tutorial",
   "tx_window": {
+    "bar": {
+      "confirmed": "ongoing transactions: all confirmed",
+      "failed": "ongoing transactions: one didn't go through",
+      "pending": "ongoing transactions: on their way"
+    },
     "copy_failed": "couldn't copy",
     "copy_signature": "copy signature",
     "detail": {
@@ -2023,6 +2028,7 @@
       "status": "status",
       "type": "type"
     },
+    "empty": "no transactions yet",
     "pending_count_one": "{{count}} on its way",
     "pending_count_other": "{{count}} on their way",
     "retry": "try again",
