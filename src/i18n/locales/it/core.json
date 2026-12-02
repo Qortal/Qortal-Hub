@@ -2037,6 +2037,7 @@
       "dropped": "scartate",
       "pending": "in arrivo"
     },
+    "see_in_explorer": "vedi in Explorer",
     "sent": {
       "payment": "pagamento di {{amount}} QORT a {{recipient}}",
       "poll": "nuovo sondaggio {{poll}}",

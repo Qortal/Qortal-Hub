@@ -2037,6 +2037,7 @@
       "dropped": "已丢弃",
       "pending": "处理中"
     },
+    "see_in_explorer": "在区块浏览器中查看",
     "sent": {
       "payment": "向{{recipient}}支付{{amount}} QORT",
       "poll": "新投票{{poll}}",

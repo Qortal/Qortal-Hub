@@ -2037,6 +2037,7 @@
       "dropped": "verworfen",
       "pending": "unterwegs"
     },
+    "see_in_explorer": "im Explorer ansehen",
     "sent": {
       "payment": "Zahlung von {{amount}} QORT an {{recipient}}",
       "poll": "neue Umfrage {{poll}}",

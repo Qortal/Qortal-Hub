@@ -37,6 +37,7 @@ import {
 import { SENT_KIND } from './txWindowData';
 import { taskWindowOpenAtom } from './taskWindowState';
 import { CHAIN_STATUS_INTERVAL_MS } from './useTxChainStatus';
+import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 
 const SIG_NAME = '2'.repeat(88);
 const SIG_GROUP = '3'.repeat(88);
@@ -1114,6 +1115,43 @@ describe('the bar’s button', () => {
       expect(getComputedStyle(icon).animation).toBe('none');
     } finally {
       delete document.documentElement.dataset.hubUiAnimations;
+    }
+  });
+});
+
+describe('See in Explorer', () => {
+  it('opens each transaction with a signature in the Explorer, and closes the window', async () => {
+    node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
+    const opened: unknown[] = [];
+    const listener = (event: Event) =>
+      opened.push((event as CustomEvent).detail);
+    subscribeToEvent('openUserLookupDrawer', listener);
+    try {
+      renderTasks([
+        nameRecord,
+        groupRecord,
+        {
+          type: 'joining-group',
+          label: 'Joining group Third',
+          done: false,
+          groupId: 9,
+        },
+      ]);
+      const dialog = openWindow();
+      // Only the rows with a signature: one still on its way to the node has none.
+      const buttons = within(dialog).getAllByRole('button', {
+        name: 'See in Explorer',
+      });
+      expect(buttons).toHaveLength(2);
+
+      const row = rowButton(dialog, 'Joined group Second').parentElement!;
+      fireEvent.click(
+        within(row).getByRole('button', { name: 'See in Explorer' })
+      );
+      expect(opened).toEqual([{ addressOrName: SIG_GROUP }]);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    } finally {
+      unsubscribeFromEvent('openUserLookupDrawer', listener);
     }
   });
 });

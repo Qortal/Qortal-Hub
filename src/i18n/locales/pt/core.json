@@ -2037,6 +2037,7 @@
       "dropped": "descartadas",
       "pending": "a caminho"
     },
+    "see_in_explorer": "ver no Explorador",
     "sent": {
       "payment": "pagamento de {{amount}} QORT para {{recipient}}",
       "poll": "nova enquete {{poll}}",

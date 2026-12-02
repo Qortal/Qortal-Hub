@@ -2037,6 +2037,7 @@
       "dropped": "hüljatud",
       "pending": "teel"
     },
+    "see_in_explorer": "vaata Exploreris",
     "sent": {
       "payment": "makse {{amount}} QORT saajale {{recipient}}",
       "poll": "uus küsitlus {{poll}}",

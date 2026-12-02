@@ -2037,6 +2037,7 @@
       "dropped": "破棄",
       "pending": "処理中"
     },
+    "see_in_explorer": "エクスプローラーで表示",
     "sent": {
       "payment": "{{recipient}}への{{amount}} QORTの支払い",
       "poll": "新しいアンケート{{poll}}",

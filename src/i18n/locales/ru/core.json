@@ -2063,6 +2063,7 @@
       "dropped": "отброшено",
       "pending": "в пути"
     },
+    "see_in_explorer": "открыть в обозревателе",
     "sent": {
       "payment": "платёж {{amount}} QORT получателю {{recipient}}",
       "poll": "новый опрос {{poll}}",

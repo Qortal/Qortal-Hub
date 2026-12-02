@@ -2037,6 +2037,7 @@
       "dropped": "dropped",
       "pending": "on their way"
     },
+    "see_in_explorer": "see in Explorer",
     "sent": {
       "payment": "payment of {{amount}} QORT to {{recipient}}",
       "poll": "new poll {{poll}}",

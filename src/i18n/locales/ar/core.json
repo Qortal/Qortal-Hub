@@ -2085,6 +2085,7 @@
       "dropped": "أسقطها النود",
       "pending": "في الطريق"
     },
+    "see_in_explorer": "عرض في المستكشف",
     "sent": {
       "payment": "دفعة {{amount}} QORT إلى {{recipient}}",
       "poll": "استطلاع جديد {{poll}}",

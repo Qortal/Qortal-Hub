@@ -6,9 +6,10 @@
  * own facts (amount, share, recipient, group, name, QDN resource), fee,
  * status, block and confirmations, when it was sent, and its signature
  * with a copy button.
- * One opens at a time. The reads are TaskManager's (useTxChainStatus), so
- * a transaction found in a block stays so while the window closes and
- * opens again.
+ * One opens at a time. A row with a signature has a button that opens the
+ * transaction in Hub's Explorer and closes the window. The reads are
+ * TaskManager's (useTxChainStatus), so a transaction found in a block
+ * stays so while the window closes and opens again.
  */
 import {
   useEffect,
@@ -39,12 +40,14 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import PendingIcon from '@mui/icons-material/Pending';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SwapHorizOutlinedIcon from '@mui/icons-material/SwapHorizOutlined';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { useTranslation } from 'react-i18next';
+import { executeEvent } from '../../utils/events';
 import {
   metricLabelSx,
   metricRowSx,
@@ -194,6 +197,13 @@ export function TransactionsPanel({
   } | null>(null);
   const now = useNow();
 
+  // The Explorer opens a transaction for its signature, sent as User
+  // search's address or name.
+  const seeInExplorer = (signature: string) => {
+    executeEvent('openUserLookupDrawer', { addressOrName: signature });
+    onClose();
+  };
+
   const records = (txList || []).filter(Boolean);
   // Sections by where the transaction stands, so they agree with its status.
   const { pending, dropped, done } = sectionsOf(records, reads, height);
@@ -234,6 +244,7 @@ export function TransactionsPanel({
               now={now}
               read={read}
               record={record}
+              onExplore={signature ? () => seeInExplorer(signature) : undefined}
               onRetry={onRetry}
               onToggle={() =>
                 setOpen(
@@ -372,6 +383,8 @@ interface TxRowProps {
   expanded: boolean;
   onToggle: () => void;
   onRetry: () => void;
+  /** Opens it in the Explorer: only a row with a signature has one. */
+  onExplore?: () => void;
 }
 
 function TxRow({
@@ -382,8 +395,10 @@ function TxRow({
   expanded,
   onToggle,
   onRetry,
+  onExplore,
 }: TxRowProps) {
   const theme = useTheme();
+  const { t } = useTranslation(['core']);
   const formats = useFormats();
   const statusWords = useStatusWords();
   const id = useId();
@@ -399,13 +414,12 @@ function TxRow({
   const sentAt = Number(tx?.timestamp ?? record.timestamp);
   const isDark = theme.palette.mode === 'dark';
 
+  const explorerLabel = t('core:tx_window.see_in_explorer', cap);
+
   return (
     <Box sx={{ px: 1 }}>
-      <ButtonBase
-        aria-controls={`${id}-details`}
-        aria-expanded={expanded}
-        id={`${id}-row`}
-        onClick={onToggle}
+      {/* The row's ground holds its button and the Explorer's beside it. */}
+      <Box
         sx={{
           alignItems: 'flex-start',
           backgroundColor: expanded
@@ -417,72 +431,108 @@ function TxRow({
             : 'transparent',
           borderRadius: '10px',
           display: 'flex',
-          gap: 1.25,
-          px: 1,
-          py: 1,
-          textAlign: 'left',
-          width: '100%',
           '&:hover': {
             backgroundColor: expanded
               ? alpha(theme.palette.primary.main, isDark ? 0.13 : 0.08)
               : alpha(theme.palette.text.primary, isDark ? 0.05 : 0.04),
           },
-          '&.Mui-focusVisible': {
-            outline: `2px solid ${theme.palette.primary.main}`,
-            outlineOffset: -2,
-          },
         }}
       >
-        <Box aria-hidden sx={familyCircleSx(theme, family)}>
-          <Icon />
-        </Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            sx={{
-              color: theme.palette.text.primary,
-              fontSize: '0.86rem',
-              fontWeight: 600,
-              lineHeight: 1.35,
-              overflowWrap: 'anywhere',
-            }}
-          >
-            {label}
-          </Typography>
-          <Typography
-            component="div"
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              fontSize: '0.76rem',
-              gap: 0.75,
-              mt: 0.25,
-            }}
-          >
-            <Box component="span" sx={{ color: statusColor(theme, status) }}>
-              {statusWords(status)}
-            </Box>
-            {Number.isFinite(sentAt) && sentAt > 0 && (
-              <Box
-                component="span"
-                sx={{ color: alpha(theme.palette.text.secondary, 0.8) }}
-              >
-                {formats.ago(sentAt, now)}
-              </Box>
-            )}
-          </Typography>
-        </Box>
-        <ExpandMoreRoundedIcon
-          aria-hidden
+        <ButtonBase
+          aria-controls={`${id}-details`}
+          aria-expanded={expanded}
+          id={`${id}-row`}
+          onClick={onToggle}
           sx={{
-            color: theme.palette.text.secondary,
-            flexShrink: 0,
-            fontSize: 20,
-            mt: 0.75,
-            transform: expanded ? 'rotate(180deg)' : 'none',
-            transition: 'transform 0.18s ease',
+            alignItems: 'flex-start',
+            borderRadius: '10px',
+            display: 'flex',
+            flex: 1,
+            gap: 1.25,
+            minWidth: 0,
+            px: 1,
+            py: 1,
+            textAlign: 'left',
+            '&.Mui-focusVisible': {
+              outline: `2px solid ${theme.palette.primary.main}`,
+              outlineOffset: -2,
+            },
           }}
-        />
-      </ButtonBase>
+        >
+          <Box aria-hidden sx={familyCircleSx(theme, family)}>
+            <Icon />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography
+              sx={{
+                color: theme.palette.text.primary,
+                fontSize: '0.86rem',
+                fontWeight: 600,
+                lineHeight: 1.35,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {label}
+            </Typography>
+            <Typography
+              component="div"
+              sx={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                fontSize: '0.76rem',
+                gap: 0.75,
+                mt: 0.25,
+              }}
+            >
+              <Box component="span" sx={{ color: statusColor(theme, status) }}>
+                {statusWords(status)}
+              </Box>
+              {Number.isFinite(sentAt) && sentAt > 0 && (
+                <Box
+                  component="span"
+                  sx={{ color: alpha(theme.palette.text.secondary, 0.8) }}
+                >
+                  {formats.ago(sentAt, now)}
+                </Box>
+              )}
+            </Typography>
+          </Box>
+          <ExpandMoreRoundedIcon
+            aria-hidden
+            sx={{
+              color: theme.palette.text.secondary,
+              flexShrink: 0,
+              fontSize: 20,
+              mt: 0.75,
+              transform: expanded ? 'rotate(180deg)' : 'none',
+              transition: 'transform 0.18s ease',
+            }}
+          />
+        </ButtonBase>
+        {onExplore && (
+          <Tooltip
+            arrow
+            disableInteractive
+            placement="left"
+            title={explorerLabel}
+          >
+            <IconButton
+              aria-label={explorerLabel}
+              size="small"
+              sx={{
+                color: theme.palette.text.secondary,
+                flexShrink: 0,
+                mr: 0.5,
+                mt: 1,
+                '&:hover': { color: theme.palette.primary.main },
+              }}
+              onClick={onExplore}
+            >
+              <OpenInNewRoundedIcon sx={{ fontSize: 17 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
       <Collapse in={expanded} unmountOnExit>
         <TxDetails
           id={`${id}-details`}

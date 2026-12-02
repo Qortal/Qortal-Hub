@@ -2037,6 +2037,7 @@
       "dropped": "hylätyt",
       "pending": "matkalla"
     },
+    "see_in_explorer": "näytä lohkoketjuselaimessa",
     "sent": {
       "payment": "{{amount}} QORT:n maksu vastaanottajalle {{recipient}}",
       "poll": "uusi kysely {{poll}}",
