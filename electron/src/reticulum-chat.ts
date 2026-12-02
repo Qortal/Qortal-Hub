@@ -11691,8 +11691,10 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Members' Hubs a notice goes to directly: Hubs known by their account
    * leases whose account Core lists as a member (an admin, for the admin
-   * key), and this account's other Hubs. Newest leases first, bounded. Core is
-   * asked about many accounts at once where it can be (one question per
+   * key), and this account's other Hubs. Newest leases first, each account's
+   * newest Hub before any account's next one (one account's many Hubs can't
+   * take every place), each Hub once, bounded. Core is asked about many
+   * accounts at once where it can be (one question per
    * RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH accounts), else one
    * by one for fewer. No Core answer, no direct send: the routed copy still
    * goes.
@@ -11758,13 +11760,27 @@ export class ReticulumChatManager extends EventEmitter {
         });
       }
     }
+    const lists = addresses
+      .filter((address) => accepted.has(address))
+      .map((address) => hashesByAddress.get(address) ?? []);
     const peers: string[] = [];
-    for (const address of addresses) {
-      if (accepted.has(address)) {
-        peers.push(...(hashesByAddress.get(address) ?? []));
+    const taken = new Set<string>();
+    for (
+      let round = 0;
+      peers.length < RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS &&
+      lists.some((hashes) => round < hashes.length);
+      round++
+    ) {
+      for (const hashes of lists) {
+        const hash = hashes[round];
+        if (!hash || taken.has(hash)) continue;
+        taken.add(hash);
+        peers.push(hash);
+        if (peers.length >= RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS)
+          break;
       }
     }
-    return peers.slice(0, RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS);
+    return peers;
   }
 
   /** Route-independent: the same notice through two relays is one notice. */
