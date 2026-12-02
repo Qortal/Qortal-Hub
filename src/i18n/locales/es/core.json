@@ -2028,6 +2028,7 @@
     "retry": "reintentar",
     "section": {
       "done": "hechas",
+      "dropped": "descartadas",
       "pending": "en camino"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "firma copiada",
     "status": {
       "checking": "consultando al nodo…",
+      "dropped": "descartada por el nodo: nunca llegó a un bloque",
       "failed": "no se pudo leer del nodo",
       "in_block": "en el bloque {{height}}",
       "in_block_confirmations_one": "en el bloque {{height}} · {{count}} confirmación",

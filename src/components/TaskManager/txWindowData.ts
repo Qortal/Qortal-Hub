@@ -47,6 +47,7 @@ export type TxStatus =
   | { kind: 'checking' }
   | { kind: 'failed' }
   | { kind: 'unknown' }
+  | { kind: 'dropped' }
   | { kind: 'waiting' }
   | { kind: 'confirmed'; blockHeight: number; confirmations: number | null };
 
@@ -171,7 +172,9 @@ export const CORE_TYPE_KEY: Record<string, string> = {
 /**
  * Where the transaction stands. No signature: still on its way to the node.
  * A failed read never reads as "unknown": only the node's own answer says
- * it doesn't know the transaction.
+ * it doesn't know the transaction. A send Hub found dropped (the node no
+ * longer knew it long after it was sent) stays dropped unless the node has
+ * it after all.
  */
 export function statusOf(
   record: TaskRecord,
@@ -179,6 +182,7 @@ export function statusOf(
   height: number | null
 ): TxStatus {
   if (!signatureOf(record)) return { kind: 'sending' };
+  if (record?.dropped && read?.state !== 'found') return { kind: 'dropped' };
   if (!read) return { kind: 'checking' };
   if (read.state === 'failed') return { kind: 'failed' };
   if (read.state === 'unknown') return { kind: 'unknown' };
@@ -205,9 +209,11 @@ export function isSettled(record: TaskRecord, status: TxStatus) {
 }
 
 /**
- * The window's sections: the records on their way and the ones done, each
- * by where its transaction stands (isSettled). The window's header and the
- * bar's button both go by them, so they never disagree.
+ * The window's sections: the records on their way, the sends the node
+ * dropped (they never reached a block, so they never happened), and the
+ * ones done, each by where its transaction stands (isSettled). The
+ * window's header and the bar's button both go by them, so they never
+ * disagree.
  */
 export function sectionsOf(
   records: TaskRecord[],
@@ -215,6 +221,7 @@ export function sectionsOf(
   height: number | null
 ) {
   const pending: TaskRecord[] = [];
+  const dropped: TaskRecord[] = [];
   const done: TaskRecord[] = [];
   for (const record of (records || []).filter(Boolean)) {
     const signature = signatureOf(record);
@@ -223,9 +230,10 @@ export function sectionsOf(
       signature ? reads[signature] : undefined,
       height
     );
-    (isSettled(record, status) ? done : pending).push(record);
+    if (status.kind === 'dropped') dropped.push(record);
+    else (isSettled(record, status) ? done : pending).push(record);
   }
-  return { pending, done };
+  return { pending, dropped, done };
 }
 
 /** One fact of the transaction, for a label and value row. */

@@ -2028,6 +2028,7 @@
     "retry": "yritä uudelleen",
     "section": {
       "done": "valmiit",
+      "dropped": "hylätyt",
       "pending": "matkalla"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "allekirjoitus kopioitu",
     "status": {
       "checking": "tarkistetaan solmulta…",
+      "dropped": "solmu hylkäsi sen: se ei koskaan päätynyt lohkoon",
       "failed": "solmulta ei saatu luettua",
       "in_block": "lohkossa {{height}}",
       "in_block_confirmations_one": "lohkossa {{height}} · {{count}} vahvistus",

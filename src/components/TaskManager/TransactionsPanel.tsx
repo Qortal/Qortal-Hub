@@ -1,10 +1,11 @@
 /**
- * The ongoing transactions window: Hub's task records (`txListAtom`) in two
- * sections, the ones on their way and the ones done, each with its kind's
- * icon, its label and where it stands on the chain. A click opens its
- * details under it: the transaction's type, its own facts (amount, share,
- * recipient, group, name, QDN resource), fee, status, block and
- * confirmations, when it was sent, and its signature with a copy button.
+ * The ongoing transactions window: Hub's task records (`txListAtom`) in
+ * sections, the ones on their way, the sends the node dropped and the ones
+ * done, each with its kind's icon, its label and where it stands on the
+ * chain. A click opens its details under it: the transaction's type, its
+ * own facts (amount, share, recipient, group, name, QDN resource), fee,
+ * status, block and confirmations, when it was sent, and its signature
+ * with a copy button.
  * One opens at a time. The reads are TaskManager's (useTxChainStatus), so
  * they last while the window closes and opens again.
  */
@@ -33,6 +34,7 @@ import BoltOutlinedIcon from '@mui/icons-material/BoltOutlined';
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
@@ -150,6 +152,8 @@ function useStatusWords() {
         return t('core:tx_window.status.failed', cap);
       case 'unknown':
         return t('core:tx_window.status.unknown', cap);
+      case 'dropped':
+        return t('core:tx_window.status.dropped', cap);
       case 'waiting':
         return t('core:tx_window.status.waiting', cap);
       case 'confirmed': {
@@ -191,7 +195,7 @@ export function TransactionsPanel({
 
   const records = (txList || []).filter(Boolean);
   // Sections by where the transaction stands, so they agree with its status.
-  const { pending, done } = sectionsOf(records, reads, height);
+  const { pending, dropped, done } = sectionsOf(records, reads, height);
 
   // The open row. A group join's record is replaced by the signed one once
   // the node answers: its details stay open on the record that took its place.
@@ -283,6 +287,12 @@ export function TransactionsPanel({
         >
           {pending.length > 0 ? (
             <PendingIcon fontSize="small" />
+          ) : dropped.length > 0 ? (
+            // A send that never happened: never the done check mark.
+            <ErrorOutlineIcon
+              fontSize="small"
+              sx={{ color: statusColor(theme, { kind: 'dropped' }) }}
+            />
           ) : (
             <TaskAltIcon fontSize="small" />
           )}
@@ -333,6 +343,7 @@ export function TransactionsPanel({
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 0.5 }}>
         {section(t('core:tx_window.section.pending', cap), pending)}
+        {section(t('core:tx_window.section.dropped', cap), dropped)}
         {section(t('core:tx_window.section.done', cap), done)}
       </Box>
     </Box>

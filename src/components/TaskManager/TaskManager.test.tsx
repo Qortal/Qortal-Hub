@@ -983,6 +983,60 @@ describe('a transaction Hub only knows as sent', () => {
     expect(doneOf(store)).toBe(true);
   });
 
+  it('is filed apart from Done, never with the check mark, once the node dropped it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    const store = renderTasks([sent()]);
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
+      );
+    });
+    expect(doneOf(store)).toBe(true);
+    // A payment that never happened is not done.
+    expect(within(dialog).queryByRole('heading', { name: 'Done' })).toBeNull();
+    expect(
+      within(sectionOf(dialog, 'Dropped')).getByText(
+        'Dropped by the node: it never reached a block'
+      )
+    ).toBeTruthy();
+    // Neither the window's header nor the bar's button.
+    expect(screen.queryByTestId('TaskAltIcon')).toBeNull();
+    expect(
+      within(
+        screen.getByRole('button', { name: 'Ongoing transactions' })
+      ).getByTestId('ErrorOutlineIcon')
+    ).toBeTruthy();
+  });
+
+  it('opens the window when the node dropped it, also as the last task', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    const store = renderTasks([sent()]);
+    await screen.findByRole('dialog');
+    await closeWindow();
+    // The bar keeps the button while the window is open: it has to be open
+    // by the time the list says the last task is done.
+    let openWhenDone: boolean | null = null;
+    store.sub(txListAtom, () => {
+      if (doneOf(store) && openWhenDone === null)
+        openWhenDone = store.get(taskWindowOpenAtom);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
+      );
+    });
+    expect(openWhenDone).toBe(true);
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(sectionOf(dialog, 'Dropped')).getByText(
+        'Payment of 5 QORT to QRRRRR…RRRRR'
+      )
+    ).toBeTruthy();
+  });
+
   it('waits as long for one whose answer said nothing of when it was sent', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = {};

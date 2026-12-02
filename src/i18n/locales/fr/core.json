@@ -2028,6 +2028,7 @@
     "retry": "réessayer",
     "section": {
       "done": "terminées",
+      "dropped": "abandonnées",
       "pending": "en route"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "signature copiée",
     "status": {
       "checking": "vérification auprès du nœud…",
+      "dropped": "abandonnée par le nœud : elle n’est jamais entrée dans un bloc",
       "failed": "lecture impossible depuis le nœud",
       "in_block": "dans le bloc {{height}}",
       "in_block_confirmations_one": "dans le bloc {{height}} · {{count}} confirmation",

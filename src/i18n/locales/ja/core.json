@@ -2028,6 +2028,7 @@
     "retry": "再試行",
     "section": {
       "done": "完了",
+      "dropped": "破棄",
       "pending": "処理中"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "署名をコピーしました",
     "status": {
       "checking": "ノードに確認中…",
+      "dropped": "ノードが破棄しました：ブロックに入りませんでした",
       "failed": "ノードから読み取れませんでした",
       "in_block": "ブロック{{height}}に記録",
       "in_block_confirmations_one": "ブロック{{height}}に記録・承認{{count}}件",

@@ -79,6 +79,7 @@ export function statusColor(theme: Theme, status: TxStatus): string {
       return toneOf(theme, 'active').accent;
     case 'failed':
     case 'unknown':
+    case 'dropped':
       return toneOf(theme, 'inactive').accent;
     case 'checking':
       return theme.palette.text.secondary;

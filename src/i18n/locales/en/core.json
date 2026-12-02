@@ -2028,6 +2028,7 @@
     "retry": "try again",
     "section": {
       "done": "done",
+      "dropped": "dropped",
       "pending": "on their way"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "signature copied",
     "status": {
       "checking": "checking with the node…",
+      "dropped": "dropped by the node: it never reached a block",
       "failed": "couldn't read it from the node",
       "in_block": "in block {{height}}",
       "in_block_confirmations_one": "in block {{height}} · {{count}} confirmation",

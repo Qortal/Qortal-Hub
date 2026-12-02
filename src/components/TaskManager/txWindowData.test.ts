@@ -81,6 +81,20 @@ describe('statusOf', () => {
     });
   });
 
+  it('keeps a send Hub found dropped as dropped, unless the node has it', () => {
+    const dropped = { signature: SIG, dropped: true, done: true };
+    expect(statusOf(dropped, undefined, 100)).toEqual({ kind: 'dropped' });
+    expect(statusOf(dropped, { state: 'unknown' }, 100)).toEqual({
+      kind: 'dropped',
+    });
+    expect(statusOf(dropped, { state: 'failed' }, 100)).toEqual({
+      kind: 'dropped',
+    });
+    expect(
+      statusOf(dropped, { state: 'found', tx: { signature: SIG } }, 100)
+    ).toEqual({ kind: 'waiting' });
+  });
+
   it('waits while the transaction has no block', () => {
     expect(
       statusOf(record, { state: 'found', tx: { signature: SIG } }, 100)

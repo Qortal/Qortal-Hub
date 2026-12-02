@@ -13,6 +13,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import PendingIcon from '@mui/icons-material/Pending';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { getBaseApiReact } from '../../App';
@@ -35,6 +36,7 @@ import {
   signatureOf,
 } from './txWindowData';
 import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
+import { statusColor } from './txWindowLook';
 import { useTxChainStatus } from './useTxChainStatus';
 
 /** How often a sent transaction is checked for its block. */
@@ -127,7 +129,8 @@ export const TaskManager = ({
 
   /**
    * A sent transaction (useSentTransactions) is done once it is in a block,
-   * or when the node no longer knows it long after it was sent (dropped).
+   * or when the node no longer knows it long after it was sent: dropped, so
+   * it never happened. A drop opens the window, so it doesn't pass unseen.
    */
   const watchUntilInBlock = (record: Record<string, any>) => {
     const signature = record.signature;
@@ -146,11 +149,19 @@ export const TaskManager = ({
         if ((read.state === 'found' && read.tx.blockHeight) || dropped) {
           clearInterval(intervals.current[signature]);
           delete intervals.current[signature];
+          if (dropped) {
+            // Open before the list says it is done, so the bar keeps the
+            // button and its window even when this was the last task.
+            setTaskWindowOpen(true);
+            setWindowOpen(true);
+          }
           setTxList((current) =>
             current.map((candidate) =>
               candidate?.type === SENT_KIND &&
               candidate?.signature === signature
-                ? { ...candidate, done: true }
+                ? dropped
+                  ? { ...candidate, done: true, dropped: true }
+                  : { ...candidate, done: true }
                 : candidate
             )
           );
@@ -441,9 +452,10 @@ export const TaskManager = ({
     return null;
   // The button says what the window's header says: a transaction in a block
   // counts as done even before Hub's own check says so, and one waiting for
-  // a block as on its way.
-  const onItsWay =
-    sectionsOf(txList, chain.reads, chain.height).pending.length > 0;
+  // a block as on its way. A dropped send is never shown as done.
+  const sections = sectionsOf(txList, chain.reads, chain.height);
+  const onItsWay = sections.pending.length > 0;
+  const anyDropped = sections.dropped.length > 0;
 
   const triggerButton = (
     <IconButton
@@ -461,7 +473,9 @@ export const TaskManager = ({
       sx={{
         color: onItsWay
           ? theme.palette.primary.light
-          : theme.palette.text.secondary,
+          : anyDropped
+            ? statusColor(theme, { kind: 'dropped' })
+            : theme.palette.text.secondary,
         '&.MuiIconButton-root': {
           width: 26,
           height: 26,
@@ -471,6 +485,8 @@ export const TaskManager = ({
     >
       {onItsWay ? (
         <PendingIcon sx={iconSx || undefined} />
+      ) : anyDropped ? (
+        <ErrorOutlineIcon sx={iconSx || undefined} />
       ) : (
         <TaskAltIcon sx={iconSx || undefined} />
       )}

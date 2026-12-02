@@ -2076,6 +2076,7 @@
     "retry": "إعادة المحاولة",
     "section": {
       "done": "مكتملة",
+      "dropped": "أسقطها النود",
       "pending": "في الطريق"
     },
     "sent": {
@@ -2090,6 +2091,7 @@
     "signature_copied": "تم نسخ التوقيع",
     "status": {
       "checking": "جارٍ السؤال من النود…",
+      "dropped": "أسقطها النود: لم تصل إلى أي كتلة",
       "failed": "تعذّرت القراءة من النود",
       "in_block": "في الكتلة {{height}}",
       "in_block_confirmations_few": "في الكتلة {{height}} · {{count}} تأكيدات",

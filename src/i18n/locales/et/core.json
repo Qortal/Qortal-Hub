@@ -2028,6 +2028,7 @@
     "retry": "proovi uuesti",
     "section": {
       "done": "valmis",
+      "dropped": "hüljatud",
       "pending": "teel"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "allkiri kopeeritud",
     "status": {
       "checking": "küsin sõlmelt…",
+      "dropped": "sõlm hülgas selle: see ei jõudnud kunagi plokki",
       "failed": "sõlmest ei õnnestunud lugeda",
       "in_block": "plokis {{height}}",
       "in_block_confirmations_one": "plokis {{height}} · {{count}} kinnitus",

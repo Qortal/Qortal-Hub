@@ -2028,6 +2028,7 @@
     "retry": "重试",
     "section": {
       "done": "已完成",
+      "dropped": "已丢弃",
       "pending": "处理中"
     },
     "sent": {
@@ -2042,6 +2043,7 @@
     "signature_copied": "签名已复制",
     "status": {
       "checking": "正在向节点查询…",
+      "dropped": "已被节点丢弃：从未进入区块",
       "failed": "无法从节点读取",
       "in_block": "已进入区块{{height}}",
       "in_block_confirmations_one": "已进入区块{{height}}·{{count}}个确认",

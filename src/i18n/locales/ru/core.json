@@ -2054,6 +2054,7 @@
     "retry": "повторить",
     "section": {
       "done": "готово",
+      "dropped": "отброшено",
       "pending": "в пути"
     },
     "sent": {
@@ -2068,6 +2069,7 @@
     "signature_copied": "подпись скопирована",
     "status": {
       "checking": "проверка на узле…",
+      "dropped": "отброшена узлом: так и не попала в блок",
       "failed": "не удалось прочитать с узла",
       "in_block": "в блоке {{height}}",
       "in_block_confirmations_few": "в блоке {{height}} · {{count}} подтверждения",
