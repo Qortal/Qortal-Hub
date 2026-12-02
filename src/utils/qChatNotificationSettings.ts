@@ -1102,6 +1102,32 @@ export function groupHasMentionConsideringMute(
 }
 
 /**
+ * How many unread mentions of the user a group holds in the channels the
+ * badge counts (muted channels don't). Q-Chat's activity dashboard and Home's
+ * Group Activity show it next to their @, so they agree with the rail's @
+ * marker.
+ */
+export function getGroupMentionCountConsideringMute(
+  groupStore: GroupNotificationStore | undefined,
+  summary: any,
+  welcomeUnreadCount?: number,
+  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+): number {
+  if (
+    !groupHasUnreadConsideringMute(
+      groupStore,
+      summary,
+      welcomeUnreadCount,
+      fallback
+    )
+  ) {
+    return 0;
+  }
+  const { totalMention } = computeFilteredChannelCounts(groupStore, summary);
+  return Math.max(0, Number(totalMention) || 0);
+}
+
+/**
  * The number on the app's own badge (dock, taskbar): the sum of the numbers
  * the group badges show, so plain unread messages add nothing to it.
  *

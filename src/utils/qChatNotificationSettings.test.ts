@@ -21,6 +21,7 @@ import {
   groupHasUnreadConsideringMute,
   getAppBadgeCountConsideringMute,
   getGroupBadgeCountConsideringMute,
+  getGroupMentionCountConsideringMute,
   getGroupUnreadCountConsideringMute,
   groupHasMentionConsideringMute,
   needsNotificationMigration,
@@ -1336,6 +1337,79 @@ describe('groupHasMentionConsideringMute', () => {
         fallback
       )
     ).toBe(true);
+  });
+});
+
+describe('getGroupMentionCountConsideringMute', () => {
+  const summary = {
+    unreadCount: 6,
+    mentionCount: 3,
+    replyCount: 1,
+    hasUnreadMention: true,
+    channels: [
+      {
+        channelId: 'general',
+        unreadCount: 3,
+        mentionCount: 1,
+        replyCount: 1,
+        hasUnreadMention: true,
+      },
+      {
+        channelId: 'news',
+        unreadCount: 3,
+        mentionCount: 2,
+        hasUnreadMention: true,
+      },
+    ],
+  };
+
+  it("counts every channel's mentions when nothing is muted", () => {
+    expect(getGroupMentionCountConsideringMute({ channels: {} }, summary)).toBe(
+      3
+    );
+  });
+
+  it("leaves a muted channel's mentions out", () => {
+    const settings: GroupNotificationStore = {
+      channels: { news: { mutedUntil: null } },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(1);
+  });
+
+  it('counts them again once a timed mute has run out', () => {
+    const settings: GroupNotificationStore = {
+      channels: { news: { mutedUntil: Date.now() - 1_000 } },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(3);
+  });
+
+  it('is 0 when the only mentions are in muted channels', () => {
+    const settings: GroupNotificationStore = {
+      channels: {
+        general: { mutedUntil: null },
+        news: { mutedUntil: null },
+      },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(0);
+    expect(getGroupMentionCountConsideringMute(settings, undefined)).toBe(0);
+  });
+
+  it('agrees with the @ marker', () => {
+    for (const settings of [
+      { channels: {} },
+      { channels: { news: { mutedUntil: null } } },
+      { channels: { general: { mutedUntil: null } } },
+      {
+        channels: {
+          general: { mutedUntil: null },
+          news: { mutedUntil: null },
+        },
+      },
+    ] as GroupNotificationStore[]) {
+      expect(getGroupMentionCountConsideringMute(settings, summary) > 0).toBe(
+        groupHasMentionConsideringMute(settings, summary)
+      );
+    }
   });
 });
 
