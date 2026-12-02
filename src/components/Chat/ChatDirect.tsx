@@ -494,6 +494,14 @@ export const ChatDirect = ({
     setReticulumDmOutbox(next);
   };
   const reticulumDmOutboxReleasingRef = useRef(false);
+  // Whether this panel is open: its waiting messages go only while it is.
+  const reticulumDmOutboxOpenRef = useRef(false);
+  useEffect(() => {
+    reticulumDmOutboxOpenRef.current = true;
+    return () => {
+      reticulumDmOutboxOpenRef.current = false;
+    };
+  }, []);
   const hasInitializedWebsocket = useRef(false);
   const [chatReferences, setChatReferences] = useState({});
   const editorRef = useRef(null);
@@ -2902,11 +2910,17 @@ export const ChatDirect = ({
       // Always the oldest still waiting (also ones added during this run;
       // cancelled ones are gone from the outbox).
       for (let item = nextWaiting(); item; item = nextWaiting()) {
+        const sentId = item.id;
         const result = await publishReticulumDirectEvent({
           ...item.args,
           peerAddressOverride: peer,
           resolvePeerPublicKey: () => reticulumPeerPublicKeyFor(peer),
+          // Cancelled, or the panel closed, while this run waited: not sent.
+          stillWanted: () =>
+            reticulumDmOutboxOpenRef.current &&
+            reticulumDmOutboxRef.current.some((c) => c.id === sentId),
         });
+        if (result?.code === 'withdrawn') break;
         // Still no key, main can't answer, or Hub is locked: keep waiting.
         if (
           result?.success === false &&
@@ -2924,7 +2938,6 @@ export const ChatDirect = ({
         ) {
           reticulumPeerPublicKeysRef.current.delete(peer);
         }
-        const sentId = item.id;
         updateReticulumDmOutbox((current) =>
           current.filter((c) => c.id !== sentId)
         );
