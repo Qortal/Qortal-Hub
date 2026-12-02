@@ -60,7 +60,11 @@ vi.mock('../../Snackbar/Snackbar', () => ({
 }));
 
 import { AppInfo } from '../AppInfo';
-import { availableQappsAtom, hiddenAppsAtom } from '../../../atoms/appsAtoms';
+import {
+  availableQappsAtom,
+  hiddenAppsAtom,
+  shownAppPageAtom,
+} from '../../../atoms/appsAtoms';
 import { appKey } from '../AppPage/appHidden';
 import { userInfoAtom } from '../../../atoms/global';
 import { executeEvent } from '../../../utils/events';
@@ -68,6 +72,7 @@ import { savedHomeWidgetsAtom } from '../../HomeWidgets/homeWidgets';
 import { appReviewKey, replyPrefixOf } from '../AppPage/appPageIds';
 import { clearReviewRecordCache } from '../AppPage/useAppReviews';
 import { toLibraryWidget } from '../AppsLibrary/widgetLibrary';
+import { LauncherTabShownContext } from '../launcherTabs';
 
 const WIDGET = toLibraryWidget({
   name: 'Q-Weather',
@@ -170,6 +175,45 @@ afterEach(() => {
 });
 
 describe('a widget’s page', () => {
+  it('gives the top bar its own link, with the widget’s identifier, while on screen', async () => {
+    routes();
+    const { store, unmount } = renderPage();
+    expect(store.get(shownAppPageAtom)).toEqual({
+      service: 'APP',
+      name: 'Q-Weather',
+      identifier: 'go-widget-now',
+    });
+    await screen.findByText('4.5');
+    unmount();
+    expect(store.get(shownAppPageAtom)).toBeNull();
+  });
+
+  it('gives the top bar no link while its launcher tab is behind another', async () => {
+    routes();
+    const store = createStore();
+    store.set(userInfoAtom, { name: 'Me', address: 'QMe' });
+    const page = (isTabShown: boolean) => (
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <I18nextProvider i18n={i18n}>
+            <LauncherTabShownContext.Provider value={isTabShown}>
+              <AppInfo app={WIDGET} myName="Me" />
+            </LauncherTabShownContext.Provider>
+          </I18nextProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+    const { rerender } = render(page(false));
+    await screen.findByText('4.5');
+    expect(store.get(shownAppPageAtom)).toBeNull();
+    rerender(page(true));
+    expect(store.get(shownAppPageAtom)).toMatchObject({
+      identifier: 'go-widget-now',
+    });
+    rerender(page(false));
+    expect(store.get(shownAppPageAtom)).toBeNull();
+  });
+
   it('shows the widget, its own rating and its own reviews', async () => {
     routes();
     renderPage();
@@ -309,8 +353,10 @@ describe('a widget’s page', () => {
       updated: 1,
     });
     // Its own app is on the list too: no button to open what is open here.
-    renderPage(clock, [{ name: 'GO Clock', service: 'APP' }]);
+    const { store } = renderPage(clock, [{ name: 'GO Clock', service: 'APP' }]);
     expect(await screen.findByText('3.0')).toBeInTheDocument();
+    // The app's page link would open a page without Add to Home: none shows.
+    expect(store.get(shownAppPageAtom)).toBeNull();
     expect(screen.getByText('APP / GO Clock')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'home_widgets.open_app' })

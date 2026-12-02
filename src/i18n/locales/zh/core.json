@@ -2113,6 +2113,8 @@
   "widgets": {
     "add_to_home": "添加到首页",
     "added_to_home": "{{title}} 已添加到首页。",
+    "link_failed": "你的节点没有响应，因此暂时无法显示此小组件的页面。",
+    "link_loading": "正在查找此小组件…",
     "on_home": "已在首页",
     "qdn_resource": "QDN 资源",
     "remove_from_home": "从首页移除",

@@ -2113,6 +2113,8 @@
   "widgets": {
     "add_to_home": "ホームに追加",
     "added_to_home": "{{title}} をホームに追加しました。",
+    "link_failed": "ノードから応答がなかったため、このウィジェットのページはまだ表示できません。",
+    "link_loading": "このウィジェットを探しています…",
     "on_home": "ホームに追加済み",
     "qdn_resource": "QDNリソース",
     "remove_from_home": "ホームから削除",

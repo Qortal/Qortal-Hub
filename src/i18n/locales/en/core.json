@@ -2113,6 +2113,8 @@
   "widgets": {
     "add_to_home": "add to Home",
     "added_to_home": "{{title}} is on Home now.",
+    "link_failed": "your node didn't answer, so this widget's page can't show yet.",
+    "link_loading": "looking up this widget…",
     "on_home": "on Home",
     "qdn_resource": "QDN resource",
     "remove_from_home": "remove from Home",

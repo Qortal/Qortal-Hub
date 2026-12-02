@@ -9,9 +9,12 @@ import {
   buildAppOpenLink,
   buildAppPageLink,
   launcherTabLinkOptions,
+  openAppPage,
   openAppPageLink,
   parseAppPageLink,
   splitTextLinks,
+  appPageLinkFor,
+  WIDGET_LINK_KIND,
 } from './appPageLink';
 
 beforeEach(() => {
@@ -66,6 +69,143 @@ describe('page links', () => {
       data: { name: 'Q-Tube', service: 'APP' },
     });
     expect(openAppPageLink('qortal://APP/Q-Tube')).toBe(false);
+  });
+});
+
+describe('widget page links', () => {
+  it('build and read back with the widget’s identifier', () => {
+    const link = buildAppPageLink('APP', 'Publisher', 'go-widget-news');
+    expect(link).toBe(
+      'qortal://use-app-page/APP/Publisher?identifier=go-widget-news'
+    );
+    expect(parseAppPageLink(link)).toEqual({
+      service: 'APP',
+      name: 'Publisher',
+      identifier: 'go-widget-news',
+    });
+    expect(parseAppPageLink(`${link}.`)).toEqual({
+      service: 'APP',
+      name: 'Publisher',
+      identifier: 'go-widget-news',
+    });
+    expect(parseQortalLink(link)).toMatchObject({
+      kind: 'page',
+      identifier: 'go-widget-news',
+    });
+    // Core allows a space in an identifier: such a widget has a link too.
+    const spaced = buildAppPageLink('APP', 'Publisher', 'go-widget news');
+    expect(parseAppPageLink(spaced)).toMatchObject({
+      identifier: 'go-widget news',
+    });
+  });
+
+  it('are the app’s own page for the default identifier', () => {
+    for (const identifier of [null, '', 'default', 'null']) {
+      expect(buildAppPageLink('APP', 'Publisher', identifier)).toBe(
+        'qortal://use-app-page/APP/Publisher'
+      );
+    }
+    for (const identifier of ['default', 'null']) {
+      expect(
+        parseAppPageLink(
+          `qortal://use-app-page/APP/Publisher?identifier=${identifier}`
+        )
+      ).toEqual({ service: 'APP', name: 'Publisher' });
+    }
+    // A website has no widgets.
+    expect(buildAppPageLink('WEBSITE', 'Site', 'go-widget-x')).toBe(
+      'qortal://use-app-page/WEBSITE/Site'
+    );
+  });
+
+  it('read only one plain identifier', () => {
+    const base = 'qortal://use-app-page/APP/Publisher?identifier=';
+    for (const identifier of [
+      '..',
+      '%2e%2e',
+      'a%2Fb',
+      'a%5Cb',
+      'a%3Bb',
+      'a%0Ab',
+      '%20a',
+      '%E0%A4%A',
+      'x'.repeat(65),
+    ]) {
+      expect(parseAppPageLink(base + identifier)).toBeNull();
+    }
+    expect(parseAppPageLink(`${base}go-widget-news&path=x`)).toBeNull();
+    expect(
+      parseAppPageLink(
+        'qortal://use-app-page/WEBSITE/Site?identifier=go-widget-x'
+      )
+    ).toBeNull();
+    expect(parseAppPageLink(base + 'x'.repeat(64))).toMatchObject({
+      identifier: 'x'.repeat(64),
+    });
+  });
+
+  it('give the top bar no link for a widget a link can’t carry', () => {
+    expect(
+      appPageLinkFor({
+        service: 'APP',
+        name: 'Publisher',
+        identifier: 'go-widget-news',
+      })
+    ).toBe('qortal://use-app-page/APP/Publisher?identifier=go-widget-news');
+    for (const identifier of ['go-widget;v2', 'go-widget\\x', '..']) {
+      expect(
+        appPageLinkFor({ service: 'APP', name: 'Publisher', identifier })
+      ).toBe('');
+    }
+    // Every link the bar shows opens the same page again.
+    const shown = appPageLinkFor({
+      service: 'APP',
+      name: 'Publisher',
+      identifier: 'go-widget news',
+    });
+    expect(parseAppPageLink(shown)).toMatchObject({
+      identifier: 'go-widget news',
+    });
+    expect(appPageLinkFor({ service: 'APP', name: 'Q-Blog' })).toBe(
+      'qortal://use-app-page/APP/Q-Blog'
+    );
+  });
+
+  it('open the widget’s page at once, asking the node nothing yet', () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    expect(
+      openAppPageLink(
+        'qortal://use-app-page/APP/Publisher?identifier=go-widget-news'
+      )
+    ).toBe(true);
+    expect(executeEvent).toHaveBeenCalledWith('open-apps-mode', {});
+    vi.runAllTimers();
+    expect(executeEvent).toHaveBeenCalledWith('selectedAppInfo', {
+      data: {
+        kind: WIDGET_LINK_KIND,
+        service: 'APP',
+        name: 'Publisher',
+        identifier: 'go-widget-news',
+      },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('open in the launcher tab the link was followed from', () => {
+    vi.useFakeTimers();
+    openAppPage(
+      { service: 'APP', name: 'Publisher', identifier: 'go-widget-news' },
+      'launcher-1'
+    );
+    vi.runAllTimers();
+    expect(executeEvent).toHaveBeenCalledWith('selectedAppInfo', {
+      data: expect.objectContaining({
+        kind: WIDGET_LINK_KIND,
+        fromLauncherTabId: 'launcher-1',
+      }),
+    });
   });
 });
 
