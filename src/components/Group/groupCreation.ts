@@ -20,8 +20,9 @@ export type GroupCreationAvatar = {
   /** Total fee the user agreed to at Create covers this publish. */
   status: 'waiting' | 'publishing';
   /**
-   * A publish that Hub quit during. Core may have taken it, so the node is
-   * asked first: publishing again would charge a second fee.
+   * A publish cut short: Hub quit during it, or it failed after its run ended
+   * (a lock, a sign-out). Core may have taken it, so the node is asked first:
+   * publishing again would charge a second fee.
    */
   interrupted?: boolean;
 };

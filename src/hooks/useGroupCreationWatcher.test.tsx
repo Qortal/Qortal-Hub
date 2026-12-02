@@ -911,7 +911,7 @@ describe('useGroupCreationWatcher', () => {
     expect(readReticulumGroupOrder()).toEqual(['8', '7']);
   });
 
-  it('a publish failing after an account switch is recorded without a note', async () => {
+  it('a publish failing after an account switch is tried again for its own account, with no note for the other', async () => {
     const store = createStore();
     store.set(groupCreationsAtom, [
       creation({ avatar, groupId: 42, status: 'confirmed' }),
@@ -921,7 +921,8 @@ describe('useGroupCreationWatcher', () => {
     });
     let fail: (reason: unknown) => void = () => {};
     const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
-    publishAvatar.mockImplementation(
+    deps.avatarPublished = vi.fn(async () => false);
+    publishAvatar.mockImplementationOnce(
       () => new Promise<void>((_resolve, reject) => (fail = reject))
     );
     const hook = mount(store, deps);
@@ -932,7 +933,92 @@ describe('useGroupCreationWatcher', () => {
     await flush();
 
     expect(snackbars).toEqual([]);
-    expect(store.get(createdGroupAvatarPreviewsAtom)).toEqual({});
+    // Kept, picture and all, as a publish cut short.
+    expect(store.get(createdGroupAvatarPreviewsAtom)).toEqual({
+      '42': 'data:image/webp;base64,AAAA',
+    });
+    expect(loadGroupCreations(ME)).toMatchObject([
+      { avatar: { interrupted: true, status: 'waiting' } },
+    ]);
+
+    // Back on its account: the node is asked first, then it is sent again.
+    hook.rerender({ who: ME });
+    await flush();
+    expect(deps.avatarPublished).toHaveBeenCalledWith('qortal_group_avatar_42');
+    expect(publishAvatar).toHaveBeenCalledTimes(2);
+    expect(loadGroupCreations(ME)).toEqual([]);
+    expect(snackbars).toEqual([]);
+  });
+
+  it('a publish failing while Hub is locked is tried again after unlock', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    store.set(createdGroupAvatarPreviewsAtom, {
+      '42': 'data:image/webp;base64,AAAA',
+    });
+    let fail: (reason: unknown) => void = () => {};
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    deps.avatarPublished = vi.fn(async () => false);
+    publishAvatar.mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (fail = reject))
+    );
+    mount(store, deps);
+    await flush();
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+
+    act(() => store.set(appLockedAtom, true));
+    await act(async () => fail(new Error('node busy')));
+    await flush(GROUP_CREATION_POLL_MS);
+    expect(snackbars).toEqual([]);
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+
+    act(() => store.set(appLockedAtom, false));
+    await flush();
+    // Core may have taken the failed one: the node is asked first.
+    expect(deps.avatarPublished).toHaveBeenCalledTimes(1);
+    expect(publishAvatar).toHaveBeenCalledTimes(2);
+    expect(store.get(groupCreationsAtom)).toEqual([]);
+    expect(store.get(createdGroupAvatarPreviewsAtom)).toEqual({
+      '42': 'data:image/webp;base64,AAAA',
+    });
+  });
+
+  it('a publish failing because the account signed out is tried at the next sign-in, with a note if it fails again', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    let fail: (reason: unknown) => void = () => {};
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    deps.avatarPublished = vi.fn(async () => false);
+    publishAvatar
+      .mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => (fail = reject))
+      )
+      .mockRejectedValueOnce(new Error('node busy'));
+    const first = mount(store, deps);
+    await flush();
+    first.unmount();
+    // Signing needs the key, which signing out removed.
+    await act(async () => fail(new Error('Wallet not authenticated')));
+    await flush();
+    expect(snackbars).toEqual([]);
+    expect(loadGroupCreations(ME)).toMatchObject([
+      { avatar: { interrupted: true, status: 'waiting' } },
+    ]);
+
+    mount(store, deps);
+    await flush();
+    expect(deps.avatarPublished).toHaveBeenCalledTimes(1);
+    expect(publishAvatar).toHaveBeenCalledTimes(2);
+    expect(snackbars).toEqual([
+      {
+        message: 'group:add_group.avatar_publish_failed|Night Owls',
+        type: 'error',
+      },
+    ]);
     expect(loadGroupCreations(ME)).toEqual([]);
   });
 

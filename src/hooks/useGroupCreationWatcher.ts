@@ -394,6 +394,22 @@ export function useGroupCreationWatcher(
           // asked again next run, so its group still reaches the member list.
           // A publish is recorded all the same: it must not run twice.
           if (cancelled && !result.avatar) return;
+          // A publish that failed after its run ended (a lock, or a sign-out,
+          // which also takes the key away) is tried again by the next run of
+          // its account, after asking the node; that run tells if it fails.
+          if (cancelled && result.avatar?.ok === false && entry.avatar) {
+            apply(entry, {
+              entry: {
+                ...entry,
+                avatar: {
+                  ...entry.avatar,
+                  interrupted: true,
+                  status: 'waiting',
+                },
+              },
+            });
+            return;
+          }
           apply(entry, result);
           if (
             result.outcome === 'confirmed' &&
