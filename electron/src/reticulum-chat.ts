@@ -16817,11 +16817,12 @@ export class ReticulumChatManager extends EventEmitter {
     const peers = this.getInterestedPeers(groupId).slice(0, 3);
     if (peers.length === 0) return;
     // The cursor names a members' event: an admins-only one held here never
-    // goes to members' Hubs (admins get those through their own sync).
-    const cursor = this.cursorForHistoryRead(
-      localEvents.filter(
-        (event) => !ReticulumChatManager.isAdminScopeEvent(event)
-      ),
+    // goes to members' Hubs, nor its time (admins get those through their
+    // own sync).
+    const cursor = this.membersCursorForHistoryRead(
+      groupId,
+      channelId == null ? null : normalizedChannelId,
+      localEvents.filter((event) => this.membersHoldEvent(event)),
       options,
       defaultDirection
     );
@@ -16992,6 +16993,115 @@ export class ReticulumChatManager extends EventEmitter {
       );
       if (++queued >= RETICULUM_CHAT_REPLY_RECOVERY_MAX_PER_READ) break;
     }
+  }
+
+  /**
+   * Whether members' Hubs hold an event as theirs: not admins-only (nor
+   * aimed at one), and not in a channel only admins read unless it is a
+   * members' event of a members channel made admins-only.
+   */
+  private membersHoldEvent(event: ReticulumChatEvent): boolean {
+    if (this.isAdminScopeForServing(event)) return false;
+    return (
+      !this.isChannelAdminPrivate(
+        event.groupId,
+        normalizeReticulumChatChannelId(event.channelId)
+      ) || this.isMembersEventInEnvelopeAdminChannel(event)
+    );
+  }
+
+  /**
+   * The cursor of a read asked of members' Hubs. The window's own cursor
+   * (the oldest or newest message it shows) goes out only when it is a
+   * members' event held here or among the members' events the read gave.
+   * Otherwise neither its ID nor its time does:
+   * the nearest members' message held here on its far side (newer for a
+   * read of older messages, older for a read of newer ones) does, so the
+   * page still covers what lies between; failing that, the nearest on its
+   * near side.
+   */
+  private membersCursorForHistoryRead(
+    groupId: number,
+    channelId: string | null,
+    membersEvents: ReticulumChatEvent[],
+    options: ReticulumChatHistoryReadOptions,
+    defaultDirection: 'before' | 'after'
+  ): ReticulumChatFeedCursor | null {
+    const cursor = this.cursorForHistoryRead(
+      membersEvents,
+      options,
+      defaultDirection
+    );
+    const side =
+      options.beforeTimestamp != null
+        ? 'before'
+        : options.afterTimestamp != null
+          ? 'after'
+          : null;
+    if (!cursor || !side) return cursor;
+    const known =
+      this.db.getEvent(cursor.eventId) ??
+      membersEvents.find((event) => event.eventId === cursor.eventId);
+    if (
+      known &&
+      known.groupId === groupId &&
+      known.timestamp === cursor.feedTimestamp &&
+      this.membersHoldEvent(known)
+    ) {
+      return cursor;
+    }
+    const point = { timestamp: cursor.feedTimestamp, eventId: cursor.eventId };
+    return (
+      this.nearestMembersMessageCursor(
+        groupId,
+        channelId,
+        point,
+        side === 'before' ? 'after' : 'before'
+      ) ?? this.nearestMembersMessageCursor(groupId, channelId, point, side)
+    );
+  }
+
+  /**
+   * The nearest message held here that members' Hubs hold too, newer
+   * (`after`) or older (`before`) than a point in a channel (all channels
+   * for null).
+   */
+  private nearestMembersMessageCursor(
+    groupId: number,
+    channelId: string | null,
+    point: { timestamp: number; eventId: string },
+    side: 'before' | 'after'
+  ): ReticulumChatFeedCursor | null {
+    const pageSize = 50;
+    let at = point;
+    for (let page = 0; page < 10; page += 1) {
+      const events =
+        side === 'after'
+          ? this.db.getMessageEventsAfter(
+              groupId,
+              at.timestamp,
+              pageSize,
+              at.eventId,
+              channelId
+            )
+          : this.db
+              .getMessageEventsBefore(
+                groupId,
+                at.timestamp,
+                pageSize,
+                at.eventId,
+                channelId
+              )
+              .reverse();
+      for (const event of events) {
+        const held = this.db.getEvent(event.eventId);
+        if (held && this.membersHoldEvent(held)) return this.eventCursor(held);
+      }
+      if (events.length < pageSize) return null;
+      const last = events[events.length - 1];
+      at = { timestamp: last.timestamp, eventId: last.eventId };
+    }
+    return null;
   }
 
   private cursorForHistoryRead(

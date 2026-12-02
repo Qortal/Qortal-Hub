@@ -1474,6 +1474,165 @@ describe("admins' settings and requests", () => {
     }
   });
 
+  it("names no admins-only message nor its time to a member's Hub when the window reads older messages from one", async () => {
+    const alice = identity('alice-admin');
+    const carol = identity('carol-member');
+    const { hub } = network(
+      [{ who: alice }, { who: carol }],
+      new Set([alice.address]),
+      new Set([alice.address, carol.address])
+    );
+    const atAlice = hub(alice).manager as any;
+    const atCarol = hub(carol).manager as any;
+    expect(
+      await waitFor(() =>
+        atAlice.getInterestedPeers(GROUP_ID).includes(carol.presence)
+      )
+    ).toBe(true);
+    const now = Date.now();
+    // A members' message, then an "Admins only" one in general: the oldest
+    // message Alice's open chat shows once she scrolled up to it.
+    const membersMessage = signGroupEvent(carol, {
+      eventId: 'cursor-g-1',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 1,
+      scope: 'g',
+      timestamp: now - 60_000,
+    });
+    expect(atAlice.acceptEvent(membersMessage, false)).toBe(true);
+    const secret = adminsOnly(hub(alice), 'cursor-a-1', 'board talk');
+    expect((await hub(alice).manager.publishEvent(secret)).ok).toBe(true);
+    await settle(200);
+    expect(hub(carol).db.hasEvent(secret.eventId)).toBe(false);
+
+    const requested = vi.spyOn(atAlice, 'requestLinkedHistoryPage');
+    const pagesAtCarol: any[] = [];
+    const authorize = atCarol.authorizeResource.bind(atCarol);
+    atCarol.authorizeResource = async (payload: any) => {
+      if (payload?.auth?.type === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST') {
+        pagesAtCarol.push(payload.auth);
+      }
+      return authorize(payload);
+    };
+
+    // What the window's "load older" asks main for (useReticulumGroupChat).
+    hub(alice).manager.getMessageHistory(GROUP_ID, 'general', 50, {
+      beforeTimestamp: secret.timestamp,
+      beforeEventId: secret.eventId,
+      repairNetwork: true,
+    } as any);
+    await settle(500);
+    await waitFor(() => pagesAtCarol.length > 0, 3_000);
+
+    const namesSecret = (cursor: any) =>
+      !!cursor &&
+      (cursor.eventId === secret.eventId ||
+        cursor.id === secret.eventId ||
+        cursor.feedTimestamp === secret.timestamp ||
+        cursor.ts === secret.timestamp);
+    const toCarol = requested.mock.calls
+      .filter((call) => call[0] === carol.presence)
+      .map((call) => call[3] as { eventId: string; feedTimestamp: number });
+    expect(toCarol.length).toBeGreaterThan(0);
+    expect(toCarol.filter(namesSecret)).toEqual([]);
+    expect(
+      pagesAtCarol.filter(
+        (auth) => namesSecret(auth.before) || namesSecret(auth.after)
+      )
+    ).toEqual([]);
+    // It starts at the members' message the window holds.
+    expect(toCarol[0]).toEqual({
+      eventId: membersMessage.eventId,
+      feedTimestamp: membersMessage.timestamp,
+    });
+  });
+
+  it("starts a read from an admins-only message at the nearest members' message past it", async () => {
+    const alice = identity('alice-admin');
+    const carol = identity('carol-member');
+    const { hub } = network(
+      [{ who: alice }, { who: carol }],
+      new Set([alice.address]),
+      new Set([alice.address, carol.address])
+    );
+    const atAlice = hub(alice).manager as any;
+    const asked: Array<[string, unknown]> = [];
+    atAlice.requestLinkedHistoryPage = async (
+      _peer: string,
+      _groupId: number,
+      _channelId: string,
+      cursor: unknown,
+      direction: string,
+      _metadata: boolean,
+      reason: string
+    ) => {
+      if (reason === 'test') asked.push([direction, cursor]);
+    };
+    atAlice.requestStateHeadsFromPeer = () => undefined;
+    atAlice.getInterestedPeers = () => [carol.presence];
+    const now = Date.now();
+    const older = signGroupEvent(carol, {
+      eventId: 'near-g-1',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 1,
+      scope: 'g',
+      timestamp: now - 3_000,
+    });
+    const secret = signGroupEvent(alice, {
+      eventId: 'near-a-1',
+      authorStreamId: 'a'.repeat(32),
+      authorSeq: 1,
+      scope: 'a',
+      timestamp: now - 2_000,
+    });
+    const newer = signGroupEvent(carol, {
+      eventId: 'near-g-2',
+      authorStreamId: SHARED_STREAM,
+      authorSeq: 2,
+      scope: 'g',
+      timestamp: now - 1_000,
+    });
+    for (const event of [older, secret, newer]) {
+      expect(atAlice.acceptEvent(event, false)).toBe(true);
+    }
+    const cursorOf = (event: ReticulumChatEvent) => ({
+      eventId: event.eventId,
+      feedTimestamp: event.timestamp,
+    });
+
+    // Older messages than the admins-only one: asked from the members'
+    // message after it, so the page covers what lies between.
+    atAlice.requestNetworkHistoryForRead(
+      GROUP_ID,
+      'general',
+      [older],
+      { beforeTimestamp: secret.timestamp, beforeEventId: secret.eventId },
+      'test'
+    );
+    // Newer ones: from the members' message before it.
+    atAlice.requestNetworkHistoryForRead(
+      GROUP_ID,
+      'general',
+      [newer],
+      { afterTimestamp: secret.timestamp, afterEventId: secret.eventId },
+      'test'
+    );
+    // A members' message as the window's cursor goes out as it is.
+    atAlice.requestNetworkHistoryForRead(
+      GROUP_ID,
+      'general',
+      [],
+      { beforeTimestamp: older.timestamp, beforeEventId: older.eventId },
+      'test'
+    );
+    await settle(200);
+    expect(asked).toEqual([
+      ['before', cursorOf(newer)],
+      ['after', cursorOf(older)],
+      ['before', cursorOf(older)],
+    ]);
+  });
+
   it("asks older admins' Hubs too about a channel whose plain settings say admins read it", async () => {
     const alice = identity('alice-admin');
     const bob = identity('bob-admin');
