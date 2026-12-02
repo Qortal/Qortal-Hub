@@ -49,8 +49,9 @@ export const groupCreationsAtom = atomWithReset<GroupCreation[]>([]);
 
 /**
  * Pictures picked for groups created in this session, by group id, as data
- * URLs. The rail shows them while the published avatar isn't served yet, so a
- * new group keeps its picture from Create onwards.
+ * URLs. The group list shows them in place of the node's copy for the rest of
+ * the session, so a new group keeps its picture from Create onwards. Update
+ * group replaces one when it publishes a new avatar.
  */
 export const createdGroupAvatarPreviewsAtom = atomWithReset<
   Record<string, string>

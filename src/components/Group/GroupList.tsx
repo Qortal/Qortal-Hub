@@ -2084,8 +2084,8 @@ const GroupItem = memo(
     const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
     const [isGroupTooltipOpen, setIsGroupTooltipOpen] = useState(false);
     const [isGroupContextMenuOpen, setIsGroupContextMenuOpen] = useState(false);
-    // The picture picked when this Hub created the group, until the published
-    // avatar is what the node serves (see groupCreation.ts).
+    // The picture picked when this Hub created the group this session, or a
+    // newer one set with Update group since (see groupCreation.ts).
     const createdAvatarPreview = useAtomValue(
       createdGroupAvatarPreviewSelector(String(group?.groupId))
     );

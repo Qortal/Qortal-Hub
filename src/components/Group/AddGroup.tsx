@@ -50,7 +50,12 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { balanceAtom, txListAtom, userInfoAtom } from '../../atoms/global';
-import { groupCreationsAtom, upsertGroupCreation } from './groupCreation';
+import {
+  avatarDataUrl,
+  createdGroupAvatarPreviewsAtom,
+  groupCreationsAtom,
+  upsertGroupCreation,
+} from './groupCreation';
 import ImageUploader from '../../common/ImageUploader';
 import { fileToBase64 } from '../../utils/fileReading';
 import { MAX_SIZE_AVATAR } from '../../constants/constants.ts';
@@ -141,6 +146,7 @@ export const AddGroup = ({
   const { show } = useContext(QORTAL_APP_CONTEXT);
   const setTxList = useSetAtom(txListAtom);
   const setGroupCreations = useSetAtom(groupCreationsAtom);
+  const setCreatedAvatarPreviews = useSetAtom(createdGroupAvatarPreviewsAtom);
   const userInfo = useAtomValue(userInfoAtom);
   const knownBalance = useAtomValue(balanceAtom);
   const theme = useTheme();
@@ -603,6 +609,7 @@ export const AddGroup = ({
         publishFee: fee.fee + ' QORT',
       });
       setIsLoadingAvatar(true);
+      const avatarMimeType = avatarFile?.type ?? '';
       const avatarBase64 = await fileToBase64(avatarFile);
 
       await new Promise((res, rej) => {
@@ -632,6 +639,20 @@ export const AddGroup = ({
       setAvatarFile(null);
       setTempAvatar(`data:image/webp;base64,${avatarBase64}`);
       setHasAvatar(true);
+      // A group created this session shows the picture picked at Create in
+      // the group list (groupCreation.ts): from now on it shows this one.
+      const previewKey = String(groupId);
+      setCreatedAvatarPreviews((current) =>
+        current[previewKey]
+          ? {
+              ...current,
+              [previewKey]: avatarDataUrl({
+                base64: String(avatarBase64),
+                mimeType: avatarMimeType,
+              }),
+            }
+          : current
+      );
     } catch (error) {
       if (error?.message) {
         setOpenSnack(true);
