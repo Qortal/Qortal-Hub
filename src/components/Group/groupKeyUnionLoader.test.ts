@@ -27,6 +27,7 @@ import {
   keyFingerprint,
 } from '../../../electron/src/reticulum-e2e';
 import { KEY_FILE_MAX_CHARS, loadGroupKeyUnion } from './groupKeyUnionLoader';
+import { KEPT_KEY_FILE_MAX_CHARS } from './groupKeyFileStore';
 
 const GROUP = 5;
 const ID_G = 'symmetric-qchat-group-5';
@@ -180,6 +181,49 @@ describe('loading a group key list', () => {
     const later = await load();
     expect(later.status).toBe('ok');
     expect(numbers(later)).toEqual([2, 1]);
+  });
+
+  it('keeps the kept files whose keys a file too large to keep holds', async () => {
+    const keptFiles = () =>
+      (
+        (storage.get('group-key-files-QaccountOne') ?? {}) as Record<
+          string,
+          unknown[]
+        >
+      )['5:g'] ?? [];
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    await load();
+    expect(keptFiles()).toHaveLength(1);
+
+    // A group of about 4,200 members (48 bytes each): Admin One's new file,
+    // keys 1 to 3, is larger than a kept file may be.
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = btoa(
+      JSON.stringify({
+        recipients: ['QaccountOne'],
+        keys: {
+          '1': { messageKey: messageKey(1) },
+          '2': { messageKey: messageKey(2) },
+          '3': { messageKey: messageKey(3) },
+        },
+        sealedCopies: 'A'.repeat(4_200 * 48),
+      })
+    );
+    expect(files['Admin One/' + ID_G].length).toBeGreaterThan(
+      KEPT_KEY_FILE_MAX_CHARS
+    );
+    expect(numbers(await load())).toEqual([3, 2, 1]);
+    expect(keptFiles()).toHaveLength(1);
+
+    // Neither is an admin any more, and no admin has published yet: the
+    // keys kept before the large file came are still there.
+    admins = [{ member: 'QadminThree', primaryName: 'Admin Three' }];
+    search = [];
+    expect(numbers(await load())).toEqual([2, 1]);
   });
 
   it('keeps a kept file that failed to open this time', async () => {

@@ -3,6 +3,7 @@ import { isNoAdminNames, type NoAdminNames } from './adminKeyFiles';
 import { groupKeyFileIdentifier, searchGroupKeyFiles } from './groupApi';
 import { decryptResource } from './groupDataPublishes';
 import {
+  KEPT_KEY_FILE_MAX_CHARS,
   keepStoredGroupKeyFiles,
   readStoredGroupKeyFiles,
   type StoredGroupKeyFile,
@@ -333,8 +334,13 @@ export async function loadGroupKeyUnion(
       (a, b) => b.file.publishedAt - a.file.publishedAt
     )[0]?.file;
     const described = newest ?? newestKept;
-    // Keep, sealed, the files no newer file covers.
-    const keep = filesToKeep(opened.map(({ file }) => file));
+    // Keep, sealed, the files no newer file covers. A file too large to keep
+    // covers nothing: the older files holding its keys stay kept.
+    const keep = filesToKeep(
+      opened
+        .filter(({ data }) => data.length <= KEPT_KEY_FILE_MAX_CHARS)
+        .map(({ file }) => file)
+    );
     const keepFiles: StoredGroupKeyFile[] = keep.map((file) => ({
       publisher: file.publisher,
       identifier: file.identifier,

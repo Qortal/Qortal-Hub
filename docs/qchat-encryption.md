@@ -315,7 +315,7 @@ becomes ready.
   without one: `no_admin_names`; a file under any other name is left out), and
   the key files this account opened before, which Hub keeps sealed, as
   downloaded, per account (`groupKeyFileStore.ts`: only the files that hold a
-  key no newer file holds, at most 8 per list). So a key whose only publisher
+  key no newer kept file holds, at most 8 per list). So a key whose only publisher
   stopped being an admin, or that a file published from an older copy lacks,
   isn't lost.
 - Every entry is checked (`validGroupKeyEntries`) and kept whole. Entries are
