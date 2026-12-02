@@ -113,9 +113,9 @@ import { requestHubOnboardingRestart } from '../Onboarding/hubOnboarding';
 type HomeProfileCardProps = {
   onOpenReceive?: (anchorEl: HTMLElement) => void;
   /**
-   * Shows only the account settings window, open from the start, so it can
-   * be reached outside Home (the account panel in the top bar) and while
-   * this card is hidden on Home. `onClose` runs once the window closes.
+   * Shows only the account settings window, open from the start, so the
+   * account panel in the top bar can open it anywhere, also while Home is
+   * not on screen. `onClose` runs once the window closes.
    */
   settingsOnly?: { onClose: () => void };
 };
