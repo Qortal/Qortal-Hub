@@ -9,11 +9,14 @@ import { darkTheme } from '../../styles/theme-dark';
 import '../../i18n/i18n';
 import { MAX_SIZE_MESSAGE } from '../../constants/constants';
 import { MessageQueueProvider } from '../../messaging/MessageQueueContext';
+import { getDefaultStore } from 'jotai';
+import { balanceAtom } from '../../atoms/global';
 import { ChatGroup } from './ChatGroup';
 
 // A text over the size limit, sent from ChatGroup's composer the way Group
 // mounts it: a real editor, the real message queue, and the node's answers
-// read through window.reticulumChat.
+// read through window.reticulumChat (or, for an on-chain group,
+// window.sendMessage).
 
 const captured = vi.hoisted(() => ({
   tiptap: null as any,
@@ -24,6 +27,12 @@ const captured = vi.hoisted(() => ({
   // Whether the node takes the nth publish (1-based); all by default.
   accepts: null as null | ((count: number) => boolean),
   publishCalls: 0,
+  // Off for an on-chain group.
+  reticulumEnabled: true,
+  // The CHAT texts an on-chain group sent, in order.
+  chatTexts: [] as string[],
+  // A group key load still under way, as getSecretKey answers it.
+  keyLoad: null as null | Promise<unknown>,
 }));
 
 function none() {
@@ -67,7 +76,6 @@ vi.mock('../../background/background.ts', () => ({
 vi.mock('../../hooks/useReticulumGroupChat', () => {
   const noop = async () => undefined;
   const chat = {
-    enabled: true,
     events: [],
     initialHistoryReady: true,
     hasOlder: false,
@@ -93,7 +101,13 @@ vi.mock('../../hooks/useReticulumGroupChat', () => {
     discussionIndex: { rootByEventId: {}, replyCounts: {} },
     getDiscussionMessages: async () => [],
   };
-  return { isDisabledTyping: true, useReticulumGroupChat: () => chat };
+  return {
+    isDisabledTyping: true,
+    useReticulumGroupChat: () => ({
+      ...chat,
+      enabled: captured.reticulumEnabled,
+    }),
+  };
 });
 vi.mock('../Group/groupApi', () => ({
   getGroupMembers: async () => ({ members: [] }),
@@ -148,7 +162,7 @@ const channel = (groupId: number, channelId: string) => ({
 // Anything the chat asks the node answers "nothing", but the channel list.
 const stubReticulum = (groupId: number) => {
   const known: Record<string, unknown> = {
-    isEnabled: async () => true,
+    isEnabled: async () => captured.reticulumEnabled,
     listSilences: async () => [],
     getCalendarEvents: async () => [],
     getMessageHistory: async () => [],
@@ -193,6 +207,21 @@ class NoopObserver {
   }
 }
 
+// The chat's own connection to the node: it never connects in these tests.
+class SilentWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = SilentWebSocket.CONNECTING;
+  onopen: unknown = null;
+  onmessage: unknown = null;
+  onerror: unknown = null;
+  onclose: unknown = null;
+  send() {}
+  close() {}
+}
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -201,6 +230,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   vi.stubGlobal('ResizeObserver', NoopObserver);
   vi.stubGlobal('IntersectionObserver', NoopObserver);
+  vi.stubGlobal('WebSocket', SilentWebSocket);
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
@@ -216,16 +246,27 @@ beforeEach(() => {
   captured.published = [];
   captured.accepts = null;
   captured.publishCalls = 0;
+  captured.reticulumEnabled = true;
+  captured.chatTexts = [];
+  captured.keyLoad = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   stubReticulum(101);
-  (window as any).sendMessage = async (type: string) =>
-    type === 'signReticulumChatEvent'
-      ? {
-          authorAddress: ME,
-          authorPublicKey: `public-key-${ME}`,
-          signature: 'signature',
-        }
-      : {};
+  (window as any).sendMessage = async (type: string, payload: any) => {
+    if (type === 'signReticulumChatEvent') {
+      return {
+        authorAddress: ME,
+        authorPublicKey: `public-key-${ME}`,
+        signature: 'signature',
+      };
+    }
+    // Encryption leaves the base64 as it is, so what was sent can be read.
+    if (type === 'encryptSingle') return payload.data;
+    if (type === 'sendChatGroup') {
+      captured.chatTexts.push(payload.messageText);
+      return { signature: `signature-${captured.chatTexts.length}` };
+    }
+    return {};
+  };
 });
 
 afterEach(() => {
@@ -240,7 +281,7 @@ afterEach(() => {
   delete (window as any).sendMessage;
 });
 
-const show = () => {
+const show = (props: Record<string, unknown> = {}) => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -261,6 +302,7 @@ const show = () => {
             triedToFetchSecretKey: true,
             handleSecretKeyCreationInProgress: () => undefined,
             getTimestampEnterChatParent: () => undefined,
+            ...props,
           } as unknown as ComponentProps<typeof ChatGroup>)}
         />
       </MessageQueueProvider>
@@ -301,6 +343,14 @@ const sentDocs = () =>
     (event) => JSON.parse(event.encryptedPayload).messageText
   );
 
+const ALL_WORDS = PARAGRAPHS.flatMap((text) => text.split(' '));
+
+const wordsOfHtml = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
 describe('ChatGroup: a text over the size limit', () => {
   it('goes out as consecutive messages, in order, each within the limit', async () => {
     show();
@@ -319,9 +369,7 @@ describe('ChatGroup: a text over the size limit', () => {
         ).byteLength
       ).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
     }
-    expect(sentDocs().flatMap(wordsOf)).toEqual(
-      PARAGRAPHS.flatMap((text) => text.split(' '))
-    );
+    expect(sentDocs().flatMap(wordsOf)).toEqual(ALL_WORDS);
   });
 
   it('puts the rest back in the composer once the queue gives up on a part', async () => {
@@ -363,4 +411,69 @@ describe('ChatGroup: a text over the size limit', () => {
       PARAGRAPHS.flatMap((text) => text.split(' '))
     );
   });
+});
+
+describe('ChatGroup: a text over the size limit in a private on-chain group', () => {
+  const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+
+  /** The HTML of each CHAT message sent, read from its base64 JSON. */
+  const sentHtml = () =>
+    captured.chatTexts.map(
+      (text) =>
+        JSON.parse(
+          new TextDecoder().decode(
+            Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+          )
+        ).message as string
+    );
+  const sentWords = () => sentHtml().flatMap(wordsOfHtml);
+
+  const showPrivateGroup = () =>
+    show({
+      // Loading the group key goes to the network once the key loaded last
+      // is more than ten minutes old.
+      getSecretKey: () => captured.keyLoad || Promise.resolve(KEY),
+      secretKey: KEY,
+      isPrivate: true,
+    });
+
+  beforeEach(() => {
+    captured.reticulumEnabled = false;
+    // Enough QORT for on-chain chat.
+    getDefaultStore().set(balanceAtom, 100);
+  });
+
+  it('goes out as consecutive messages, in order', async () => {
+    showPrivateGroup();
+    await settle(300);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => sentWords().length >= ALL_WORDS.length, 10000);
+    await settle(300);
+
+    expect(captured.chatTexts.length).toBeGreaterThan(1);
+    expect(sentWords()).toEqual(ALL_WORDS);
+  }, 20000);
+
+  it('sends only the text the composer held at Enter, not what is typed while the group key loads', async () => {
+    let keyLoaded!: (key: unknown) => void;
+    captured.keyLoad = new Promise((done) => {
+      keyLoaded = done;
+    });
+    showPrivateGroup();
+    await settle(300);
+    type(PARAGRAPHS);
+    const sending = captured.tiptap.onEnter();
+    // The next message is typed while the key loads.
+    captured.editor.commands.insertContentAt(
+      captured.editor.state.doc.content.size,
+      '<p>next1 next2 next3</p>'
+    );
+    keyLoaded(KEY);
+    await sending;
+    await waitUntil(() => sentWords().length >= ALL_WORDS.length, 10000);
+    await settle(300);
+
+    expect(sentWords()).toEqual(ALL_WORDS);
+  }, 20000);
 });

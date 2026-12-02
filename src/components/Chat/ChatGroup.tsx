@@ -6725,22 +6725,20 @@ export const ChatGroup = ({
         setIsSending(true);
         const reticulumPlainPayload =
           reticulumChatEnabled || isPrivate === false;
+        // Read together with htmlContent: the composer can still be typed in
+        // while the group key loads below.
+        const composerDoc = editorRef.current.getJSON();
         const message = reticulumPlainPayload
           ? !htmlContent
             ? '<p></p>'
-            : editorRef.current.getJSON()
+            : composerDoc
           : htmlContent;
         const secretKeyObject = reticulumPlainPayload
           ? null
           : await getSecretKey(false, true);
-        // The document a new text is split from, read together with
-        // htmlContent. Edits are never split.
+        // The document a new text is split from. Edits are never split.
         const splittableDoc = (
-          htmlContent && !onEditMessage
-            ? reticulumPlainPayload
-              ? message
-              : editorRef.current.getJSON()
-            : null
+          htmlContent && !onEditMessage ? composerDoc : null
         ) as ChatDocNode | null;
         const composerSchema = editorRef.current.schema;
         const encryptedSize = reticulumPlainPayload
