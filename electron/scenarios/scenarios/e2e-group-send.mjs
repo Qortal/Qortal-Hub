@@ -11,7 +11,9 @@
  *   the key comes. No stored row holds the text.
  * - The admins-only message and the second group-key message travel too:
  *   Dave's Hub gets both, Carol's Hub gets the group-key one and never the
- *   admins-only one.
+ *   admins-only one. The admins-only message goes on Alice's admin stream
+ *   (her shared stream has no gap for it) and its notice straight to admins'
+ *   Hubs.
  * - Alice's Hub serves the admins-only message to Dave and never to Carol
  *   (the author-range page a gap repair asks for, and the event link);
  *   Carol's Hub refuses it quietly and won't publish one of her own.
@@ -72,6 +74,8 @@ export default {
         dbPath: dbPathFor(ctx, label),
         canSign: true,
         validateGroupAdmin,
+        // Admins' Hubs are found by their account leases.
+        leases: [alice, dave, carol].filter((other) => other !== identity),
       });
       router.attachManager(identity, manager);
       manager.setLocalGroupMemberships([
@@ -103,6 +107,13 @@ export default {
 
     const now = Date.now();
     const streamId = 'd'.repeat(32);
+    // Alice's admin stream for the group, as her Hub hands it out.
+    const adminSequence = aliceManager.db.reserveAuthorSequence(
+      GROUP,
+      alice.address,
+      'a'
+    );
+    const adminStreamId = adminSequence.authorStreamId;
     const forMembers = ctx.signEvent(alice, ctx.chat, {
       eventId: 'e2e-send-members',
       groupId: GROUP,
@@ -120,8 +131,8 @@ export default {
     const forAdmins = ctx.signEvent(alice, ctx.chat, {
       eventId: 'e2e-send-admins',
       groupId: GROUP,
-      authorStreamId: streamId,
-      authorSeq: 2,
+      authorStreamId: adminStreamId,
+      authorSeq: adminSequence.authorSeq,
       timestamp: now + 1,
       seal: {
         scope: 'a',
@@ -134,7 +145,7 @@ export default {
       eventId: 'e2e-send-later',
       groupId: GROUP,
       authorStreamId: streamId,
-      authorSeq: 3,
+      authorSeq: 2,
       timestamp: now + 2,
       seal: {
         scope: 'g',
@@ -239,7 +250,7 @@ export default {
     await ctx.check(
       "alice's Hub serves the admins-only message to admins only",
       async () => {
-        const range = aliceManager.db.getAuthorEventsRange(
+        const shared = aliceManager.db.getAuthorEventsRange(
           GROUP,
           alice.address,
           streamId,
@@ -247,6 +258,23 @@ export default {
           3,
           10
         );
+        if (
+          shared.length !== 2 ||
+          shared.some((event) => event.eventId === forAdmins.eventId)
+        ) {
+          throw new Error(`shared stream ${shared.map((e) => e.eventId)}`);
+        }
+        const range = [
+          ...shared,
+          ...aliceManager.db.getAuthorEventsRange(
+            GROUP,
+            alice.address,
+            adminStreamId,
+            1,
+            3,
+            10
+          ),
+        ];
         if (range.length !== 3) throw new Error(`range ${range.length}`);
         const ids = async (requester) =>
           (

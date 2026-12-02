@@ -2104,11 +2104,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,
@@ -3413,11 +3418,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,

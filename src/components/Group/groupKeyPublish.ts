@@ -43,7 +43,9 @@ export type GroupKeyPublishFailure =
   /** This account is already publishing this list's key: one at a time. */
   | 'busy'
   /** The publish itself failed (the node, the fee, the admin check). */
-  | 'publish_failed';
+  | 'publish_failed'
+  /** Only a first key was asked for, and this list already has keys. */
+  | 'key_exists';
 
 /** The message (i18n key) for a publish that didn't happen. */
 export const groupKeyPublishFailureKey = (code: string): string => {
@@ -349,7 +351,16 @@ const publishesRunning = new Set<string>();
  * and list (another answers `busy`). Never throws.
  */
 export async function publishGroupKeyUpdate(
-  input: { groupId: number; scope: GroupKeyScope; account?: string },
+  input: {
+    groupId: number;
+    scope: GroupKeyScope;
+    account?: string;
+    /**
+     * Publish only the list's first key: when the read finds keys (a file,
+     * or keys this account kept), nothing is published (`key_exists`).
+     */
+    firstOnly?: boolean;
+  },
   deps: GroupKeyPublishDeps = {}
 ): Promise<GroupKeyPublishResult> {
   const groupId = Number(input?.groupId);
@@ -367,7 +378,13 @@ export async function publishGroupKeyUpdate(
   if (publishesRunning.has(running)) return { ok: false, code: 'busy' };
   publishesRunning.add(running);
   try {
-    return await publishOnce(groupId, scope, account, deps);
+    return await publishOnce(
+      groupId,
+      scope,
+      account,
+      deps,
+      input.firstOnly === true
+    );
   } finally {
     publishesRunning.delete(running);
   }
@@ -377,7 +394,8 @@ async function publishOnce(
   groupId: number,
   scope: GroupKeyScope,
   account: string,
-  deps: GroupKeyPublishDeps
+  deps: GroupKeyPublishDeps,
+  firstOnly = false
 ): Promise<GroupKeyPublishResult> {
   const load = deps.load ?? loadGroupKeyUnion;
   const publish = deps.publish ?? publishThroughBackground;
@@ -415,6 +433,16 @@ async function publishOnce(
           // publisher stopped being an admin): a new key goes on top of them.
           'ok'
         : union?.status;
+    // A first key only: any read but "no key at all" publishes nothing (keys
+    // found, or a read that failed: never over a file that may exist).
+    if (firstOnly && status !== 'no_file') {
+      if (status === 'ok' || status === 'not_in_file')
+        return { ok: false, code: 'key_exists' };
+      return {
+        ok: false,
+        code: status === 'no_admin_names' ? 'no_admin_names' : 'check_failed',
+      };
+    }
     switch (status) {
       case 'ok': {
         // An opened file with no valid key: never taken for "no key yet".

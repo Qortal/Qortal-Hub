@@ -116,6 +116,7 @@
     "admins_only_off": "Lähetä tämä viesti vain ryhmän ylläpitäjille",
     "admins_only_on": "Vain ylläpitäjille: vain ryhmän ylläpitäjät näkevät tämän viestin. Napsauta lähettääksesi sen kaikille.",
     "admins_only_toggle": "Vain ylläpitäjille",
+    "channel_unavailable": "Tämä kanava ei ole enää käytettävissä, joten mitään ei lähetetty.",
     "composer_admins_only": "Viesti ylläpitäjille (vain ylläpitäjät näkevät sen)",
     "seal_failed": "Tätä ei voitu salata, joten sitä ei lähetetty.",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "joku poistui ryhmästä: luo uusi ryhmän avain."
   },
   "key_publish": {
+    "admin_key_failed": "salaus on käytössä, mutta ylläpitäjien avainta ei voitu luoda. Yritä uudelleen kohdasta ”Luo ylläpitäjien avain”.",
     "create_admin_key": "luo ylläpitäjien avain",
     "create_admin_key_fee": "luo ylläpitäjien avain ({{fee}} QORT)",
     "turn_on": "ota salaus käyttöön",
     "turn_on_fee": "ota salaus käyttöön ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "ota salaus käyttöön ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_hint": "tämä luo ryhmäavaimen ja ylläpitäjien avaimen: kummastakin oma maksu.",
     "update_admin_key": "päivitä ylläpitäjien avain",
     "update_admin_key_fee": "päivitä ylläpitäjien avain ({{fee}} QORT)",
     "update_group_key": "päivitä ryhmän avain",

@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Button } from '@mui/material';
+import { Box, Button, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { QORTAL_APP_CONTEXT, pauseAllQueues, resumeAllQueues } from '../../App';
@@ -20,6 +20,7 @@ import {
   publishGroupKeyUpdate,
 } from './groupKeyPublish';
 import { holdActive } from './groupKeyPrompt';
+import { adminKeyFileMissing } from '../Chat/groupE2eUi';
 
 export type GroupKeyPublishKind = 'turn_on' | 'update' | 'create_admin_key';
 
@@ -59,6 +60,10 @@ const labelsFor = (kind: GroupKeyPublishKind, scope: 'g' | 'a') =>
 /**
  * The one-click key publish: "Turn on encryption", "Update the group key" or
  * "Update the admin key", "Create the admin key", with the fee in its label.
+ * "Turn on encryption" in a group with no admin key file also makes the admin
+ * key in the same click (both fees in its label), so the admin key's first
+ * publish never shows when admins first write to admins only; with an admin
+ * key file it makes the group key alone.
  * It runs the publish action (the merged key list read again, a new key on
  * top, the notices), shows its progress and errors, and records the publish
  * in the task list. When the fee couldn't be read, the usual fee confirmation
@@ -100,6 +105,13 @@ export function GroupKeyPublishButton({
     account && keyStates?.account === account
       ? keyStates.states?.[String(groupId)]?.[publishScope]
       : undefined;
+  const adminListState =
+    account && keyStates?.account === account
+      ? keyStates.states?.[String(groupId)]?.a
+      : undefined;
+  // "Turn on encryption" makes the admin key too when a search found none.
+  const withAdminKey =
+    kind === 'turn_on' && adminKeyFileMissing(adminListState);
   const [, setClock] = useState(0);
   const held = holdActive(hold, listState ?? NO_STATE, Date.now());
   const heldRef = useRef(held);
@@ -145,6 +157,9 @@ export function GroupKeyPublishButton({
     setPublishing(true);
     let paused = false;
     try {
+      // Both publishes when the label said so (the admin key's own read
+      // checks again that there is none).
+      const alsoAdminKey = withAdminKey;
       if (!fee) {
         const answer = await getFee('ARBITRARY');
         await show({
@@ -152,7 +167,9 @@ export function GroupKeyPublishButton({
             action: 'ARBITRARY',
             postProcess: 'capitalizeFirstChar',
           }),
-          publishFee: answer.fee + ' QORT',
+          publishFee: alsoAdminKey
+            ? `${answer.fee} + ${answer.fee} QORT`
+            : answer.fee + ' QORT',
         });
       }
       pauseAllQueues();
@@ -173,25 +190,53 @@ export function GroupKeyPublishButton({
         );
         return;
       }
-      setTxList((previous) => [
-        {
-          ...result.response,
-          type: 'created-common-secret',
-          keyType: publishScope === 'a' ? 'admin' : 'group',
+      const recordPublish = (
+        response: Record<string, unknown>,
+        scope: 'g' | 'a'
+      ) =>
+        setTxList((previous) => [
+          {
+            ...response,
+            type: 'created-common-secret',
+            keyType: scope === 'a' ? 'admin' : 'group',
+            groupId,
+            done: false,
+            label: t('group:message.success.published_secret_key', {
+              group_id: groupId,
+              postProcess: 'capitalizeFirstChar',
+            }),
+            labelDone: t('group:message.success.published_secret_key_label', {
+              group_id: groupId,
+              postProcess: 'capitalizeFirstChar',
+            }),
+          },
+          ...previous,
+        ]);
+      recordPublish(result.response, publishScope);
+      let adminKeyFailed = false;
+      if (alsoAdminKey) {
+        const admin = await publishGroupKeyUpdate({
           groupId,
-          done: false,
-          label: t('group:message.success.published_secret_key', {
-            group_id: groupId,
+          scope: 'a',
+          firstOnly: true,
+        });
+        if (admin.ok === true) {
+          recordPublish(admin.response, 'a');
+        } else {
+          // An admin key file found meanwhile: nothing more to make.
+          adminKeyFailed = (admin as { code: string }).code !== 'key_exists';
+        }
+      }
+      if (adminKeyFailed) {
+        showMessage(
+          'error',
+          t('group:key_publish.admin_key_failed', {
             postProcess: 'capitalizeFirstChar',
-          }),
-          labelDone: t('group:message.success.published_secret_key_label', {
-            group_id: groupId,
-            postProcess: 'capitalizeFirstChar',
-          }),
-        },
-        ...previous,
-      ]);
-      showMessage('success', t('group:admin_space.published'));
+          })
+        );
+      } else {
+        showMessage('success', t('group:admin_space.published'));
+      }
       onPublishedRef.current?.({
         keyNumber: result.keyNumber,
         fingerprint: result.fingerprint,
@@ -210,10 +255,19 @@ export function GroupKeyPublishButton({
       busyRef.current = false;
       if (mountedRef.current) setPublishing(false);
     }
-  }, [fee, groupId, publishScope, setTxList, show, showMessage, t]);
+  }, [
+    fee,
+    groupId,
+    publishScope,
+    setTxList,
+    show,
+    showMessage,
+    t,
+    withAdminKey,
+  ]);
 
   const [label, labelWithFee] = labelsFor(kind, scope);
-  return (
+  const button = (
     <Button
       color="warning"
       variant="contained"
@@ -230,8 +284,27 @@ export function GroupKeyPublishButton({
             { postProcess: 'capitalizeFirstChar' }
           )
         : fee
-          ? t(labelWithFee, { fee, postProcess: 'capitalizeFirstChar' })
+          ? t(
+              withAdminKey
+                ? 'group:key_publish.turn_on_with_admin_key_fee'
+                : labelWithFee,
+              { fee, postProcess: 'capitalizeFirstChar' }
+            )
           : t(label, { postProcess: 'capitalizeFirstChar' })}
     </Button>
+  );
+  if (!withAdminKey || (held && !publishing)) return button;
+  // Why two fees: the group key and the admin key.
+  return (
+    <Tooltip
+      describeChild
+      title={t('group:key_publish.turn_on_with_admin_key_hint', {
+        postProcess: 'capitalizeFirstChar',
+      })}
+    >
+      <Box component="span" sx={{ display: 'inline-flex' }}>
+        {button}
+      </Box>
+    </Tooltip>
   );
 }

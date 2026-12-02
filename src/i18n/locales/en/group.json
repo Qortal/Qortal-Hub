@@ -116,6 +116,7 @@
     "admins_only_off": "Send this message to the group's admins only",
     "admins_only_on": "Admins only: only the group's admins will see this message. Click to send it to everyone.",
     "admins_only_toggle": "Admins only",
+    "channel_unavailable": "This channel is no longer available, so nothing was sent.",
     "composer_admins_only": "Message the admins (only admins will see it)",
     "seal_failed": "This couldn't be encrypted, so it wasn't sent.",
     "send_wait": {
@@ -855,10 +856,13 @@
     "someone_left": "someone left the group: make a new group key."
   },
   "key_publish": {
+    "admin_key_failed": "encryption is on, but the admin key couldn't be made. Try again with \"Create the admin key\".",
     "create_admin_key": "create the admin key",
     "create_admin_key_fee": "create the admin key ({{fee}} QORT)",
     "turn_on": "turn on encryption",
     "turn_on_fee": "turn on encryption ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "turn on encryption ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_hint": "this makes the group key and the admin key: one fee for each.",
     "update_admin_key": "update the admin key",
     "update_admin_key_fee": "update the admin key ({{fee}} QORT)",
     "update_group_key": "update the group key",

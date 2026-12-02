@@ -1062,7 +1062,9 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       reserveAuthorSequence: (
         groupId: number,
-        authorAddress: string
+        authorAddress: string,
+        /** `a`: the account's admin stream for the group (admins-only events). */
+        scope?: 'g' | 'a' | null
       ) => Promise<{ authorStreamId: string; authorSeq: number }>;
       releaseAuthorSequence: (
         groupId: number,

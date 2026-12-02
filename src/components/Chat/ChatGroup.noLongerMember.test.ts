@@ -46,7 +46,7 @@ const GROUP = 1224;
 const ME = 'QmeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /** What both read marks read, with the channel's newest event at 1,000. */
-const scope = (noLongerMember: boolean) => {
+const scope = (noLongerMember: boolean, mainHoldsMembership = true) => {
   const markRead = vi.fn(() => Promise.resolve({ success: true }));
   return {
     markRead,
@@ -66,6 +66,7 @@ const scope = (noLongerMember: boolean) => {
       reticulumChatEvents: [
         { groupId: GROUP, channelId: 'general', timestamp: 1_000 },
       ],
+      reticulumMainHoldsMembership: mainHoldsMembership,
       reticulumNoLongerMember: noLongerMember,
       reticulumReadEntryToken: null,
       reticulumReadWasActiveRef: { current: true },
@@ -111,6 +112,18 @@ describe("a group's chat left open after a kick", () => {
     '%s sends no read mark once the account is no longer a member',
     (_, node) => {
       const { markRead, values } = scope(true);
+      evaluate(node(), values)();
+      expect(markRead).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['the read effect', () => readEffect],
+    ['the unread acknowledgement', () => acknowledge],
+  ])(
+    "%s sends no read mark while main doesn't hold the account in the group yet (joined a moment ago)",
+    (_, node) => {
+      const { markRead, values } = scope(false, false);
       evaluate(node(), values)();
       expect(markRead).not.toHaveBeenCalled();
     }

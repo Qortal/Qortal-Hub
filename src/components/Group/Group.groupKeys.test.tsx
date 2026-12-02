@@ -550,6 +550,58 @@ describe("a private group's keys in Reticulum chat", () => {
     );
   });
 
+  it("stops treating the account as the open group's admin as soon as the list of groups it administers drops the group, and reads the group's admins again", async () => {
+    // Core says the account administers the group, in both lists.
+    let adminGroups: unknown[] = [{ groupId: GROUP, groupName: 'Five' }];
+    const answer = global.fetch;
+    global.fetch = vi.fn(async (url: string) =>
+      String(url).includes(`/groups/member/${ME}?adminOnly=true`)
+        ? new Response(JSON.stringify(adminGroups))
+        : answer(url)
+    ) as unknown as typeof fetch;
+    vi.mocked(getGroupAdmins).mockResolvedValue({
+      names: ['Me', 'Admin One'],
+      addresses: [ME, 'QadminOne'],
+      both: [
+        { name: 'Me', address: ME },
+        { name: 'Admin One', address: 'QadminOne' },
+      ],
+    });
+    const store = renderHub();
+    const groups = [{ groupId: GROUP, groupName: 'Five', timestamp: 1 }];
+    await receiveGroups(groups);
+    await waitFor(() =>
+      expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: true }])
+    );
+    await act(async () => {
+      await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+      timeout: 3_000,
+    });
+    await waitFor(() => expect(chat.props?.isPrivate).toBe(true));
+    await waitFor(() => expect(chat.props?.isReticulumChannelAdmin).toBe(true));
+    const readsBefore = vi.mocked(getGroupAdmins).mock.calls.length;
+
+    // Demoted while the group stays open. The group's admin list, read
+    // again, doesn't come back yet: the list of admin groups is enough.
+    adminGroups = [];
+    vi.mocked(getGroupAdmins).mockImplementation(() => new Promise(() => {}));
+    await receiveGroups([...groups]);
+    await waitFor(() =>
+      expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: false }])
+    );
+    await waitFor(() =>
+      expect(chat.props?.isReticulumChannelAdmin).toBe(false)
+    );
+    expect(chat.props?.adminsWithNames).toEqual([
+      { name: 'Admin One', address: 'QadminOne' },
+    ]);
+    expect(
+      vi.mocked(getGroupAdmins).mock.calls.slice(readsBefore)
+    ).toContainEqual([GROUP]);
+  });
+
   it("shows no key prompt to a member who isn't an admin", async () => {
     const store = await openPrivateGroup();
     await setKeyState(store, { state: 'covered', marked: true });

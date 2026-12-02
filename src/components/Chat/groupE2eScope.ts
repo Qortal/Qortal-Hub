@@ -12,7 +12,11 @@
  * - Everything in a channel only admins read: `a`.
  * - `channel_create` and `channel_update`: the scope of the channel's new
  *   readers (only admins: `a`); archive, restore and reorder of an admins-only
- *   channel: `a`; categories: `g`.
+ *   channel: `a`.
+ * - Categories: `a` for a category only admins see (every channel in it is
+ *   admins only, or it holds none yet, and an admin key file exists: the
+ *   caller works that out), else `g`. A category gets `g` again, sealed anew,
+ *   before a channel members read goes into it.
  * - The built-in `general` and `qortal-land` channels can't be made channels
  *   only admins read; an admins-only message there, and what targets one,
  *   is still `a`.
@@ -56,6 +60,8 @@ export type GroupEventScopeInput = {
   adminsOnly?: boolean;
   /** The scope of the event this one targets or replies to, when known. */
   targetScope?: string | null;
+  /** `category_*`: the category is for admins only (see above). */
+  categoryAdminsOnly?: boolean;
 };
 
 export function isGroupSystemChannel(channelId: unknown): boolean {
@@ -73,7 +79,9 @@ export function groupEnvelopeScopeOf(value: unknown): GroupSendScope | null {
 export function groupEventScope(input: GroupEventScopeInput): GroupSendScope {
   const eventType = String(input?.eventType || '');
   const system = isGroupSystemChannel(input?.channelId);
-  if (eventType.startsWith('category_')) return 'g';
+  if (eventType.startsWith('category_')) {
+    return input.categoryAdminsOnly === true ? 'a' : 'g';
+  }
   if (eventType === 'channel_create' || eventType === 'channel_update') {
     return !system && input.nextReadMode === 'admins' ? 'a' : 'g';
   }

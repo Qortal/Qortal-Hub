@@ -116,6 +116,7 @@
     "admins_only_off": "Diese Nachricht nur an die Admins der Gruppe senden",
     "admins_only_on": "Nur Admins: Nur die Admins der Gruppe sehen diese Nachricht. Klicke, um sie an alle zu senden.",
     "admins_only_toggle": "Nur Admins",
+    "channel_unavailable": "Dieser Kanal ist nicht mehr verfügbar, daher wurde nichts gesendet.",
     "composer_admins_only": "Nachricht an die Admins (nur Admins sehen sie)",
     "seal_failed": "Das konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "jemand hat die Gruppe verlassen: erstelle einen neuen Gruppenschlüssel."
   },
   "key_publish": {
+    "admin_key_failed": "Die Verschlüsselung ist eingeschaltet, aber der Admin-Schlüssel konnte nicht erstellt werden. Versuche es erneut mit „Admin-Schlüssel erstellen“.",
     "create_admin_key": "Admin-Schlüssel erstellen",
     "create_admin_key_fee": "Admin-Schlüssel erstellen ({{fee}} QORT)",
     "turn_on": "Verschlüsselung einschalten",
     "turn_on_fee": "Verschlüsselung einschalten ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "Verschlüsselung einschalten ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_hint": "Das erstellt den Gruppenschlüssel und den Admin-Schlüssel: je eine Gebühr.",
     "update_admin_key": "Admin-Schlüssel aktualisieren",
     "update_admin_key_fee": "Admin-Schlüssel aktualisieren ({{fee}} QORT)",
     "update_group_key": "Gruppenschlüssel aktualisieren",

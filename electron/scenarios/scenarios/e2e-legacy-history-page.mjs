@@ -81,18 +81,20 @@ export default {
       authorSeq: 1,
       encryptedPayload: '{"messageText":"before"}',
     });
+    // On Alice's admin stream, apart from her shared one.
     const adminsOnly = ctx.signEvent(alice, ctx.chat, {
       eventId: 'e2e-legacy-page-2',
       groupId: GROUP,
       timestamp: now - 2_000,
-      authorSeq: 2,
+      authorStreamId: 'a'.repeat(32),
+      authorSeq: 1,
       seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"hush"}' },
     });
     const plainAfter = ctx.signEvent(alice, ctx.chat, {
       eventId: 'e2e-legacy-page-3',
       groupId: GROUP,
       timestamp: now - 1_000,
-      authorSeq: 3,
+      authorSeq: 2,
       encryptedPayload: '{"messageText":"after"}',
     });
     for (const event of [plainBefore, adminsOnly, plainAfter]) {

@@ -104,7 +104,11 @@ function signGroupEvent(
     channelId,
     authorAddress: author.address,
     authorPublicKey: author.publicKey,
-    authorStreamId: 'f'.repeat(32),
+    // Admins-only events travel on the author's admin stream, apart from the
+    // group's shared one.
+    authorStreamId:
+      overrides.authorStreamId ??
+      (overrides.seal?.scope === 'a' ? 'a'.repeat(32) : 'f'.repeat(32)),
     authorSeq: overrides.authorSeq ?? 1,
     timestamp: overrides.timestamp ?? Date.now(),
     eventType,

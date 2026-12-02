@@ -116,6 +116,7 @@
     "admins_only_off": "仅将此消息发送给群组管理员",
     "admins_only_on": "仅管理员：只有群组管理员能看到此消息。点击可发送给所有人。",
     "admins_only_toggle": "仅管理员",
+    "channel_unavailable": "此频道已不可用，因此未发送任何内容。",
     "composer_admins_only": "发给管理员的消息（只有管理员能看到）",
     "seal_failed": "无法加密，因此未发送。",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "有人离开了群组：请创建新的群组密钥。"
   },
   "key_publish": {
+    "admin_key_failed": "加密已开启，但无法创建管理员密钥。请通过“创建管理员密钥”重试。",
     "create_admin_key": "创建管理员密钥",
     "create_admin_key_fee": "创建管理员密钥（{{fee}} QORT）",
     "turn_on": "开启加密",
     "turn_on_fee": "开启加密（{{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "开启加密（{{fee}} QORT + {{fee}} QORT）",
+    "turn_on_with_admin_key_hint": "这会创建群组密钥和管理员密钥：各收一笔费用。",
     "update_admin_key": "更新管理员密钥",
     "update_admin_key_fee": "更新管理员密钥（{{fee}} QORT）",
     "update_group_key": "更新群组密钥",

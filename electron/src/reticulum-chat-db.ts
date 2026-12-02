@@ -1765,6 +1765,8 @@ export class ReticulumChatDatabase {
       authorAddress: string;
       timestamp: number;
       readAt: number;
+      /** From an admins-only message: counted only for an admin reader. */
+      adminScope?: boolean;
     }>
   >();
   private memoryReadWatermarks = new Map<string, number>();
@@ -1816,6 +1818,7 @@ export class ReticulumChatDatabase {
   private stmtGetMessageProjectionEvents: Statement;
   private stmtDeleteMessageProjection: Statement;
   private stmtGetChannelMetadataEvents: Statement;
+  private stmtMembersMetadataEventsBefore: Statement | null = null;
   private stmtGetChannelMetadataPageAfter: Statement;
   private stmtGetChannelMetadataPageBefore: Statement;
   private stmtGetChannelMetadataPageAtOrBefore: Statement;
@@ -5288,6 +5291,9 @@ export class ReticulumChatDatabase {
     // peer still serves the original signed event during history recovery.
     if (this.hasExpiredEventMarker(event.eventId)) return false;
     const now = Date.now();
+    // Before the expiry check: an expired admins-only event still leaves a
+    // marker on its admin stream, which stays out of the group's shared tree.
+    this.noteAuthorStreamAudience(event, now);
     this.pruneExpiredMessagesThrottled(now);
     const feedTimestamp = this.normalizeFeedTimestamp(event.timestamp, now);
     const rootExpiryState =
@@ -5453,37 +5459,27 @@ export class ReticulumChatDatabase {
     ).map(rowToEvent);
   }
 
+  /**
+   * The next sequence number of this account's stream in the group. Admins-
+   * only events (scope `a`) take the author's admin stream for the group, one
+   * of its own per group and account on this PC, so the group's shared streams
+   * never hold them (docs/reticulum-chat-sync-architecture.md, "Admins' own
+   * sync"); everything else takes the author's shared stream.
+   */
   reserveAuthorSequence(
     groupId: number,
-    authorAddress: string
+    authorAddress: string,
+    scope?: string | null
   ): { authorStreamId: string; authorSeq: number } {
     const address = String(authorAddress || '').trim();
     if (!Number.isInteger(groupId) || groupId <= 0 || !address) {
       throw new Error('Invalid group author sequence request');
     }
     this.pruneStaleAuthorSequenceLeases();
-    this.db
-      .prepare(
-        `
-      INSERT OR IGNORE INTO rchat_author_streams (author_address, stream_id, created_at)
-      VALUES (@author_address, @stream_id, @created_at)
-    `
-      )
-      .run({
-        author_address: address,
-        stream_id: nodeCrypto.randomBytes(16).toString('hex'),
-        created_at: Date.now(),
-      });
-    const streamRow = this.db
-      .prepare(
-        `
-      SELECT stream_id FROM rchat_author_streams WHERE author_address = ?
-    `
-      )
-      .get(address) as { stream_id?: string } | undefined;
-    const authorStreamId = normalizeReticulumChatAuthorStreamId(
-      streamRow?.stream_id
-    );
+    const authorStreamId =
+      scope === 'a'
+        ? this.ensureOwnAdminAuthorStream(groupId, address)
+        : this.ensureOwnSharedAuthorStream(address);
     if (!authorStreamId) {
       throw new Error('Failed to resolve group author stream');
     }
@@ -5552,6 +5548,360 @@ export class ReticulumChatDatabase {
       if (this.db.inTransaction) this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  private ensureOwnSharedAuthorStream(address: string): string {
+    this.db
+      .prepare(
+        `
+      INSERT OR IGNORE INTO rchat_author_streams (author_address, stream_id, created_at)
+      VALUES (@author_address, @stream_id, @created_at)
+    `
+      )
+      .run({
+        author_address: address,
+        stream_id: nodeCrypto.randomBytes(16).toString('hex'),
+        created_at: Date.now(),
+      });
+    const streamRow = this.db
+      .prepare(
+        `
+      SELECT stream_id FROM rchat_author_streams WHERE author_address = ?
+    `
+      )
+      .get(address) as { stream_id?: string } | undefined;
+    return normalizeReticulumChatAuthorStreamId(streamRow?.stream_id);
+  }
+
+  private ensureOwnAdminAuthorStream(groupId: number, address: string): string {
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_admin_author_streams
+         (group_id, author_address, stream_id, origin, created_at)
+       VALUES (?, ?, ?, 'own', ?)`
+    ).run(
+      groupId,
+      address,
+      nodeCrypto.randomBytes(16).toString('hex'),
+      Date.now()
+    );
+    return this.ownAdminAuthorStreamId(groupId, address) ?? '';
+  }
+
+  /** This PC's admin stream for the account in the group, if it has one. */
+  ownAdminAuthorStreamId(
+    groupId: number,
+    authorAddress: string
+  ): string | null {
+    const row = this.e2eStatement(
+      `SELECT stream_id FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND origin = 'own'`
+    ).get(groupId, String(authorAddress || '').trim()) as
+      | { stream_id?: string }
+      | undefined;
+    return normalizeReticulumChatAuthorStreamId(row?.stream_id) || null;
+  }
+
+  /**
+   * Records an admin stream. `event`: an admins-only event of it is held
+   * here (a row the lists named it in becomes this). `manifest`: an admin's
+   * list of admin streams named it; kept only while this Hub holds nothing of
+   * that stream, so such a list can never turn a shared stream into an admin
+   * one. Answers whether the stream is recorded as an admin stream now.
+   */
+  recordAdminAuthorStream(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string,
+    origin: 'event' | 'manifest',
+    now = Date.now()
+  ): boolean {
+    const address = String(authorAddress || '').trim();
+    const streamId = normalizeReticulumChatAuthorStreamId(authorStreamId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0 || !address || !streamId)
+      return false;
+    if (origin === 'manifest') {
+      if (
+        !this.adminAuthorStreamOrigin(groupId, address, streamId) &&
+        this.authorStreamHoldsEvents(groupId, address, streamId)
+      ) {
+        return false;
+      }
+      this.e2eStatement(
+        `INSERT OR IGNORE INTO rchat_admin_author_streams
+           (group_id, author_address, stream_id, origin, created_at)
+         VALUES (?, ?, ?, 'manifest', ?)`
+      ).run(groupId, address, streamId, now);
+      return true;
+    }
+    this.e2eStatement(
+      `INSERT INTO rchat_admin_author_streams
+         (group_id, author_address, stream_id, origin, created_at)
+       VALUES (?, ?, ?, 'event', ?)
+       ON CONFLICT (group_id, author_address, stream_id)
+       DO UPDATE SET origin = 'event' WHERE origin = 'manifest'`
+    ).run(groupId, address, streamId, now);
+    return true;
+  }
+
+  /** How this Hub knows a stream is an admin stream, or null when it isn't. */
+  adminAuthorStreamOrigin(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): 'own' | 'event' | 'manifest' | null {
+    const row = this.e2eStatement(
+      `SELECT origin FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND stream_id = ?`
+    ).get(
+      groupId,
+      String(authorAddress || '').trim(),
+      normalizeReticulumChatAuthorStreamId(authorStreamId)
+    ) as { origin?: string } | undefined;
+    const origin = row?.origin;
+    return origin === 'own' || origin === 'event' || origin === 'manifest'
+      ? origin
+      : null;
+  }
+
+  /** Whether the stream is an admin stream (named by a list or not). */
+  isAdminAuthorStream(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): boolean {
+    return (
+      this.adminAuthorStreamOrigin(groupId, authorAddress, authorStreamId) !==
+      null
+    );
+  }
+
+  /** Whether this Hub holds an event or an expiry marker of the stream. */
+  authorStreamHoldsEvents(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): boolean {
+    const address = String(authorAddress || '').trim();
+    const streamId = normalizeReticulumChatAuthorStreamId(authorStreamId);
+    if (!address || !streamId) return false;
+    const found =
+      this.e2eStatement(
+        `SELECT 1 AS found FROM rchat_event_headers
+         WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         LIMIT 1`
+      ).get(groupId, address, streamId) ||
+      this.e2eStatement(
+        `SELECT 1 AS found FROM rchat_expired_event_markers
+         WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         LIMIT 1`
+      ).get(groupId, address, streamId);
+    if (found) return true;
+    for (const event of this.memoryEvents.values()) {
+      if (
+        event.groupId === groupId &&
+        event.authorAddress === address &&
+        normalizeReticulumChatAuthorStreamId(event.authorStreamId) === streamId
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether an event's scope doesn't fit its stream: an admins-only event on a
+   * stream this Hub holds members' events of, or a members' event on an admin
+   * stream that holds (or will hold) admins-only events. Lists alone never
+   * make a stream an admin one here.
+   */
+  authorStreamAudienceConflict(
+    event: Pick<
+      ReticulumChatEvent,
+      'groupId' | 'authorAddress' | 'authorStreamId' | 'encryptedPayload'
+    >
+  ): boolean {
+    const origin = this.adminAuthorStreamOrigin(
+      event.groupId,
+      event.authorAddress,
+      event.authorStreamId
+    );
+    if (parseE2eEnvelope(event.encryptedPayload)?.s === 'a') {
+      return (
+        origin === null &&
+        this.authorStreamHoldsEvents(
+          event.groupId,
+          event.authorAddress,
+          event.authorStreamId
+        )
+      );
+    }
+    return origin === 'own' || origin === 'event';
+  }
+
+  /**
+   * Keeps the record of admin streams in step with what is stored: an
+   * admins-only event records its stream; a members' event shows that a list
+   * which named its stream as an admin stream was wrong.
+   */
+  private noteAuthorStreamAudience(
+    event: ReticulumChatEvent,
+    now = Date.now()
+  ): void {
+    const streamId = normalizeReticulumChatAuthorStreamId(event.authorStreamId);
+    if (!streamId || !event.authorAddress) return;
+    if (parseE2eEnvelope(event.encryptedPayload)?.s === 'a') {
+      this.recordAdminAuthorStream(
+        event.groupId,
+        event.authorAddress,
+        streamId,
+        'event',
+        now
+      );
+      return;
+    }
+    this.e2eStatement(
+      `DELETE FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND stream_id = ?
+         AND origin = 'manifest'`
+    ).run(event.groupId, event.authorAddress, streamId);
+  }
+
+  /** Every admin stream recorded for the group. */
+  listAdminAuthorStreams(groupId: number): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    origin: 'own' | 'event' | 'manifest';
+  }> {
+    return (
+      this.e2eStatement(
+        `SELECT author_address, stream_id, origin
+         FROM rchat_admin_author_streams
+         WHERE group_id = ?
+         ORDER BY author_address ASC, stream_id ASC`
+      ).all(groupId) as Array<{
+        author_address: string;
+        stream_id: string;
+        origin: string;
+      }>
+    ).flatMap((row) => {
+      const authorStreamId = normalizeReticulumChatAuthorStreamId(
+        row.stream_id
+      );
+      const origin = row.origin;
+      if (
+        !row.author_address ||
+        !authorStreamId ||
+        (origin !== 'own' && origin !== 'event' && origin !== 'manifest')
+      ) {
+        return [];
+      }
+      return [{ authorAddress: row.author_address, authorStreamId, origin }];
+    });
+  }
+
+  /**
+   * Each stream's highest sequence number for one audience: `shared`, the
+   * group's shared streams (every member's Hub holds them; the tree served to
+   * anyone), or `admin`, the admin streams (served only to admins).
+   */
+  getAuthorSequenceHeadsFor(
+    groupId: number,
+    audience: 'shared' | 'admin'
+  ): ReticulumChatAuthorSequenceHead[] {
+    const adminStreams = this.listAdminAuthorStreams(groupId);
+    if (audience === 'shared') {
+      const admin = new Set(
+        adminStreams.map(
+          (stream) => `${stream.authorAddress}:${stream.authorStreamId}`
+        )
+      );
+      return this.getAllAuthorSequenceHeads(groupId).filter(
+        (head) => !admin.has(`${head.authorAddress}:${head.authorStreamId}`)
+      );
+    }
+    const heads: ReticulumChatAuthorSequenceHead[] = [];
+    for (const stream of adminStreams) {
+      const row = this.e2eStatement(
+        `SELECT MAX(author_seq) AS max_seq FROM (
+           SELECT author_seq FROM rchat_event_headers
+           WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+           UNION ALL
+           SELECT author_seq FROM rchat_expired_event_markers
+           WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         )`
+      ).get(
+        groupId,
+        stream.authorAddress,
+        stream.authorStreamId,
+        groupId,
+        stream.authorAddress,
+        stream.authorStreamId
+      ) as { max_seq?: number | null } | undefined;
+      let maxSeq = Number(row?.max_seq ?? 0);
+      for (const event of this.memoryEvents.values()) {
+        if (
+          event.groupId === groupId &&
+          event.authorAddress === stream.authorAddress &&
+          normalizeReticulumChatAuthorStreamId(event.authorStreamId) ===
+            stream.authorStreamId &&
+          event.authorSeq > maxSeq
+        ) {
+          maxSeq = event.authorSeq;
+        }
+      }
+      if (!Number.isSafeInteger(maxSeq) || maxSeq <= 0) continue;
+      heads.push({
+        authorAddress: stream.authorAddress,
+        authorStreamId: stream.authorStreamId,
+        maxSeq,
+      });
+    }
+    return heads;
+  }
+
+  /**
+   * After this PC's account stops being an admin of the group: forgets what
+   * was worked out from its admins-only events once they were opened (their
+   * search text, mention rows and opened-text rows). The sealed events stay,
+   * since another admin account on this PC may open them again, and wait for
+   * the admin key again as unopened ones do. Answers the admins-only
+   * messages, whose files can go.
+   */
+  forgetOpenedAdminScopeEvents(groupId: number): string[] {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return [];
+    const events = new Map<string, ReticulumChatEvent>();
+    for (const row of this.e2eStatement(
+      `SELECT * FROM reticulum_chat_events
+       WHERE group_id = ? AND e2e_scope = 'a'`
+    ).all(groupId) as EventRow[]) {
+      const event = rowToEvent(row);
+      events.set(event.eventId, event);
+    }
+    for (const event of this.memoryEvents.values()) {
+      if (event.groupId === groupId) events.set(event.eventId, event);
+    }
+    const messages: string[] = [];
+    const now = Date.now();
+    const tx = this.db.transaction(() => {
+      for (const event of events.values()) {
+        if (!isAdminScopePayload(event.encryptedPayload)) continue;
+        this.e2eStatement(
+          `DELETE FROM rchat_e2e_derived WHERE event_id = ?`
+        ).run(event.eventId);
+        if (
+          event.eventType === 'message' ||
+          event.eventType === 'attachment_manifest'
+        ) {
+          messages.push(event.eventId);
+          this.deleteSearchText(event.eventId);
+          this.deleteMentionsForEvent(event.eventId);
+        }
+        this.markGroupEnvelope(event, true, now);
+      }
+    });
+    tx();
+    this.invalidateChatSummaryCache(groupId);
+    return messages;
   }
 
   releaseAuthorSequence(
@@ -7199,6 +7549,7 @@ export class ReticulumChatDatabase {
           )
       ),
     ];
+    const adminScope = isAdminScopePayload(projection.encrypted_payload);
     this.memoryMentions.set(
       rootEventId,
       uniqueMentionedAddresses.map((mentionedAddress) => ({
@@ -7208,6 +7559,7 @@ export class ReticulumChatDatabase {
         authorAddress: projection.author_address,
         timestamp: projection.updated_at,
         readAt: 0,
+        ...(adminScope ? { adminScope: true } : {}),
       }))
     );
     const tx = this.db.transaction(() => {
@@ -8216,6 +8568,89 @@ export class ReticulumChatDatabase {
         (a, b) =>
           a.timestamp - b.timestamp || a.eventId.localeCompare(b.eventId)
       );
+  }
+
+  /**
+   * The newest channel or category settings event at or before a point that
+   * members' Hubs hold too (not admins-only, scope `a`), however many
+   * admins-only settings events came after it.
+   */
+  getLatestMembersMetadataEventUpTo(
+    groupId: number,
+    bound: { timestamp: number; eventId: string }
+  ): ReticulumChatEvent | null {
+    if (!Number.isInteger(groupId) || groupId <= 0 || !bound.eventId)
+      return null;
+    const isMembers = (event: ReticulumChatEvent | null): boolean =>
+      Boolean(event) &&
+      event.groupId === groupId &&
+      this.isChannelMetadataEventType(event.eventType) &&
+      parseE2eEnvelope(event.encryptedPayload)?.s !== 'a';
+    const isNewer = (
+      a: ReticulumChatEvent,
+      b: ReticulumChatEvent | null
+    ): boolean =>
+      !b ||
+      a.timestamp > b.timestamp ||
+      (a.timestamp === b.timestamp && a.eventId > b.eventId);
+    const atOrBefore = (event: ReticulumChatEvent): boolean =>
+      event.timestamp < bound.timestamp ||
+      (event.timestamp === bound.timestamp && event.eventId <= bound.eventId);
+    let latest: ReticulumChatEvent | null = null;
+    for (const event of this.memoryEvents.values()) {
+      if (isMembers(event) && atOrBefore(event) && isNewer(event, latest)) {
+        latest = event;
+      }
+    }
+    const boundEvent = this.getEvent(bound.eventId);
+    if (
+      boundEvent &&
+      isMembers(boundEvent) &&
+      boundEvent.timestamp === bound.timestamp
+    ) {
+      return isNewer(boundEvent, latest) ? boundEvent : latest;
+    }
+    // Rows another Hub instance stored may not be marked yet, so each row's
+    // envelope is read too.
+    this.stmtMembersMetadataEventsBefore ??= this.db.prepare(`
+      SELECT * FROM reticulum_chat_events
+      WHERE group_id = ?
+        AND event_type IN (
+          'channel_create',
+          'channel_update',
+          'channel_archive',
+          'channel_restore',
+          'channel_reorder',
+          'category_create',
+          'category_update',
+          'category_delete'
+        )
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND (timestamp < ? OR (timestamp = ? AND event_id < ?))
+      ORDER BY timestamp DESC, event_id DESC
+      LIMIT ?
+    `);
+    const pageSize = 200;
+    let timestamp = bound.timestamp;
+    let eventId = bound.eventId;
+    for (let page = 0; page < 50; page += 1) {
+      const rows = this.stmtMembersMetadataEventsBefore.all(
+        groupId,
+        timestamp,
+        timestamp,
+        eventId,
+        pageSize
+      ) as EventRow[];
+      for (const row of rows) {
+        const event = rowToEvent(row);
+        if (isMembers(event)) return isNewer(event, latest) ? event : latest;
+      }
+      if (rows.length < pageSize) break;
+      const last = rows[rows.length - 1];
+      timestamp = Number(last.timestamp);
+      eventId = String(last.event_id);
+    }
+    return latest;
   }
 
   getChannelMetadataEventsForChannel(
@@ -12625,6 +13060,9 @@ export class ReticulumChatDatabase {
             mention.channelId === normalizedChannelId &&
             mention.mentionedAddress === myAddress &&
             mention.authorAddress !== myAddress &&
+            // Remembered while an admin account on this PC had it open: an
+            // admins-only message never counts for a reader who isn't one.
+            !(hideAdminScope && mention.adminScope) &&
             (arrivalBoundary ? true : mention.timestamp > senderTimeBoundary) &&
             !activeSilencedAuthors.has(mention.authorAddress) &&
             mention.timestamp >
@@ -16518,6 +16956,22 @@ export class ReticulumChatDatabase {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (group_id, channel_id)
       );
+      -- Admins' own numbered streams: admins-only events (scope a) go on a
+      -- stream of their own, one per author and group, so the group's shared
+      -- streams never have gaps that count them. origin: 'own' (this PC
+      -- writes it), 'event' (an admins-only event of it is held here) or
+      -- 'manifest' (an admin's list of admin streams named it; no event yet).
+      CREATE TABLE IF NOT EXISTS rchat_admin_author_streams (
+        group_id INTEGER NOT NULL,
+        author_address TEXT NOT NULL,
+        stream_id TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, author_address, stream_id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_rchat_admin_author_streams_own
+        ON rchat_admin_author_streams (group_id, author_address)
+        WHERE origin = 'own';
     `);
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_e2e_unmarked
@@ -16892,7 +17346,11 @@ export class ReticulumChatDatabase {
 
   /** Marks one stored group event as an envelope and records it as waiting. */
   private markGroupEnvelope(
-    event: Pick<ReticulumChatEvent, 'eventId' | 'groupId' | 'encryptedPayload'>,
+    event: Pick<
+      ReticulumChatEvent,
+      'eventId' | 'groupId' | 'encryptedPayload'
+    > &
+      Partial<Pick<ReticulumChatEvent, 'authorAddress' | 'authorStreamId'>>,
     pending: boolean,
     now = Date.now()
   ): E2eScope | null {
@@ -16901,6 +17359,16 @@ export class ReticulumChatDatabase {
     this.e2eStatement(
       `UPDATE reticulum_chat_events SET e2e_scope = ? WHERE event_id = ?`
     ).run(envelope.s, event.eventId);
+    if (envelope.s === 'a' && event.authorAddress && event.authorStreamId) {
+      // Also for rows another Hub instance on this PC wrote.
+      this.recordAdminAuthorStream(
+        event.groupId,
+        event.authorAddress,
+        event.authorStreamId,
+        'event',
+        now
+      );
+    }
     if (pending) {
       this.e2eStatement(
         `INSERT OR IGNORE INTO rchat_e2e_pending
@@ -17164,6 +17632,8 @@ export class ReticulumChatDatabase {
       event_id?: string;
       group_id?: number;
       encrypted_payload?: string;
+      author_address?: string;
+      author_stream_id?: string;
     }): void => {
       if (typeof row.event_id !== 'string') return;
       const scope = this.markGroupEnvelope(
@@ -17171,6 +17641,8 @@ export class ReticulumChatDatabase {
           eventId: row.event_id,
           groupId: Number(row.group_id),
           encryptedPayload: String(row.encrypted_payload ?? ''),
+          authorAddress: String(row.author_address ?? ''),
+          authorStreamId: String(row.author_stream_id ?? ''),
         },
         !this.hasE2eDerived(row.event_id),
         now
@@ -17217,13 +17689,16 @@ export class ReticulumChatDatabase {
     const tx = this.db.transaction(() => {
       if (options.start) {
         for (const row of this.e2eStatement(
-          `SELECT event_id, group_id, encrypted_payload
+          `SELECT event_id, group_id, encrypted_payload, author_address,
+                  author_stream_id
            FROM reticulum_chat_events
            WHERE e2e_scope IS NULL AND encrypted_payload LIKE ?`
         ).all(prefixPattern) as Array<{
           event_id?: string;
           group_id?: number;
           encrypted_payload?: string;
+          author_address?: string;
+          author_stream_id?: string;
         }>) {
           markGroupRow(row);
         }
@@ -17258,7 +17733,8 @@ export class ReticulumChatDatabase {
       // passes, only rows written since the last one.
       for (let batch = 0; batch < E2E_MARK_MAX_BATCHES; batch += 1) {
         const rows = this.e2eStatement(
-          `SELECT event_id, group_id, encrypted_payload
+          `SELECT event_id, group_id, encrypted_payload, author_address,
+                  author_stream_id
            FROM reticulum_chat_events
            WHERE e2e_scope IS NULL
            LIMIT ${E2E_MARK_BATCH_ROWS}`
@@ -17266,6 +17742,8 @@ export class ReticulumChatDatabase {
           event_id?: string;
           group_id?: number;
           encrypted_payload?: string;
+          author_address?: string;
+          author_stream_id?: string;
         }>;
         for (const row of rows) markGroupRow(row);
         if (rows.length < E2E_MARK_BATCH_ROWS) break;

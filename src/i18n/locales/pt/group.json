@@ -116,6 +116,7 @@
     "admins_only_off": "Enviar esta mensagem só aos administradores do grupo",
     "admins_only_on": "Só administradores: só os administradores do grupo verão esta mensagem. Clique para enviá-la a todos.",
     "admins_only_toggle": "Só administradores",
+    "channel_unavailable": "Este canal já não está disponível, por isso nada foi enviado.",
     "composer_admins_only": "Mensagem para os administradores (só os administradores a verão)",
     "seal_failed": "Não foi possível cifrar isto, por isso não foi enviado.",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "alguém saiu do grupo: crie uma nova chave do grupo."
   },
   "key_publish": {
+    "admin_key_failed": "a criptografia está ativada, mas não foi possível criar a chave dos administradores. Tente novamente com \"Criar a chave dos administradores\".",
     "create_admin_key": "criar a chave dos administradores",
     "create_admin_key_fee": "criar a chave dos administradores ({{fee}} QORT)",
     "turn_on": "ativar a criptografia",
     "turn_on_fee": "ativar a criptografia ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "ativar a criptografia ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_hint": "isto cria a chave do grupo e a chave dos administradores: uma taxa para cada.",
     "update_admin_key": "atualizar a chave dos administradores",
     "update_admin_key_fee": "atualizar a chave dos administradores ({{fee}} QORT)",
     "update_group_key": "atualizar a chave do grupo",

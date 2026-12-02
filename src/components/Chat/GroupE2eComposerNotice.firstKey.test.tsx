@@ -68,6 +68,7 @@ import { decideGroupSend } from './groupE2eSendPolicy';
 const ACCOUNT = 'QAdminOne';
 const GROUP = 5;
 const KEY_FILE = 'symmetric-qchat-group-5';
+const ADMIN_KEY_FILE = 'admins-symmetric-qchat-group-5';
 
 const sealed = (recipients: string[], keys: Record<string, unknown>) =>
   btoa(JSON.stringify({ recipients, keys }));
@@ -115,7 +116,14 @@ beforeEach(() => {
           })
         );
       if (url.includes('/arbitrary/resources/searchsimple'))
-        return new Response(JSON.stringify(search));
+        return new Response(
+          JSON.stringify(
+            search.filter(
+              (item) =>
+                item.identifier === new URL(url).searchParams.get('identifier')
+            )
+          )
+        );
       const path = decodeURIComponent(
         new URL(url).pathname.replace('/arbitrary/DOCUMENT_PRIVATE/', '')
       );
@@ -129,9 +137,17 @@ beforeEach(() => {
     async (type: string, payload: any) => {
       backgroundCalls.push({ type, payload });
       const next = nextGroupKeyList(payload.previousData, [ACCOUNT]);
-      published = { keyNumber: next.keyNumber, fingerprint: next.fingerprint };
-      files[`Admin One/${KEY_FILE}`] = sealed([ACCOUNT], next.keys);
-      search = [{ name: 'Admin One', identifier: KEY_FILE, updated: 200 }];
+      const identifier = type.endsWith('ForAdmins') ? ADMIN_KEY_FILE : KEY_FILE;
+      if (identifier === KEY_FILE)
+        published = {
+          keyNumber: next.keyNumber,
+          fingerprint: next.fingerprint,
+        };
+      files[`Admin One/${identifier}`] = sealed([ACCOUNT], next.keys);
+      search = [
+        ...search.filter((item) => item.identifier !== identifier),
+        { name: 'Admin One', identifier, updated: 200 },
+      ];
       return {
         signature: 'TX',
         groupKey: {
@@ -239,8 +255,9 @@ describe('no key file in a group that encrypts', () => {
       expect(decide(sendSwitchOn)).toEqual({ mode: 'wait', reason: 'no_file' });
     const notice = await screen.findByTestId('group-e2e-composer-notice');
     expect(notice.getAttribute('data-reason')).toBe('no_file');
+    // No admin key file either: the same click makes the admin key too.
     const button = await within(notice).findByRole('button', {
-      name: 'Turn on encryption (0.01 QORT)',
+      name: 'Turn on encryption (0.01 QORT + 0.01 QORT)',
     });
     expect(backgroundCalls).toHaveLength(0);
 
@@ -250,13 +267,19 @@ describe('no key file in a group that encrypts', () => {
 
     // The real publish: the list read again (still no file), then a first
     // key with no earlier keys carried.
-    await waitFor(() => expect(backgroundCalls).toHaveLength(1));
-    expect(backgroundCalls[0]).toEqual({
-      type: 'encryptAndPublishSymmetricKeyGroupChat',
-      payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
-    });
+    await waitFor(() => expect(backgroundCalls).toHaveLength(2));
+    expect(backgroundCalls).toEqual([
+      {
+        type: 'encryptAndPublishSymmetricKeyGroupChat',
+        payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
+      },
+      {
+        type: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
+        payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
+      },
+    ]);
     expect(published?.keyNumber).toBe(1);
-    await waitFor(() => expect(notices).toHaveLength(1));
+    await waitFor(() => expect(notices).toHaveLength(2));
     expect(notices[0]).toEqual({
       groupId: GROUP,
       scope: 'g',
@@ -265,6 +288,7 @@ describe('no key file in a group that encrypts', () => {
       memberCount: 1,
       kind: 'f',
     });
+    expect(notices[1]).toMatchObject({ scope: 'a', keyNumber: 1, kind: 'f' });
 
     // The loader finds the new file: the chat seals with the first key.
     await waitFor(

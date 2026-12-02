@@ -551,6 +551,57 @@ resource_find (rf)
 
 Resource transfer should not be starved by background sync traffic. Overlay discovery stays bounded, and bulk/request bytes stay on the direct resource link.
 
+### 8. Admins' Own Sync
+
+Admins-only events (envelopes with scope `a`, see `docs/qchat-encryption.md`) travel only between admins' Hubs. Nothing a member's Hub, a former admin's Hub or a Hub that only relays gets says that admins are writing: no notice, no sequence gap, no channel head, no snapshot version, no file lookup.
+
+**Admin streams.** Every admins-only event (an admins-only message, anything aimed at one, an admins-only channel's settings) goes on its author's admin stream for the group: a stream of its own, one per account and group on each PC (`rchat_admin_author_streams`, origin `own`; `reserveAuthorSequence` takes the event's scope, and Hub's window passes `a` for every event it seals with the admin key, categories included). Everything else stays on the author's shared stream. The stream ID is the same random 32-hex value as any other stream, so no format changes. Hubs refuse an event whose scope doesn't fit its stream: an admins-only event on a stream they hold members' events of, or a members' event on a stream that holds admins-only ones (`authorStreamAudienceConflict`, a `refuse_author` refusal). A Hub learns admin streams from the admins-only events it stores (origin `event`) and from an admin's list of admin streams (origin `manifest`, kept only while it holds nothing of that stream, so such a list can never turn a shared stream into an admin one).
+
+**Two trees.** The author tree in the group digest, its manifests, and everything served to anyone covers the shared streams only (the worker's `sharedAuthorTreeHeads`, `getAuthorSequenceHeadsFor(groupId, 'shared')`), so a member's Hub and an admin's Hub build the same tree. The admin streams have a tree of their own (`adminAuthorTree`), small (one stream per admin and PC), compared only between admins' Hubs.
+
+**Admin notice** (`admin_notice_v1`). After an admins-only publish, no notice goes along the group's routes and no group digest follows (the shared tree doesn't change). Nor does one from an admin's Hub that fetches admins-only events: a digest sent off its schedule, even with nothing new in it, would show members and relays when admins write. Instead a notice, signed exactly as `event_notice_v3` is, goes straight to admins' Hubs: Hubs that bound account leases name for an account Core lists as an admin (this account's other Hubs included), never one known not to open envelopes, newest first, at most as many as key notices go to. A receiving Hub acts on it only when its account is an admin of the group: it pulls the event from the Hub that holds it, and never passes the notice on. Any other Hub drops it unread.
+
+```text
+admin_notice_v1
+  g: 716
+  n: { id, sp, p, z }      the same signed fields as event_notice_v3
+```
+
+**Admin digest** (`admin_digest_v1`). Admins' Hubs tell each other the root and size of their admin tree, and the newest full settings snapshot they hold. It goes straight from Hub to Hub, never along routes: when an account becomes an admin (and when Hub starts as one, again after other admins' Hubs' Core answers have expired), and when a group digest comes from an admin's Hub (at most every 5 minutes for an unchanged tree). It also goes again when the account's admin key list is handed over. A Hub takes one only while its account is an admin, only when it came over a link (whose peer the bridge identified: a single packet names its sender in a field anyone can fill in), and only from a Hub that a bound lease ties to an account Core lists as an admin; it answers with its own once. A digest whose root differs is answered at once, whatever that Hub was sent before (it may have dropped it, its window not yet knowing the account is an admin), and, held back by the 5 s minimum interval, once that has passed; at most once every 25 s per Hub, so two Hubs never keep answering each other. A different root starts a manifest sync of the admin tree from that Hub; the admin streams' gaps in it are asked of that Hub at once. Admin tree syncs run beside the shared tree's (each group has a running slot for each tree), so a slow or unreachable Hub syncing members' streams never holds up or pushes out a new admin's catch-up. A full snapshot it doesn't hold is fetched from it. When the window tells main the account's admin list changed, main forgets Core's kept answer about the account (kept 30 s) and asks again. Sends, answers, and why a digest was dropped are logged at info level (`admin_digest_*`, `admin_manifest_requested`), without keys or addresses.
+
+```text
+admin_digest_v1
+  g: 716
+  d:
+    r: admin tree root
+    n: admin tree size
+    fh: newest full snapshot hash (optional)
+    fv: its version (optional)
+    ts: when it was made
+```
+
+**Serving.** The existing signed requests serve admin streams only to an admin whose Hub opens envelopes (it said `e2` in its hello over a link, or it sent this Hub an admin digest over a link; a hello in a single packet counts for nothing here, since Hubs send their own wires to each other over links and a packet could name any Hub): the author manifest for the admin tree's root (`author_manifest_unavailable` to anyone else, as for a root this Hub doesn't know), an author range on an admin stream (`no_history_events` to anyone else), and admins-only events in a history page. A range on an admin stream is asked only of admins' Hubs (the author's own, through bound leases, and Hubs that took part in admins' own sync). History requests for a channel only admins read go only to admins' Hubs (for a channel whose plain settings say admins, older admins' Hubs too: they read those channels and may be the only ones that hold them), as do requests for an admins-only reply's parent; a history request to members' Hubs never names an admins-only event in its cursor, and a failed pull of an event known to be admins-only is never asked for along the routes (relay query).
+
+**What members' Hubs are served.** Channel heads (in the digest and on request) cover only the channels members read, built from members' events. The digest window leaves out admins-only settings too. Members' Hubs are never served admins-only settings, and refuse them if an older Hub serves them (`refuse_reader`). The public settings snapshot's latest event and version count members' settings only: an admins-only settings change keeps the public snapshot that holds the same members' settings (unless Core says its signer isn't an admin any more: then it is signed again), and a new one takes the next version above the newest public snapshot. Its latest event is the newest members' settings event, however many admins-only ones came after it. Its signed fields are unchanged. The group digest and snapshot offers no longer carry the full snapshot's hash or version; admins learn those from each other's admin digests.
+
+**A members channel made admins-only.** Members' Hubs get an archive sealed with the group key and see the channel archived; admins' Hubs also get a restore and the admins-only settings, both sealed with the admin key and newer, and see it open and admins-only. Hub's window sends them in that order, each with a time above the one before (a channel's settings apply sorted by time, then event ID): the archive on the shared stream, the other two on the admin stream. It sends nothing unless the admin key can seal at that moment, stops if the archive fails, and tries a failed restore or settings change again; Save again goes on after what already went out. The admins-only settings carry the channel's place in the list admins see; members' channels keep their numbers. For the digest window and the channel heads, a channel admins-only by an envelope counts as members' Hubs see it: its admins-only events are left out by scope, the members' events it holds count as everywhere else, and it is in the heads only while members' settings of it are held (one made admins-only from the start is unknown to members). Channels whose plain settings say admins (every version reads those) are left out whole, as before. An admin's Hub serves members the channel's members' events (sealed with the group key) as their own Hubs do, so it looks archived from there too; its plain events (it may be an older admins' channel) and its admins-only ones stay with admins. Opening it to members again is a settings update and a restore, both sealed with the group key.
+
+**Refusals and pages.** A Hub answers a request for something it withholds as it answers one for something it doesn't hold: `unknown_event` for a live event (never `channel_read_forbidden`, which would say the event is for admins), `no_history_events` for a channel only admins read or a range whose events are all withheld. A history page is refilled past what is withheld: it holds its full limit whenever that many more exist, and "more" says only whether a further one exists (scanned up to about 2,000 events). Find groups activity (answered to anyone) never counts admins-only messages or what is aimed at them, and a relay's cache never takes them. The window's sync state leaves admin streams out for an account that isn't an admin.
+
+**Hubs not heard from.** A Hub whose hello hasn't come gets no admins-only event, even with an admin's request: it is asked for one (this Hub sends its own hello, at most every 5 minutes). An updated Hub answers a hello from a Hub it isn't linked with by sending its own, at most every 30 minutes per Hub; linked Hubs greet each other when the link comes up. Older Hubs don't answer, and so stay unknown. A routed event or range request (`event_req`, `range_req`, answered back along the routes) is never answered with an admins-only event or one aimed at one.
+
+**Files.** The lookup (`rf`) for a file of a message only admins read (an admins-only message, one aimed at one, or a message in a channel only admins read) goes straight to the Hubs that served the message and to admins' Hubs (bound leases, Core's admin list; for an admins-only message only Hubs that may open envelopes, for a channel whose plain settings say admins older admins' Hubs too), never along the group's routes. It is signed with hop limit 0 (`m: 0`, the same signed `maxHops` field), so no Hub passes it on; Hubs on 3.0.x stop at `hop >= maxHops` too. With nobody to ask, it isn't sent. When no message is named, the messages here that hold the file decide: the lookup is for admins only when every one of them is. A Hub says "I have it" (`resource_have`) only to someone who may read a live message there that holds the file (an admins-only one only to an admin whose Hub opens envelopes); otherwise it answers, and passes the lookup on, as a Hub without the file. It serves a file, with or without an event ID, under the same rule, and the message named must be one the requester may read; a reference whose message isn't held doesn't count. A request refused because the messages holding the file are ones the requester may not read is answered as one for a file this Hub doesn't hold (`manifest_not_found`, never `request_not_allowed`). The bytes themselves are still plain until attachments are encrypted.
+
+**Typing** in a channel only admins read is never sent, and a Hub whose account isn't an admin never shows typing for one. Hub's window sends none either while an admins-only message, reply or edit is written, or while the channel's read mode isn't known yet.
+
+**Admin key notices** for the admin key go straight to admins' Hubs only (bound leases, as the rest of admins' traffic), never along the group's routes, and no Hub passes one on.
+
+**Promotion and demotion.** A member who becomes an admin sends its admin digest to admins' Hubs; an admin's Hub answers with its own, and the new admin fetches the admin tree's manifest and the admin streams' events, also those written before the promotion, without a newer event. An admin no more takes no admin notice or digest, sends none, and is served no admin stream. An admin removed from the group (kicked, banned, leaving) is treated the same as soon as the window's group list drops the group and Core, asked afresh, no longer lists the account as a member (a sign-out or another account signing in, where Core still lists it, forgets nothing). Its Hub forgets the admin key list and everything opened with it, and the search text, mention rows and opened-text rows of the group's admins-only events; their files are let go (their references marked inaccessible). The sealed events stay (another admin account on the PC may need them) and wait for the admin key again, so they open again if the account becomes an admin again. A mention remembered from an admins-only message never counts for an account that isn't an admin.
+
+**Categories and positions.** A category only admins see is sealed with the admin key, so it is an admins-only settings event like the others (admin stream, admins' Hubs only); it is sealed again with the group key before a members channel goes into it. In a group that encrypts, positions are numbered per audience (members' channels and categories among themselves), so members' Hubs see no gap where an admins-only one sits.
+
+**Older Hubs.** Hubs on 3.0.x or GO drop the two new kinds (they don't know them) and are never sent admin streams. An older admin's Hub never answers a hello from a Hub it isn't linked with, so it stays a Hub not heard from: it may be sent the admin notice, an admin key notice and a file lookup with hop limit 0, which it drops or stops without passing anything on, and it is never served an admins-only event. A 3.0.x Hub running at the same time as an updated admin's Hub on one PC shares its database: it reads the admins-only events stored there and may pass them on (it can't open them).
+
 ## Background Vs Active Sync
 
 The target design splits sync into two tiers.
@@ -841,6 +892,13 @@ rchat_missing_ranges
   preferred_peer
   attempts
   next_attempt_at
+
+rchat_admin_author_streams        admins' own streams (Admins' Own Sync)
+  group_id
+  author_address
+  stream_id
+  origin                          own | event | manifest
+  created_at
 
 rchat_sync_queue
   priority

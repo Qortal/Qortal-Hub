@@ -8,6 +8,7 @@ import {
 import { getPrimaryNamesForAddresses } from '../components/Group/groupApi';
 import { reticulumPayloadFieldsChanged } from '../utils/reticulumOpenedPayload';
 import { isE2eEnvelope } from '../../electron/src/reticulum-e2e';
+import { isGroupSystemChannel } from '../components/Chat/groupE2eScope';
 
 const RETICULUM_CHAT_EVENT_BATCH_MS = 400;
 const RETICULUM_CHAT_INITIAL_HISTORY_LIMIT = 200;
@@ -241,8 +242,17 @@ const addPrimaryNamesToEvents = async (
 
 export function useReticulumGroupChat(
   groupId?: number | string | null,
-  channelId = 'general'
+  channelId = 'general',
+  options: {
+    /**
+     * The channel's read mode as this window knows it: no typing goes out in
+     * a channel only admins read, so it never tells anyone they write there.
+     */
+    channelReadMode?: string | null;
+  } = {}
 ) {
+  const channelAdminsOnly =
+    options?.channelReadMode === 'admins' && !isGroupSystemChannel(channelId);
   const normalizedChannelId =
     typeof channelId === 'string' && channelId.trim()
       ? channelId.trim().toLowerCase()
@@ -1263,6 +1273,10 @@ export function useReticulumGroupChat(
       if (!enabled || validGroupId == null) {
         return { success: false, error: 'Reticulum chat is disabled' };
       }
+      // Admins only: nothing goes out, "stopped" included (main refuses both).
+      if (channelAdminsOnly) {
+        return { success: true };
+      }
       return (
         (await window.reticulumChat?.sendTyping?.(
           validGroupId,
@@ -1275,7 +1289,7 @@ export function useReticulumGroupChat(
         }
       );
     },
-    [enabled, normalizedChannelId, validGroupId]
+    [channelAdminsOnly, enabled, normalizedChannelId, validGroupId]
   );
 
   useEffect(() => {

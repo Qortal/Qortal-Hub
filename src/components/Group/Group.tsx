@@ -47,6 +47,11 @@ import {
   applyReticulumJoinUnreadBaseline,
   resolveReticulumMembershipJoinedAt,
 } from '../Chat/reticulumJoinUnreadBaseline';
+import {
+  mainHoldsGroupMembership,
+  narrowMainGroupMemberships,
+  setMainGroupMemberships,
+} from '../Chat/reticulumMainMemberships';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import { LoadingSnackbar } from '../Snackbar/LoadingSnackbar';
 import { GroupAnnouncements } from '../Chat/GroupAnnouncements';
@@ -1974,6 +1979,7 @@ export const Group = ({
               void window.reticulumChat?.unsubscribeGroup?.(groupId);
             }
             reticulumSubscribedGroupIdsRef.current = new Set();
+            setMainGroupMemberships('', []);
             void window.reticulumChat?.setLocalGroupMemberships?.([]);
             setReticulumChatSummaries({});
             void window.reticulumChat?.updateMentionBadge?.(0);
@@ -2001,6 +2007,11 @@ export const Group = ({
           })
         );
         if (cancelled) return;
+        // Read marks only for groups main holds, while it takes the list too.
+        narrowMainGroupMemberships(
+          myAddress,
+          resolvedReticulumMemberships.map(({ groupId }) => groupId)
+        );
         const membershipResult =
           await window.reticulumChat.setLocalGroupMemberships(
             resolvedReticulumMemberships
@@ -2016,6 +2027,10 @@ export const Group = ({
           });
           return;
         }
+        setMainGroupMemberships(
+          myAddress,
+          resolvedReticulumMemberships.map(({ groupId }) => groupId)
+        );
         await Promise.all(
           resolvedReticulumMemberships.map(
             ({ groupId, joinedAt, localAddress }) =>
@@ -4032,7 +4047,10 @@ export const Group = ({
         numericGroupId,
         String(channelId)
       );
-      if (readWatermark !== null) {
+      if (
+        readWatermark !== null &&
+        mainHoldsGroupMembership(numericGroupId, myAddress)
+      ) {
         try {
           const result = await window.reticulumChat.markRead(
             numericGroupId,
@@ -4086,7 +4104,10 @@ export const Group = ({
           numericGroupId,
           String(channelId)
         );
-        if (readWatermark !== null) {
+        if (
+          readWatermark !== null &&
+          mainHoldsGroupMembership(numericGroupId, myAddress)
+        ) {
           try {
             const result = await window.reticulumChat.markRead(
               numericGroupId,
@@ -5009,6 +5030,61 @@ export const Group = ({
     admins.includes(myAddress) ||
     groupOwner?.owner === myAddress
   );
+  // The open group's admin list is read when the group is opened; the list of
+  // groups the account administers every few minutes. When that list says the
+  // account stopped (or started) being an admin of the open group, its admin
+  // list is read again, and a demotion takes the account out of it at once:
+  // the open chat then drops what only admins read as main forgets it.
+  const selectedGroupAdminByList =
+    !!myAddress &&
+    !!selectedGroupIdKey &&
+    selectedGroupIdKey !== '0' &&
+    reticulumAdminGroupsLoadedAddress === myAddress
+      ? reticulumAdminGroupIds.has(Number(selectedGroupIdKey))
+      : null;
+  const selectedGroupAdminByListRef = useRef<{
+    groupId: string;
+    admin: boolean | null;
+  }>({ groupId: '', admin: null });
+  useEffect(() => {
+    const seen = selectedGroupAdminByListRef.current;
+    if (seen.groupId !== selectedGroupIdKey) {
+      // Another group: opening it reads its admin list.
+      selectedGroupAdminByListRef.current = {
+        groupId: selectedGroupIdKey,
+        admin: selectedGroupAdminByList,
+      };
+      return;
+    }
+    if (
+      selectedGroupAdminByList === null ||
+      selectedGroupAdminByList === seen.admin
+    ) {
+      return;
+    }
+    selectedGroupAdminByListRef.current = {
+      groupId: selectedGroupIdKey,
+      admin: selectedGroupAdminByList,
+    };
+    if (seen.admin === true && !selectedGroupAdminByList) {
+      setAdmins((current) =>
+        current.includes(myAddress)
+          ? current.filter((address) => address !== myAddress)
+          : current
+      );
+      setAdminsWithNames((current) =>
+        current.some((admin) => admin?.address === myAddress)
+          ? current.filter((admin) => admin?.address !== myAddress)
+          : current
+      );
+    }
+    void getAdminsForGroup(selectedGroupRef.current);
+  }, [
+    getAdminsForGroup,
+    myAddress,
+    selectedGroupAdminByList,
+    selectedGroupIdKey,
+  ]);
   useEffect(() => {
     if (
       !reticulumChatEnabled ||

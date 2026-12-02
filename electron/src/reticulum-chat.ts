@@ -613,6 +613,11 @@ interface ReticulumChatQueuedResourceEvent {
 
 type ReticulumChatAuthorManifestSync = {
   key: string;
+  /**
+   * Which tree: the group's shared streams, or admins' own streams (asked
+   * only of admins' Hubs, answered only to admins).
+   */
+  audience: 'shared' | 'admin';
   groupId: number;
   remoteRoot: string;
   baseRoot: string;
@@ -1310,6 +1315,29 @@ function reticulumChatEventNoticeSignatureMaterial(
     return null;
   }
 }
+
+/**
+ * Admins' own digest (`admin_digest_v1`): sent only between admins' Hubs,
+ * straight from Hub to Hub, never passed on. `r` and `n` are the root and size
+ * of the tree of admin streams (admins-only events); `fh` and `fv` the newest
+ * full settings snapshot this Hub holds.
+ */
+export type ReticulumChatAdminDigestWire = {
+  r: string;
+  n: number;
+  fh?: string;
+  fv?: number;
+  ts: number;
+};
+
+/**
+ * The error a publish answers when its channel is admins-only and the event
+ * isn't: a code the window turns into its own words.
+ */
+export const RETICULUM_CHAT_CHANNEL_ADMINS_ONLY_ERROR = 'channel_admins_only';
+
+export const RETICULUM_CHAT_ADMIN_NOTICE_KIND = 'admin_notice_v1';
+export const RETICULUM_CHAT_ADMIN_DIGEST_KIND = 'admin_digest_v1';
 
 export type ReticulumChatGroupStateDigestWire = {
   latest?: ReticulumChatFeedCursorWire;
@@ -2344,6 +2372,24 @@ export type ReticulumChatWire =
       o?: string;
     }
   | {
+      /**
+       * An admins-only event's notice: sent straight to admins' Hubs only,
+       * never passed on. Signed as `event_notice_v3` is.
+       */
+      t: 'RCHAT';
+      v: 3;
+      k: 'admin_notice_v1';
+      g: number;
+      n: ReticulumChatEventNoticeWire;
+    }
+  | {
+      t: 'RCHAT';
+      v: 3;
+      k: 'admin_digest_v1';
+      g: number;
+      d: ReticulumChatAdminDigestWire;
+    }
+  | {
       t: 'RCHAT';
       v: 3;
       k: 'metadata_snapshot_offer_v3';
@@ -3114,6 +3160,8 @@ const RETICULUM_CHAT_TERMINAL_LINKED_EVENT_FAILURES = new Set([
   'signed_request_required',
 ]);
 const RETICULUM_CHAT_LATEST_PULL_FALLBACK_MS = 2_000;
+/** How long a pull stays known as one of an admins-only event. */
+const RETICULUM_CHAT_ADMIN_ONLY_PULL_MARK_MS = 60 * 60 * 1000;
 const RETICULUM_CHAT_LINKED_EVENT_FALLBACK_GRACE_MS = 8_000;
 const RETICULUM_CHAT_LINKED_EVENT_ACTIVITY_STALE_MS = 4_000;
 const RETICULUM_CHAT_LINKED_EVENT_FALLBACK_HARD_MS = 12_000;
@@ -3252,20 +3300,40 @@ const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_TTL_MS = 10 * 60_000;
 const RETICULUM_CHAT_DM_PAGE_NO_PROGRESS_MAX = 4096;
 const RETICULUM_CHAT_MEMBER_CACHE_TTL_MS = 5 * 60_000;
 const RETICULUM_CHAT_ADMIN_CACHE_TTL_MS = 30_000;
+/** How long a Hub that sent an admin digest counts as one that opens envelopes. */
+const RETICULUM_CHAT_ADMIN_SYNC_PEER_TTL_MS = 30 * 60_000;
+const RETICULUM_CHAT_ADMIN_SYNC_PEERS_MAX = 512;
+/** An unchanged admin digest goes to the same Hub at most this often. */
+const RETICULUM_CHAT_ADMIN_DIGEST_REFRESH_MS = 5 * 60_000;
+/** Never more often than this to one Hub, whatever changed. */
+const RETICULUM_CHAT_ADMIN_DIGEST_MIN_INTERVAL_MS = 5_000;
 /**
- * Admins-only catch-up (`catchUpAdminsOnlyEvents`): pages are asked for at
- * most once per account and group in this time, from at most this many
- * admins' Hubs, after asking Core (cached) about at most this many accounts.
- * When no admin's Hub answered with a page by the retry time (none found or
- * reachable, busy, or failed), it asks again, at most this many times in a
- * row; the retry time is as long as a page request takes to count as stale.
+ * An admin digest that stands elsewhere is answered with this Hub's at once
+ * (whatever was sent before), at most this often per Hub: under the gap
+ * between a new admin's first two announcements.
  */
-export const RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS = 10 * 60_000;
-export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS = 3;
-export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_CHECKS = 8;
-export const RETICULUM_CHAT_ADMIN_CATCH_UP_RETRY_MS =
-  RETICULUM_CHAT_DIRECT_HISTORY_PAGE_REQUEST_STALE_MS;
-export const RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_RETRIES = 3;
+const RETICULUM_CHAT_ADMIN_DIGEST_ANSWER_INTERVAL_MS = 25_000;
+const RETICULUM_CHAT_ADMIN_DIGEST_SENT_MAX = 4_096;
+const RETICULUM_CHAT_ADMIN_TREE_MAX_AGE_MS = 60_000;
+const RETICULUM_CHAT_ADMIN_NOTICE_DEDUPE_MS = 10 * 60_000;
+const RETICULUM_CHAT_ADMIN_NOTICE_TRACKED_MAX = 4_096;
+/** A Hub not heard from is asked for its hello at most this often. */
+const RETICULUM_CHAT_HELLO_ASK_INTERVAL_MS = 5 * 60_000;
+/** A hello from a Hub this Hub isn't linked with is answered this often. */
+const RETICULUM_CHAT_HELLO_ANSWER_INTERVAL_MS = 30 * 60_000;
+const RETICULUM_CHAT_HELLO_SENT_TRACKED_MAX = 4_096;
+/** How far a history page is refilled past withheld events. */
+const RETICULUM_CHAT_HISTORY_REFILL_MAX_SCANNED = 2_020;
+/**
+ * After this account becomes an admin, its admin digest goes out again at
+ * these delays: other admins' Hubs may still hold Core's earlier answer for
+ * up to RETICULUM_CHAT_ADMIN_CACHE_TTL_MS.
+ */
+const RETICULUM_CHAT_ADMIN_DIGEST_PROMOTION_DELAYS_MS = [
+  0,
+  RETICULUM_CHAT_ADMIN_CACHE_TTL_MS + 5_000,
+  2 * 60_000,
+];
 /** A join request is approved or withdrawn often, so its answer is kept briefly. */
 const RETICULUM_CHAT_JOIN_REQUEST_CACHE_TTL_MS = 60_000;
 /** One "Notify the admins" per group and reason from this Hub's account. */
@@ -3407,6 +3475,12 @@ const RETICULUM_CHAT_RESOURCE_FIND_ROUTE_MAX = 4096;
 // explicitly confirm the matching file hash and size before the range
 // downloader treats it as a provider.
 const RETICULUM_CHAT_RESOURCE_DIRECT_DISCOVERY_MAX_PEERS = 8;
+// A file of a message only admins read is looked up only at the Hub that
+// served the message and at admins' Hubs, and nobody passes the lookup on.
+const RETICULUM_CHAT_ADMIN_FILE_FIND_MAX_HOPS = 0;
+// How many of the messages that hold a file are checked against what a
+// requester may read (newest first; a file is rarely in more than a few).
+const RETICULUM_CHAT_FILE_READER_CHECK_MAX_EVENTS = 64;
 const RETICULUM_CHAT_RESOURCE_REPLICA_RETENTION_MS = 24 * 60 * 60_000;
 const RETICULUM_CHAT_RESOURCE_RECEIPT_MAX_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const RETICULUM_CHAT_DIRECT_RESOURCE_FIND_FANOUT_FALLBACK_MS = 2_000;
@@ -7803,23 +7877,6 @@ export class ReticulumChatManager extends EventEmitter {
   private localGroupMembershipsInitialized = false;
   private localPrivateGroupIds = new Set<number>();
   private localGroupAdminIds = new Set<number>();
-  /**
-   * Admins-only catch-ups by `account:group`: when pages were last asked for
-   * (0 once they went unanswered), whether one of them came, the asks in a
-   * row that got none, and the pending check.
-   */
-  private adminCatchUps = new Map<
-    string,
-    {
-      askedAt: number;
-      answered: boolean;
-      misses: number;
-      running: boolean;
-      timer: ReturnType<typeof setTimeout> | null;
-    }
-  >();
-  /** A catch-up's page requests not answered yet: transfer id to its key. */
-  private adminCatchUpTransfers = new Map<string, string>();
   private localGroupAuthoritativeAdminStatusIds = new Set<number>();
   private localGroupAddresses = new Map<number, string>();
   private discoveryGroupDirectoryIds = new Set<number>();
@@ -8036,6 +8093,51 @@ export class ReticulumChatManager extends EventEmitter {
   private digestDatabaseRevisions = new Map<number, number>();
   private digestDatabaseRevisionCheckedAt = new Map<number, number>();
   private authorTreeCache = new Map<number, ReticulumChatAuthorTreeSnapshot>();
+  /** Each group's tree of admins' own streams (admins-only events). */
+  private adminAuthorTreeCache = new Map<
+    number,
+    ReticulumChatAuthorTreeSnapshot
+  >();
+  /** Recent admin trees by root, so a manifest for one can still be served. */
+  private adminAuthorTreeSnapshots = new Map<
+    number,
+    Map<
+      string,
+      { snapshot: ReticulumChatAuthorTreeSnapshot; expiresAt: number }
+    >
+  >();
+  /**
+   * Hubs that took part in admins' own sync for a group (sent this Hub an
+   * admin digest), so they open envelopes: group -> peer -> until when.
+   */
+  private adminSyncPeers = new Map<number, Map<string, number>>();
+  /** Admin digests sent: `${groupId}:${peer}` -> when and with which root. */
+  private adminDigestSent = new Map<string, { at: number; root: string }>();
+  private adminDigestAnnounceTimers = new Map<
+    number,
+    ReturnType<typeof setTimeout>
+  >();
+  /**
+   * An answer to an admin digest held back by the minimum interval:
+   * `${groupId}:${peer}` -> the timer that sends it once the interval passed.
+   */
+  private adminDigestReplyTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+  /** Answers to admin digests: `${groupId}:${peer}` -> when the last went. */
+  private adminDigestAnsweredAt = new Map<string, number>();
+  /** When each admin sync log line last went out (one a minute each). */
+  private adminSyncLoggedAt = new Map<string, number>();
+  private recentAdminNotices = new Map<string, number>();
+  /**
+   * Pulls of events known to be admins-only (an admin notice's, an
+   * admins-only reply's parent), `${groupId}:${eventId}` -> until when: a
+   * failed one is never asked for along the group's routes.
+   */
+  private adminOnlyEventPulls = new Map<string, number>();
+  /** When this Hub last sent its hello straight to a Hub, by Hub. */
+  private helloSentAt = new Map<string, number>();
   private authorTreeBuildInflight = new Map<
     number,
     Promise<ReticulumChatAuthorTreeSnapshot | null>
@@ -8066,6 +8168,12 @@ export class ReticulumChatManager extends EventEmitter {
     ReticulumChatAuthorManifestSync
   >();
   private activeAuthorManifestSyncByGroup = new Map<number, string>();
+  /**
+   * The admin tree's manifest sync running per group, beside the shared
+   * tree's: a slow or unreachable Hub syncing members' streams never holds
+   * up or pushes out a new admin's catch-up.
+   */
+  private activeAdminManifestSyncByGroup = new Map<number, string>();
   private authorManifestTransfers = new Map<
     string,
     ReticulumChatAuthorManifestTransfer
@@ -8251,6 +8359,16 @@ export class ReticulumChatManager extends EventEmitter {
   // for about an hour instead of asking them once per range repeatedly.
   private authorGapHistoryUnavailableUntil = new Map<string, number>();
   private peerProtocolFeatures = new Map<
+    string,
+    Set<ReticulumChatProtocolFeature>
+  >();
+  /**
+   * Features from hellos that came over a link, whose peer the bridge
+   * identified: what decides whether a Hub opens envelopes for admins-only
+   * events. A hello in a single packet names its sender in a field anyone can
+   * fill in, so it never counts there.
+   */
+  private linkHelloFeatures = new Map<
     string,
     Set<ReticulumChatProtocolFeature>
   >();
@@ -8811,6 +8929,26 @@ export class ReticulumChatManager extends EventEmitter {
             );
             return false;
           }
+          const requesterPeerHash = request.requesterPeerHash ?? '';
+          // Served, with or without an event ID, only to someone who may read
+          // a live message here that holds the file. One that only messages
+          // it may not read hold (admins-only ones, for someone who isn't an
+          // admin) is refused as a file this Hub doesn't hold: the refusal
+          // mustn't tell the requester it is here.
+          if (!isCalendarCover) {
+            const access = await this.groupFileReadAccess(
+              groupId,
+              fileHash,
+              request.requesterAddress,
+              requesterPeerHash
+            );
+            if (access !== 'readable') {
+              loggerWarn(
+                `[ReticulumChat] Refusing resource ${fileHash}: no live message the requester may read holds it`
+              );
+              return access === 'withheld' ? 'withheld' : false;
+            }
+          }
           if (
             !this.resourceStore?.hasLiveReference(
               fileHash,
@@ -8832,17 +8970,21 @@ export class ReticulumChatManager extends EventEmitter {
               );
               return false;
             }
+            // The message named must be one the requester may read, and an
+            // admins-only one's file goes only to a Hub that opens envelopes,
+            // as the message itself does.
             if (
               request.requesterAddress &&
-              !(await this.canRequesterReadEvent(
+              !(await this.canRequesterHubReadEvent(
                 event,
-                request.requesterAddress
+                request.requesterAddress,
+                requesterPeerHash
               ))
             ) {
               loggerWarn(
                 `[ReticulumChat] Refusing resource ${fileHash}: requester cannot read channel=${normalizeReticulumChatChannelId(event.channelId)}`
               );
-              return false;
+              return 'withheld';
             }
           }
           if (!request.requesterAddress) {
@@ -9490,7 +9632,6 @@ export class ReticulumChatManager extends EventEmitter {
     if (this.e2eBackfillTimer) clearTimeout(this.e2eBackfillTimer);
     this.e2eBackfillTimer = null;
     this.dropE2eKeys();
-    this.clearAdminCatchUps();
     this.recentInboundGroupKeyNotices.clear();
     this.groupKeyNoticesEmitted.clear();
     this.groupKeyNoticesSent.clear();
@@ -9575,6 +9716,21 @@ export class ReticulumChatManager extends EventEmitter {
     this.digestStateBuildInflight.clear();
     this.digestStateGeneration.clear();
     this.authorTreeCache.clear();
+    this.adminAuthorTreeCache.clear();
+    this.adminAuthorTreeSnapshots.clear();
+    this.adminSyncPeers.clear();
+    this.adminDigestSent.clear();
+    for (const timer of this.adminDigestAnnounceTimers.values())
+      clearTimeout(timer);
+    this.adminDigestAnnounceTimers.clear();
+    for (const timer of this.adminDigestReplyTimers.values())
+      clearTimeout(timer);
+    this.adminDigestReplyTimers.clear();
+    this.adminDigestAnsweredAt.clear();
+    this.adminSyncLoggedAt.clear();
+    this.recentAdminNotices.clear();
+    this.adminOnlyEventPulls.clear();
+    this.helloSentAt.clear();
     this.authorTreeBuildInflight.clear();
     this.authorTreeGeneration.clear();
     this.authorTreeSnapshots.clear();
@@ -9585,6 +9741,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.authorManifestRetryTimers.clear();
     this.authorManifestSyncs.clear();
     this.activeAuthorManifestSyncByGroup.clear();
+    this.activeAdminManifestSyncByGroup.clear();
     this.authorManifestTransfers.clear();
     this.authorManifestNoProgress.clear();
     this.authorManifestCache.clear();
@@ -9684,6 +9841,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.backgroundAuthorGapGroupNextAttemptAt.clear();
     this.recentAuthorGapDiscoveryByGroup.clear();
     this.peerProtocolFeatures.clear();
+    this.linkHelloFeatures.clear();
     this.outboundEventResources.clear();
     this.outboundRelayCachedEventResources.clear();
     this.outboundRelayStoreEventResources.clear();
@@ -9937,6 +10095,67 @@ export class ReticulumChatManager extends EventEmitter {
     );
     this.localGroupIds = new Set(nextGroupIds);
     this.localGroupMembershipsInitialized = true;
+    // The window just read the account's admin list from Core: an answer
+    // about this account kept from before (RETICULUM_CHAT_ADMIN_CACHE_TTL_MS)
+    // may say otherwise, so Core is asked again where the list changed.
+    for (const { groupId, isAdmin, localAddress } of normalizedMemberships) {
+      if (!localAddress) continue;
+      if (
+        membershipsWereInitialized &&
+        previousAdminGroupIds.has(groupId) === isAdmin &&
+        previousGroupAddresses.get(groupId) === localAddress
+      )
+        continue;
+      this.forgetGroupAdminValidation(groupId, localAddress);
+    }
+    // Admins' own sync: a new admin (or Hub starting as one) tells admins'
+    // Hubs where it stands, so it catches up on earlier admins-only events; a
+    // former admin stops taking part.
+    for (const groupId of this.localGroupAdminIds) {
+      if (!membershipsWereInitialized || !previousAdminGroupIds.has(groupId)) {
+        this.scheduleAdminDigestAnnouncements(
+          groupId,
+          membershipsWereInitialized ? 'promoted' : 'start'
+        );
+      }
+    }
+    for (const groupId of previousAdminGroupIds) {
+      if (this.localGroupAdminIds.has(groupId)) continue;
+      const timer = this.adminDigestAnnounceTimers.get(groupId);
+      if (timer) clearTimeout(timer);
+      this.adminDigestAnnounceTimers.delete(groupId);
+      this.clearAdminDigestReplies(groupId);
+      this.adminSyncPeers.delete(groupId);
+      for (const key of [...this.adminDigestSent.keys()]) {
+        if (key.startsWith(`${groupId}:`)) this.adminDigestSent.delete(key);
+      }
+      for (const key of [...this.adminDigestAnsweredAt.keys()]) {
+        if (key.startsWith(`${groupId}:`))
+          this.adminDigestAnsweredAt.delete(key);
+      }
+      // The same account, still a member, and Core's list now says it isn't
+      // an admin: a demotion, not a sign-out or an account switch.
+      const localAddress = this.localGroupAddresses.get(groupId);
+      const previousAddress = previousGroupAddresses.get(groupId) ?? '';
+      if (
+        membershipsWereInitialized &&
+        this.localGroupIds.has(groupId) &&
+        this.localGroupAuthoritativeAdminStatusIds.has(groupId) &&
+        !!localAddress &&
+        previousAddress === localAddress
+      ) {
+        this.forgetAdminScopeAfterDemotion(groupId);
+      } else if (
+        membershipsWereInitialized &&
+        previousAddress &&
+        !(this.localGroupIds.has(groupId) && localAddress === previousAddress)
+      ) {
+        // The group left the account's list (a kick, a ban, leaving), or
+        // another account took its place, or nobody is signed in: Core says
+        // whether the account is still a member.
+        void this.forgetAdminScopeIfRemoved(groupId, previousAddress);
+      }
+    }
     let wokeKnownUnavailableRanges = false;
     for (const groupId of groupsWithExpandedHistoryAccess) {
       wokeKnownUnavailableRanges =
@@ -9945,24 +10164,6 @@ export class ReticulumChatManager extends EventEmitter {
     }
     if (wokeKnownUnavailableRanges) {
       this.scheduleBackgroundAuthorGapRepair(1);
-    }
-    // Made an admin while the admin key list is already held here (it came
-    // first): the admins-only catch-up runs now.
-    const keyAccount = this.e2eAccount();
-    for (const groupId of keyAccount ? groupsWithExpandedHistoryAccess : []) {
-      if (
-        this.localGroupAdminIds.has(groupId) &&
-        this.e2eKeys.hasGroupKeys(groupId, 'a')
-      ) {
-        void this.catchUpAdminsOnlyEvents(keyAccount!, groupId).catch(
-          (error) => {
-            loggerWarn(
-              `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
-              error
-            );
-          }
-        );
-      }
     }
     for (const groupId of previousGroupIds) {
       if (!this.localGroupIds.has(groupId)) {
@@ -10202,7 +10403,11 @@ export class ReticulumChatManager extends EventEmitter {
     if (
       !channel ||
       channel.archived ||
-      channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
+      channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS ||
+      // These counts are answered to anyone: admins-only messages, wherever
+      // they are, and what is aimed at them never count.
+      this.isChannelAdminPrivate(event.groupId, event.channelId) ||
+      this.isAdminScopeForServing(event)
     ) {
       return;
     }
@@ -11831,36 +12036,17 @@ export class ReticulumChatManager extends EventEmitter {
     if (!account || !this.localDmAddresses.has(account)) {
       return refused('no_account');
     }
-    // Admin key lists this account holds no key of yet (for the catch-up).
-    const sameAccount = this.e2eKeys.keyAccount === account;
-    const newAdminLists = new Set<number>();
-    for (const item of Array.isArray(input?.group) ? input.group : []) {
-      const groupId = Number(item?.groupId);
-      if (
-        item?.scope === 'a' &&
-        Number.isSafeInteger(groupId) &&
-        groupId > 0 &&
-        !(sameAccount && this.e2eKeys.hasGroupKeys(groupId, 'a'))
-      ) {
-        newAdminLists.add(groupId);
-      }
-    }
     const added = this.e2eKeys.addKeys(account, input);
     if (added.conversations.length > 0 || added.groupScopes.length > 0) {
       this.scheduleE2eReprocess();
     }
     for (const { groupId, scope } of added.groupScopes) {
       if (scope === 'g') void this.reopenLegacyGroupEvents(groupId);
-    }
-    for (const groupId of newAdminLists) {
-      if (this.e2eKeys.hasGroupKeys(groupId, 'a')) {
-        void this.catchUpAdminsOnlyEvents(account, groupId).catch((error) => {
-          loggerWarn(
-            `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
-            error
-          );
-        });
-      }
+      // A new admin key list (a new admin's first, or after an unlock):
+      // admins' Hubs are told where this one stands again, so it catches up
+      // on what only admins read without waiting for a newer event.
+      if (scope === 'a' && this.localAccountAdminsGroup(groupId))
+        this.scheduleAdminDigestAnnouncements(groupId, 'admin_key');
     }
     return {
       ok: true,
@@ -11869,247 +12055,6 @@ export class ReticulumChatManager extends EventEmitter {
       rejected: added.rejected,
       added,
     };
-  }
-
-  /**
-   * Asks admins' Hubs for the group's newest history page once this Hub's
-   * account newly holds the group's admin key list (a member promoted to
-   * admin, or the keys handed over again after a sign-in or unlock).
-   * Admins-only events are left out of every group digest and served only
-   * to admins, so a Hub that wasn't an admin when they were sent otherwise
-   * gets them only when a later event of the same author shows the gap. The
-   * page's events go through the usual checks; what lies between them and
-   * the events held here comes by the authors' gap repair.
-   *
-   * Only admins' Hubs are asked (an account's verified Hubs, whose account
-   * Core lists as an admin), up to three at once, each with a request of its
-   * own: an admin's Hub that was offline when an event was sent lacks it too.
-   * Pages are asked for at most once per account and group in 10 minutes.
-   * When none of them came by the retry time (no admin's Hub found or
-   * reached, busy, or failed), it asks again, at most three times in a row.
-   */
-  private async catchUpAdminsOnlyEvents(
-    account: string,
-    groupId: number
-  ): Promise<void> {
-    if (
-      this.isClosed ||
-      this.e2eAccount() !== account ||
-      !this.e2eKeys.hasGroupKeys(groupId, 'a') ||
-      !this.localGroupIds.has(groupId) ||
-      !this.localGroupAdminIds.has(groupId)
-    ) {
-      return;
-    }
-    const catchUpKey = `${account}:${groupId}`;
-    const now = this.now();
-    for (const [key, other] of this.adminCatchUps) {
-      if (
-        key !== catchUpKey &&
-        !other.running &&
-        !other.timer &&
-        now - other.askedAt >= RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS
-      ) {
-        this.adminCatchUps.delete(key);
-      }
-    }
-    const state = this.adminCatchUps.get(catchUpKey) ?? {
-      askedAt: 0,
-      answered: false,
-      misses: 0,
-      running: false,
-      timer: null,
-    };
-    this.adminCatchUps.set(catchUpKey, state);
-    if (
-      state.running ||
-      (state.askedAt > 0 &&
-        now - state.askedAt < RETICULUM_CHAT_ADMIN_CATCH_UP_INTERVAL_MS)
-    ) {
-      return;
-    }
-    // This run stands for a retry still to come.
-    if (state.timer) clearTimeout(state.timer);
-    state.timer = null;
-    this.forgetAdminCatchUpTransfers(catchUpKey);
-    state.running = true;
-    state.answered = false;
-    const transfers: string[] = [];
-    let hubCount = 0;
-    try {
-      const adminHubs = await this.adminCatchUpHubs(account, groupId);
-      if (this.isClosed || !this.localGroupAdminIds.has(groupId)) return;
-      hubCount = adminHubs.length;
-      // The newest page: a page before a point just past now (a request with
-      // no point at all is answered from the oldest events). Each Hub gets a
-      // point of its own: requests for one page and point are shared, so
-      // Hubs asked with the same point would get one request, the others
-      // standing in only when it fails.
-      const newestAt = this.now() + RETICULUM_CHAT_MAX_FUTURE_SKEW_MS;
-      const requests = adminHubs.map((peer, index) => {
-        const newest: ReticulumChatFeedCursor = {
-          eventId: 'f'.repeat(64),
-          feedTimestamp: newestAt - index,
-        };
-        const request = this.requestLinkedHistoryPage(
-          peer,
-          groupId,
-          RETICULUM_CHAT_ALL_CHANNELS_ID,
-          newest,
-          'before',
-          false,
-          'admin-key-catch-up',
-          peer
-        );
-        // A request is registered before its first wait, so it is known here.
-        const transferId = this.directHistoryPageSemanticKeys.get(
-          this.directHistoryPageSemanticKey(
-            groupId,
-            RETICULUM_CHAT_ALL_CHANNELS_ID,
-            'before',
-            newest,
-            false
-          )
-        );
-        if (
-          transferId &&
-          this.directHistoryPageRequests.get(transferId)?.sourcePeerHash ===
-            peer
-        ) {
-          this.adminCatchUpTransfers.set(transferId, catchUpKey);
-          transfers.push(transferId);
-        }
-        return request;
-      });
-      await Promise.all(requests);
-    } finally {
-      state.running = false;
-    }
-    // Asked: still waiting for its page, or its page came already.
-    let asked = 0;
-    for (const transferId of transfers) {
-      if (
-        this.directHistoryPageRequests.has(transferId) ||
-        !this.adminCatchUpTransfers.has(transferId)
-      ) {
-        asked += 1;
-      } else {
-        this.adminCatchUpTransfers.delete(transferId);
-      }
-    }
-    if (asked > 0) state.askedAt = this.now();
-    loggerLog(
-      `[ReticulumChat] admin_catch_up group=${groupId} hubs=${hubCount} asked=${asked} misses=${state.misses}`
-    );
-    if (this.isClosed) return;
-    state.timer = setTimeout(
-      () => this.checkAdminCatchUp(account, groupId),
-      RETICULUM_CHAT_ADMIN_CATCH_UP_RETRY_MS
-    );
-    state.timer.unref?.();
-  }
-
-  /**
-   * Admins' Hubs for the catch-up: each other account's verified Hubs,
-   * newest first, accounts with a Hub that follows this group first, for the
-   * accounts Core lists as admins of the group.
-   */
-  private async adminCatchUpHubs(
-    account: string,
-    groupId: number
-  ): Promise<string[]> {
-    const localPeer = this.localPeerHash();
-    const interested = new Set(this.getInterestedPeers(groupId));
-    const hubsByAccount = new Map<string, string[]>();
-    const leases = [...this.getAccountEndpointLeasesForRouting()].sort(
-      (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
-    );
-    for (const lease of leases) {
-      if (lease.address === account) continue;
-      const peer = this.normalizeResourcePeerHash(lease.destinationHash);
-      if (!peer || peer === localPeer) continue;
-      const hubs = hubsByAccount.get(lease.address) ?? [];
-      if (!hubs.includes(peer)) hubs.push(peer);
-      hubsByAccount.set(lease.address, hubs);
-    }
-    const accounts = [...hubsByAccount.keys()].sort(
-      (a, b) =>
-        Number(hubsByAccount.get(b)!.some((peer) => interested.has(peer))) -
-        Number(hubsByAccount.get(a)!.some((peer) => interested.has(peer)))
-    );
-    const adminHubs: string[] = [];
-    for (const address of accounts.slice(
-      0,
-      RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_CHECKS
-    )) {
-      if (adminHubs.length >= RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS) break;
-      if (!(await this.isValidatedGroupAdmin(groupId, address))) continue;
-      if (this.isClosed) return [];
-      for (const peer of hubsByAccount.get(address)!) {
-        if (adminHubs.length >= RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_PEERS) break;
-        adminHubs.push(peer);
-      }
-    }
-    return adminHubs;
-  }
-
-  /**
-   * The retry time after a catch-up: done when one of its pages came, else
-   * it asks again (the 10 minutes count only from asks that went out), at
-   * most three times in a row.
-   */
-  private checkAdminCatchUp(account: string, groupId: number): void {
-    const catchUpKey = `${account}:${groupId}`;
-    const state = this.adminCatchUps.get(catchUpKey);
-    if (!state) return;
-    state.timer = null;
-    this.forgetAdminCatchUpTransfers(catchUpKey);
-    if (this.isClosed || state.answered) {
-      state.misses = 0;
-      return;
-    }
-    state.askedAt = 0;
-    state.misses += 1;
-    if (state.misses > RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_RETRIES) {
-      loggerWarn(
-        `[ReticulumChat] admin_catch_up_unanswered group=${groupId} attempts=${state.misses}`
-      );
-      state.misses = 0;
-      return;
-    }
-    void this.catchUpAdminsOnlyEvents(account, groupId).catch((error) => {
-      loggerWarn(
-        `[ReticulumChat] admin_catch_up_failed group=${groupId}:`,
-        error
-      );
-    });
-  }
-
-  private forgetAdminCatchUpTransfers(catchUpKey: string): void {
-    for (const [transferId, key] of [...this.adminCatchUpTransfers]) {
-      if (key === catchUpKey) this.adminCatchUpTransfers.delete(transferId);
-    }
-  }
-
-  /** A page a catch-up asked for came: that catch-up is done. */
-  private noteAdminCatchUpPage(transferId: string): void {
-    const catchUpKey = this.adminCatchUpTransfers.get(transferId);
-    if (!catchUpKey) return;
-    this.adminCatchUpTransfers.delete(transferId);
-    const state = this.adminCatchUps.get(catchUpKey);
-    if (state) {
-      state.answered = true;
-      state.misses = 0;
-    }
-  }
-
-  /** Stops every catch-up's pending check (the manager closes). */
-  private clearAdminCatchUps(): void {
-    for (const state of this.adminCatchUps.values()) {
-      if (state.timer) clearTimeout(state.timer);
-    }
-    this.adminCatchUps.clear();
-    this.adminCatchUpTransfers.clear();
   }
 
   /** Zeroes and forgets every key and every opened text. */
@@ -12299,15 +12244,16 @@ export class ReticulumChatManager extends EventEmitter {
         RETICULUM_CHAT_GROUP_KEY_NOTICE_MAX_FUTURE_SKEW_MS,
       RETICULUM_CHAT_GROUP_KEY_NOTICE_TRACKED_MAX
     );
-    const routedResult = await this.sendGroupRoutedControl(
-      input.groupId,
-      wire,
-      {
-        fallbackFanout: true,
-        useRetryQueue: true,
-        context: 'group_key_notice',
-      }
-    );
+    // An admin key's notice goes straight to admins' Hubs only: along the
+    // group's routes every member's Hub and relay would see it.
+    const routedResult =
+      input.scope === 'a'
+        ? ({ ok: false, reason: 'send-command-failed' } as const)
+        : await this.sendGroupRoutedControl(input.groupId, wire, {
+            fallbackFanout: true,
+            useRetryQueue: true,
+            context: 'group_key_notice',
+          });
     const routed = routedResult.ok === true;
     const directCopies = this.sendGroupKeyNoticeDirect(input, account, wire);
     if (routed) {
@@ -12384,9 +12330,14 @@ export class ReticulumChatManager extends EventEmitter {
   ): Promise<string[]> {
     const localPeer = this.localPeerHash();
     const hashesByAddress = new Map<string, string[]>();
-    const leases = [...this.getAccountEndpointLeasesForRouting()].sort(
-      (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
-    );
+    // An admin key's notice goes only to Hubs bound to an admin's account,
+    // as the rest of admins' traffic does: an unbound lease could name an
+    // admin's account on a Hub that isn't its own.
+    const leases = [
+      ...(scope === 'a'
+        ? this.boundAccountEndpointLeases()
+        : this.getAccountEndpointLeasesForRouting()),
+    ].sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
     for (const lease of leases) {
       const address = String(lease.address || '').trim();
       const hash = this.normalizeResourcePeerHash(lease.destinationHash);
@@ -12491,7 +12442,10 @@ export class ReticulumChatManager extends EventEmitter {
       this.localGroupIds.has(groupId) &&
       Boolean(this.localGroupAddresses.get(groupId)) &&
       (notice.scope === 'g' || this.localGroupAdminIds.has(groupId));
+    // An admin key's notice is never passed on: it comes straight from the
+    // admin who made the key, to admins' Hubs only.
     const hasNextHops = (): boolean =>
+      notice.scope !== 'a' &&
       Boolean(inbound) &&
       this.getGroupInterestNextHops(groupId, [inbound as string]).length > 0;
     if (!actsHere() && !hasNextHops()) return;
@@ -12931,6 +12885,37 @@ export class ReticulumChatManager extends EventEmitter {
     const features = this.peerProtocolFeatures.get(peer);
     if (!features) return 'unknown';
     return features.has(feature) ? 'supported' : 'unsupported';
+  }
+
+  private noteLinkHelloFeatures(
+    peerHash: string,
+    features: Set<ReticulumChatProtocolFeature>
+  ): void {
+    this.linkHelloFeatures.delete(peerHash);
+    this.linkHelloFeatures.set(peerHash, features);
+    while (this.linkHelloFeatures.size > 4_096) {
+      const oldest = this.linkHelloFeatures.keys().next().value as
+        | string
+        | undefined;
+      if (!oldest) break;
+      this.linkHelloFeatures.delete(oldest);
+    }
+  }
+
+  /**
+   * Whether a Hub opens envelopes, as its last hello over a link said. Only
+   * that counts for admins-only events: Hubs send their own wires to each
+   * other over links, and a hello in a single packet could name any Hub.
+   */
+  private hubE2eSupport(peerHash: string): ReticulumChatPeerFeatureSupport {
+    const peer =
+      this.routePeerHash(peerHash) ??
+      this.normalizeResourcePeerHash(peerHash) ??
+      '';
+    if (!peer) return 'unknown';
+    const features = this.linkHelloFeatures.get(peer);
+    if (!features) return 'unknown';
+    return features.has('e2') ? 'supported' : 'unsupported';
   }
 
   private calendarStateFingerprint(groupId: number): {
@@ -14286,6 +14271,7 @@ export class ReticulumChatManager extends EventEmitter {
     if (!peer || this.isClosed) return;
     const groups = this.getSubscriptions();
     const wires: ReticulumChatWire[] = [this.buildHelloWire()];
+    this.noteHelloSentTo(peer);
     for (
       let offset = 0;
       offset < groups.length;
@@ -14493,6 +14479,29 @@ export class ReticulumChatManager extends EventEmitter {
           'Cannot publish Reticulum chat event: only admins can send admins-only events',
       };
     }
+    // Admins-only events go on the author's admin stream and nothing else
+    // does, so the group's shared streams never count them. Other Hubs refuse
+    // an event whose stream doesn't fit its scope.
+    const ownAdminStream = this.db.ownAdminAuthorStreamId(
+      event.groupId,
+      event.authorAddress
+    );
+    const onOwnAdminStream =
+      !!ownAdminStream &&
+      normalizeReticulumChatAuthorStreamId(event.authorStreamId) ===
+        ownAdminStream;
+    if (
+      scopeA !== onOwnAdminStream ||
+      this.db.authorStreamAudienceConflict(event)
+    ) {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error: scopeA
+          ? 'Cannot publish Reticulum chat event: an admins-only event needs the admins-only stream'
+          : 'Cannot publish Reticulum chat event: the admins-only stream takes admins-only events only',
+      };
+    }
     // A channel only admins read takes admins-only events only: an event
     // sealed with the group key there would be readable by every member, and
     // a plain one by anyone (a Hub whose record of the group is stale decides
@@ -14503,11 +14512,12 @@ export class ReticulumChatManager extends EventEmitter {
       !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
       this.db.isE2eChannelAdminOnly(event.groupId, channelId)
     ) {
+      // A code, not a sentence: Hub's window shows its own words, which
+      // don't say why the channel is closed to this account.
       return {
         ok: false,
         reason: 'send-command-failed',
-        error:
-          'Cannot publish Reticulum chat event: an admins-only channel needs admins-only events',
+        error: RETICULUM_CHAT_CHANNEL_ADMINS_ONLY_ERROR,
       };
     }
     if (this.eventRequiresPrivilegedAuthorization(event)) {
@@ -14552,9 +14562,15 @@ export class ReticulumChatManager extends EventEmitter {
     return { ok: true };
   }
 
+  /**
+   * Reserves the next sequence number for an event this account is about to
+   * sign. `scope` is the envelope's scope: `a` (admins only) takes the
+   * account's admin stream for the group, anything else its shared stream.
+   */
   async reserveAuthorSequence(
     groupId: number,
-    authorAddress: string
+    authorAddress: string,
+    scope?: string | null
   ): Promise<{ authorStreamId: string; authorSeq: number }> {
     this.assertLocalGroupMember(groupId);
     const address = String(authorAddress || '').trim();
@@ -14567,7 +14583,11 @@ export class ReticulumChatManager extends EventEmitter {
     const deadline = Date.now() + 65_000;
     while (!this.isClosed) {
       try {
-        return this.db.reserveAuthorSequence(groupId, address);
+        return this.db.reserveAuthorSequence(
+          groupId,
+          address,
+          scope === 'a' ? 'a' : null
+        );
       } catch (error) {
         if (!(error instanceof ReticulumChatSequenceLeaseBusyError))
           throw error;
@@ -14605,6 +14625,9 @@ export class ReticulumChatManager extends EventEmitter {
     if (isDisabledTyping) return;
     this.assertLocalGroupMember(groupId);
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    // Typing is fanned out to every Hub on the group's routes: in a channel
+    // only admins read it would tell them that admins are writing there.
+    if (this.isChannelAdminPrivate(groupId, normalizedChannelId)) return;
     const key = `${groupId}:${normalizedChannelId}:${authorAddress}`;
     const now = this.now();
     if (
@@ -16214,7 +16237,8 @@ export class ReticulumChatManager extends EventEmitter {
       groupId,
       manifest,
       discoveryPeers,
-      true
+      true,
+      this.groupFileLookupAudience(groupId, manifest.fileHash, eventId)
     );
     return { ok: true };
   }
@@ -16770,14 +16794,34 @@ export class ReticulumChatManager extends EventEmitter {
     if (!this.localGroupIds.has(groupId) || !this.subscribedGroups.has(groupId))
       return;
     this.requestMissingReplyTargets(groupId, localEvents);
-    const peers = this.getInterestedPeers(groupId).slice(0, 3);
-    if (peers.length === 0) return;
     const normalizedChannelId =
       channelId == null
         ? RETICULUM_CHAT_ALL_CHANNELS_ID
         : normalizeReticulumChatChannelId(channelId);
+    if (
+      normalizedChannelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
+      this.isChannelAdminPrivate(groupId, normalizedChannelId)
+    ) {
+      // A channel only admins read: asked of admins' Hubs only, which also
+      // keeps its ID and its newest events away from everyone else.
+      void this.requestAdminChannelHistory(
+        groupId,
+        normalizedChannelId,
+        localEvents,
+        options,
+        reason,
+        defaultDirection
+      );
+      return;
+    }
+    const peers = this.getInterestedPeers(groupId).slice(0, 3);
+    if (peers.length === 0) return;
+    // The cursor names a members' event: an admins-only one held here never
+    // goes to members' Hubs (admins get those through their own sync).
     const cursor = this.cursorForHistoryRead(
-      localEvents,
+      localEvents.filter(
+        (event) => !ReticulumChatManager.isAdminScopeEvent(event)
+      ),
       options,
       defaultDirection
     );
@@ -16799,6 +16843,56 @@ export class ReticulumChatManager extends EventEmitter {
         peer,
         groupId,
         normalizedChannelId,
+        cursor,
+        direction,
+        false,
+        reason,
+        peer
+      );
+    }
+  }
+
+  private async requestAdminChannelHistory(
+    groupId: number,
+    channelId: string,
+    localEvents: ReticulumChatEvent[],
+    options: ReticulumChatHistoryReadOptions,
+    reason: string,
+    defaultDirection: 'before' | 'after'
+  ): Promise<void> {
+    if (!this.localAccountAdminsGroup(groupId)) return;
+    // An admins' channel whose plain settings say so is read by older
+    // admins' Hubs too, and they may be the only ones that hold it.
+    const channel = this.db.getChannel(groupId, channelId);
+    const peers = (
+      await this.adminHubPeers(groupId, {
+        olderHubsToo:
+          Boolean(channel) && this.isPlainAdminChannel(groupId, channel),
+      })
+    ).slice(0, 3);
+    if (peers.length === 0 || this.isClosed) return;
+    const cursor = this.cursorForHistoryRead(
+      localEvents,
+      options,
+      defaultDirection
+    );
+    const direction: 'before' | 'after' =
+      options.beforeTimestamp != null
+        ? 'before'
+        : options.afterTimestamp != null ||
+            (localEvents.length > 0 && defaultDirection === 'after')
+          ? 'after'
+          : 'before';
+    const scopeCursor = cursor
+      ? `${cursor.feedTimestamp}:${cursor.eventId}`
+      : 'empty';
+    const scope = `read:${channelId}:${direction}:${scopeCursor}`;
+    for (const peer of peers) {
+      if (!this.shouldRequestGroupRepair(peer, groupId, scope)) continue;
+      void this.requestLinkedHistoryPage(
+        peer,
+        groupId,
+        channelId,
         cursor,
         direction,
         false,
@@ -16848,13 +16942,25 @@ export class ReticulumChatManager extends EventEmitter {
         (this.replyRecoveryCooldowns.get(key) ?? 0) > now
       )
         continue;
-      const peers = [
-        ...new Set([
-          ...this.getResourceDiscoveryPeers(event.eventId),
-          ...interestedPeers,
-        ]),
-      ].slice(0, 3);
+      // An admins-only reply's parent is admins-only: asked of admins' Hubs
+      // only, never of a member's.
+      const peers = ReticulumChatManager.isAdminScopeEvent(event)
+        ? this.getAdminStreamRepairCandidates(groupId, {
+            a: event.authorAddress,
+            s: normalizeReticulumChatAuthorStreamId(event.authorStreamId),
+            from: 1,
+            to: 1,
+          }).slice(0, 3)
+        : [
+            ...new Set([
+              ...this.getResourceDiscoveryPeers(event.eventId),
+              ...interestedPeers,
+            ]),
+          ].slice(0, 3);
       if (peers.length === 0) continue;
+      if (ReticulumChatManager.isAdminScopeEvent(event)) {
+        this.noteAdminOnlyEventPull(groupId, eventId);
+      }
       for (const peer of peers) {
         this.enqueueEventPull(peer, {
           eventId,
@@ -16972,7 +17078,14 @@ export class ReticulumChatManager extends EventEmitter {
 
   getSyncState(groupId: number): Record<string, number> {
     this.assertLocalGroupMember(groupId);
-    return this.db.getSyncState(groupId);
+    const state = this.db.getSyncState(groupId);
+    if (this.localGroupAdminIds.has(groupId)) return state;
+    // The database is shared by every account on this PC: an account that
+    // isn't an admin doesn't learn admins' own streams or how far they go.
+    for (const stream of this.db.listAdminAuthorStreams(groupId)) {
+      delete state[`${stream.authorAddress}:${stream.authorStreamId}`];
+    }
+    return state;
   }
 
   getChatSummaries(
@@ -20757,7 +20870,8 @@ export class ReticulumChatManager extends EventEmitter {
     peerPresenceHash = '',
     senderDestinationHash = '',
     landStateFastForwarded = false,
-    landStateForwardingRevision = -1
+    landStateForwardingRevision = -1,
+    linkId = ''
   ): void {
     if (wire.t !== 'RCHAT' || typeof wire.k !== 'string') return;
     const peerHash = this.peerKey(peerPresenceHash, senderDestinationHash);
@@ -20769,17 +20883,15 @@ export class ReticulumChatManager extends EventEmitter {
           this.notePeerViolation(peerHash, 'bad_hello');
         } else if (peerHash) {
           const advertisedFeatures = Array.isArray(wire.f) ? wire.f : [];
-          this.peerProtocolFeatures.set(
-            peerHash,
-            new Set(
-              advertisedFeatures.filter(
-                (feature): feature is ReticulumChatProtocolFeature =>
-                  RETICULUM_CHAT_PROTOCOL_FEATURES.includes(
-                    feature as ReticulumChatProtocolFeature
-                  )
-              )
+          const features = new Set(
+            advertisedFeatures.filter(
+              (feature): feature is ReticulumChatProtocolFeature =>
+                RETICULUM_CHAT_PROTOCOL_FEATURES.includes(
+                  feature as ReticulumChatProtocolFeature
+                )
             )
           );
+          this.peerProtocolFeatures.set(peerHash, features);
           while (this.peerProtocolFeatures.size > 4_096) {
             const oldest = this.peerProtocolFeatures.keys().next().value as
               | string
@@ -20787,6 +20899,8 @@ export class ReticulumChatManager extends EventEmitter {
             if (!oldest) break;
             this.peerProtocolFeatures.delete(oldest);
           }
+          if (linkId) this.noteLinkHelloFeatures(peerHash, features);
+          this.answerHelloFrom(peerHash);
           if (this.peerSupportsSelfDm(peerHash)) {
             void this.reconcileSelfDmWarmLinks();
             void this.announceSelfDmSummariesToPeer(peerHash);
@@ -20866,6 +20980,18 @@ export class ReticulumChatManager extends EventEmitter {
           wire as Extract<ReticulumChatWire, { k: 'event_notice_v3' }>,
           peerHash
         );
+        return;
+      }
+      case 'admin_notice_v1': {
+        const groupId = Number(wire.g);
+        if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+        void this.handleAdminEventNotice(groupId, wire, peerHash);
+        return;
+      }
+      case 'admin_digest_v1': {
+        const groupId = Number(wire.g);
+        if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+        void this.handleAdminDigest(groupId, wire, peerHash, linkId);
         return;
       }
       case 'group_state_digest_v3': {
@@ -21302,6 +21428,16 @@ export class ReticulumChatManager extends EventEmitter {
         if (
           !this.localGroupIds.has(groupId) ||
           !this.subscribedGroups.has(groupId)
+        )
+          return;
+        // Typing in a channel only admins read never reaches the window of
+        // an account that isn't an admin.
+        if (
+          this.isChannelAdminPrivate(
+            groupId,
+            normalizeReticulumChatChannelId(wire.c)
+          ) &&
+          !this.localGroupAdminIds.has(groupId)
         )
           return;
         this.applyTyping(
@@ -26293,6 +26429,68 @@ export class ReticulumChatManager extends EventEmitter {
         : this.db.getFeedPageAfter(groupId, channelId, after, limit);
   }
 
+  /**
+   * A history page of what the requester may be served, refilled past what
+   * is withheld: it holds `limit` events whenever that many more exist, and
+   * `hasMore` says only whether a further one exists. A short page with
+   * "more" would count what was held back (admins-only events). Bounded to
+   * RETICULUM_CHAT_HISTORY_REFILL_MAX_SCANNED events; past that the page
+   * stops where it is, with `hasMore` set.
+   */
+  private async readableHistoryPageEvents(
+    groupId: number,
+    channelId: string,
+    before: ReticulumChatFeedCursor | null,
+    after: ReticulumChatFeedCursor | null,
+    includeBeforeCursor: boolean,
+    limit: number,
+    priority: ReticulumChatFeedPriority | undefined,
+    requesterAddress: string,
+    requesterPeerHash: string
+  ): Promise<{ events: ReticulumChatEvent[]; hasMore: boolean }> {
+    const readable: ReticulumChatEvent[] = [];
+    let nextBefore = before;
+    let nextAfter = after;
+    let includeCursor = includeBeforeCursor;
+    let scanned = 0;
+    const page = () =>
+      before
+        ? readable.slice(Math.max(0, readable.length - limit))
+        : readable.slice(0, limit);
+    while (!this.isClosed) {
+      const batch = this.getFeedPageEvents(
+        groupId,
+        channelId,
+        nextBefore,
+        nextAfter,
+        includeCursor,
+        limit + 1,
+        priority
+      );
+      if (batch.length === 0) return { events: page(), hasMore: false };
+      scanned += batch.length;
+      const kept = await this.filterEventsForRequesterReadAccess(
+        groupId,
+        batch,
+        requesterAddress,
+        requesterPeerHash
+      );
+      if (before) readable.unshift(...kept);
+      else readable.push(...kept);
+      if (readable.length > limit) return { events: page(), hasMore: true };
+      // The probe found nothing past this batch.
+      if (batch.length <= limit) return { events: page(), hasMore: false };
+      if (scanned >= RETICULUM_CHAT_HISTORY_REFILL_MAX_SCANNED) break;
+      if (before) {
+        nextBefore = this.eventCursor(batch[0]);
+        includeCursor = false;
+      } else {
+        nextAfter = this.eventCursor(batch[batch.length - 1]);
+      }
+    }
+    return { events: page(), hasMore: true };
+  }
+
   private isChannelAdminPrivate(groupId: number, channelId: string): boolean {
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     if (
@@ -26366,6 +26564,10 @@ export class ReticulumChatManager extends EventEmitter {
     event: ReticulumChatEvent
   ): Promise<ReticulumChatE2eRefusal> {
     const scopeA = ReticulumChatManager.isAdminScopeEvent(event);
+    // Admins-only events travel on admin streams only, and nothing else does:
+    // a stream that mixes them would count admins' activity in the group's
+    // shared streams.
+    if (this.db.authorStreamAudienceConflict(event)) return 'refuse_author';
     for (const targetId of [event.targetEventId, event.replyToEventId]) {
       if (!targetId) continue;
       if (
@@ -26383,10 +26585,13 @@ export class ReticulumChatManager extends EventEmitter {
       if (authorStatus === 'unknown') return 'retry';
       if (authorStatus !== 'admin') return 'refuse_author';
     }
-    // Channel settings reach every member: they carry the admins-only signal.
-    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return 'accept';
+    // Members' channel settings reach every member. Admins-only settings
+    // (scope `a`) reach admins only, like every other admins-only event.
+    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) && !scopeA)
+      return 'accept';
     const channelId = normalizeReticulumChatChannelId(event.channelId);
     const adminPlainSettings =
+      !scopeA &&
       this.db.getChannel(event.groupId, channelId)?.readMode ===
         RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS &&
       !this.db.isE2eChannelAdminOnly(event.groupId, channelId);
@@ -26433,34 +26638,198 @@ export class ReticulumChatManager extends EventEmitter {
     this.cancelRejectedEventRepair(event.groupId, event.eventId);
   }
 
-  private async canRequesterReadChannel(
+  private async isRequesterValidatedAdmin(
     groupId: number,
-    channelId: string,
     requesterAddress?: string
   ): Promise<boolean> {
-    if (!this.isChannelAdminPrivate(groupId, channelId)) return true;
     const normalizedAddress =
       typeof requesterAddress === 'string' ? requesterAddress.trim() : '';
     if (!normalizedAddress) return false;
     return this.isValidatedGroupAdmin(groupId, normalizedAddress);
   }
 
+  /**
+   * A members channel that admins made admins-only with an envelope: its
+   * members' settings are held here, so members' Hubs hold it, archived.
+   * One admins-only from the start is unknown to them.
+   */
+  private isMembersKnownEnvelopeAdminChannel(
+    groupId: number,
+    channelId: string
+  ): boolean {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (!this.db.isE2eChannelAdminOnly(groupId, normalizedChannelId))
+      return false;
+    const channel = this.db.getChannel(groupId, normalizedChannelId);
+    return Boolean(channel) && this.membersKnowChannel(groupId, channel);
+  }
+
+  /**
+   * A members' event (sealed with the group key, for every member) in such a
+   * channel: served to members as their own Hubs serve it, so the channel
+   * looks archived from an admin's Hub too. Plain events there may be an
+   * older admins' channel's and stay with admins.
+   */
+  private isMembersEventInEnvelopeAdminChannel(
+    event: ReticulumChatEvent
+  ): boolean {
+    return (
+      parseE2eEnvelope(event.encryptedPayload)?.s === 'g' &&
+      this.isMembersKnownEnvelopeAdminChannel(event.groupId, event.channelId)
+    );
+  }
+
+  private async canRequesterReadChannel(
+    groupId: number,
+    channelId: string,
+    requesterAddress?: string
+  ): Promise<boolean> {
+    if (!this.isChannelAdminPrivate(groupId, channelId)) return true;
+    // Its members' events are served below, event by event: refusing the
+    // channel would tell it apart from an archived one.
+    if (this.isMembersKnownEnvelopeAdminChannel(groupId, channelId))
+      return true;
+    return this.isRequesterValidatedAdmin(groupId, requesterAddress);
+  }
+
   private async canRequesterReadEvent(
     event: ReticulumChatEvent,
     requesterAddress?: string
   ): Promise<boolean> {
-    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return true;
+    if (
+      CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
+      !ReticulumChatManager.isAdminScopeEvent(event)
+    )
+      return true;
     if (this.isAdminScopeForServing(event)) {
-      const normalizedAddress =
-        typeof requesterAddress === 'string' ? requesterAddress.trim() : '';
-      if (!normalizedAddress) return false;
-      return this.isValidatedGroupAdmin(event.groupId, normalizedAddress);
+      return this.isRequesterValidatedAdmin(event.groupId, requesterAddress);
     }
-    return this.canRequesterReadChannel(
-      event.groupId,
-      normalizeReticulumChatChannelId(event.channelId),
-      requesterAddress
+    if (
+      !this.isChannelAdminPrivate(
+        event.groupId,
+        normalizeReticulumChatChannelId(event.channelId)
+      ) ||
+      this.isMembersEventInEnvelopeAdminChannel(event)
+    )
+      return true;
+    return this.isRequesterValidatedAdmin(event.groupId, requesterAddress);
+  }
+
+  /**
+   * Whether a requester's Hub may be served an event: what its account may
+   * read, and an admins-only event (or one aimed at one) only to a Hub that
+   * opens envelopes: an older Hub can't open them and would pass them on to
+   * anyone. A Hub not heard from yet is asked for its hello.
+   */
+  private async canRequesterHubReadEvent(
+    event: ReticulumChatEvent,
+    requesterAddress: string | undefined,
+    requesterPeerHash: string
+  ): Promise<boolean> {
+    if (!(await this.canRequesterReadEvent(event, requesterAddress)))
+      return false;
+    if (!this.isAdminScopeForServing(event)) return true;
+    if (this.requesterHubOpensEnvelopes(event.groupId, requesterPeerHash))
+      return true;
+    this.askHubForHello(requesterPeerHash);
+    return false;
+  }
+
+  /**
+   * A message whose files stay among admins: an admins-only message, one
+   * aimed at one, or one in a channel only admins read.
+   */
+  private isAdminsOnlyFileMessage(event: ReticulumChatEvent): boolean {
+    return (
+      this.isAdminScopeForServing(event) ||
+      this.isChannelAdminPrivate(event.groupId, event.channelId)
     );
+  }
+
+  /**
+   * Whether a requester may have a group file: `readable` when a live
+   * message here that holds it is one it may read (and, for an admins-only
+   * message, its Hub opens envelopes), `withheld` when the live messages
+   * here that hold it are all ones it may not read, `none` when no live
+   * message here holds it. A reference whose message isn't held here proves
+   * nothing, so it doesn't count. Messages everyone reads are tried first,
+   * so the usual case asks Core nothing.
+   */
+  private async groupFileReadAccess(
+    groupId: number,
+    fileHash: string,
+    requesterAddress: string | undefined,
+    requesterPeerHash: string
+  ): Promise<'readable' | 'withheld' | 'none'> {
+    if (!this.resourceStore) return 'none';
+    const events = this.resourceStore
+      .liveReferenceEventIds(fileHash, 'group', groupId)
+      .slice(0, RETICULUM_CHAT_FILE_READER_CHECK_MAX_EVENTS)
+      .map((eventId) => this.db.getEvent(eventId))
+      .filter(
+        (event): event is ReticulumChatEvent =>
+          Boolean(event) && event.groupId === groupId
+      );
+    const adminsOnly = new Set(
+      events.filter((event) => this.isAdminsOnlyFileMessage(event))
+    );
+    for (const event of [
+      ...events.filter((event) => !adminsOnly.has(event)),
+      ...adminsOnly,
+    ]) {
+      if (
+        await this.canRequesterHubReadEvent(
+          event,
+          requesterAddress,
+          requesterPeerHash
+        )
+      ) {
+        return 'readable';
+      }
+    }
+    return events.length > 0 ? 'withheld' : 'none';
+  }
+
+  /**
+   * Who may be asked for a group file: `members` (any Hub, along the
+   * group's routes, as always), `admins` (a message in a channel whose
+   * plain settings say only admins read it: admins' Hubs, older ones too)
+   * or `admins_e2` (an admins-only message or one aimed at one: admins'
+   * Hubs that may open envelopes). Without a message named, the messages
+   * here that hold the file decide, and only when each of them is for
+   * admins.
+   */
+  private groupFileLookupAudience(
+    groupId: number,
+    fileHash: string,
+    eventId?: string
+  ): 'members' | 'admins' | 'admins_e2' {
+    const named = eventId ? this.db.getEvent(eventId) : null;
+    const events =
+      named && named.groupId === groupId
+        ? [named]
+        : (
+            this.resourceStore?.liveReferenceEventIds(
+              fileHash,
+              'group',
+              groupId
+            ) ?? []
+          )
+            .slice(0, RETICULUM_CHAT_FILE_READER_CHECK_MAX_EVENTS)
+            .map((id) => this.db.getEvent(id))
+            .filter(
+              (event): event is ReticulumChatEvent =>
+                Boolean(event) && event.groupId === groupId
+            );
+    if (
+      events.length === 0 ||
+      !events.every((event) => this.isAdminsOnlyFileMessage(event))
+    ) {
+      return 'members';
+    }
+    return events.some((event) => this.isAdminScopeForServing(event))
+      ? 'admins_e2'
+      : 'admins';
   }
 
   private async canLocalUserReadEvent(
@@ -26480,19 +26849,29 @@ export class ReticulumChatManager extends EventEmitter {
     return this.isValidatedGroupAdmin(event.groupId, localAddress);
   }
 
+  /**
+   * The events a requester may be served. Admins-only events (scope `a`, and
+   * what targets them; settings included) go to admins only and, when the
+   * requester's Hub is named, only to a Hub that opens envelopes (it said so
+   * in its hello, or it takes part in admins' own sync): an older Hub can't
+   * open them and would pass them on to anyone. Events in a channel only
+   * admins read go to admins.
+   */
   private async filterEventsForRequesterReadAccess(
     groupId: number,
     events: ReticulumChatEvent[],
-    requesterAddress?: string
+    requesterAddress?: string,
+    requesterPeerHash?: string
   ): Promise<ReticulumChatEvent[]> {
     if (events.length === 0) return events;
     const adminPrivateChannels = new Set<string>();
     const adminScopeEvents = new Set<ReticulumChatEvent>();
     for (const event of events) {
-      if (
-        event.groupId !== groupId ||
-        CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)
-      ) {
+      if (event.groupId !== groupId) continue;
+      if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) {
+        if (ReticulumChatManager.isAdminScopeEvent(event)) {
+          adminScopeEvents.add(event);
+        }
         continue;
       }
       const channelId = normalizeReticulumChatChannelId(event.channelId);
@@ -26509,19 +26888,25 @@ export class ReticulumChatManager extends EventEmitter {
     const requesterIsAdmin = normalizedAddress
       ? await this.isValidatedGroupAdmin(groupId, normalizedAddress)
       : false;
-    if (requesterIsAdmin) return events;
+    const hubOpensEnvelopes =
+      requesterPeerHash === undefined ||
+      this.requesterHubOpensEnvelopes(groupId, requesterPeerHash);
+    if (requesterIsAdmin && hubOpensEnvelopes) return events;
+    if (requesterIsAdmin && requesterPeerHash && adminScopeEvents.size > 0) {
+      // An admin's Hub not heard from yet: asked for its hello, and served
+      // admins-only events once it says it opens envelopes.
+      this.askHubForHello(requesterPeerHash);
+    }
     return events.filter((event) => {
-      if (
-        event.groupId !== groupId ||
-        CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)
-      ) {
-        return true;
-      }
+      if (event.groupId !== groupId) return true;
+      if (adminScopeEvents.has(event)) return false;
+      if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return true;
       return (
-        !adminScopeEvents.has(event) &&
+        requesterIsAdmin ||
         !adminPrivateChannels.has(
           normalizeReticulumChatChannelId(event.channelId)
-        )
+        ) ||
+        this.isMembersEventInEnvelopeAdminChannel(event)
       );
     });
   }
@@ -26625,11 +27010,16 @@ export class ReticulumChatManager extends EventEmitter {
         continue;
       }
       const hasMore = eventsWithProbe.length > events.length;
-      const readableEvents = await this.filterEventsForRequesterReadAccess(
-        groupId,
-        events,
-        requesterAddress || undefined
-      );
+      // Answered back along the routes, which Hubs that only relay carry:
+      // never an admins-only event or one aimed at one (admins' own sync
+      // carries those, straight between admins' Hubs).
+      const readableEvents = (
+        await this.filterEventsForRequesterReadAccess(
+          groupId,
+          events,
+          requesterAddress || undefined
+        )
+      ).filter((event) => !this.isAdminScopeForServing(event));
       if (readableEvents.length === 0) {
         emptyRanges.push(normalizedRange);
         continue;
@@ -26947,6 +27337,9 @@ export class ReticulumChatManager extends EventEmitter {
     );
     const validWindowEvents: ReticulumChatEvent[] = [];
     let insertedCount = 0;
+    // Inserted events that members' Hubs see too. Admins-only ones leave the
+    // group digest as it was, so they alone never send one.
+    let insertedSharedCount = 0;
     let rejectedNonMemberCount = 0;
     let deferredMembershipCount = 0;
     // Refused only because this account may not read admins-only events:
@@ -27043,6 +27436,9 @@ export class ReticulumChatManager extends EventEmitter {
       const inserted = await this.acceptEvent(event, false);
       if (inserted) {
         insertedCount += 1;
+        if (!ReticulumChatManager.isAdminScopeEvent(event)) {
+          insertedSharedCount += 1;
+        }
         this.cancelLinkedEventPull(event.groupId, event.eventId);
         this.pendingEventPulls.delete(
           this.eventPullKey(event.groupId, event.eventId)
@@ -27050,7 +27446,7 @@ export class ReticulumChatManager extends EventEmitter {
         this.emitGroupEventIfVisible(event);
       }
     }
-    if (insertedCount > 0) {
+    if (insertedSharedCount > 0) {
       // One coalesced digest advertises the newly imported state regardless
       // of page size. Re-announcing every imported event would multiply live
       // notices across every repair provider.
@@ -28203,6 +28599,9 @@ export class ReticulumChatManager extends EventEmitter {
     range: ReticulumChatAuthorRange,
     preferredPeer = ''
   ): string[] {
+    if (this.db.isAdminAuthorStream(groupId, range.a, range.s)) {
+      return this.getAdminStreamRepairCandidates(groupId, range, preferredPeer);
+    }
     const now = this.now();
     const verified = (this.getVerifiedReticulumPeers?.() ?? []).sort(
       (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
@@ -28243,6 +28642,41 @@ export class ReticulumChatManager extends EventEmitter {
     ];
     const local = this.localPeerHash() ?? '';
     return [...new Set(candidates)].filter(
+      (peer) =>
+        peer !== local && !this.isGroupHistoryUnavailablePeer(groupId, peer)
+    );
+  }
+
+  /**
+   * An admin stream's gaps are asked only of Hubs known to be admins': the
+   * author's own Hubs (bound leases) and Hubs that took part in admins' own
+   * sync for the group. Asking anyone else would tell them the stream and
+   * its numbers.
+   */
+  private getAdminStreamRepairCandidates(
+    groupId: number,
+    range: ReticulumChatAuthorRange,
+    preferredPeer = ''
+  ): string[] {
+    if (!this.localAccountAdminsGroup(groupId)) return [];
+    const authorPeers = this.boundAccountEndpointLeases()
+      .filter((lease) => lease.address?.trim() === range.a)
+      .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0))
+      .map((lease) => this.normalizeResourcePeerHash(lease.destinationHash))
+      .filter((peer): peer is string => Boolean(peer));
+    const adminPeers = this.currentAdminSyncPeers(groupId);
+    const preferred = this.normalizeResourcePeerHash(preferredPeer);
+    const local = this.localPeerHash() ?? '';
+    return [
+      ...new Set([
+        ...authorPeers,
+        ...(preferred &&
+        (authorPeers.includes(preferred) || adminPeers.includes(preferred))
+          ? [preferred]
+          : []),
+        ...adminPeers,
+      ]),
+    ].filter(
       (peer) =>
         peer !== local && !this.isGroupHistoryUnavailablePeer(groupId, peer)
     );
@@ -28513,6 +28947,20 @@ export class ReticulumChatManager extends EventEmitter {
     for (const range of eligibleRanges) {
       const normalizedRange = normalizeReticulumChatAuthorRange(range);
       if (!normalizedRange) continue;
+      // An admin stream's gaps go only to admins' Hubs (the background
+      // repair picks one later).
+      if (
+        this.db.isAdminAuthorStream(
+          groupId,
+          normalizedRange.a,
+          normalizedRange.s
+        ) &&
+        !this.getAdminStreamRepairCandidates(groupId, normalizedRange).includes(
+          this.normalizeResourcePeerHash(peer) ?? peer
+        )
+      ) {
+        continue;
+      }
       const pagedRange = this.newestAuthorRangePage(normalizedRange);
       if (
         this.isAuthorGapRangeSuppressed(peer, groupId, normalizedRange) ||
@@ -29085,6 +29533,17 @@ export class ReticulumChatManager extends EventEmitter {
     event: ReticulumChatEvent,
     _channelId: string
   ): Promise<ReticulumSendResult> {
+    // Admins-only: a notice straight to admins' Hubs, nothing along the
+    // group's routes and no group digest (its shared tree doesn't change).
+    if (ReticulumChatManager.isAdminScopeEvent(event)) {
+      return this.sendAdminEventNotice(event).catch(
+        (err): ReticulumSendResult => ({
+          ok: false,
+          reason: 'bridge-exception',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
     const eventSizeBytes = Buffer.byteLength(JSON.stringify(event), 'utf8');
     // Publish only the signed availability notice. A recipient that is
     // missing the event opens one authenticated dedicated resource link and
@@ -31111,6 +31570,21 @@ export class ReticulumChatManager extends EventEmitter {
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     if (!normalizedChannelId) return 'skipped';
     const previousChannel = this.db.getChannel(groupId, normalizedChannelId);
+    const wasAdminOnly = this.db.isE2eChannelAdminOnly(
+      groupId,
+      normalizedChannelId
+    );
+    // A channel that turned admins-only (or back) changes who sees it: the
+    // window refreshes its list at once, also where nothing else is applied
+    // (its settings wait for their key here).
+    const pingIfAdminOnlyChanged = (): void => {
+      if (
+        this.db.isE2eChannelAdminOnly(groupId, normalizedChannelId) !==
+        wasAdminOnly
+      ) {
+        this.emitSummaryChanged(groupId, undefined, { metadataChanged: true });
+      }
+    };
     const events = this.db.getChannelMetadataEventsForChannel(
       groupId,
       normalizedChannelId
@@ -31316,9 +31790,13 @@ export class ReticulumChatManager extends EventEmitter {
         this.enqueueChannelExpiryReconciliation(groupId, normalizedChannelId);
       }
       this.invalidateGroupDigestSnapshot(groupId);
+      pingIfAdminOnlyChanged();
       return 'waiting_key';
     }
-    if (!channel || !revision) return 'deferred';
+    if (!channel || !revision) {
+      pingIfAdminOnlyChanged();
+      return 'deferred';
+    }
     const currentRecord = this.db.getMetadataEntityRevisionRecord(
       groupId,
       'channel',
@@ -31348,11 +31826,13 @@ export class ReticulumChatManager extends EventEmitter {
           !sealedEntity))
     ) {
       completeProjectedEvents();
+      pingIfAdminOnlyChanged();
       return 'applied';
     }
     const changed = this.db.upsertChannel(channel);
     this.enqueueChannelExpiryReconciliation(groupId, normalizedChannelId);
     if (!changed && !this.db.getChannel(groupId, normalizedChannelId)) {
+      pingIfAdminOnlyChanged();
       return 'deferred';
     }
     this.db.upsertMetadataEntityRevision(groupId, revision, {
@@ -32250,6 +32730,58 @@ export class ReticulumChatManager extends EventEmitter {
     };
   }
 
+  private noteHelloSentTo(peer: string): void {
+    this.helloSentAt.delete(peer);
+    this.helloSentAt.set(peer, this.now());
+    while (this.helloSentAt.size > RETICULUM_CHAT_HELLO_SENT_TRACKED_MAX) {
+      const oldest = this.helloSentAt.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.helloSentAt.delete(oldest);
+    }
+  }
+
+  /**
+   * Asks a Hub this Hub hasn't had a hello from for one, by sending its own:
+   * an updated Hub answers a hello from a Hub it isn't linked with (older
+   * ones don't, and so stay unknown). Admins-only events wait for that
+   * answer: only a Hub that says it opens envelopes gets them.
+   */
+  private askHubForHello(peerHash: string): void {
+    const peer =
+      this.routePeerHash(peerHash) ?? this.normalizeResourcePeerHash(peerHash);
+    if (!peer || this.isClosed || peer === this.localPeerHash()) return;
+    if (this.hubE2eSupport(peer) !== 'unknown') return;
+    const last = this.helloSentAt.get(peer);
+    if (
+      last !== undefined &&
+      this.now() - last < RETICULUM_CHAT_HELLO_ASK_INTERVAL_MS
+    )
+      return;
+    this.noteHelloSentTo(peer);
+    void this.sendToPeerOnce(peer, this.buildHelloWire()).catch(() => null);
+  }
+
+  /**
+   * A hello came from a Hub this Hub isn't linked with (it asked for this
+   * Hub's, or reached it over a link of its own): answered with this Hub's
+   * hello, at most once every RETICULUM_CHAT_HELLO_ANSWER_INTERVAL_MS.
+   * Linked Hubs greet each other when the link comes up.
+   */
+  private answerHelloFrom(peerHash: string): void {
+    const peer =
+      this.routePeerHash(peerHash) ?? this.normalizeResourcePeerHash(peerHash);
+    if (!peer || this.isClosed || peer === this.localPeerHash()) return;
+    if (this.getEstablishedOverlayPeerHashes().has(peer)) return;
+    const last = this.helloSentAt.get(peer);
+    if (
+      last !== undefined &&
+      this.now() - last < RETICULUM_CHAT_HELLO_ANSWER_INTERVAL_MS
+    )
+      return;
+    this.noteHelloSentTo(peer);
+    void this.sendToPeerOnce(peer, this.buildHelloWire()).catch(() => null);
+  }
+
   private startDmDigestTimer(): void {
     if (this.dmDigestTimer || this.isClosed) return;
     const jitter = Math.floor(
@@ -32940,6 +33472,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.stateHeadsCache.delete(groupId);
     this.digestWireCache.delete(groupId);
     this.authorTreeCache.delete(groupId);
+    this.adminAuthorTreeCache.delete(groupId);
     this.digestStateGeneration.set(
       groupId,
       (this.digestStateGeneration.get(groupId) ?? 0) + 1
@@ -33408,9 +33941,22 @@ export class ReticulumChatManager extends EventEmitter {
     fullSnapshot: ReticulumChatMetadataSnapshotRecord
   ): Promise<ReticulumChatMetadataSnapshotRecord | null> {
     if (this.isClosed) return null;
+    // A kept public snapshot may be another admin's. Once Core says its
+    // signer isn't an admin any more, Hubs refuse it, so it is signed again.
+    const signerStillAdmin = async (
+      snapshot: ReticulumChatMetadataSnapshotRecord
+    ): Promise<boolean> =>
+      (await this.getValidatedGroupAdminStatus(
+        fullSnapshot.groupId,
+        snapshot.adminAddress
+      )) !== 'not_admin';
     const cached = this.metadataPublicSnapshotCache.get(fullSnapshot.groupId);
-    if (cached?.sourceHash === fullSnapshot.snapshotHash)
+    if (
+      cached?.sourceHash === fullSnapshot.snapshotHash &&
+      (await signerStillAdmin(cached.snapshot))
+    )
       return cached.snapshot;
+    if (this.isClosed) return null;
     const channels = fullSnapshot.channels.filter(
       (channel) => channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
     );
@@ -33449,14 +33995,46 @@ export class ReticulumChatManager extends EventEmitter {
             `${revision.entityType}:${revision.entityId}`
           ))
     );
+    // Its latest event and its version count members' settings only: an
+    // admins-only settings change (scope `a`) never reaches members' Hubs, so
+    // the public snapshot must not move with it. The same members' settings
+    // keep the public snapshot that holds them.
+    const membersLatest = this.latestMembersMetadataEventUpTo(fullSnapshot);
+    const latestEventId = membersLatest?.eventId ?? '';
+    const latestFeedTimestamp = membersLatest?.feedTimestamp ?? 0;
+    if (
+      latestPublicSnapshot &&
+      latestPublicSnapshot.latestEventId === latestEventId &&
+      latestPublicSnapshot.latestFeedTimestamp === latestFeedTimestamp &&
+      hashReticulumMetadataSnapshotBody({
+        groupId: fullSnapshot.groupId,
+        scope: 'public',
+        parentSnapshotHash: latestPublicSnapshot.parentSnapshotHash,
+        version: latestPublicSnapshot.version,
+        createdAt: latestPublicSnapshot.createdAt,
+        latestEventId,
+        latestFeedTimestamp,
+        channels,
+        categories,
+        revisions,
+      }) === latestPublicSnapshot.snapshotHash &&
+      verifyReticulumMetadataSnapshot(latestPublicSnapshot) &&
+      (await signerStillAdmin(latestPublicSnapshot))
+    ) {
+      this.metadataPublicSnapshotCache.set(fullSnapshot.groupId, {
+        sourceHash: fullSnapshot.snapshotHash,
+        snapshot: latestPublicSnapshot,
+      });
+      return latestPublicSnapshot;
+    }
     const publicSnapshot = await this.signMetadataSnapshotRecord({
       groupId: fullSnapshot.groupId,
       scope: 'public',
       parentSnapshotHash: latestPublicSnapshot?.snapshotHash ?? '',
-      version: fullSnapshot.version,
+      version: Math.max(1, (latestPublicSnapshot?.version ?? 0) + 1),
       createdAt: Math.max(0, fullSnapshot.createdAt - 1),
-      latestEventId: fullSnapshot.latestEventId,
-      latestFeedTimestamp: fullSnapshot.latestFeedTimestamp,
+      latestEventId,
+      latestFeedTimestamp,
       channels,
       categories,
       revisions,
@@ -33470,6 +34048,24 @@ export class ReticulumChatManager extends EventEmitter {
       snapshot: publicSnapshot,
     });
     return publicSnapshot;
+  }
+
+  /**
+   * The newest settings event members' Hubs hold (not admins-only) at or
+   * before the full snapshot's latest one.
+   */
+  private latestMembersMetadataEventUpTo(
+    fullSnapshot: ReticulumChatMetadataSnapshotRecord
+  ): ReticulumChatFeedCursor | null {
+    if (!fullSnapshot.latestEventId) return null;
+    const latest = this.db.getLatestMembersMetadataEventUpTo(
+      fullSnapshot.groupId,
+      {
+        timestamp: fullSnapshot.latestFeedTimestamp,
+        eventId: fullSnapshot.latestEventId,
+      }
+    );
+    return latest ? this.eventCursor(latest) : null;
   }
 
   private async getPublicMetadataSnapshotForSend(groupId: number): Promise<{
@@ -33515,7 +34111,9 @@ export class ReticulumChatManager extends EventEmitter {
       ) {
         return;
       }
-      const { snapshot, fullSnapshot } = selected;
+      // The public snapshot only: the full one's hash moves with admins'
+      // settings, and admins tell each other about it in their own digest.
+      const { snapshot } = selected;
       if (
         this.metadataSnapshotPushHashes.get(pushKey) === snapshot.snapshotHash
       ) {
@@ -33532,9 +34130,6 @@ export class ReticulumChatManager extends EventEmitter {
         k: 'metadata_snapshot_offer_v3',
         g: groupId,
         s: metadataSnapshotToWire(snapshot),
-        ...(fullSnapshot
-          ? { fh: compactSha256ForWire(fullSnapshot.snapshotHash) }
-          : {}),
       };
       if (
         this.metadataSnapshotHasAdminPrivateChannels(snapshot) ||
@@ -33547,8 +34142,7 @@ export class ReticulumChatManager extends EventEmitter {
           peer,
           groupId,
           snapshot,
-          reason,
-          fullSnapshot?.snapshotHash
+          reason
         );
       } else {
         const result = await this.sendToPeer(peer, wire);
@@ -34543,25 +35137,75 @@ export class ReticulumChatManager extends EventEmitter {
     );
   }
 
+  /** An admins' channel as every version reads it: plain settings say so. */
+  private isPlainAdminChannel(
+    groupId: number,
+    channel: ReticulumGroupChannel
+  ): boolean {
+    return (
+      channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS &&
+      !this.db.isE2eChannelAdminOnly(groupId, channel.channelId)
+    );
+  }
+
+  /**
+   * Whether members' Hubs hold a channel, for the state every Hub compares:
+   * not an admins' channel, and a channel admins-only by an envelope only
+   * while members' settings of it are held (a members channel made
+   * admins-only, which members see archived). One made admins-only from the
+   * start is unknown to them.
+   */
+  private membersKnowChannel(
+    groupId: number,
+    channel: ReticulumGroupChannel
+  ): boolean {
+    if (this.db.isE2eChannelAdminOnly(groupId, channel.channelId)) {
+      return this.db
+        .getChannelMetadataEventsForChannel(groupId, channel.channelId)
+        .some((event) => !ReticulumChatManager.isAdminScopeEvent(event));
+    }
+    return channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS;
+  }
+
   private buildChannelHeads(groupId: number): Array<{
     channelId: string;
     latest: ReticulumChatFeedCursor | null;
     hash: string;
   }> {
+    // Served to any member: only the channels members' Hubs hold, from
+    // members' events, so an admin's Hub gives the same heads as a member's.
     return this.db
       .getChannels(groupId, true)
-      .filter(
-        (channel) =>
-          channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
-      )
+      .filter((channel) => this.membersKnowChannel(groupId, channel))
       .map((channel) => {
         const channelId = normalizeReticulumChatChannelId(channel.channelId);
-        const latest = this.db.getLatestFeedCursor(groupId, channelId);
-        const recent = this.db.getRecentEvents(groupId, 25, channelId);
+        const membersEvents = this.db
+          .getRecentEvents(groupId, 200, channelId)
+          .filter((event) => !ReticulumChatManager.isAdminScopeEvent(event));
+        let latest = this.db.getLatestFeedCursor(groupId, channelId);
+        if (
+          latest &&
+          ReticulumChatManager.isAdminScopeEvent(
+            this.db.getEvent(latest.eventId)
+          )
+        ) {
+          latest = membersEvents.reduce<ReticulumChatFeedCursor | null>(
+            (best, event) => {
+              const cursor = this.eventCursor(event);
+              return !best ||
+                cursor.feedTimestamp > best.feedTimestamp ||
+                (cursor.feedTimestamp === best.feedTimestamp &&
+                  cursor.eventId > best.eventId)
+                ? cursor
+                : best;
+            },
+            null
+          );
+        }
         return {
           channelId,
           latest,
-          hash: this.db.computeWindowHash(recent),
+          hash: this.db.computeWindowHash(membersEvents.slice(0, 25)),
         };
       })
       .sort((a, b) => a.channelId.localeCompare(b.channelId));
@@ -34641,7 +35285,7 @@ export class ReticulumChatManager extends EventEmitter {
             // Vitest runs Node's ABI, while the packaged worker uses Electron's rebuilt sqlite ABI.
             snapshot = buildReticulumChatAuthorTreeSnapshot(
               groupId,
-              this.db.getAllAuthorSequenceHeads(groupId),
+              this.db.getAuthorSequenceHeadsFor(groupId, 'shared'),
               this.now()
             );
           } else {
@@ -34659,7 +35303,7 @@ export class ReticulumChatManager extends EventEmitter {
               );
               snapshot = buildReticulumChatAuthorTreeSnapshot(
                 groupId,
-                this.db.getAllAuthorSequenceHeads(groupId),
+                this.db.getAuthorSequenceHeadsFor(groupId, 'shared'),
                 this.now()
               );
             } else {
@@ -34703,6 +35347,8 @@ export class ReticulumChatManager extends EventEmitter {
       (this.authorTreeGeneration.get(groupId) ?? 0) + 1
     );
     this.authorTreeCache.delete(groupId);
+    this.adminAuthorTreeCache.delete(groupId);
+    this.adminAuthorTreeSnapshots.delete(groupId);
     this.digestWireCache.delete(groupId);
     this.authorTreeSnapshots.delete(groupId);
     for (const [key, session] of this.authorManifestSyncs) {
@@ -34717,6 +35363,7 @@ export class ReticulumChatManager extends EventEmitter {
       this.authorManifestSyncs.delete(key);
     }
     this.activeAuthorManifestSyncByGroup.delete(groupId);
+    this.activeAdminManifestSyncByGroup.delete(groupId);
     const prefix = `${groupId}:`;
     for (const key of this.authorManifestNoProgress.keys()) {
       if (key.startsWith(prefix)) this.authorManifestNoProgress.delete(key);
@@ -34775,6 +35422,17 @@ export class ReticulumChatManager extends EventEmitter {
       (this.authorTreeGeneration.get(event.groupId) ?? 0) + 1
     );
     this.digestWireCache.delete(event.groupId);
+    if (
+      this.db.isAdminAuthorStream(
+        event.groupId,
+        event.authorAddress,
+        event.authorStreamId
+      )
+    ) {
+      // Admins' own streams: never part of the group's shared tree.
+      this.adminAuthorTreeCache.delete(event.groupId);
+      return;
+    }
     const current = this.authorTreeCache.get(event.groupId);
     if (!current) return;
     const authorStreamId = normalizeReticulumChatAuthorStreamId(
@@ -34859,9 +35517,11 @@ export class ReticulumChatManager extends EventEmitter {
     const selectedSnapshot =
       await this.getPublicMetadataSnapshotForSend(groupId);
     if (this.isClosed) return null;
+    // Only the public snapshot: the full one moves with admins' settings, and
+    // admins tell each other about it in their own digest.
     const snapshot =
-      selectedSnapshot?.snapshot ?? this.db.getLatestMetadataSnapshot(groupId);
-    const fullSnapshot = selectedSnapshot?.fullSnapshot;
+      selectedSnapshot?.snapshot ??
+      this.db.getLatestMetadataSnapshot(groupId, 'public');
     if (
       !(await this.ensureGroupDigestState(groupId, 'build-state-digest-wire'))
     )
@@ -34893,12 +35553,6 @@ export class ReticulumChatManager extends EventEmitter {
               metadataVersion: snapshot.version,
             }
           : {}),
-        ...(fullSnapshot
-          ? {
-              metadataFullSnapshotHash: fullSnapshot.snapshotHash,
-              metadataFullVersion: fullSnapshot.version,
-            }
-          : {}),
         authorTreeRoot: compactSha256ForWire(authorTree.root),
         authorTreeCount: authorTree.count,
         channelHeadsHash: stateHeads.channelHash,
@@ -34915,12 +35569,6 @@ export class ReticulumChatManager extends EventEmitter {
         ? {
             metadataSnapshotHash: snapshot.snapshotHash,
             metadataVersion: snapshot.version,
-          }
-        : {}),
-      ...(fullSnapshot
-        ? {
-            metadataFullSnapshotHash: fullSnapshot.snapshotHash,
-            metadataFullVersion: fullSnapshot.version,
           }
         : {}),
       authorTreeRoot: compactSha256ForWire(authorTree.root),
@@ -35095,6 +35743,8 @@ export class ReticulumChatManager extends EventEmitter {
     const state = wire.d as Partial<ReticulumChatGroupStateDigestWire>;
     const providerPeerHash =
       this.routePeerHash(wire.o) ?? this.routePeerHash(peerHash) ?? peerHash;
+    // Admins' Hubs keep their own sync going as group digests flow.
+    void this.maybeSendAdminDigestToHub(groupId, providerPeerHash);
     const digestFingerprint = this.groupStateDigestFingerprint(state);
     const inboundDigestKey = `${groupId}:${providerPeerHash}:${digestFingerprint}`;
     if (
@@ -35682,8 +36332,14 @@ export class ReticulumChatManager extends EventEmitter {
     return `${peerHash.trim().toLowerCase()}:${groupId}:${root}:${path}:${offset}`;
   }
 
-  private authorManifestSyncKey(groupId: number, root: string): string {
-    return `${groupId}:${root}`;
+  private authorManifestSyncKey(
+    groupId: number,
+    root: string,
+    audience: 'shared' | 'admin' = 'shared'
+  ): string {
+    return audience === 'admin'
+      ? `${groupId}:admin:${root}`
+      : `${groupId}:${root}`;
   }
 
   private authorTreeSnapshotHeads(
@@ -35696,7 +36352,8 @@ export class ReticulumChatManager extends EventEmitter {
     peerHash: string,
     groupId: number,
     remoteRoot: string,
-    localSnapshot: ReticulumChatAuthorTreeSnapshot
+    localSnapshot: ReticulumChatAuthorTreeSnapshot,
+    audience: 'shared' | 'admin' = 'shared'
   ): void {
     const peer = this.normalizeResourcePeerHash(peerHash);
     const root = sha256FromWire(remoteRoot);
@@ -35722,7 +36379,7 @@ export class ReticulumChatManager extends EventEmitter {
         this.authorManifestNoProgress.delete(oldest);
       }
     }
-    const key = this.authorManifestSyncKey(groupId, root);
+    const key = this.authorManifestSyncKey(groupId, root, audience);
     if ((this.authorManifestNoProgress.get(key) ?? 0) > now) return;
     this.authorManifestNoProgress.delete(key);
     const existing = this.authorManifestSyncs.get(key);
@@ -35737,11 +36394,14 @@ export class ReticulumChatManager extends EventEmitter {
       if (existing.status === 'backoff' && existing.retryAt <= now) {
         existing.status = 'queued';
       }
-      this.startNextAuthorManifestSync(groupId);
+      this.startNextAuthorManifestSync(groupId, audience);
       return;
     }
+    // Queued per tree: members' streams never push an admin sync out.
     const groupSessions = [...this.authorManifestSyncs.values()].filter(
-      (session) => session.groupId === groupId
+      (session) =>
+        session.groupId === groupId &&
+        (session.audience ?? 'shared') === audience
     );
     const queued = groupSessions.filter(
       (session) => session.status !== 'active'
@@ -35770,10 +36430,12 @@ export class ReticulumChatManager extends EventEmitter {
       this.authorManifestSyncs.delete(oldest.key);
     }
     const sharedBaseHeads = groupSessions.find(
-      (session) => session.baseRoot === localSnapshot.root
+      (session) =>
+        session.baseRoot === localSnapshot.root && session.audience === audience
     )?.baseHeads;
     this.authorManifestSyncs.set(key, {
       key,
+      audience,
       groupId,
       remoteRoot: root,
       baseRoot: localSnapshot.root,
@@ -35789,17 +36451,41 @@ export class ReticulumChatManager extends EventEmitter {
     this.startQueuedAuthorManifestSyncs();
   }
 
-  private startNextAuthorManifestSync(groupId: number): void {
+  /** The running manifest sync per group, of one tree. */
+  private manifestSyncSlots(
+    audience: 'shared' | 'admin' | undefined
+  ): Map<number, string> {
+    return audience === 'admin'
+      ? this.activeAdminManifestSyncByGroup
+      : this.activeAuthorManifestSyncByGroup;
+  }
+
+  private activeManifestSyncCount(): number {
+    return (
+      this.activeAuthorManifestSyncByGroup.size +
+      this.activeAdminManifestSyncByGroup.size
+    );
+  }
+
+  private startNextAuthorManifestSync(
+    groupId: number,
+    audience: 'shared' | 'admin' = 'shared'
+  ): void {
+    const slots = this.manifestSyncSlots(audience);
     if (
       this.isClosed ||
-      this.activeAuthorManifestSyncByGroup.has(groupId) ||
-      this.activeAuthorManifestSyncByGroup.size >=
+      slots.has(groupId) ||
+      this.activeManifestSyncCount() >=
         RETICULUM_CHAT_AUTHOR_MANIFEST_MAX_ACTIVE
     )
       return;
     const now = this.now();
     for (const [key, session] of this.authorManifestSyncs) {
-      if (session.groupId !== groupId) continue;
+      if (
+        session.groupId !== groupId ||
+        (session.audience ?? 'shared') !== audience
+      )
+        continue;
       if (session.expiresAt <= now) {
         this.authorManifestSyncs.delete(key);
         continue;
@@ -35807,7 +36493,7 @@ export class ReticulumChatManager extends EventEmitter {
       if (session.status === 'backoff' && session.retryAt > now) continue;
       session.status = 'active';
       session.retryAt = 0;
-      this.activeAuthorManifestSyncByGroup.set(groupId, key);
+      slots.set(groupId, key);
       void this.runAuthorManifestSync(session);
       return;
     }
@@ -35815,21 +36501,32 @@ export class ReticulumChatManager extends EventEmitter {
 
   private startQueuedAuthorManifestSyncs(): void {
     if (this.isClosed) return;
-    const queuedGroups = [
-      ...new Set(
+    // Admin syncs first: few, small, and how a new admin catches up.
+    const queuedLanes = [
+      ...new Map(
         [...this.authorManifestSyncs.values()]
           .filter((session) => session.status !== 'active')
-          .sort((a, b) => a.createdAt - b.createdAt)
-          .map((session) => session.groupId)
-      ),
+          .sort(
+            (a, b) =>
+              Number(b.audience === 'admin') - Number(a.audience === 'admin') ||
+              a.createdAt - b.createdAt
+          )
+          .map((session) => {
+            const audience = session.audience ?? 'shared';
+            return [
+              `${session.groupId}:${audience}`,
+              { groupId: session.groupId, audience },
+            ] as const;
+          })
+      ).values(),
     ];
-    for (const groupId of queuedGroups) {
+    for (const { groupId, audience } of queuedLanes) {
       if (
-        this.activeAuthorManifestSyncByGroup.size >=
+        this.activeManifestSyncCount() >=
         RETICULUM_CHAT_AUTHOR_MANIFEST_MAX_ACTIVE
       )
         break;
-      this.startNextAuthorManifestSync(groupId);
+      this.startNextAuthorManifestSync(groupId, audience);
     }
   }
 
@@ -35875,9 +36572,20 @@ export class ReticulumChatManager extends EventEmitter {
   ): Promise<void> {
     if (this.isClosed || this.authorManifestSyncs.get(session.key) !== session)
       return;
-    const current = await this.ensureAuthorTreeSnapshot(session.groupId).catch(
-      () => null
-    );
+    if (
+      session.audience === 'admin' &&
+      !this.localAccountAdminsGroup(session.groupId)
+    ) {
+      // No longer an admin here: admins' own streams aren't asked for.
+      this.completeAuthorManifestSync(session.key, false);
+      return;
+    }
+    const current =
+      session.audience === 'admin'
+        ? this.adminAuthorTree(session.groupId)
+        : await this.ensureAuthorTreeSnapshot(session.groupId).catch(
+            () => null
+          );
     if (!current) {
       this.failAuthorManifestSync(session.key, 'local_snapshot_unavailable');
       return;
@@ -35996,6 +36704,11 @@ export class ReticulumChatManager extends EventEmitter {
     loggerLog(
       `[ReticulumChat] author_manifest_requested group=${session.groupId} peer=${peer.slice(0, 16)} root=${session.remoteRoot.slice(0, 12)} base=${session.baseRoot.slice(0, 12)} transfer=${transferId}`
     );
+    if (session.audience === 'admin') {
+      this.logAdminSync(
+        `admin_manifest_requested group=${session.groupId} peer=${peer.slice(0, 16)} root=${session.remoteRoot.slice(0, 12)}`
+      );
+    }
   }
 
   private failAuthorManifestSync(sessionKey: string, reason: string): void {
@@ -36015,12 +36728,12 @@ export class ReticulumChatManager extends EventEmitter {
     );
     if (hasAlternate) {
       session.status = 'queued';
-      this.activeAuthorManifestSyncByGroup.delete(session.groupId);
+      this.manifestSyncSlots(session.audience).delete(session.groupId);
       this.startQueuedAuthorManifestSyncs();
       return;
     }
     session.rounds += 1;
-    this.activeAuthorManifestSyncByGroup.delete(session.groupId);
+    this.manifestSyncSlots(session.audience).delete(session.groupId);
     if (session.rounds >= 3 || session.expiresAt <= this.now()) {
       this.authorManifestSyncs.delete(sessionKey);
       this.authorManifestNoProgress.set(
@@ -36028,7 +36741,7 @@ export class ReticulumChatManager extends EventEmitter {
         this.now() + RETICULUM_CHAT_AUTHOR_MANIFEST_NO_PROGRESS_MS
       );
       loggerWarn(
-        `[ReticulumChat] author_manifest_paused group=${session.groupId} root=${session.remoteRoot.slice(0, 12)} reason=${reason}`
+        `[ReticulumChat] author_manifest_paused group=${session.groupId} root=${session.remoteRoot.slice(0, 12)} reason=${reason}${session.audience === 'admin' ? ' tree=admin' : ''}`
       );
       this.startQueuedAuthorManifestSyncs();
       return;
@@ -36059,10 +36772,9 @@ export class ReticulumChatManager extends EventEmitter {
     if (timer) clearTimeout(timer);
     this.authorManifestRetryTimers.delete(sessionKey);
     this.authorManifestSyncs.delete(sessionKey);
-    if (
-      this.activeAuthorManifestSyncByGroup.get(session.groupId) === sessionKey
-    )
-      this.activeAuthorManifestSyncByGroup.delete(session.groupId);
+    const slots = this.manifestSyncSlots(session.audience);
+    if (slots.get(session.groupId) === sessionKey)
+      slots.delete(session.groupId);
     if (suppressRepeat) {
       this.authorManifestNoProgress.set(
         sessionKey,
@@ -36143,9 +36855,27 @@ export class ReticulumChatManager extends EventEmitter {
       );
       if (!snapshot) throw new Error('manifest_root_mismatch');
       if (this.isClosed) return;
-      if (!this.localGroupIds.has(session.groupId)) {
+      if (
+        !this.localGroupIds.has(session.groupId) ||
+        (session.audience === 'admin' &&
+          !this.localAccountAdminsGroup(session.groupId))
+      ) {
         this.completeAuthorManifestSync(session.key, false);
         return;
+      }
+      if (session.audience === 'admin') {
+        // Named by an admin's list of admin streams: their gaps are asked of
+        // admins' Hubs only. A stream this Hub holds members' events of stays
+        // a shared one.
+        for (const head of this.authorTreeSnapshotHeads(snapshot)) {
+          this.db.recordAdminAuthorStream(
+            session.groupId,
+            head.authorAddress,
+            head.authorStreamId,
+            'manifest',
+            this.now()
+          );
+        }
       }
       const localHeads = new Map(
         this.db
@@ -36165,12 +36895,36 @@ export class ReticulumChatManager extends EventEmitter {
           },
         ];
       });
-      const recorded = this.recordAuthorGapRanges(
-        session.groupId,
-        transfer.peerHash,
-        ranges,
-        'author_manifest_v1'
-      );
+      let recorded = 0;
+      if (session.audience === 'admin') {
+        // Admins' own streams are few, and the admin's Hub that listed them
+        // holds them: asked of it at once (a new admin catches up on earlier
+        // admins-only events without waiting for a newer one).
+        for (const range of ranges) {
+          this.db.ensureMissingRange(
+            session.groupId,
+            range.a,
+            range.s,
+            range.from,
+            range.to,
+            transfer.peerHash
+          );
+        }
+        recorded = ranges.length;
+        this.sendAuthorRangeRepairRequests(
+          session.groupId,
+          transfer.peerHash,
+          ranges,
+          'admin_manifest_v1'
+        );
+      } else {
+        recorded = this.recordAuthorGapRanges(
+          session.groupId,
+          transfer.peerHash,
+          ranges,
+          'author_manifest_v1'
+        );
+      }
       loggerLog(
         `[ReticulumChat] author_manifest_applied group=${session.groupId} peer=${transfer.peerHash.slice(0, 16)} root=${session.remoteRoot.slice(0, 12)} heads=${snapshot.count} ranges=${recorded}`
       );
@@ -36528,24 +37282,24 @@ export class ReticulumChatManager extends EventEmitter {
     const limit = RETICULUM_CHAT_GROUP_DIGEST_WINDOW_EVENTS;
     const candidates = new Map<string, ReticulumChatEvent>();
     const channels = this.db.getChannels(groupId, true);
+    // Admins' channels as every version reads them. A channel admins-only by
+    // an envelope isn't one: its admins-only events go by scope, and the
+    // members' events it holds (a members channel made admins-only, which
+    // members see archived) count as everywhere else.
     const adminPrivateChannels = new Set(
       channels
-        .filter(
-          (channel) =>
-            channel.readMode === RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
-        )
+        .filter((channel) => this.isPlainAdminChannel(groupId, channel))
         .map((channel) => normalizeReticulumChatChannelId(channel.channelId))
     );
     const add = (event: ReticulumChatEvent): void => {
       if (event.groupId !== groupId) return;
+      // Admins-only events, settings included, never reach members' Hubs.
+      if (ReticulumChatManager.isAdminScopeEvent(event)) return;
       if (
         !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
-        (adminPrivateChannels.has(
+        adminPrivateChannels.has(
           normalizeReticulumChatChannelId(event.channelId)
-        ) ||
-          // Admins-only by encryption: scope `a`, or a channel flagged so.
-          ReticulumChatManager.isAdminScopeEvent(event) ||
-          this.db.isE2eChannelAdminOnly(groupId, event.channelId))
+        )
       ) {
         return;
       }
@@ -36563,7 +37317,9 @@ export class ReticulumChatManager extends EventEmitter {
     if (candidates.size < limit) {
       const publicChannels = channels.filter(
         (channel) =>
-          channel.readMode !== RETICULUM_CHAT_CHANNEL_READ_MODE_ADMINS
+          !adminPrivateChannels.has(
+            normalizeReticulumChatChannelId(channel.channelId)
+          )
       );
       for (const channel of publicChannels) {
         for (const event of this.db.getRecentEvents(
@@ -36763,6 +37519,774 @@ export class ReticulumChatManager extends EventEmitter {
         this.eventPullKey(groupId, eventId)
       );
       if (pending) pending.inFlight = true;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Admins' own sync (docs/reticulum-chat-sync-architecture.md, "Admins' own
+  // sync"). Admins-only events (scope `a`) travel on admin streams, one per
+  // author and group, and only between admins' Hubs: an admin notice per
+  // event, sent straight to admins' Hubs and never passed on, and an admin
+  // digest exchanged between admins' Hubs. Everything served to anyone else
+  // (the shared author tree, its manifests, heads, snapshots) leaves them out.
+  // -------------------------------------------------------------------------
+
+  /**
+   * This PC's account is no longer an admin of the group: the admin key list
+   * and every text opened with it are forgotten, and so are the search text,
+   * mention rows and files of its admins-only events. The sealed events stay
+   * (another admin account on this PC may need them; they can't be opened
+   * without the key). A new admin key cuts off what comes after.
+   */
+  private forgetAdminScopeAfterDemotion(groupId: number): void {
+    this.e2eKeys.dropGroupScope(groupId, 'a');
+    // Both marks: a number above the list's, and a held number whose key
+    // differs (kf).
+    this.e2eKeysNeededAt.delete(`${groupId}|a`);
+    this.e2eKeysNeededAt.delete(`${groupId}|a|kf`);
+    const messages = this.db.forgetOpenedAdminScopeEvents(groupId);
+    if (this.resourceStore) {
+      for (const eventId of messages) {
+        this.resourceStore.setReferenceState({
+          scopeType: 'group',
+          scopeId: groupId,
+          eventId,
+          state: 'inaccessible',
+        });
+      }
+    }
+    this.invalidateGroupDigestSnapshot(groupId);
+    this.emitSummaryChanged(groupId, undefined, { metadataChanged: true });
+    loggerLog(
+      `[ReticulumChat] admin_scope_forgotten group=${groupId} messages=${messages.length}`
+    );
+  }
+
+  /**
+   * The account was an admin here and the window's list no longer holds the
+   * group for it. Core, asked afresh, says whether it is still a member: a
+   * kick, a ban or leaving forgets what only admins read, as a demotion does;
+   * a sign-out or another account signing in forgets nothing.
+   */
+  private async forgetAdminScopeIfRemoved(
+    groupId: number,
+    address: string
+  ): Promise<void> {
+    const cacheKey = `${groupId}:${address}`;
+    this.groupMemberValidationCache.delete(cacheKey);
+    this.groupMemberValidationUnavailableUntil.delete(cacheKey);
+    this.groupMemberValidationInflight.delete(cacheKey);
+    const member = await this.isValidatedGroupMember(groupId, address);
+    if (this.isClosed) return;
+    if (member !== false) {
+      loggerInfo(
+        `[ReticulumChat] admin_scope_kept group=${groupId} reason=${member === null ? 'membership_unknown' : 'still_member'}`
+      );
+      return;
+    }
+    // The account came back meanwhile (invited again, or an admin again).
+    if (
+      this.localGroupIds.has(groupId) &&
+      this.localGroupAddresses.get(groupId) === address
+    )
+      return;
+    this.forgetAdminScopeAfterDemotion(groupId);
+  }
+
+  /**
+   * Forgets Core's kept answer about whether `address` administers the group,
+   * so the next check asks Core.
+   */
+  private forgetGroupAdminValidation(groupId: number, address: string): void {
+    const cacheKey = `${groupId}:${address}`;
+    this.groupAdminValidationCache.delete(cacheKey);
+    this.groupAdminValidationUnavailableUntil.delete(cacheKey);
+    this.groupAdminValidationInflight.delete(cacheKey);
+  }
+
+  /**
+   * An admin sync log line, at most once a minute for the same line: why an
+   * admin digest went out, to whom, or why it was dropped (no key, no
+   * address, no text).
+   */
+  private logAdminSync(line: string): void {
+    const now = this.now();
+    if ((this.adminSyncLoggedAt.get(line) ?? 0) > now) return;
+    this.adminSyncLoggedAt.delete(line);
+    this.adminSyncLoggedAt.set(line, now + 60_000);
+    while (this.adminSyncLoggedAt.size > 1_024) {
+      const oldest = this.adminSyncLoggedAt.keys().next().value as
+        | string
+        | undefined;
+      if (oldest === undefined) break;
+      this.adminSyncLoggedAt.delete(oldest);
+    }
+    loggerInfo(`[ReticulumChat] ${line}`);
+  }
+
+  private clearAdminDigestReplies(groupId: number): void {
+    for (const [key, timer] of [...this.adminDigestReplyTimers]) {
+      if (!key.startsWith(`${groupId}:`)) continue;
+      clearTimeout(timer);
+      this.adminDigestReplyTimers.delete(key);
+    }
+  }
+
+  /** Whether this Hub's account administers the group now. */
+  private localAccountAdminsGroup(groupId: number): boolean {
+    return (
+      this.localGroupIds.has(groupId) &&
+      this.localGroupAdminIds.has(groupId) &&
+      Boolean(this.localGroupAddresses.get(groupId))
+    );
+  }
+
+  /**
+   * Whether a Hub opens envelopes: it said so in its hello, or it took part
+   * in admins' own sync for the group (only Hubs that do sent an admin
+   * digest).
+   */
+  private requesterHubOpensEnvelopes(
+    groupId: number,
+    peerHash: string
+  ): boolean {
+    const peer =
+      this.normalizeResourcePeerHash(peerHash) ??
+      this.routePeerHash(peerHash) ??
+      '';
+    if (!peer) return false;
+    if (this.hubE2eSupport(peer) === 'supported') return true;
+    return (this.adminSyncPeers.get(groupId)?.get(peer) ?? 0) > this.now();
+  }
+
+  /** Admin streams go only to an admin whose Hub opens envelopes. */
+  private async requesterMayGetAdminStreams(
+    groupId: number,
+    requesterAddress: string,
+    requesterPeerHash: string
+  ): Promise<boolean> {
+    const isAdmin = await this.isValidatedGroupAdmin(groupId, requesterAddress);
+    if (!isAdmin) return false;
+    if (this.requesterHubOpensEnvelopes(groupId, requesterPeerHash))
+      return true;
+    // An admin's Hub not heard from yet: asked for its hello first.
+    this.askHubForHello(requesterPeerHash);
+    return false;
+  }
+
+  private noteAdminSyncPeer(groupId: number, peer: string): void {
+    let peers = this.adminSyncPeers.get(groupId);
+    if (!peers) {
+      peers = new Map();
+      this.adminSyncPeers.set(groupId, peers);
+    }
+    peers.delete(peer);
+    peers.set(peer, this.now() + RETICULUM_CHAT_ADMIN_SYNC_PEER_TTL_MS);
+    while (peers.size > RETICULUM_CHAT_ADMIN_SYNC_PEERS_MAX) {
+      const oldest = peers.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      peers.delete(oldest);
+    }
+  }
+
+  /** Hubs that took part in admins' own sync for the group recently. */
+  private currentAdminSyncPeers(groupId: number): string[] {
+    const peers = this.adminSyncPeers.get(groupId);
+    if (!peers) return [];
+    const now = this.now();
+    const current: string[] = [];
+    for (const [peer, until] of peers) {
+      if (until > now) current.push(peer);
+      else peers.delete(peer);
+    }
+    return current;
+  }
+
+  /**
+   * Leases bound to the session that signed the account's presence. Admin
+   * traffic follows only these: an unbound lease could name an account on a
+   * Hub that isn't its own.
+   */
+  private boundAccountEndpointLeases(): ReticulumChatAccountEndpointLease[] {
+    return this.getAccountEndpointLeasesForRouting().filter(
+      (lease) =>
+        lease.verification === 'direct-bound' ||
+        lease.verification === 'relayed-bound'
+    );
+  }
+
+  /**
+   * Admins' Hubs for the group: Hubs known by their bound account leases
+   * whose account Core lists as an admin (this account's other Hubs
+   * included), never this Hub nor a Hub known not to open envelopes (unless
+   * `olderHubsToo`). Newest leases first, bounded as key notices are. No
+   * Core answer, no Hub.
+   */
+  private async adminHubPeers(
+    groupId: number,
+    options: { olderHubsToo?: boolean } = {}
+  ): Promise<string[]> {
+    const localPeer = this.localPeerHash();
+    const hashesByAddress = new Map<string, string[]>();
+    const leases = this.boundAccountEndpointLeases().sort(
+      (a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0)
+    );
+    for (const lease of leases) {
+      const address = String(lease.address || '').trim();
+      const hash = this.normalizeResourcePeerHash(lease.destinationHash);
+      if (!hash || hash === localPeer || !isValidQortalAddress(address)) {
+        continue;
+      }
+      if (!options.olderHubsToo && this.hubE2eSupport(hash) === 'unsupported')
+        continue;
+      const hashes = hashesByAddress.get(address) ?? [];
+      if (!hashes.includes(hash)) hashes.push(hash);
+      hashesByAddress.set(address, hashes);
+    }
+    const addresses = [...hashesByAddress.keys()].slice(
+      0,
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS
+    );
+    const admins = new Set<string>();
+    for (
+      let start = 0;
+      start < addresses.length;
+      start += RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH
+    ) {
+      if (this.isClosed) return [];
+      const batch = addresses.slice(
+        start,
+        start + RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH
+      );
+      const statuses = await Promise.all(
+        batch.map((address) => this.getCoreGroupAdminStatus(groupId, address))
+      );
+      batch.forEach((address, index) => {
+        if (statuses[index] === 'admin') admins.add(address);
+      });
+    }
+    const peers: string[] = [];
+    for (const address of addresses) {
+      if (admins.has(address))
+        peers.push(...(hashesByAddress.get(address) ?? []));
+    }
+    return [...new Set(peers)].slice(
+      0,
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS
+    );
+  }
+
+  /**
+   * Whether a Hub is an admin's: a bound lease names it for an account Core
+   * lists as an admin of the group.
+   */
+  private async isAdminHubPeer(
+    groupId: number,
+    peer: string
+  ): Promise<boolean> {
+    const addresses = [
+      ...new Set(
+        this.boundAccountEndpointLeases()
+          .filter(
+            (lease) =>
+              this.normalizeResourcePeerHash(lease.destinationHash) === peer
+          )
+          .map((lease) => String(lease.address || '').trim())
+          .filter((address) => isValidQortalAddress(address))
+      ),
+    ].slice(0, 4);
+    for (const address of addresses) {
+      if ((await this.getCoreGroupAdminStatus(groupId, address)) === 'admin')
+        return true;
+    }
+    return false;
+  }
+
+  /** Sends one wire straight to each Hub, once; how many took it. */
+  private async sendDirectToPeers(
+    peers: string[],
+    wire: ReticulumChatWire
+  ): Promise<number> {
+    if (peers.length === 0 || this.isClosed || !this.bridge) return 0;
+    if (
+      peers.length > 1 &&
+      typeof this.bridge.sendReticulumChatTargetsDetailed === 'function'
+    ) {
+      const batch = await this.bridge
+        .sendReticulumChatTargetsDetailed(peers, wire)
+        .catch(() => null);
+      return batch?.ok === true ? batch.deliveredPeerHashes.length : 0;
+    }
+    let delivered = 0;
+    for (const peer of peers) {
+      if (this.isClosed) break;
+      const result = await this.sendToPeerOnce(peer, wire).catch(() => null);
+      if (result?.ok === true) delivered += 1;
+    }
+    return delivered;
+  }
+
+  /**
+   * The admins-only event's notice, straight to admins' Hubs. Signed as an
+   * `event_notice_v3` is; only admins' Hubs get it, and they never pass it
+   * on. No admins' Hub known: nothing goes out, and they catch up through
+   * their admin digests.
+   */
+  private async sendAdminEventNotice(
+    event: ReticulumChatEvent
+  ): Promise<ReticulumSendResult> {
+    const notice = await this.buildEventNoticeWire(event, 0);
+    if (!notice || notice.k !== 'event_notice_v3') {
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error: 'Unable to sign admin notice',
+      };
+    }
+    const wire: Extract<ReticulumChatWire, { k: 'admin_notice_v1' }> = {
+      t: 'RCHAT',
+      v: 3,
+      k: RETICULUM_CHAT_ADMIN_NOTICE_KIND,
+      g: event.groupId,
+      n: notice.n,
+    };
+    const peers = await this.adminHubPeers(event.groupId);
+    if (peers.length === 0) return { ok: true };
+    const delivered = await this.sendDirectToPeers(peers, wire);
+    return delivered > 0
+      ? { ok: true }
+      : {
+          ok: false,
+          reason: 'send-command-failed',
+          error: 'No admin Hub took the admin notice',
+        };
+  }
+
+  /**
+   * An admin notice arrived. Only an admin's Hub acts on it, by pulling the
+   * event from the Hub that holds it; nobody passes it on, and a Hub whose
+   * account isn't an admin drops it unread.
+   */
+  private async handleAdminEventNotice(
+    groupId: number,
+    wire: Record<string, unknown>,
+    peerHash: string
+  ): Promise<void> {
+    if (
+      !this.localAccountAdminsGroup(groupId) ||
+      !this.subscribedGroups.has(groupId)
+    )
+      return;
+    const candidate = wire.n;
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate))
+      return;
+    const notice = candidate as ReticulumChatEventNoticeWire;
+    const material = reticulumChatEventNoticeSignatureMaterial(notice, groupId);
+    if (!material) {
+      this.notePeerViolation(peerHash, 'bad_event_notice_v3');
+      return;
+    }
+    const sourcePeerHash = this.normalizeResourcePeerHash(notice.sp);
+    if (!sourcePeerHash) return;
+    const verificationAdmission = this.inboundVerificationAdmission.admit({
+      trafficClass: 'live-hint',
+      immediatePeer: peerHash,
+      scope: `group:${groupId}:admin-verification`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!verificationAdmission.allowed) return;
+    const verified = await this.verifyControlSignatureOffMain(material);
+    if (verified === false) {
+      this.notePeerViolation(peerHash, 'bad_event_notice_v3');
+      return;
+    }
+    if (verified !== true || this.isClosed) return;
+    const eventId = typeof notice.id === 'string' ? notice.id.trim() : '';
+    if (
+      !eventId ||
+      this.markRecentOrDuplicate(
+        this.recentAdminNotices,
+        `${groupId}:${eventId}`,
+        RETICULUM_CHAT_ADMIN_NOTICE_DEDUPE_MS,
+        RETICULUM_CHAT_ADMIN_NOTICE_TRACKED_MAX
+      )
+    )
+      return;
+    if (!this.localAccountAdminsGroup(groupId)) return;
+    if (this.db.hasEvent(eventId)) return;
+    this.noteEventSourcePeer(eventId, sourcePeerHash);
+    this.noteAdminOnlyEventPull(groupId, eventId);
+    this.enqueueEventPull(sourcePeerHash, {
+      groupId,
+      eventId,
+      channelId: RETICULUM_CHAT_ALL_CHANNELS_ID,
+      authorAddress: material.authorAddress,
+      authorSeq: 0,
+      payloadHash: '',
+      eventType: 'message',
+      timestamp: this.now(),
+      mentionAddressHashes: [],
+    });
+  }
+
+  /** The tree of the group's admin streams (small: one per admin and PC). */
+  private adminAuthorTree(groupId: number): ReticulumChatAuthorTreeSnapshot {
+    const now = this.now();
+    const cached = this.adminAuthorTreeCache.get(groupId);
+    if (cached && now - cached.createdAt < RETICULUM_CHAT_ADMIN_TREE_MAX_AGE_MS)
+      return cached;
+    const snapshot = buildReticulumChatAuthorTreeSnapshot(
+      groupId,
+      this.db.getAuthorSequenceHeadsFor(groupId, 'admin'),
+      now
+    );
+    this.adminAuthorTreeCache.set(groupId, snapshot);
+    let retained = this.adminAuthorTreeSnapshots.get(groupId);
+    if (!retained) {
+      retained = new Map();
+      this.adminAuthorTreeSnapshots.set(groupId, retained);
+    }
+    for (const [root, entry] of retained) {
+      if (entry.expiresAt <= now) retained.delete(root);
+    }
+    retained.delete(snapshot.root);
+    retained.set(snapshot.root, {
+      snapshot,
+      expiresAt: now + RETICULUM_CHAT_AUTHOR_TREE_SNAPSHOT_TTL_MS,
+    });
+    while (retained.size > RETICULUM_CHAT_AUTHOR_TREE_MAX_SNAPSHOTS_PER_GROUP) {
+      const oldest = retained.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      retained.delete(oldest);
+    }
+    return snapshot;
+  }
+
+  private findAdminAuthorTreeSnapshot(
+    groupId: number,
+    root: string
+  ): ReticulumChatAuthorTreeSnapshot | null {
+    if (!root) return null;
+    const current = this.adminAuthorTree(groupId);
+    if (current.root === root) return current;
+    const retained = this.adminAuthorTreeSnapshots.get(groupId)?.get(root);
+    if (!retained || retained.expiresAt <= this.now()) return null;
+    return retained.snapshot;
+  }
+
+  private buildAdminDigestWire(
+    groupId: number
+  ): Extract<ReticulumChatWire, { k: 'admin_digest_v1' }> {
+    const tree = this.adminAuthorTree(groupId);
+    const full = this.db.getLatestMetadataSnapshot(groupId, 'full');
+    return {
+      t: 'RCHAT',
+      v: 3,
+      k: RETICULUM_CHAT_ADMIN_DIGEST_KIND,
+      g: groupId,
+      d: {
+        r: compactSha256ForWire(tree.root),
+        n: tree.count,
+        ...(full
+          ? {
+              fh: compactSha256ForWire(full.snapshotHash),
+              fv: full.version,
+            }
+          : {}),
+        ts: this.now(),
+      },
+    };
+  }
+
+  /**
+   * This Hub's admin digest, straight to one admin's Hub: when its tree
+   * changed since the last one that Hub got, or RETICULUM_CHAT_ADMIN_DIGEST_
+   * REFRESH_MS passed (`force` skips that, not the minimum interval). Says
+   * what happened.
+   */
+  private async sendAdminDigestToPeer(
+    groupId: number,
+    peer: string,
+    force = false
+  ): Promise<'sent' | 'failed' | 'not_admin' | 'too_soon' | 'unchanged'> {
+    if (!this.localAccountAdminsGroup(groupId) || this.isClosed)
+      return 'not_admin';
+    const wire = this.buildAdminDigestWire(groupId);
+    const key = `${groupId}:${peer}`;
+    const now = this.now();
+    const last = this.adminDigestSent.get(key);
+    if (last) {
+      if (now - last.at < RETICULUM_CHAT_ADMIN_DIGEST_MIN_INTERVAL_MS)
+        return 'too_soon';
+      if (
+        !force &&
+        last.root === wire.d.r &&
+        now - last.at < RETICULUM_CHAT_ADMIN_DIGEST_REFRESH_MS
+      )
+        return 'unchanged';
+    }
+    this.adminDigestSent.delete(key);
+    this.adminDigestSent.set(key, { at: now, root: wire.d.r });
+    while (this.adminDigestSent.size > RETICULUM_CHAT_ADMIN_DIGEST_SENT_MAX) {
+      const oldest = this.adminDigestSent.keys().next().value as
+        | string
+        | undefined;
+      if (oldest === undefined) break;
+      this.adminDigestSent.delete(oldest);
+    }
+    const result = await this.sendToPeerOnce(peer, wire).catch(() => null);
+    const sent = result?.ok === true;
+    this.logAdminSync(
+      `admin_digest_sent group=${groupId} peer=${peer.slice(0, 16)} root=${wire.d.r.slice(0, 12)} count=${wire.d.n} result=${sent ? 'ok' : reticulumResultReason(result) || 'error'}`
+    );
+    return sent ? 'sent' : 'failed';
+  }
+
+  /**
+   * This Hub's digest to an admin's Hub whose digest says it stands
+   * elsewhere: it needs this one to fetch what it lacks, whatever that Hub
+   * was sent before (it may have dropped it, not yet knowing its account is
+   * an admin). Held back by the minimum interval, it goes once that passed.
+   * At most one such answer per Hub in RETICULUM_CHAT_ADMIN_DIGEST_ANSWER_
+   * INTERVAL_MS, so two Hubs never keep answering each other.
+   */
+  private async answerAdminDigest(
+    groupId: number,
+    peer: string
+  ): Promise<void> {
+    const key = `${groupId}:${peer}`;
+    const answeredAt = this.adminDigestAnsweredAt.get(key) ?? 0;
+    if (
+      this.now() - answeredAt <
+        RETICULUM_CHAT_ADMIN_DIGEST_ANSWER_INTERVAL_MS ||
+      this.adminDigestReplyTimers.has(key)
+    ) {
+      await this.sendAdminDigestToPeer(groupId, peer);
+      return;
+    }
+    const outcome = await this.sendAdminDigestToPeer(groupId, peer, true);
+    if (outcome === 'sent' || outcome === 'failed') {
+      this.noteAdminDigestAnswered(key);
+      return;
+    }
+    if (outcome !== 'too_soon' || this.isClosed) return;
+    const last = this.adminDigestSent.get(key);
+    const wait = Math.max(
+      0,
+      (last?.at ?? this.now()) +
+        RETICULUM_CHAT_ADMIN_DIGEST_MIN_INTERVAL_MS -
+        this.now()
+    );
+    const timer = setTimeout(() => {
+      if (this.adminDigestReplyTimers.get(key) !== timer) return;
+      this.adminDigestReplyTimers.delete(key);
+      void this.sendAdminDigestToPeer(groupId, peer, true).then((later) => {
+        if (later === 'sent' || later === 'failed')
+          this.noteAdminDigestAnswered(key);
+      });
+    }, wait + 50);
+    timer.unref?.();
+    this.adminDigestReplyTimers.set(key, timer);
+  }
+
+  private noteAdminDigestAnswered(key: string): void {
+    this.adminDigestAnsweredAt.delete(key);
+    this.adminDigestAnsweredAt.set(key, this.now());
+    while (
+      this.adminDigestAnsweredAt.size > RETICULUM_CHAT_ADMIN_DIGEST_SENT_MAX
+    ) {
+      const oldest = this.adminDigestAnsweredAt.keys().next().value as
+        | string
+        | undefined;
+      if (oldest === undefined) break;
+      this.adminDigestAnsweredAt.delete(oldest);
+    }
+  }
+
+  /** This Hub's admin digest to every admin's Hub it knows. */
+  private async announceAdminDigest(
+    groupId: number,
+    force = false,
+    reason = 'announce'
+  ): Promise<number> {
+    if (!this.localAccountAdminsGroup(groupId)) return 0;
+    const peers = await this.adminHubPeers(groupId);
+    if (peers.length === 0) {
+      this.logAdminSync(
+        `admin_digest_skipped group=${groupId} reason=no_admin_hubs trigger=${reason} bound_leases=${this.boundAccountEndpointLeases().length}`
+      );
+      return 0;
+    }
+    let sent = 0;
+    for (const peer of peers) {
+      if ((await this.sendAdminDigestToPeer(groupId, peer, force)) === 'sent')
+        sent += 1;
+    }
+    this.logAdminSync(
+      `admin_digest_announced group=${groupId} trigger=${reason} hubs=${peers.length} sent=${sent}`
+    );
+    return sent;
+  }
+
+  /**
+   * After this account becomes an admin (or Hub starts as one, or gets the
+   * group's admin key list): its admin digest goes to admins' Hubs, again
+   * once Core's earlier answer has expired there, so a new admin catches up
+   * on earlier admins-only events.
+   */
+  private scheduleAdminDigestAnnouncements(
+    groupId: number,
+    reason = 'promoted'
+  ): void {
+    const existing = this.adminDigestAnnounceTimers.get(groupId);
+    if (existing) clearTimeout(existing);
+    const delays = [...RETICULUM_CHAT_ADMIN_DIGEST_PROMOTION_DELAYS_MS];
+    const next = (previousDelay: number): void => {
+      const delay = delays.shift();
+      if (delay === undefined) {
+        this.adminDigestAnnounceTimers.delete(groupId);
+        return;
+      }
+      const timer = setTimeout(
+        () => {
+          if (this.isClosed || !this.localAccountAdminsGroup(groupId)) {
+            this.adminDigestAnnounceTimers.delete(groupId);
+            return;
+          }
+          void this.announceAdminDigest(groupId, true, reason).finally(() =>
+            next(delay)
+          );
+        },
+        Math.max(0, delay - previousDelay)
+      );
+      timer.unref?.();
+      this.adminDigestAnnounceTimers.set(groupId, timer);
+    };
+    next(0);
+  }
+
+  /**
+   * A group digest came from a Hub: when this account and that Hub's are
+   * admins, this Hub's admin digest goes to it too (rate-limited), which keeps
+   * admins' Hubs converging as group digests flow.
+   */
+  private async maybeSendAdminDigestToHub(
+    groupId: number,
+    peerHash: string
+  ): Promise<void> {
+    if (!this.localAccountAdminsGroup(groupId)) return;
+    const peer = this.normalizeResourcePeerHash(peerHash);
+    if (!peer || peer === this.localPeerHash()) return;
+    if (this.hubE2eSupport(peer) === 'unsupported') return;
+    const last = this.adminDigestSent.get(`${groupId}:${peer}`);
+    if (
+      last &&
+      this.now() - last.at < RETICULUM_CHAT_ADMIN_DIGEST_REFRESH_MS &&
+      last.root === compactSha256ForWire(this.adminAuthorTree(groupId).root)
+    )
+      return;
+    if (!(await this.isAdminHubPeer(groupId, peer))) return;
+    await this.sendAdminDigestToPeer(groupId, peer);
+  }
+
+  /**
+   * An admin digest arrived. A Hub whose account isn't an admin drops it;
+   * so does one that can't tie the sending Hub to an admin by a bound lease.
+   * A different tree starts a manifest sync of admin streams from that Hub
+   * (after this Hub's own digest went to it, so it knows this Hub opens
+   * envelopes, and can fetch from here what it lacks), and a newer full
+   * settings snapshot is fetched from it. Never passed on.
+   */
+  private async handleAdminDigest(
+    groupId: number,
+    wire: Record<string, unknown>,
+    peerHash: string,
+    linkId = ''
+  ): Promise<void> {
+    const from = (peerHash || '').slice(0, 16);
+    const dropped = (reason: string) =>
+      this.logAdminSync(
+        `admin_digest_dropped group=${groupId} peer=${from} reason=${reason}`
+      );
+    if (!this.localAccountAdminsGroup(groupId)) {
+      dropped('not_admin_here');
+      return;
+    }
+    if (!this.subscribedGroups.has(groupId)) {
+      dropped('not_subscribed');
+      return;
+    }
+    // Only over a link, whose peer the bridge identified: a single packet
+    // names its sender in a field anyone can fill in, and an admin digest
+    // makes its sender a Hub that gets admins-only events.
+    if (!linkId) {
+      dropped('no_link');
+      return;
+    }
+    const candidate = wire.d;
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate))
+      return;
+    const digest = candidate as Partial<ReticulumChatAdminDigestWire>;
+    const root = sha256FromWire(digest.r);
+    const count = Number(digest.n);
+    const timestamp = Number(digest.ts);
+    const fullHash = digest.fh == null ? '' : sha256FromWire(digest.fh);
+    const now = this.now();
+    if (
+      !root ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      count > RETICULUM_CHAT_AUTHOR_MANIFEST_MAX_HEADS ||
+      !Number.isFinite(timestamp) ||
+      timestamp < now - RETICULUM_CHAT_CONTROL_MAX_AGE_MS ||
+      timestamp > now + RETICULUM_CHAT_CONTROL_MAX_FUTURE_SKEW_MS ||
+      (digest.fh != null && !fullHash)
+    ) {
+      dropped('bad_digest');
+      return;
+    }
+    const peer = this.normalizeResourcePeerHash(peerHash);
+    if (!peer || peer === this.localPeerHash()) return;
+    const admission = this.inboundAdmission.admit({
+      trafficClass: 'sync',
+      device: peer,
+      scope: `group:${groupId}:admin-sync`,
+    });
+    this.logInboundAdmissionIfNeeded();
+    if (!admission.allowed) {
+      dropped('busy');
+      return;
+    }
+    if (!(await this.isAdminHubPeer(groupId, peer))) {
+      dropped('sender_not_admin_hub');
+      return;
+    }
+    // This Hub reads what it fetches as its account may: until Core says the
+    // account is an admin, admins' streams would be refused here.
+    const localAddress = this.localGroupAddresses.get(groupId) ?? '';
+    const localStatus = await this.getValidatedGroupAdminStatus(
+      groupId,
+      localAddress
+    );
+    if (localStatus !== 'admin') {
+      dropped(`local_admin_${localStatus}`);
+      return;
+    }
+    if (this.isClosed || !this.localAccountAdminsGroup(groupId)) return;
+    this.noteAdminSyncPeer(groupId, peer);
+    const local = this.adminAuthorTree(groupId);
+    const differs = root !== local.root;
+    this.logAdminSync(
+      `admin_digest_received group=${groupId} peer=${peer.slice(0, 16)} root=${root.slice(0, 12)} count=${count} local_root=${local.root.slice(0, 12)} local_count=${local.count}`
+    );
+    if (differs) {
+      await this.answerAdminDigest(groupId, peer);
+      this.enqueueAuthorManifestSync(peer, groupId, root, local, 'admin');
+    } else {
+      await this.sendAdminDigestToPeer(groupId, peer);
+    }
+    if (fullHash && !this.db.getMetadataSnapshotByHash(groupId, fullHash)) {
+      this.requestMetadataSnapshotFromPeer(peer, groupId, fullHash);
     }
   }
 
@@ -37184,6 +38708,48 @@ export class ReticulumChatManager extends EventEmitter {
     );
   }
 
+  private noteAdminOnlyEventPull(groupId: number, eventId: string): void {
+    const key = this.eventPullKey(groupId, eventId);
+    this.adminOnlyEventPulls.delete(key);
+    this.adminOnlyEventPulls.set(
+      key,
+      this.now() + RETICULUM_CHAT_ADMIN_ONLY_PULL_MARK_MS
+    );
+    while (this.adminOnlyEventPulls.size > RETICULUM_CHAT_PULL_QUEUE_MAX) {
+      const oldest = this.adminOnlyEventPulls.keys().next().value as
+        | string
+        | undefined;
+      if (oldest === undefined) break;
+      this.adminOnlyEventPulls.delete(oldest);
+    }
+  }
+
+  private isAdminOnlyEventPull(groupId: number, eventId: string): boolean {
+    const key = this.eventPullKey(groupId, eventId);
+    const until = this.adminOnlyEventPulls.get(key);
+    if (until === undefined) return false;
+    if (until > this.now()) return true;
+    this.adminOnlyEventPulls.delete(key);
+    return false;
+  }
+
+  /**
+   * The event IDs a relay query may name: never one known to be
+   * admins-only, since the query goes along the group's routes.
+   */
+  private relayQueryEventIds(groupId: number, eventIds: string[]): string[] {
+    return [...new Set(eventIds)]
+      .filter(
+        (id) =>
+          typeof id === 'string' &&
+          id.length >= 8 &&
+          !this.db.hasEvent(id) &&
+          !this.isRejectedEventPullSuppressed(groupId, id) &&
+          !this.isAdminOnlyEventPull(groupId, id)
+      )
+      .slice(0, RETICULUM_CHAT_RELAY_QUERY_MAX_IDS);
+  }
+
   private enqueueRelayQuery(
     groupId: number,
     eventIds: string[],
@@ -37191,15 +38757,7 @@ export class ReticulumChatManager extends EventEmitter {
     peerHash = ''
   ): void {
     if (isDisabledRelayCache || this.isClosed) return;
-    const ids = [...new Set(eventIds)]
-      .filter(
-        (id) =>
-          typeof id === 'string' &&
-          id.length >= 8 &&
-          !this.db.hasEvent(id) &&
-          !this.isRejectedEventPullSuppressed(groupId, id)
-      )
-      .slice(0, RETICULUM_CHAT_RELAY_QUERY_MAX_IDS);
+    const ids = this.relayQueryEventIds(groupId, eventIds);
     if (ids.length === 0) return;
     const peer = peerHash.trim().toLowerCase();
     const key = `${groupId}:${peer || 'fanout'}:${ids.sort().join(',')}`;
@@ -38417,7 +39975,8 @@ export class ReticulumChatManager extends EventEmitter {
 
   private async buildSignedResourceFindWire(
     groupId: number,
-    manifest: ReticulumResourceManifest
+    manifest: ReticulumResourceManifest,
+    maxHops = RETICULUM_CHAT_RESOURCE_FIND_MAX_HOPS
   ): Promise<Extract<ReticulumChatWire, { k: 'rf' }> | null> {
     const fileHash = manifest.fileHash.toLowerCase();
     if (!this.signLocalFields) {
@@ -38436,7 +39995,6 @@ export class ReticulumChatManager extends EventEmitter {
     const timestamp = this.now();
     const expiresAt = timestamp + RETICULUM_CHAT_RESOURCE_FIND_TTL_MS;
     const requestId = nodeCrypto.randomBytes(4).toString('hex');
-    const maxHops = RETICULUM_CHAT_RESOURCE_FIND_MAX_HOPS;
     const signed = await this.signLocalFields({
       expiresAt,
       fileHash: manifest.fileHash.toLowerCase(),
@@ -38482,6 +40040,10 @@ export class ReticulumChatManager extends EventEmitter {
       q: requestId,
       f: fileHash,
       s: manifest.sizeBytes,
+      // The signed hop limit; left out when it is the usual one.
+      ...(maxHops === RETICULUM_CHAT_RESOURCE_FIND_MAX_HOPS
+        ? {}
+        : { m: maxHops }),
       x: expiresAt,
       p: signed.authorPublicKey,
       n: timestamp,
@@ -38506,7 +40068,8 @@ export class ReticulumChatManager extends EventEmitter {
     groupId: number,
     manifest: ReticulumResourceManifest,
     discoveryPeers: string[],
-    force = false
+    force = false,
+    audience: 'members' | 'admins' | 'admins_e2' = 'members'
   ): Promise<void> {
     const fileHash = manifest.fileHash.toLowerCase();
     if (!/^[0-9a-f]{64}$/i.test(fileHash)) {
@@ -38528,6 +40091,15 @@ export class ReticulumChatManager extends EventEmitter {
     if (!force && rateLimitedUntil > now) {
       loggerLog(
         `[ReticulumChat] resource_find_skipped group=${groupId} file=${fileHash.slice(0, 12)} reason=rate_limited retryMs=${rateLimitedUntil - now}`
+      );
+      return;
+    }
+    if (audience !== 'members') {
+      await this.announceAdminFileLookup(
+        groupId,
+        manifest,
+        discoveryPeers,
+        audience
       );
       return;
     }
@@ -38599,6 +40171,82 @@ export class ReticulumChatManager extends EventEmitter {
         `[ReticulumChat] resource_find_send_failed group=${groupId} file=${fileHash.slice(0, 12)} rid=${wire.q.slice(0, 12)} direct=0/${directPeers.length} responseRoute=${directPeers.length > 0 ? 'retained' : 'removed'} reason=${failed.reason}`
       );
     }
+  }
+
+  /**
+   * The lookup for a file of a message only admins read: straight to the
+   * Hubs that served the message and to admins' Hubs, signed with hop limit
+   * 0 so that none of them passes it on (Hubs on 3.0.x don't either), and
+   * never along the group's routes. With nobody to ask it isn't sent.
+   */
+  private async announceAdminFileLookup(
+    groupId: number,
+    manifest: ReticulumResourceManifest,
+    sourcePeers: string[],
+    audience: 'admins' | 'admins_e2'
+  ): Promise<void> {
+    const fileHash = manifest.fileHash.toLowerCase();
+    const localPeerHash = this.getLocalResourcePeerHash();
+    const adminHubs = await this.adminHubPeers(groupId, {
+      olderHubsToo: audience === 'admins',
+    });
+    const targets = [
+      ...new Set(
+        [...sourcePeers, ...adminHubs]
+          .map((peer) => this.normalizeResourcePeerHash(peer))
+          .filter(
+            (peer): peer is string => Boolean(peer) && peer !== localPeerHash
+          )
+      ),
+    ].slice(0, RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS);
+    if (targets.length === 0) {
+      loggerLog(
+        `[ReticulumChat] resource_find_skipped group=${groupId} file=${fileHash.slice(0, 12)} reason=no_admin_hubs`
+      );
+      return;
+    }
+    const wire = await this.buildSignedResourceFindWire(
+      groupId,
+      manifest,
+      RETICULUM_CHAT_ADMIN_FILE_FIND_MAX_HOPS
+    );
+    if (!wire) {
+      loggerWarn(
+        `[ReticulumChat] resource_find_skipped group=${groupId} file=${fileHash.slice(0, 12)} reason=build_failed`
+      );
+      return;
+    }
+    // Recorded before sending: a Hub can answer before the sends settle.
+    this.localResourceFindRequests.set(
+      wire.q,
+      this.now() + RETICULUM_CHAT_RESOURCE_FIND_ROUTE_TTL_MS
+    );
+    const results = await Promise.all(
+      targets.map(async (peer) => {
+        try {
+          const result = await this.sendToPeer(peer, wire);
+          if (
+            'reason' in result &&
+            this.shouldRetryControlSend(wire, result.reason)
+          ) {
+            this.enqueueControlRetry({ peerHash: peer, wire });
+          }
+          return result.ok;
+        } catch {
+          return false;
+        }
+      })
+    );
+    const sent = results.filter(Boolean).length;
+    if (sent > 0) {
+      this.recentResourceDiscoveryRequests.set(
+        `${groupId}:${fileHash}`,
+        this.now() + RETICULUM_CHAT_RESOURCE_DISCOVERY_TTL_MS
+      );
+    }
+    loggerLog(
+      `[ReticulumChat] resource_find_sent group=${groupId} file=${fileHash.slice(0, 12)} rid=${wire.q.slice(0, 12)} direct=${sent}/${targets.length} fanout=none maxHops=${RETICULUM_CHAT_ADMIN_FILE_FIND_MAX_HOPS}`
+    );
   }
 
   private async buildSignedDirectResourceFindWire(
@@ -39411,7 +41059,7 @@ export class ReticulumChatManager extends EventEmitter {
       expiresAt: routeExpiresAt,
     });
 
-    const localServe = await this.checkLocalResourceServeAvailability(
+    let localServe = await this.checkLocalResourceServeAvailability(
       groupId,
       fileHash,
       sizeBytes
@@ -39430,6 +41078,21 @@ export class ReticulumChatManager extends EventEmitter {
         );
         return;
       }
+      // "I have it" only to someone who may read a message here that holds
+      // the file. Otherwise this Hub answers, and passes the lookup on, as a
+      // Hub without the file does.
+      if (
+        (await this.groupFileReadAccess(
+          groupId,
+          fileHash,
+          requesterAddress,
+          reversePeerHash
+        )) !== 'readable'
+      ) {
+        localServe = { ok: false, reason: 'no_readable_message' };
+      }
+    }
+    if (localServe.ok && localPeerHash) {
       const response: ReticulumChatWire = {
         t: 'RCHAT',
         k: 'resource_have',
@@ -39892,6 +41555,10 @@ export class ReticulumChatManager extends EventEmitter {
       );
       return;
     }
+    // This request comes along the group's routes and its answer goes back
+    // the same way: admins-only events (and what is aimed at them) go only
+    // straight to an admin's Hub, over a link of its own.
+    if (this.isAdminScopeForServing(event)) return;
     loggerLog(
       `[ReticulumChat] cached_event_serve_allowed group=${groupId} event=${request.id} requester=${request.a}`
     );
@@ -39903,11 +41570,20 @@ export class ReticulumChatManager extends EventEmitter {
 
   private isRelayEligibleEvent(event: ReticulumChatEvent): boolean {
     if (isDisabledRelayCache) return false;
+    return this.mayRelayCacheTakeEvent(event);
+  }
+
+  /**
+   * Whether a relay's cache may hold an event, the switch aside. Never an
+   * admins-only one (settings included) or one aimed at one: relays serve
+   * whoever asks.
+   */
+  private mayRelayCacheTakeEvent(event: ReticulumChatEvent): boolean {
     if (event.eventType === 'attachment_manifest') return false;
+    if (this.isAdminScopeForServing(event)) return false;
     if (
       !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
-      (this.isChannelAdminPrivate(event.groupId, event.channelId) ||
-        ReticulumChatManager.isAdminScopeEvent(event))
+      this.isChannelAdminPrivate(event.groupId, event.channelId)
     ) {
       return false;
     }
@@ -43373,7 +45049,6 @@ export class ReticulumChatManager extends EventEmitter {
         `[ReticulumChat] event_page_imported group=${offer.groupId} channel=${offer.channelId} peer=${sourcePeerHash.slice(0, 16)} events=${page.events.length} inserted=${insertedCount} skipped_known=${skippedKnownCount} rejected_invalid=${rejectedInvalidCount} rejected_bounds=${rejectedOutOfBoundsCount} rejected_non_member=${rejectedNonMemberCount} membership_deferred=${deferredMembershipCount} more=${page.more === true}`
       );
       if (!invalidPageAborted) {
-        this.noteAdminCatchUpPage(payload.transferId);
         if (insertedCount > 0 && offer.digestRepairFingerprint) {
           this.reconcileDigestRepairsAfterProgress(
             offer.groupId,
@@ -43762,7 +45437,12 @@ export class ReticulumChatManager extends EventEmitter {
         );
         if (inserted) this.emitGroupEventIfVisible(event);
         this.requestFeedContinuationFromOffer(offer, event, sourcePeerHash);
-        if (inserted) this.advertiseImportedEventState(event);
+        // An admins-only event leaves the group digest as it was: a digest
+        // sent now, off its schedule, would tell members and relays that
+        // admins just wrote something.
+        if (inserted && !ReticulumChatManager.isAdminScopeEvent(event)) {
+          this.advertiseImportedEventState(event);
+        }
       } else {
         this.retryEventPullAfterResourceFailure(
           offer,
@@ -44523,6 +46203,8 @@ export class ReticulumChatManager extends EventEmitter {
         });
         return;
       }
+      // Refused as an empty page: "forbidden" would say the channel or its
+      // events are for admins.
       if (
         page.channelId !== RETICULUM_CHAT_ALL_CHANNELS_ID &&
         !(await this.canRequesterReadChannel(
@@ -44534,20 +46216,26 @@ export class ReticulumChatManager extends EventEmitter {
         await this.bridge.rejectReticulumChatResourceDetailed?.({
           linkId: payload.linkId,
           transferId: payload.transferId,
-          reason: 'channel_read_forbidden',
+          reason: 'no_history_events',
         });
         return;
       }
+      const pageRequesterPeerHash =
+        this.normalizeResourcePeerHash(payload.peerPresenceHash) ?? '';
       for (const pageEventId of page.eventIds) {
         const pageEvent = this.db.getEvent(pageEventId);
         if (
           pageEvent &&
-          !(await this.canRequesterReadEvent(pageEvent, requesterAddress))
+          !(await this.canRequesterHubReadEvent(
+            pageEvent,
+            requesterAddress,
+            pageRequesterPeerHash
+          ))
         ) {
           await this.bridge.rejectReticulumChatResourceDetailed?.({
             linkId: payload.linkId,
             transferId: payload.transferId,
-            reason: 'channel_read_forbidden',
+            reason: 'no_history_events',
           });
           return;
         }
@@ -44650,12 +46338,16 @@ export class ReticulumChatManager extends EventEmitter {
           return;
         }
         if (
-          !(await this.canRequesterReadEvent(relay.event, requesterAddress))
+          !(await this.canRequesterHubReadEvent(
+            relay.event,
+            requesterAddress,
+            this.normalizeResourcePeerHash(payload.peerPresenceHash) ?? ''
+          ))
         ) {
           await this.bridge.rejectReticulumChatResourceDetailed?.({
             linkId: payload.linkId,
             transferId: payload.transferId,
-            reason: 'channel_read_forbidden',
+            reason: 'unknown_event',
           });
           return;
         }
@@ -44728,11 +46420,17 @@ export class ReticulumChatManager extends EventEmitter {
       });
       return;
     }
-    if (!(await this.canRequesterReadEvent(event, requesterAddress))) {
+    if (
+      !(await this.canRequesterHubReadEvent(
+        event,
+        requesterAddress,
+        this.normalizeResourcePeerHash(payload.peerPresenceHash) ?? ''
+      ))
+    ) {
       await this.bridge.rejectReticulumChatResourceDetailed?.({
         linkId: payload.linkId,
         transferId: payload.transferId,
-        reason: 'channel_read_forbidden',
+        reason: 'unknown_event',
       });
       return;
     }
@@ -44900,8 +46598,16 @@ export class ReticulumChatManager extends EventEmitter {
       );
       return;
     }
-    if (!(await this.canRequesterReadEvent(event, request.authorAddress))) {
-      await reject('channel_read_forbidden');
+    // Withheld as if this Hub didn't hold it: "forbidden" would tell the
+    // requester the event exists and is for admins.
+    if (
+      !(await this.canRequesterHubReadEvent(
+        event,
+        request.authorAddress,
+        authenticatedPeerHash
+      ))
+    ) {
+      await reject('unknown_event');
       return;
     }
     const blob = serializeReticulumChatEvent(event);
@@ -45162,9 +46868,10 @@ export class ReticulumChatManager extends EventEmitter {
   private authorManifestCacheKey(
     groupId: number,
     root: string,
-    baseRoot: string
+    baseRoot: string,
+    audience: 'shared' | 'admin' = 'shared'
   ): string {
-    return `${groupId}:${root}:${baseRoot || 'full'}`;
+    return `${groupId}:${audience}:${root}:${baseRoot || 'full'}`;
   }
 
   private pruneAuthorManifestCache(now = this.now()): void {
@@ -45198,25 +46905,47 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
+  /**
+   * Which tree a root names: the group's shared tree (served to any member)
+   * or the tree of admins' own streams (served only to admins whose Hub opens
+   * envelopes). Null when this Hub knows neither.
+   */
+  private async authorTreeAudienceForRoot(
+    groupId: number,
+    root: string
+  ): Promise<'shared' | 'admin' | null> {
+    const current = await this.ensureAuthorTreeSnapshot(groupId);
+    if (current) this.retainAuthorTreeSnapshot(current);
+    if (this.findAuthorTreeSnapshot(groupId, root)) return 'shared';
+    if (this.findAdminAuthorTreeSnapshot(groupId, root)) return 'admin';
+    return null;
+  }
+
   private async getCompressedAuthorManifest(
     groupId: number,
     root: string,
-    requestedBaseRoot: string
+    requestedBaseRoot: string,
+    audience: 'shared' | 'admin' = 'shared'
   ): Promise<ReticulumChatCachedAuthorManifest | null> {
-    const current = await this.ensureAuthorTreeSnapshot(groupId);
-    if (!current) return null;
-    this.retainAuthorTreeSnapshot(current);
-    const target = this.findAuthorTreeSnapshot(groupId, root);
+    const find = (wanted: string) =>
+      audience === 'admin'
+        ? this.findAdminAuthorTreeSnapshot(groupId, wanted)
+        : this.findAuthorTreeSnapshot(groupId, wanted);
+    if (audience === 'shared') {
+      const current = await this.ensureAuthorTreeSnapshot(groupId);
+      if (!current) return null;
+      this.retainAuthorTreeSnapshot(current);
+    }
+    const target = find(root);
     if (!target || target.count > RETICULUM_CHAT_AUTHOR_MANIFEST_MAX_HEADS)
       return null;
-    const base = requestedBaseRoot
-      ? this.findAuthorTreeSnapshot(groupId, requestedBaseRoot)
-      : null;
+    const base = requestedBaseRoot ? find(requestedBaseRoot) : null;
     const effectiveBaseRoot = base?.root ?? '';
     const cacheKey = this.authorManifestCacheKey(
       groupId,
       target.root,
-      effectiveBaseRoot
+      effectiveBaseRoot,
+      audience
     );
     this.pruneAuthorManifestCache();
     const cached = this.authorManifestCache.get(cacheKey);
@@ -45337,11 +47066,32 @@ export class ReticulumChatManager extends EventEmitter {
       return;
     }
     if (this.isClosed) return;
-    const manifest = await this.getCompressedAuthorManifest(
+    const audience = await this.authorTreeAudienceForRoot(
       request.groupId,
-      request.root,
-      request.baseRoot
+      request.root
     ).catch(() => null);
+    // Admins' own streams go only to an admin whose Hub opens envelopes; to
+    // anyone else their tree is a root this Hub doesn't know.
+    if (
+      audience === 'admin' &&
+      !(await this.requesterMayGetAdminStreams(
+        request.groupId,
+        request.authorAddress,
+        authenticatedPeerHash
+      ))
+    ) {
+      await reject('author_manifest_unavailable');
+      return;
+    }
+    if (this.isClosed) return;
+    const manifest = audience
+      ? await this.getCompressedAuthorManifest(
+          request.groupId,
+          request.root,
+          request.baseRoot,
+          audience
+        ).catch(() => null)
+      : null;
     if (!manifest) {
       await reject('author_manifest_unavailable');
       return;
@@ -45464,6 +47214,19 @@ export class ReticulumChatManager extends EventEmitter {
       );
       return;
     }
+    // An admin stream is served only to an admin whose Hub opens envelopes;
+    // to anyone else it is a range this Hub doesn't hold.
+    if (
+      this.db.isAdminAuthorStream(request.groupId, range.a, range.s) &&
+      !(await this.requesterMayGetAdminStreams(
+        request.groupId,
+        request.authorAddress,
+        authenticatedPeerHash
+      ))
+    ) {
+      await reject('no_history_events');
+      return;
+    }
     const limit = Math.max(
       1,
       Math.min(RETICULUM_CHAT_MAX_FEED_PAGE_EVENTS, Math.floor(request.limit))
@@ -45484,10 +47247,13 @@ export class ReticulumChatManager extends EventEmitter {
     const readableEvents = await this.filterEventsForRequesterReadAccess(
       request.groupId,
       events,
-      request.authorAddress
+      request.authorAddress,
+      authenticatedPeerHash
     );
+    // All withheld: answered as an empty range, so the requester can't tell
+    // these sequence numbers are admins' (or aimed at theirs).
     if (readableEvents.length === 0) {
-      await reject('channel_read_forbidden');
+      await reject('no_history_events');
       return;
     }
     const page = this.buildEventPageResourceBlob(
@@ -45883,7 +47649,9 @@ export class ReticulumChatManager extends EventEmitter {
       loggerWarn(
         `[ReticulumChat] Refusing history page group=${groupId} channel=${channelId}: requester cannot read channel`
       );
-      await reject('channel_read_forbidden');
+      // As for a channel this Hub holds nothing of: "forbidden" would tell
+      // the requester the channel exists and is for admins.
+      await reject('no_history_events');
       return;
     }
     if (this.isClosed || generation !== this.historyPageServeGeneration) return;
@@ -45896,27 +47664,21 @@ export class ReticulumChatManager extends EventEmitter {
       await reject('invalid_history_priority');
       return;
     }
-    const events = this.getFeedPageEvents(
+    const direction = before ? ('before' as const) : ('after' as const);
+    const readablePage = await this.readableHistoryPageEvents(
       groupId,
       channelId,
       before,
       after,
       includeBeforeCursor,
-      limit + 1,
-      priority
-    );
-    const hasMore = events.length > limit;
-    const direction = before ? ('before' as const) : ('after' as const);
-    const visibleEvents =
-      before && hasMore
-        ? events.slice(events.length - limit)
-        : events.slice(0, limit);
-    const readableEvents = await this.filterEventsForRequesterReadAccess(
-      groupId,
-      visibleEvents,
-      request.a
+      limit,
+      priority,
+      request.a,
+      this.normalizeResourcePeerHash(payload.peerPresenceHash) ?? ''
     );
     if (this.isClosed || generation !== this.historyPageServeGeneration) return;
+    const readableEvents = readablePage.events;
+    const hasMore = readablePage.hasMore;
     if (readableEvents.length === 0) {
       await reject('no_history_events');
       return;
@@ -47593,7 +49355,7 @@ export class ReticulumChatManager extends EventEmitter {
     wire: Record<string, unknown>,
     senderDestinationHash: string,
     peerPresenceHash: string,
-    _linkId = '',
+    linkId = '',
     landStateFastForwarded = false,
     landStateForwardingRevision = -1
   ): void => {
@@ -47603,7 +49365,8 @@ export class ReticulumChatManager extends EventEmitter {
         peerPresenceHash,
         senderDestinationHash,
         landStateFastForwarded,
-        landStateForwardingRevision
+        landStateForwardingRevision,
+        typeof linkId === 'string' ? linkId : ''
       );
     } catch (err) {
       loggerWarn('[ReticulumChat] Failed to handle inbound wire:', err);

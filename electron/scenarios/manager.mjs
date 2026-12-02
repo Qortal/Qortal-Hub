@@ -48,6 +48,8 @@ export function makeWorkDir(label = 'qchat-scenario') {
  *   `setE2eKeys` takes them (`{ dm, group }`), for the identity's account. The
  *   identity's address becomes the signed-in account first. Only builds that
  *   open envelopes take keys.
+ * @param {object} [options.resourceStore] a file store for the manager (none
+ *   by default: such a Hub neither looks up nor serves files)
  * @param {Array<{ address: string, presence: string }> | (() => Array<{ address: string, presence: string }>)} [options.leases]
  *   the account endpoint leases the manager knows (other accounts' Hubs it
  *   can reach by address, as presence gives them): identities or
@@ -67,6 +69,7 @@ export function makeManager(options) {
     build,
     e2eKeys,
     leases,
+    resourceStore,
   } = options;
 
   const managerBuild = resolveBuild(build);
@@ -83,6 +86,7 @@ export function makeManager(options) {
     ],
     ...(canSign ? { signLocalFields: identity.signLocalFields } : {}),
     ...(leases ? { getAccountEndpointLeases: leasesFrom(leases, now) } : {}),
+    ...(resourceStore ? { resourceStore } : {}),
   });
 
   // The manager does not expose its identity, and scenarios constantly need to

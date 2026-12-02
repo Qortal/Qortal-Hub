@@ -497,6 +497,36 @@ export class ReticulumChatE2eKeyStore {
     this.account = null;
   }
 
+  /**
+   * Zeroes and forgets one group key list (an admin key list once the account
+   * is no longer an admin) and every text opened with it.
+   */
+  dropGroupScope(groupId: number, scope: E2eGroupScope): void {
+    const listKey = groupListKey(groupId, scope);
+    for (const record of this.groupKeys.get(listKey) ?? []) {
+      record.key.fill(0);
+    }
+    this.groupKeys.delete(listKey);
+    this.groupKeysVersions.delete(listKey);
+    for (const [cacheKey, entry] of [...this.opened]) {
+      let parts: unknown;
+      try {
+        parts = JSON.parse(cacheKey);
+      } catch {
+        continue;
+      }
+      if (
+        !Array.isArray(parts) ||
+        parts[0] !== 'group' ||
+        parts[1] !== groupId ||
+        parseE2eEnvelope(entry.payload)?.s !== scope
+      ) {
+        continue;
+      }
+      this.forget(cacheKey);
+    }
+  }
+
   hasGroupKeys(groupId: number, scope: E2eGroupScope): boolean {
     return (this.groupKeys.get(groupListKey(groupId, scope))?.length ?? 0) > 0;
   }

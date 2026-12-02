@@ -359,11 +359,15 @@ export default {
     };
     let aliceSeq = 10;
     let bobSeq = 10;
+    // Alice's admins-only events go on her admin stream, apart from her
+    // shared one, as an updated Hub sends them.
+    let aliceAdminSeq = 0;
     const byAlice = (fields) =>
       ctx.signEvent(alice, ctx.chat, {
         groupId: GROUP,
-        authorStreamId: 'f'.repeat(32),
-        authorSeq: ++aliceSeq,
+        ...(fields.seal?.scope === 'a'
+          ? { authorStreamId: 'a'.repeat(32), authorSeq: ++aliceAdminSeq }
+          : { authorStreamId: 'f'.repeat(32), authorSeq: ++aliceSeq }),
         ...fields,
       });
     const byBob = (fields) =>
@@ -562,9 +566,17 @@ export default {
         if (refused?.ok !== false || updated.db.hasEvent('ao-g-message')) {
           throw new Error(`published: ${JSON.stringify(refused)}`);
         }
+        // Published from Alice's own Hub: on the admin stream it hands out.
+        const ownAdminSequence = updated.db.reserveAuthorSequence(
+          GROUP,
+          alice.address,
+          'a'
+        );
         const adminMessage = byAlice({
           eventId: 'ao-a-message',
           channelId: 'ch-z',
+          authorStreamId: ownAdminSequence.authorStreamId,
+          authorSeq: ownAdminSequence.authorSeq,
           timestamp: Date.now(),
           seal: {
             scope: 'a',

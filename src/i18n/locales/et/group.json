@@ -116,6 +116,7 @@
     "admins_only_off": "Saada see sõnum ainult rühma administraatoritele",
     "admins_only_on": "Ainult administraatoritele: seda sõnumit näevad ainult rühma administraatorid. Klõpsa, et saata see kõigile.",
     "admins_only_toggle": "Ainult administraatoritele",
+    "channel_unavailable": "See kanal pole enam saadaval, seega midagi ei saadetud.",
     "composer_admins_only": "Sõnum administraatoritele (näevad ainult administraatorid)",
     "seal_failed": "Seda ei õnnestunud krüpteerida, seega seda ei saadetud.",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "keegi lahkus grupist: loo uus grupi võti."
   },
   "key_publish": {
+    "admin_key_failed": "krüpteerimine on sees, kuid administraatorite võtit ei õnnestunud luua. Proovi uuesti nupuga „Loo administraatorite võti“.",
     "create_admin_key": "loo administraatorite võti",
     "create_admin_key_fee": "loo administraatorite võti ({{fee}} QORT)",
     "turn_on": "lülita krüpteerimine sisse",
     "turn_on_fee": "lülita krüpteerimine sisse ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "lülita krüpteerimine sisse ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_hint": "see loob rühmavõtme ja administraatorite võtme: kummagi eest üks tasu.",
     "update_admin_key": "uuenda administraatorite võtit",
     "update_admin_key_fee": "uuenda administraatorite võtit ({{fee}} QORT)",
     "update_group_key": "uuenda grupi võtit",

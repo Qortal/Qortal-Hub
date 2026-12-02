@@ -60,6 +60,52 @@ export function canCreateAdminKey(
 }
 
 /**
+ * Whether a search found no admin key file for the group (none was ever
+ * made): "Turn on encryption" then makes it with the group key.
+ */
+export function adminKeyFileMissing(
+  info: GroupKeyStateInfo | undefined | null
+): boolean {
+  return (
+    info?.state === 'no_key' ||
+    (info?.state === 'error' && info.errorReason === 'no_file')
+  );
+}
+
+/**
+ * Whether the group has an admin key file (held here or not): what only
+ * admins see can then be sealed for them. False while that isn't known.
+ */
+export function adminKeyFileExists(
+  info: GroupKeyStateInfo | undefined | null
+): boolean {
+  return info?.state === 'covered' || info?.state === 'not_covered';
+}
+
+/** Main's code for an event refused because its channel is admins only. */
+export const CHANNEL_ADMINS_ONLY_ERROR = 'channel_admins_only';
+
+/**
+ * The message for a send main refused: its own text, except where that would
+ * say why a channel is closed to this account (it was made admins only):
+ * then only that the channel is no longer available, as for an archived one.
+ */
+export function groupPublishErrorMessage(
+  result: { error?: unknown; code?: unknown } | null | undefined,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  if (
+    result?.error === CHANNEL_ADMINS_ONLY_ERROR ||
+    result?.code === CHANNEL_ADMINS_ONLY_ERROR
+  ) {
+    return t('group:chat_e2e.channel_unavailable');
+  }
+  return typeof result?.error === 'string' && result.error
+    ? result.error
+    : t('reticulum:chat_group.publish_failed');
+}
+
+/**
  * Whether an admin may put a new key on top of this list (the key publish
  * allows it): the newest current admin's file holds them, or a newer file
  * they kept holds every key they need to carry over. Elsewhere another admin

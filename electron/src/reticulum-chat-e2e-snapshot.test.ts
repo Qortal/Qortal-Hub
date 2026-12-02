@@ -69,6 +69,8 @@ function signGroupEvent(
     eventType: ReticulumChatEvent['eventType'];
     timestamp: number;
     authorSeq: number;
+    /** Default: the author's admin stream for admins-only events, else its shared one. */
+    authorStreamId?: string;
     settings: Record<string, unknown>;
     targetEventId?: string;
     sealed?: boolean;
@@ -109,7 +111,9 @@ function signGroupEvent(
     channelId,
     authorAddress: author.address,
     authorPublicKey: author.publicKey,
-    authorStreamId: 'e'.repeat(32),
+    authorStreamId:
+      fields.authorStreamId ??
+      (seal?.scope === 'a' ? 'a'.repeat(32) : 'e'.repeat(32)),
     authorSeq: fields.authorSeq,
     timestamp: fields.timestamp,
     eventType: fields.eventType,
@@ -1002,6 +1006,14 @@ describe('a channel admins-only by an envelope', () => {
         .channels.find((item) => item.channelId === 'ch-z')?.readMode
     ).toBe('admins');
 
+    // This Hub's own admins-only events go on its admin stream.
+    const adminStream = db.reserveAuthorSequence(GROUP_ID, local.address, 'a');
+    db.releaseAuthorSequence(
+      GROUP_ID,
+      local.address,
+      adminStream.authorStreamId,
+      adminStream.authorSeq
+    );
     const message = (
       eventId: string,
       authorSeq: number,
@@ -1013,7 +1025,10 @@ describe('a channel admins-only by an envelope', () => {
         channelId: 'ch-z',
         eventType,
         timestamp: Date.now(),
-        authorSeq,
+        authorSeq: seal?.scope === 'a' ? adminStream.authorSeq : authorSeq,
+        ...(seal?.scope === 'a'
+          ? { authorStreamId: adminStream.authorStreamId }
+          : {}),
         settings:
           eventType === 'message'
             ? { messageText: 'board talk' }
@@ -1024,18 +1039,19 @@ describe('a channel admins-only by an envelope', () => {
       message('ao-g-msg', 2, { scope: 'g', key: GROUP_KEY })
     );
     expect(refusedG.ok).toBe(false);
-    expect(String(refusedG.error)).toMatch(/admins-only channel/);
+    // A code the window turns into its own words, never why.
+    expect(refusedG.error).toBe('channel_admins_only');
     expect(db.hasEvent('ao-g-msg')).toBe(false);
     const sentA = await manager.publishEvent(
       message('ao-a-msg', 3, { scope: 'a', key: ADMIN_KEY })
     );
-    expect(String(sentA.error ?? '')).not.toMatch(/admins-only channel/);
+    expect(String(sentA.error ?? '')).not.toMatch(/channel_admins_only/);
     expect(sentA.ok).toBe(true);
     // Settings may open it to members again.
     const reopened = await manager.publishEvent(
       message('ao-g-open', 4, { scope: 'g', key: GROUP_KEY }, 'channel_update')
     );
-    expect(String(reopened.error ?? '')).not.toMatch(/admins-only channel/);
+    expect(String(reopened.error ?? '')).not.toMatch(/channel_admins_only/);
     expect(reopened.ok).toBe(true);
     manager.close();
   });
@@ -1091,7 +1107,7 @@ describe('a channel admins-only by an envelope', () => {
         })
       );
       expect(refused.ok, eventType).toBe(false);
-      expect(String(refused.error), eventType).toMatch(/admins-only channel/);
+      expect(refused.error, eventType).toBe('channel_admins_only');
       expect(db.hasEvent(eventId), eventType).toBe(false);
     }
     // Plain settings may still open it to members again (as an older
@@ -1106,7 +1122,7 @@ describe('a channel admins-only by an envelope', () => {
         settings: { channelId: 'ch-z', name: 'Team room', readMode: 'members' },
       })
     );
-    expect(String(reopened.error ?? '')).not.toMatch(/admins-only channel/);
+    expect(String(reopened.error ?? '')).not.toMatch(/channel_admins_only/);
     db.isE2eChannelAdminOnly = () => false;
     const plainElsewhere = await manager.publishEvent(
       signGroupEvent(local, {
@@ -1119,7 +1135,7 @@ describe('a channel admins-only by an envelope', () => {
       })
     );
     expect(String(plainElsewhere.error ?? '')).not.toMatch(
-      /admins-only channel/
+      /channel_admins_only/
     );
     expect(plainElsewhere.ok).toBe(true);
     manager.close();

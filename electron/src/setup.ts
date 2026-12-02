@@ -5739,13 +5739,15 @@ ipcMain.handle(
 
 ipcMain.handle(
   'reticulumChat:reserveAuthorSequence',
-  async (ipcEvent, groupId: number, authorAddress: string) => {
+  async (ipcEvent, groupId: number, authorAddress: string, scope?: unknown) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
     const epoch = ensureReticulumChatReservationLifecycle(ipcEvent.sender);
+    // `a`: an admins-only event, on the account's admin stream.
     const reserved = await manager.reserveAuthorSequence(
       groupId,
-      authorAddress
+      authorAddress,
+      scope === 'a' ? 'a' : null
     );
     if (
       ipcEvent.sender.isDestroyed() ||

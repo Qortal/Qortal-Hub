@@ -16,6 +16,8 @@ type MockStore = {
   reticulumChatChannelExpiryReconciliations: ReticulumChatRow[];
   reticulumChatSchemaMigrations: Map<string, number>;
   reticulumChatAuthorStreams: Map<string, string>;
+  /** `rchat_admin_author_streams`: admins' own streams per group. */
+  reticulumChatAdminAuthorStreams: ReticulumChatRow[];
   reticulumChatAuthorSequenceLeases: ReticulumChatRow[];
   reticulumChatMissingRangePeerObservations: ReticulumChatRow[];
   reticulumChatKnownUnavailableRanges: ReticulumChatRow[];
@@ -53,7 +55,143 @@ class Statement {
     private readonly store: MockStore
   ) {}
 
+  /** Rows of one author stream: stored headers and expiry markers. */
+  private authorStreamRows(args: any[]): ReticulumChatRow[] {
+    const [groupId, authorAddress, authorStreamId] = args;
+    return [
+      ...this.store.reticulumChatEventHeaders,
+      ...this.store.reticulumChatExpiredEventMarkers,
+    ].filter(
+      (row) =>
+        Number(row.group_id) === Number(groupId) &&
+        row.author_address === authorAddress &&
+        String(row.author_stream_id || '') === String(authorStreamId || '')
+    );
+  }
+
+  /** `rchat_admin_author_streams` (admins' own streams), or null. */
+  private adminAuthorStreamsAll(args: any[]): ReticulumChatRow[] | null {
+    if (!this.sql.includes('FROM rchat_admin_author_streams')) return null;
+    const [groupId] = args;
+    return this.store.reticulumChatAdminAuthorStreams
+      .filter((row) => Number(row.group_id) === Number(groupId))
+      .sort(
+        (a, b) =>
+          String(a.author_address).localeCompare(String(b.author_address)) ||
+          String(a.stream_id).localeCompare(String(b.stream_id))
+      )
+      .map((row) => ({ ...row }));
+  }
+
+  private adminAuthorStreamsGet(args: any[]): { matched: boolean; row?: any } {
+    if (this.sql.includes('FROM rchat_admin_author_streams')) {
+      const [groupId, authorAddress, streamId] = args;
+      const row = this.store.reticulumChatAdminAuthorStreams.find(
+        (candidate) =>
+          Number(candidate.group_id) === Number(groupId) &&
+          candidate.author_address === authorAddress &&
+          (this.sql.includes("origin = 'own'")
+            ? candidate.origin === 'own'
+            : candidate.stream_id === streamId)
+      );
+      return { matched: true, row: row ? { ...row } : undefined };
+    }
+    if (
+      this.sql.includes('AS found FROM rchat_event_headers') ||
+      this.sql.includes('AS found FROM rchat_expired_event_markers')
+    ) {
+      const rows = this.authorStreamRows(args).filter((row) =>
+        this.sql.includes('FROM rchat_event_headers')
+          ? this.store.reticulumChatEventHeaders.includes(row)
+          : this.store.reticulumChatExpiredEventMarkers.includes(row)
+      );
+      return { matched: true, row: rows.length ? { found: 1 } : undefined };
+    }
+    if (
+      this.sql.includes('SELECT MAX(author_seq) AS max_seq FROM (') &&
+      this.sql.includes('FROM rchat_event_headers')
+    ) {
+      const rows = this.authorStreamRows(args);
+      return {
+        matched: true,
+        row: {
+          max_seq: rows.length
+            ? rows.reduce(
+                (max, row) => Math.max(max, Number(row.author_seq) || 0),
+                0
+              )
+            : null,
+        },
+      };
+    }
+    return { matched: false };
+  }
+
+  private adminAuthorStreamsRun(args: any[]): { changes: number } | null {
+    if (!this.sql.includes('rchat_admin_author_streams')) return null;
+    const rows = this.store.reticulumChatAdminAuthorStreams;
+    if (this.sql.includes('DELETE FROM rchat_admin_author_streams')) {
+      const [groupId, authorAddress, streamId] = args;
+      const before = rows.length;
+      this.store.reticulumChatAdminAuthorStreams = rows.filter(
+        (row) =>
+          !(
+            Number(row.group_id) === Number(groupId) &&
+            row.author_address === authorAddress &&
+            row.stream_id === streamId &&
+            (!this.sql.includes("origin = 'manifest'") ||
+              row.origin === 'manifest')
+          )
+      );
+      return {
+        changes: before - this.store.reticulumChatAdminAuthorStreams.length,
+      };
+    }
+    const [groupId, authorAddress, streamId, createdAt] = args;
+    const origin = /VALUES \(\?, \?, \?, '(own|event|manifest)'/.exec(
+      this.sql
+    )?.[1];
+    if (!origin) return { changes: 0 };
+    const sameStream = rows.find(
+      (row) =>
+        Number(row.group_id) === Number(groupId) &&
+        row.author_address === authorAddress &&
+        row.stream_id === streamId
+    );
+    if (sameStream) {
+      if (
+        this.sql.includes('ON CONFLICT') &&
+        sameStream.origin === 'manifest'
+      ) {
+        sameStream.origin = 'event';
+        return { changes: 1 };
+      }
+      return { changes: 0 };
+    }
+    if (
+      origin === 'own' &&
+      rows.some(
+        (row) =>
+          Number(row.group_id) === Number(groupId) &&
+          row.author_address === authorAddress &&
+          row.origin === 'own'
+      )
+    ) {
+      return { changes: 0 };
+    }
+    rows.push({
+      group_id: Number(groupId),
+      author_address: authorAddress,
+      stream_id: streamId,
+      origin,
+      created_at: Number(createdAt) || 0,
+    });
+    return { changes: 1 };
+  }
+
   all(...args: any[]) {
+    const adminStreams = this.adminAuthorStreamsAll(args);
+    if (adminStreams) return adminStreams;
     const pragmaMatch = this.sql.match(/PRAGMA\s+table_info\(([^)]+)\)/i);
     if (pragmaMatch) {
       const tableName =
@@ -858,6 +996,31 @@ class Statement {
       return [...this.store.reticulumResources];
     }
     if (this.sql.includes('FROM reticulum_chat_events')) {
+      if (
+        this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&
+        this.sql.includes("'category_delete'") &&
+        this.sql.includes('event_id < ?')
+      ) {
+        // Settings events members' Hubs hold, newest first, before a point.
+        const [groupId, timestamp, _sameTimestamp, eventId, limit] = args;
+        return this.store.reticulumChatEvents
+          .filter(
+            (row) =>
+              row.group_id === groupId &&
+              (String(row.event_type).startsWith('channel_') ||
+                String(row.event_type).startsWith('category_')) &&
+              row.e2e_scope !== 'a' &&
+              (Number(row.timestamp) < Number(timestamp) ||
+                (Number(row.timestamp) === Number(timestamp) &&
+                  String(row.event_id) < String(eventId)))
+          )
+          .sort(
+            (a, b) =>
+              Number(b.timestamp) - Number(a.timestamp) ||
+              String(b.event_id).localeCompare(String(a.event_id))
+          )
+          .slice(0, Number(limit) || Infinity);
+      }
       if (this.sql.includes('privileged_mention_status = 2')) {
         const limit = Number(args[0]) || Infinity;
         return this.store.reticulumChatEvents
@@ -1087,6 +1250,8 @@ class Statement {
   }
 
   get(...args: any[]) {
+    const adminStream = this.adminAuthorStreamsGet(args);
+    if (adminStream.matched) return adminStream.row;
     if (
       this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
       this.sql.includes('MAX(signed_at) AS signed_at')
@@ -1786,6 +1951,8 @@ class Statement {
   }
 
   run(...args: any[]) {
+    const adminStreamWrite = this.adminAuthorStreamsRun(args);
+    if (adminStreamWrite) return { ...adminStreamWrite, lastInsertRowid: 0 };
     if (
       this.sql.includes('UPDATE rchat_rejected_event_markers') &&
       this.sql.includes('SET next_revalidate_at = rejected_at + ?')
@@ -3818,6 +3985,7 @@ class MockDatabase {
       reticulumChatChannelExpiryReconciliations: [],
       reticulumChatSchemaMigrations: new Map(),
       reticulumChatAuthorStreams: new Map(),
+      reticulumChatAdminAuthorStreams: [],
       reticulumChatAuthorSequenceLeases: [],
       reticulumChatMissingRangePeerObservations: [],
       reticulumChatKnownUnavailableRanges: [],

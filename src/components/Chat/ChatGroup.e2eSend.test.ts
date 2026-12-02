@@ -23,7 +23,7 @@ import {
   groupEventScope,
   isGroupSystemChannel,
 } from './groupE2eScope';
-import { canCreateAdminKey } from './groupE2eUi';
+import { canCreateAdminKey, groupPublishErrorMessage } from './groupE2eUi';
 import { buildReticulumEditReference } from './reticulumInitialHistory';
 import { buildReticulumMessageExpiryPayload } from './reticulumMessageExpiry';
 import {
@@ -205,6 +205,7 @@ function publisher(setup: Setup = {}) {
     groupEnvelopeExpiry,
     groupEnvelopeScopeOf,
     groupEventScope,
+    groupPublishErrorMessage,
     isGroupSendWaitError,
     isGroupSystemChannel,
     mentionAddressHash,
@@ -1009,6 +1010,63 @@ describe('ChatGroup seal point', () => {
       eventType: 'category_update',
     });
     expect(parseE2eEnvelope(sentEvent(category).encryptedPayload)?.s).toBe('g');
+  });
+
+  it('seals a category only admins see with the admin key', async () => {
+    holdKey('g', 3, GROUP_KEY);
+    holdKey('a', 1, ADMIN_KEY);
+    const keyState = { g: covered(), a: covered({ keyNumber: 1 }) };
+    for (const eventType of [
+      'category_create',
+      'category_update',
+      'category_delete',
+    ] as const) {
+      const made = publisher({ keyState });
+      await made.publish({
+        payload: '{"categoryId":"cat-adm","name":"Admin room"}',
+        eventType,
+        categoryAdminsOnly: true,
+      });
+      expect(parseE2eEnvelope(sentEvent(made).encryptedPayload)?.s).toBe('a');
+    }
+    // Never with the group key in its place: it waits for the admin key.
+    const noAdminKey = publisher({ keyState: { g: covered() } });
+    await expect(
+      noAdminKey.publish({
+        payload: '{"categoryId":"cat-adm","name":"Admin room"}',
+        eventType: 'category_update',
+        categoryAdminsOnly: true,
+      })
+    ).rejects.toThrow();
+    expect(noAdminKey.publishReticulumChatEvent).not.toHaveBeenCalled();
+  });
+
+  it('says only that the channel is no longer available when main refuses a send there because it is admins only', async () => {
+    holdKey('g', 3, GROUP_KEY);
+    const made = publisher();
+    made.publishReticulumChatEvent.mockResolvedValueOnce({
+      success: false,
+      error: 'channel_admins_only',
+    } as never);
+    await expect(
+      made.publish({ payload: 'hello', eventType: 'message' })
+    ).rejects.toThrow(/^group:chat_e2e\.channel_unavailable$/);
+    expect(made.releaseAuthorSequence).toHaveBeenCalledOnce();
+    const other = publisher();
+    other.publishReticulumChatEvent.mockResolvedValueOnce({
+      success: false,
+      error: 'Cannot publish: offline',
+    } as never);
+    await expect(
+      other.publish({ payload: 'hello', eventType: 'message' })
+    ).rejects.toThrow('Cannot publish: offline');
+    const silent = publisher();
+    silent.publishReticulumChatEvent.mockResolvedValueOnce({
+      success: false,
+    } as never);
+    await expect(
+      silent.publish({ payload: 'hello', eventType: 'message' })
+    ).rejects.toThrow('reticulum:chat_group.publish_failed');
   });
 });
 

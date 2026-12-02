@@ -1358,6 +1358,32 @@ export class ReticulumResourceStore {
     return !!row;
   }
 
+  /**
+   * The messages that hold a live reference to a file in a group or DM,
+   * newest first. Whoever asks for the file can then be checked against the
+   * messages it may read.
+   */
+  liveReferenceEventIds(
+    fileHash: string,
+    scopeType: 'group' | 'dm',
+    scopeId: string | number
+  ): string[] {
+    const normalizedScopeId = String(scopeId ?? '').trim();
+    if (!normalizedScopeId) return [];
+    const now = this.now();
+    return this.listReferences(fileHash)
+      .filter(
+        (reference) =>
+          reference.scopeType === scopeType &&
+          reference.scopeId === normalizedScopeId &&
+          reference.eventId !== '' &&
+          reference.state === 'live' &&
+          (reference.expiresAt == null || reference.expiresAt > now)
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((reference) => reference.eventId);
+  }
+
   getReferenceManifest(
     fileHash: string,
     scopeType: 'group' | 'dm',

@@ -208,19 +208,24 @@ account's keys) and hands main copies of the keys it needs.
   on that PC (search index, `rchat_e2e_derived`): an updated Hub shows a
   snippet only to an account that opens the event, but a 3.0.x Hub on the
   same PC searches without that check.
-- **Admins only**: scope `a` is the readable signal. Such events are served,
-  imported and put in digests only for admins, and an account that isn't an
-  admin never sees one in its history, counts or summaries, even when another
-  account on the PC stored it. An edit, reaction, delete or reply whose target
-  is held as scope `a` is served only to admins too. A channel whose newest
-  admin settings have scope `a` is admins-only, even for a member without the
-  admin key (`rchat_e2e_channel_flags`). Refusals caused only by this are
-  quiet (older Hubs can't see the scope and serve these events to anyone): no
-  violation, and a window that can't be verified because of one is none
-  either. A refusal because of the author (scope `a` from a non-admin) gets
-  the rejected-event marker; one because this account isn't an admin only
-  takes the event out of the gap list, so it comes once the account is one.
-  When an admin check can't be made, the event is tried again later.
+- **Admins only**: scope `a` is the readable signal, and such events travel
+  only between admins' Hubs ("Admins only" below says how, and what stays
+  visible). They are served, imported and put in digests only for admins
+  (served only to an admin whose Hub opens envelopes), settings included:
+  members' Hubs never get or keep admins-only settings. An account that isn't
+  an admin never sees one in its history, counts or summaries, even when
+  another account on the PC stored it. An edit, reaction, delete or reply
+  whose target is held as scope `a` is served only to admins too. A channel
+  whose newest admin settings have scope `a` is admins-only
+  (`rchat_e2e_channel_flags`), also for an admin whose Hub doesn't hold the
+  admin key yet (and, on a PC shared with an admin account, for a member).
+  Refusals caused only by this are quiet (older Hubs can't see the scope and
+  serve these events to anyone): no violation, and a window that can't be
+  verified because of one is none either. A refusal because of the author
+  (scope `a` from a non-admin) gets the rejected-event marker; one because
+  this account isn't an admin only takes the event out of the gap list, so it
+  comes once the account is one. When an admin check can't be made, the event
+  is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
 - **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;
@@ -859,7 +864,8 @@ How a Hub sends Reticulum Q-Chat events in a private group
   (an edit or delete keeps its message's scope), and everything in a channel
   only admins read. Channel settings are sealed for their new readers (made
   admins only: `a`; opened to members: `g`); archive, restore and reorder of
-  an admins-only channel use `a`; categories use `g`. The built-in `general`
+  an admins-only channel use `a`; a category only admins see uses `a`, any
+  other `g` ("Admins only" below). The built-in `general`
   and `qortal-land` channels can't be made channels only admins read, but an
   admins-only message there is still sealed with `a`. A thread reply takes
   its root's scope, kept once known, also after the root is deleted or has
@@ -968,29 +974,164 @@ How a Hub sends Reticulum Q-Chat events in a private group
   chat header) only with the send switch on; every other private group is
   just "Private group".
 - **A member made an admin** gets the admins-only events sent before: they
-  are in no group digest and are served only to admins, so once this Hub's
-  account newly holds the group's admin key list (or is made an admin while
-  holding it), main asks up to three admins' Hubs at once (an account's
-  verified Hubs, whose account Core lists as an admin; Core asked about at
-  most 8 accounts) for the group's newest history page
-  (`catchUpAdminsOnlyEvents`). Each Hub gets a request of its own (a point
-  just past now, one millisecond apart), since an admin's Hub that was
-  offline when an event was sent lacks it too, and requests for one page
-  and point are shared. Pages are asked for at most once per account and
-  group in 10 minutes; when none of them came within 2 minutes (no admin's
-  Hub found or reached, busy, or failed), main asks again, at most three
-  times in a row. The page's events go through the usual checks, and what
-  lies between them and the events held here comes by the authors' gap
-  repair. Admins-only events older than that page, from an author with no
-  later event, still wait for a later event of that author. Scenarios:
-  `e2e-admin-catch-up`, and `e2e-legacy-admin-catch-up` with a 3.0.3
-  admin's Hub answering.
+  are in no group digest and are served only to admins, so once Core lists
+  the account as an admin (also when Hub starts as one), its Hub sends its
+  admin digest to admins' Hubs (again 35 s and 2 minutes later, once their
+  cached answer from Core has expired), they answer with theirs, and it
+  fetches the admin streams it lacks, also events written before the
+  promotion with no later event of their author ("Admins only" below: its
+  own streams and sync, promotion and demotion). It doesn't wait for the
+  admin key list: the events it fetches wait sealed and open once the list
+  is handed over; the hand-over sends its admin digest again. An admin's
+  Hub answers a digest that stands elsewhere at once, also when it sent the
+  new admin's Hub one before that Hub knew its account was an admin (and
+  dropped it). Scenarios: `e2e-admin-sync`, and `e2e-admin-catch-up` (as on
+  real Hubs: kept answers from Core on both sides, the admins' Hub's digest
+  dropped before the new admin's window knew, no confirmed flag from the
+  window, a Hub of the account that doesn't answer; the admin key list
+  later; an admin's Hub that missed the event holds the same tree, the
+  author's Hub sends it).
 - **What's New** (`QChatWhatsNewDialog.tsx`): with a send switch on, the
   window's first card, across both columns with the encrypted header's lock,
   says DMs and private groups can now be end-to-end encrypted, when each
   switches over, and that photos and files aren't encrypted yet; with only
   one switch on, it speaks of that one only (`qchatE2eDmSend`: DMs,
   `qchatE2eGroupSend`: private groups). With both off it isn't shown.
+
+## Admins only
+
+What admins do for admins only (an admins-only message, anything aimed at
+one, and everything in a channel only admins read, its settings and category
+included) reaches admins' Hubs and nothing else. A member's Hub, a former
+admin's Hub and a Hub that only relays the group's traffic get no event, no
+notice, no gap in a sequence, no channel, category or head, no settings
+version, no typing and no file lookup that says admins are doing anything.
+How the Hubs sync it is in `docs/reticulum-chat-sync-architecture.md`,
+"Admins' Own Sync". In short:
+
+- **Their own streams and sync.** Each admin writes admins-only events on an
+  author stream of their own for the group (the window reserves the sequence
+  with the event's scope), so the stream members' Hubs see has no gap for
+  them. After such a publish, a notice goes straight to admins' Hubs (never
+  passed on) and no group digest follows, from the author's Hub or from the
+  admins' Hubs that fetch the event; admins' Hubs compare their admin
+  streams with each other (`admin_digest_v1`). Nothing in the key format,
+  the envelope, the signed fields or the payload hash changes: the notice
+  carries the same signed fields as `event_notice_v3`.
+- **Settings.** Admins-only channel settings reach admins only, and the
+  public settings snapshot's latest event and version count members'
+  settings only, so they don't move when admins change something of their
+  own. Members' Hubs refuse admins-only settings an older Hub serves them.
+- **A members channel made admins-only.** In a group that encrypts, the
+  window sends three settings events, each after the one before (settings
+  apply in time order): an archive sealed with the group key (on the stream
+  members' Hubs see), then a restore and the admins-only settings, both
+  sealed with the admin key (on the admin stream). Members' Hubs get only the
+  archive: to them it is an archived channel. Admins' Hubs see it open and
+  admins only, and serve members its members' events as members' Hubs do,
+  so it looks archived from there too. Nothing goes out unless the admin key can seal at that
+  moment; if the archive fails nothing changed; if a later event fails it is
+  tried again (three times), and Save again goes on from where it stopped.
+  The channel keeps its place in the list admins see, and members' channels
+  keep their numbers, as after an archive. Opened to members again: the
+  settings with the members' read mode, then a restore, both sealed with the
+  group key. In a group that doesn't encrypt, one plain settings change goes
+  out, as on develop (nothing can be hidden there).
+- **Categories and positions.** A category only admins see (an admin key
+  file exists, and every channel in it is admins only or it holds none yet;
+  never the default category) is sealed with the admin key. Before a members
+  channel goes into it, it is sealed again with the group key. In a group
+  that encrypts, what members read is numbered among itself, and admins-only
+  channels and categories by their place in the list admins see, so members'
+  positions skip no number.
+- **Typing.** None is sent while an Admins-only message, a reply to one or an
+  edit of one is written, in a channel only admins read, under an
+  admins-only thread root, or while the channel's read mode or the root's
+  scope isn't known yet. Main refuses such typing too, and a Hub whose
+  account isn't an admin never shows typing for such a channel.
+- **What is served, and to whom.** Admins-only events go only to an admin
+  whose Hub opens envelopes (it said `e2` in its hello, or it took part in
+  admins' own sync, either over a link: a single packet could name any
+  Hub); a Hub not heard from is asked for its hello first.
+  Anyone else is answered as for something this Hub doesn't hold
+  (`unknown_event`, `no_history_events`, `manifest_not_found`), never "admins
+  only", and history pages are refilled past what is held back. Find groups
+  activity, a relay's cache and the window's sync state for an account that
+  isn't an admin leave them out.
+- **Files.** A file of a message only admins read is looked up only at the
+  Hub that served the message and at admins' Hubs, with hop limit 0, so no
+  Hub passes the lookup on. A Hub says it holds a file, or serves it, only to
+  someone who may read a message there that holds it. The bytes are still
+  plain until attachments are encrypted.
+- **Admin key notices** for the admin key go straight to admins' Hubs (those
+  bound to an admin's account).
+- **"Turn on encryption"** also makes the admin key, in the same click (both
+  fees shown), when a search found no admin key file, so its first publish
+  doesn't show when admins first used Admins only. It never publishes over a
+  file that may exist.
+- **A send refused** because its channel turned admins-only says only that
+  the channel is no longer available, as an archived one would.
+- **Promotion and demotion.** A member made an admin catches up on admins-only
+  events written before, through admins' own sync, without waiting for a new
+  one. A demoted admin's Hub stops taking part; it forgets the admin key list
+  and what it opened with it (opened text, search text, mentions; the files
+  are let go), and the open chat drops the admins-only rows. The window
+  sees the demotion when it reads the list of groups the account
+  administers again (every few minutes); it then reads the open group's
+  admin list again, takes the account out of it at once, and drops the rows
+  once main has the new list. The same
+  happens when an admin is removed from the group (kicked, banned, or
+  leaving), as soon as the window's group list no longer holds the group:
+  main asks Core whether the account is still a member (a sign-out or
+  another account signing in forgets nothing), and the open chat drops the
+  rows whatever the admin list read before still says. Read marks go only
+  to groups main holds the account in, so none is sent for a group joined a
+  moment ago or one the account was removed from. The sealed
+  events stay, unopened, for another admin account on the PC, and open again
+  if the account is made an admin again. A mention remembered from an
+  admins-only message never counts for an account that isn't an admin.
+- **Older Hubs.** Hubs on 3.0.x or GO get no admins-only events, even an
+  admin's: they can't open them (they showed as empty messages) and would
+  serve them to anyone. An older admin's Hub, which never says whether it
+  opens envelopes, may be sent the admins' notice, the admin key notice and
+  a file lookup with hop limit 0, as an admin's Hub not heard from yet is: it
+  drops the first two (kinds it doesn't know), stops the lookup and passes
+  nothing on. Admins on older Hubs keep the admin key file for Q-Apps, and
+  can still make admin channels the old way (plain settings, as on develop).
+
+### What stays visible, and why
+
+- **Who the admins are**: Core lists them, on chain.
+- **The admin key file on QDN**: that it exists, who published each version
+  and when, and about how many admins it is sealed for. Hiding it would need
+  another way to find key files, and older Hubs and Q-Apps that use admin
+  encryption would no longer find the key.
+- **Q-App data sealed with the admin key** and published on QDN: the app
+  decides what it publishes.
+- **Traffic between admins' Hubs**, as a Reticulum transport node on the path
+  sees it: encrypted, but its sizes, times and the Hubs it goes between (and
+  Hubs are tied to accounts by their published leases). Hiding it would need
+  padding or cover traffic.
+- **That admins are online**: presence, as for everyone.
+- **What a former admin already read**: it can't be taken back; a new admin
+  key cuts off what comes after.
+- **Someone with access to an admin's disk**: the sealed envelopes, the
+  opened-text cache and, until attachments are encrypted, the plain files,
+  in a store every account on that PC shares.
+- **An older Hub running at the same time as an updated one on an admin's
+  PC**: it reads the shared database, so it can pass on the sealed
+  admins-only events stored there (it can't open them). Rare: it needs two
+  Hub versions running at once on an admin's PC.
+- **Admin channels made the old way**, by an admin on 3.0.x or GO, or in a
+  group that doesn't encrypt: their plain settings name them to every
+  member's Hub, as on develop. Hiding them needs encryption.
+- **A members channel made admins-only**: members see it archived (the
+  archive is theirs: they could read the channel until then).
+- **"Notify the admins"** still goes along the group's routes: it shows that
+  a member waits for a key, not what admins do.
+- **Calls**: an admins' call is the group's one call.
+- **An admins-only channel later opened to members** appears to them from
+  then on: an admin's own choice.
 
 ## What stays readable
 
@@ -1010,6 +1151,9 @@ How a Hub sends Reticulum Q-Chat events in a private group
 Encrypted: message text, edits, reaction emoji, file names, types and sizes,
 image dimensions, mentioned addresses, and channel and category names and
 settings.
+
+An admins-only event's readable fields travel only between admins' Hubs
+("Admins only"): members' Hubs and relays never get the event.
 
 ## Key list entries
 

@@ -116,6 +116,7 @@
     "admins_only_off": "このメッセージをグループの管理者だけに送る",
     "admins_only_on": "管理者のみ：このメッセージはグループの管理者だけに表示されます。クリックすると全員に送ります。",
     "admins_only_toggle": "管理者のみ",
+    "channel_unavailable": "このチャンネルはもう利用できないため、何も送信されませんでした。",
     "composer_admins_only": "管理者へのメッセージ（管理者だけに表示されます）",
     "seal_failed": "暗号化できなかったため、送信されませんでした。",
     "send_wait": {
@@ -847,10 +848,13 @@
     "someone_left": "誰かがグループを退出しました。新しいグループの鍵を作成してください。"
   },
   "key_publish": {
+    "admin_key_failed": "暗号化はオンになりましたが、管理者の鍵を作成できませんでした。「管理者の鍵を作成」からもう一度お試しください。",
     "create_admin_key": "管理者の鍵を作成",
     "create_admin_key_fee": "管理者の鍵を作成（{{fee}} QORT）",
     "turn_on": "暗号化をオンにする",
     "turn_on_fee": "暗号化をオンにする（{{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "暗号化をオンにする（{{fee}} QORT + {{fee}} QORT）",
+    "turn_on_with_admin_key_hint": "グループ鍵と管理者の鍵を作成します。それぞれに手数料がかかります。",
     "update_admin_key": "管理者の鍵を更新",
     "update_admin_key_fee": "管理者の鍵を更新（{{fee}} QORT）",
     "update_group_key": "グループの鍵を更新",

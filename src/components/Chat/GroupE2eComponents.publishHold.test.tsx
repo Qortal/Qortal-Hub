@@ -199,8 +199,13 @@ describe('a key publish that succeeded is not offered again while its key is on 
         status="not_encrypted_yet"
       />
     );
-    await click('Turn on encryption (0.01 QORT)');
-    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    // No admin key file either: the same click makes the admin key too.
+    const turnOn = 'Turn on encryption (0.01 QORT + 0.01 QORT)';
+    await click(turnOn);
+    expect(mocks.publish.mock.calls).toEqual([
+      [{ groupId: GROUP, scope: 'g' }],
+      [{ groupId: GROUP, scope: 'a', firstOnly: true }],
+    ]);
     const waiting = screen.getByRole('button', {
       name: 'Getting the new group key…',
     });
@@ -209,18 +214,17 @@ describe('a key publish that succeeded is not offered again while its key is on 
       fireEvent.click(waiting);
     });
     await settle();
-    expect(mocks.publish).toHaveBeenCalledTimes(1);
-    expect(
-      screen.queryByRole('button', { name: 'Turn on encryption (0.01 QORT)' })
-    ).toBeNull();
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: turnOn })).toBeNull();
     // The hold ends with no file found: the offer comes back.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(GROUP_KEY_PROMPT_HOLD_MS + 100);
     });
     await settle();
-    expect(
-      screen.getByRole('button', { name: 'Turn on encryption (0.01 QORT)' })
-    ).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: turnOn })).toHaveProperty(
+      'disabled',
+      false
+    );
   });
 
   it('"Create the admin key" in the composer notice', async () => {

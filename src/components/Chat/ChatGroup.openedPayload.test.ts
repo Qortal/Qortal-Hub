@@ -55,14 +55,29 @@ const callbackOf = (
 const SEALED =
   '{"e2e":1,"s":"g","kn":1,"kf":"0123456789abcdef","n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA=="}';
 
+/** ChatGroup's own rule for who sees what only admins read. */
+const seesAdminsOnly = (isAdmin: boolean, noLongerMember: boolean) =>
+  runInNewContext(
+    ts.transpileModule(
+      `(${declarationOf('reticulumSeesAdminsOnly').initializer!.getText(source)})`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2020 } }
+    ).outputText,
+    {
+      isReticulumChannelAdmin: isAdmin,
+      reticulumNoLongerMember: noLongerMember,
+    }
+  ) as boolean;
+
 const converter = ({
   groupEncrypts = true,
   isAdmin = false,
   accessReady = true,
+  noLongerMember = false,
 }: {
   groupEncrypts?: boolean;
   isAdmin?: boolean;
   accessReady?: boolean;
+  noLongerMember?: boolean;
 } = {}) => {
   const applyChannelMetadata = vi.fn(async () => ({ success: true }));
   const refreshReticulumChannels = vi.fn(async () => true);
@@ -78,7 +93,8 @@ const converter = ({
       groupE2eEncryptsRef: { current: groupEncrypts },
       groupEnvelopeScopeOf,
       isPrivate: true,
-      isReticulumChannelAdmin: isAdmin,
+      reticulumSeesAdminsOnly: seesAdminsOnly(isAdmin, noLongerMember),
+      reticulumNoLongerMember: noLongerMember,
       reticulumChannelAccessReady: accessReady,
       isReticulumHiddenAuthor: () => false,
       mergeReticulumPayloadWithVerifiedEnvelope,
@@ -240,6 +256,31 @@ describe('ChatGroup reading end-to-end envelopes', () => {
         groupEvent({ encryptedPayload: SEALED, payloadState: 'waiting_key' })
       )
     ).toMatchObject({ e2eScope: 'g' });
+  });
+
+  it('keeps them out once the account was removed from the group, whatever the admin list still says', async () => {
+    const adminsOnly = SEALED.replace('"s":"g"', '"s":"a"');
+    for (const accessReady of [true, false]) {
+      const { convert } = converter({
+        isAdmin: true,
+        accessReady,
+        noLongerMember: true,
+      });
+      expect(
+        await convert(
+          groupEvent({
+            encryptedPayload: adminsOnly,
+            payloadState: 'opened',
+            openedPayload: '{"messageText":"x"}',
+          })
+        )
+      ).toBeNull();
+      expect(
+        await convert(
+          groupEvent({ encryptedPayload: SEALED, payloadState: 'waiting_key' })
+        )
+      ).toMatchObject({ e2eScope: 'g' });
+    }
   });
 
   it('applies a delete without its key, and waits with edits and reactions', async () => {

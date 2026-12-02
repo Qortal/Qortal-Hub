@@ -188,7 +188,42 @@ describe('groupEventScope', () => {
           targetScope: 'a',
         })
       ).toBe('g');
+      expect(
+        groupEventScope({ eventType, ...MEMBERS, categoryAdminsOnly: false })
+      ).toBe('g');
     }
+  });
+
+  it('seals a category only admins see with the admin key', () => {
+    for (const eventType of [
+      'category_create',
+      'category_update',
+      'category_delete',
+    ]) {
+      expect(
+        groupEventScope({
+          eventType,
+          channelId: 'general',
+          categoryAdminsOnly: true,
+        })
+      ).toBe('a');
+    }
+  });
+
+  it("doesn't let the category mark change any other event's scope", () => {
+    for (const eventType of ['message', 'edit', 'reaction_add']) {
+      expect(
+        groupEventScope({ eventType, ...MEMBERS, categoryAdminsOnly: true })
+      ).toBe('g');
+    }
+    expect(
+      groupEventScope({
+        eventType: 'channel_update',
+        ...MEMBERS,
+        nextReadMode: 'members',
+        categoryAdminsOnly: true,
+      })
+    ).toBe('g');
   });
 });
 

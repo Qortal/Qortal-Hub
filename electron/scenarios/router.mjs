@@ -79,10 +79,10 @@ const REQUESTER_INITIATED_AUTH_TYPES = new Set([
  *   link(a: object, b: object): void,
  *   bridgeFor(identity: object): object,
  *   route(peerHash: string, wire: unknown): void,
- *   deliverTo(identity: object, wire: unknown): void,
+ *   deliverTo(identity: object, wire: unknown, sender?: object, options?: { overLink?: boolean }): void,
  *   resources: Map<string, object>,
  *   stats: { sent: number, delivered: number, unknownPeer: number, dropped: number },
- *   received: Array<{ to: string, from: string, kind: string, dropped: boolean }>,
+ *   received: Array<{ to: string, from: string, kind: string, dropped: boolean, wire: unknown }>,
  * }}
  */
 export function createRouter() {
@@ -91,7 +91,10 @@ export function createRouter() {
   const resources = new Map();
   /** Overlay links, presence hash -> linked presence hashes; none = all. */
   const links = new Map();
-  /** Every wire handed to a Hub, in order (kind only). */
+  /**
+   * Every wire handed to a Hub, in order: its kind, and the wire itself so a
+   * scenario can search what reached a Hub (an ID, a stream, a hash).
+   */
   const received = [];
   const stats = {
     sent: 0,
@@ -128,6 +131,7 @@ export function createRouter() {
       from: sender.presence,
       kind,
       dropped,
+      wire,
     });
     if (dropped) {
       stats.dropped += 1;
@@ -138,7 +142,10 @@ export function createRouter() {
         'reticulum-chat-message',
         wire,
         sender.presence, // sender destination hash
-        sender.presence // sender presence hash
+        sender.presence, // sender presence hash
+        // The real bridge sends a Hub's own wires to another Hub only over
+        // an overlay link, whose peer it identified.
+        `link-${sender.presence.slice(0, 8)}-${target.presence.slice(0, 8)}`
       );
     });
   }
@@ -457,8 +464,12 @@ export function createRouter() {
       return bus;
     },
 
-    /** Deliver a wire as if it arrived from the network. */
-    deliverTo(identity, wire, senderIdentity) {
+    /**
+     * Deliver a wire as if it arrived from the network: by default as a
+     * single packet, whose sender is only what the wire says (no link);
+     * `{ overLink: true }` as over an overlay link with that sender.
+     */
+    deliverTo(identity, wire, senderIdentity, options = {}) {
       const entry = peers.get(identity.presence);
       if (!entry) throw new Error(`no peer registered for ${identity.label}`);
       const from = senderIdentity ?? identity;
@@ -467,7 +478,10 @@ export function createRouter() {
           'reticulum-chat-message',
           wire,
           from.presence,
-          from.presence
+          from.presence,
+          options.overLink
+            ? `link-${from.presence.slice(0, 8)}-${identity.presence.slice(0, 8)}`
+            : ''
         );
       });
     },
