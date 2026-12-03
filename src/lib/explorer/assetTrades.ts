@@ -84,7 +84,7 @@ export interface AccountTrades {
   truncated: boolean;
   /** Filled orders with more trades than were read (over FILLS_MAX each). */
   fillsCut: number;
-  /** Its filled orders still open: partly filled so far. */
+  /** Its orders still open: filled so far (partly, with trades), if at all. */
   openOrders: string[];
 }
 
@@ -325,18 +325,17 @@ export const assetTradesRead = (address: string): ReadSpec<AccountTrades> => ({
       return trades;
     });
     const trades = fills.flat().sort((a, b) => b.timestamp - a.timestamp);
-    // The last of ORDER_STATES lists its open orders: a filled one is partly filled so far.
-    const open = new Set(
-      reads[ORDER_STATES.length - 1].orders.map((order) => text(order.orderId))
-    );
+    // The last of ORDER_STATES lists its open orders, filled or not: one not
+    // filled at all is still open too ("Not filled yet.").
+    const openOrders = reads[ORDER_STATES.length - 1].orders
+      .map((order) => text(order.orderId))
+      .filter((id): id is string => id !== null);
     return {
       trades,
       orders: read.length,
       truncated: reads.some((each) => each.more) || filled.length > read.length,
       fillsCut,
-      openOrders: read
-        .map((order) => order.orderId as string)
-        .filter((id) => open.has(id)),
+      openOrders,
     };
   },
 });

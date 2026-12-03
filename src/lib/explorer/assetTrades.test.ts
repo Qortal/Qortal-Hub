@@ -495,6 +495,22 @@ describe('its filled orders still open', () => {
     const read = await assetTradesRead(ME).load();
     expect(read.openOrders).toEqual([id(3)]);
   });
+
+  it('an open order not filled at all is still open: it has no trades yet', async () => {
+    route = (path) => {
+      if (path.startsWith(`/assets/orders/${ME}?`)) {
+        const q = params(path);
+        const open = q.get('includeClosed') === 'false';
+        return { body: open ? [order(3, '1'), order(4, '0')] : [] };
+      }
+      if (path.startsWith('/assets/order/') && path.includes('/trades?'))
+        return { body: [] };
+      return undefined;
+    };
+    const read = await assetTradesRead(ME).load();
+    expect(read.orders).toBe(1);
+    expect(read.openOrders).toEqual([id(3), id(4)]);
+  });
 });
 
 describe('Q-Asset trades in words', () => {
