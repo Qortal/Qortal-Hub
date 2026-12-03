@@ -774,6 +774,10 @@
   "close_quit_completely": "إغلاق تماماً",
   "close_window_behavior": "عند إغلاق النافذة",
   "comment_other": "تعليقات",
+  "composer": {
+    "draft": "مسودة",
+    "draft_unsent": "مسودة غير مرسلة"
+  },
   "contact_other": "اتصالات",
   "core": {
     "block_height": "رقم البلوك",
@@ -965,6 +969,7 @@
       "decrypt_app": "غير قادر على فك تشفير التطبيق الخاص",
       "download_image": "غير قادر على تحميل الصورة. يرجى المحاولة لاحقاً عن طريق زر التحديث",
       "download_private_app": "غير قادر على تحميل التطبيق الخاص",
+      "edit_message_too_long": "لا يمكن تقسيم الرسائل المعدّلة. حجم هذه الرسالة {{size}} بايت من أصل {{maximum}} كحد أقصى.",
       "encrypt_app": "غير قادر على تشفير التطبيق. التطبيق غير منشور",
       "fetch_app": "غير قادر على جلب التطبيق",
       "fetch_publish": "غير قادر على جلب المنشور",
@@ -979,6 +984,8 @@
       "invalid_signature": "توقيع غير صالح",
       "invalid_theme_format": "تنسيق السمة غير صالح",
       "invalid_zip": "ملف zip غير صالح",
+      "long_message_too_many_parts": "هذه الرسالة طويلة جدًا بحيث لا يمكن إرسالها، حتى عند تقسيمها إلى {{maximum}} رسالة.",
+      "long_message_unsplittable": "لا يمكن تقسيم جزء من هذه الرسالة إلى حجم صغير بما يكفي لإرسالها.",
       "message_loading": "خطأ في تحميل الرسالة",
       "message_size": "حجم رسالتك {{ size }} بايت من أقصى حد {{ maximum }}",
       "minting_account_add": "غير قادر على إضافة حساب تعدين",
@@ -1035,6 +1042,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "تم نسخ الرابط إلى الحافظة.",
       "loading": "جارٍ التحميل...",
+      "long_message_split": "رسالة طويلة: سيتم تقسيمها وإرسالها كرسائل منفصلة (العدد: {{count}}).",
       "mentioned": "تم الإشارة إليك",
       "message_with_image": "هذه الرسالة تحتوي بالفعل على صورة",
       "minimal_qort_balance": "امتلاك ما لا يقل عن {{ quantity }} QORT في رصيدك يتيح لك إرسال رسائل الدردشة بسرعة شبه فورية.",

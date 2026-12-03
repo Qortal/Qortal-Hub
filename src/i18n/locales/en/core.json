@@ -730,6 +730,10 @@
   "close_quit_completely": "Quit completely",
   "close_window_behavior": "When closing the window",
   "comment_other": "comments",
+  "composer": {
+    "draft": "draft",
+    "draft_unsent": "unsent draft"
+  },
   "contact_other": "contacts",
   "core": {
     "block_height": "block height",
@@ -921,6 +925,7 @@
       "decrypt_app": "unable to decrypt private app'",
       "download_image": "unable to download IMAGE. Please try again later by clicking the refresh button",
       "download_private_app": "unable to download private app",
+      "edit_message_too_long": "Edited messages cannot be split. This one is {{size}} bytes out of a maximum of {{maximum}}.",
       "encrypt_app": "unable to encrypt app. App not published'",
       "fetch_app": "unable to fetch app",
       "fetch_publish": "unable to fetch publish",
@@ -935,6 +940,8 @@
       "invalid_signature": "invalid signature",
       "invalid_theme_format": "invalid theme format",
       "invalid_zip": "invalid zip",
+      "long_message_too_many_parts": "This message is too long to send, even split into {{maximum}} messages.",
+      "long_message_unsplittable": "Part of this message cannot be split small enough to send.",
       "message_loading": "error loading message.",
       "message_size": "your message size is of {{ size }} bytes out of a maximum of {{ maximum }}",
       "minting_account_add": "unable to add minting account",
@@ -991,6 +998,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "link copied to clipboard.",
       "loading": "Loading...",
+      "long_message_split": "Long message: it will be sent as {{count}} messages.",
       "mentioned": "mentioned",
       "message_with_image": "this message already has an image",
       "minimal_qort_balance": "Having at least {{ quantity }} QORT in your balance allows you to send chat messages at near instant speed.",
