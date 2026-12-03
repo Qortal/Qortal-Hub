@@ -175,7 +175,9 @@ export type ReticulumDirectPublishFailureCode =
   /** The conversation key couldn't be made: nothing sent. */
   | 'e2e_key_failed'
   /** Main refused a plain event in a conversation that encrypts. */
-  | 'e2e_required';
+  | 'e2e_required'
+  /** The caller no longer wanted it (`stillWanted`): nothing signed or sent. */
+  | 'withdrawn';
 
 export type ReticulumDirectPublishResult = {
   success: boolean;
@@ -867,6 +869,7 @@ export function useReticulumDirectChat(
       expiryDurationMs,
       peerPublicKey,
       resolvePeerPublicKey,
+      stillWanted,
     }: {
       chatReference?: string;
       messageText: string;
@@ -877,6 +880,11 @@ export function useReticulumDirectChat(
       peerPublicKey?: string;
       /** Asked for the peer's key only when sealing and no known key fits. */
       resolvePeerPublicKey?: () => Promise<string | null | undefined>;
+      /**
+       * Asked after the waits, before signing and again before sending: false
+       * drops the event (a waiting DM cancelled, or its panel closed, meanwhile).
+       */
+      stillWanted?: () => boolean;
     }): Promise<ReticulumDirectPublishResult> => {
       const actualPeerAddress = String(
         peerAddressOverride || peerAddress || ''
@@ -979,6 +987,7 @@ export function useReticulumDirectChat(
       if (!senderStreamId) {
         throw new Error('DM author stream is unavailable');
       }
+      if (stillWanted && !stillWanted()) return publishFailure('withdrawn');
       const existingSeqs = events
         .filter((event) => event.senderAddress === myAddress)
         .map((event) => Number(event.senderSeq || 0));
@@ -1038,6 +1047,7 @@ export function useReticulumDirectChat(
           actualPeerAddress === myAddress ? 'sent' : 'pending',
         localDeliveryUpdatedAt: Date.now(),
       };
+      if (stillWanted && !stillWanted()) return publishFailure('withdrawn');
       const result = await window.reticulumChat?.publishDirectEvent?.(event);
       if (result?.success) {
         const optimisticEvent: ReticulumDmEvent = {

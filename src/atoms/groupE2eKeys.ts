@@ -23,3 +23,17 @@ export const groupKeyPromptHoldsAtom = atom<{
   account: string;
   holds: Record<string, GroupKeyPromptHold>;
 }>({ account: '', holds: {} });
+
+/**
+ * Groups whose group key was asked for because an admin was removed, for
+ * `account` only: the group key's newest file time then (ms), by group ID.
+ * Set by the key prompt when it shows the removal, and by an admin key update
+ * that leaves out an address the key it replaced was sealed for (wherever it
+ * was published from). The group key is asked for until a newer group key
+ * file is loaded, also once the admin key alone was updated (it then no
+ * longer lists the removed admin).
+ */
+export const groupKeyAdminRemovalsAtom = atom<{
+  account: string;
+  groups: Record<string, number>;
+}>({ account: '', groups: {} });

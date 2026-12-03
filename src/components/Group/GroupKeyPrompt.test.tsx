@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
+import { createStore, getDefaultStore, Provider } from 'jotai';
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -30,12 +30,25 @@ vi.mock('./NotifyAdminsButton', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+// For the admin panel's key update: the signed-in account is ME.
+vi.mock('../../background/background.ts', () => ({
+  getSaveWallet: vi.fn(async () => ({ address0: 'Qadmin' })),
+}));
+vi.mock('./groupKeyUnionLoader', () => ({ loadGroupKeyUnion: vi.fn() }));
 
 import { memberGroupsAtom } from '../../atoms/global';
-import { groupKeyPromptHoldsAtom } from '../../atoms/groupE2eKeys';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyAdminRemovalsAtom,
+  groupKeyPromptHoldsAtom,
+} from '../../atoms/groupE2eKeys';
 import enGroup from '../../i18n/locales/en/group.json';
 import type { GroupKeyStates } from './groupE2eKeyLoader';
 import { GroupKeyPrompt } from './GroupKeyPrompt';
+import {
+  clearPendingGroupKeyPublishes,
+  publishGroupKeyUpdate,
+} from './groupKeyPublish';
 
 const ME = 'Qadmin';
 let members: string[];
@@ -246,6 +259,66 @@ describe('the key prompt in a private group', () => {
     expect(screen.getByText('publish:a:update')).toBeInTheDocument();
   });
 
+  it('keeps asking for the group key after the admin key alone was updated, for each admin removed', async () => {
+    // The demoted admin is still a member: the group key's recipients match
+    // Core's members, so only the admin removal asks for a group key.
+    members = ['Qowner', ME, 'Qdemoted', 'Qnew'];
+    const groupKey = (keyNumber: number, newestPublishedAt: number) => ({
+      ...covered(members, keyNumber),
+      newestPublishedAt,
+    });
+    const { update } = view({
+      g: groupKey(2, 300),
+      a: covered(['Qowner', ME, 'Qdemoted']),
+    });
+    expect(
+      await screen.findByText('group:key_prompt.admin_removed_group')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('group:key_prompt.admin_removed_admin')
+    ).toBeInTheDocument();
+    // "Update the admin key" first: the new admin key lists only the current
+    // admins; the group key wasn't updated.
+    const adminKey = { ...covered(['Qowner', ME], 3), newestPublishedAt: 700 };
+    update({ g: groupKey(2, 300), a: adminKey });
+    await waitFor(() =>
+      expect(
+        screen.queryByText('group:key_prompt.admin_removed_admin')
+      ).not.toBeInTheDocument()
+    );
+    expect(
+      screen.getByText('group:key_prompt.admin_removed_group')
+    ).toBeInTheDocument();
+    expect(screen.getByText('publish:g:update')).toBeInTheDocument();
+    // A newer group key file ends it.
+    update({ g: groupKey(3, 800), a: adminKey });
+    await waitFor(() =>
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    );
+    // Another admin removed later is asked for again, and kept again past
+    // an admin key update.
+    admins = [ME];
+    update({
+      g: groupKey(3, 800),
+      a: { ...covered(['Qowner', ME], 4), newestPublishedAt: 900 },
+    });
+    expect(
+      await screen.findByText('group:key_prompt.admin_removed_group')
+    ).toBeInTheDocument();
+    update({
+      g: groupKey(3, 800),
+      a: { ...covered([ME], 5), newestPublishedAt: 1_000 },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText('group:key_prompt.admin_removed_admin')
+      ).not.toBeInTheDocument()
+    );
+    expect(
+      screen.getByText('group:key_prompt.admin_removed_group')
+    ).toBeInTheDocument();
+  });
+
   it('is held back while a newer key spreads, and comes back once it is held', async () => {
     const store = createStore();
     store.set(groupKeyPromptHoldsAtom, {
@@ -349,5 +422,86 @@ describe('a group that encrypts with no group key at all', () => {
     await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
     await act(async () => undefined);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
+describe('an admin key updated from the admin panel', () => {
+  const store = getDefaultStore();
+
+  beforeEach(() => {
+    clearPendingGroupKeyPublishes();
+  });
+
+  afterEach(() => {
+    // Unmounted first: the window's store is reset with no prompt reading it.
+    cleanup();
+    store.set(groupKeyAdminRemovalsAtom, { account: '', groups: {} });
+    store.set(groupE2eKeyStatesAtom, { account: '', states: {} });
+  });
+
+  it('leaves the group key asked for in the chat when it left out a removed admin', async () => {
+    // Qdemoted was demoted and is still a member: the group key's
+    // recipients match Core's members, so only the removal asks for it.
+    members = ['Qowner', ME, 'Qdemoted', 'Qnew'];
+    const groupKey = { ...covered(members, 2), newestPublishedAt: 300 };
+    store.set(groupE2eKeyStatesAtom, {
+      account: ME,
+      states: {
+        '5': { g: groupKey, a: covered(['Qowner', ME, 'Qdemoted']) },
+      },
+    });
+    // "Update the admin key" in the admin panel: the group's chat, and its
+    // key prompt, aren't open.
+    const result = await publishGroupKeyUpdate(
+      { groupId: 5, scope: 'a', account: ME },
+      {
+        load: async () => ({
+          status: 'ok',
+          groupId: 5,
+          scope: 'a',
+          entries: [
+            {
+              keyNumber: 2,
+              fingerprint: '0000000000000002',
+              entry: { messageKey: 'K2' },
+              publisher: 'Owner',
+              publishedAt: 500,
+              current: true,
+            },
+          ],
+          collisions: [],
+          newestPublishedAt: 500,
+          recipients: ['Qowner', ME, 'Qdemoted'],
+        }),
+        publish: async () => ({
+          signature: 'TX',
+          groupKey: {
+            keyNumber: 3,
+            fingerprint: '0000000000000003',
+            memberCount: 2,
+            recipients: ['Qowner', ME],
+            first: false,
+          },
+        }),
+        sendNotice: async () => ({ ok: true }),
+      }
+    );
+    expect(result).toMatchObject({ ok: true, keyNumber: 3 });
+    // The chat opens later, with the new admin key loaded: it no longer
+    // lists the removed admin. The group key is still asked for.
+    view(
+      {
+        g: groupKey,
+        a: { ...covered(['Qowner', ME], 3), newestPublishedAt: 700 },
+      },
+      store
+    );
+    expect(
+      await screen.findByText('group:key_prompt.admin_removed_group')
+    ).toBeInTheDocument();
+    expect(screen.getByText('publish:g:update')).toBeInTheDocument();
+    expect(
+      screen.queryByText('group:key_prompt.admin_removed_admin')
+    ).not.toBeInTheDocument();
   });
 });

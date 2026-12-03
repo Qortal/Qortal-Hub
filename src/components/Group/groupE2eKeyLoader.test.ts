@@ -12,6 +12,7 @@ import {
   keyFingerprint,
 } from '../../../electron/src/reticulum-e2e';
 import {
+  GROUP_KEY_AWAIT_LOOK_MS,
   GROUP_KEY_AWAIT_MS,
   GROUP_KEY_HANDOVER_RETRY_MS,
   GROUP_KEY_MAX_CONCURRENT_LOADS,
@@ -425,7 +426,7 @@ describe('lock, sign-out and another account', () => {
     expect(sendKeys).toHaveBeenCalledTimes(1);
   });
 
-  it('after an unlock whose first load fails, looks again every 2 minutes in a group that encrypts: no key is held', async () => {
+  it('after an unlock whose first load fails, no key seals until the load 2 minutes later opens the list', async () => {
     getMarked.mockResolvedValue({ ok: true, groupIds: [5] });
     answer(5, 'g', result(5, 'g', 'ok', [{ ...entry(4, 4), current: true }]));
     makeLoader(0).setGroups([{ groupId: 5, isAdmin: false }]);
@@ -438,8 +439,11 @@ describe('lock, sign-out and another account', () => {
     loader.setLocked(false);
     await settle();
     expect(loadsOf(5, 'g')).toBe(2);
-    // The state found before the lock stays; its keys went with the lock.
-    expect(states['5'].g?.state).toBe('covered');
+    // The list couldn't be checked; its keys went with the lock.
+    expect(states['5'].g).toMatchObject({
+      state: 'error',
+      errorReason: 'network',
+    });
     expect(sendingKey()).toBeNull();
     answer(5, 'g', result(5, 'g', 'ok', [{ ...entry(4, 4), current: true }]));
     await vi.advanceTimersByTimeAsync(GROUP_KEY_RETRY_MS);
@@ -1132,6 +1136,184 @@ describe('validated key notices', () => {
   });
 });
 
+describe('the looks while a list waits for a newer key', () => {
+  // Each load takes a few seconds, as a real one does, and each new key's
+  // file is on the node only from its time on (the fake clock).
+  const LOAD_MS = 3_000;
+  let files: Record<'g' | 'a', { keyNumber: number; at: number }[]>;
+  let starts: { scope: 'g' | 'a'; at: number }[];
+  const current = (keyNumber: number) => ({
+    ...entry(keyNumber, keyNumber),
+    current: true,
+  });
+  const notice = (scope: 'g' | 'a', keyNumber = 3) => ({
+    groupId: 5,
+    scope,
+    keyNumber,
+    fingerprint: keyFingerprint(keyBytes(keyNumber)),
+    memberCount: 2,
+    kind: 'n' as const,
+    signer: 'QadminTwo',
+    receivedAt: 1,
+  });
+  const advance = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await settle();
+  };
+  /** The loads of a list that started after `from` and before `to`. */
+  const looks = (scope: 'g' | 'a', from: number, to: number) =>
+    starts.filter(
+      (item) => item.scope === scope && item.at > from && item.at < to
+    ).length;
+  const sending = (scope: 'g' | 'a') =>
+    getGroupSendingKey({ account: ACCOUNT, groupId: 5, scope })?.keyNumber;
+
+  beforeEach(() => {
+    vi.setSystemTime(1_000_000);
+    files = { g: [], a: [] };
+    starts = [];
+    getMarked.mockResolvedValue({ ok: true, groupIds: [5] });
+    for (const scope of ['g', 'a'] as const)
+      answer(5, scope, () => {
+        starts.push({ scope, at: Date.now() });
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            const onNode = files[scope]
+              .filter((file) => file.at <= Date.now())
+              .map((file) => current(file.keyNumber))
+              .sort((a, b) => b.keyNumber - a.keyNumber);
+            resolve(result(5, scope, 'ok', [...onNode, current(2)]));
+          }, LOAD_MS)
+        );
+      });
+    loader = new GroupE2eKeyLoader({
+      account: ACCOUNT,
+      load,
+      sendKeys,
+      getMarked,
+      mark,
+      onStates: (next) => {
+        states = next;
+      },
+      random: () => 0,
+      now: () => Date.now(),
+    });
+  });
+  afterEach(() => dropGroupSendingKeys());
+
+  it("reads the list again while the wait runs, when the first look didn't find the new file", async () => {
+    loader.setGroups([{ groupId: 5, isAdmin: false }]);
+    await advance(LOAD_MS);
+    expect(states['5'].g?.currentKeyNumber).toBe(2);
+
+    const t0 = Date.now();
+    files.g.push({ keyNumber: 3, at: t0 + 60_000 });
+    expect(loader.groupKeyNotice(notice('g'))).toBe(true);
+    await settle();
+    expect(states['5'].g?.awaitingKey).toEqual({
+      keyNumber: 3,
+      until: t0 + GROUP_KEY_AWAIT_MS,
+    });
+
+    await advance(GROUP_KEY_AWAIT_MS);
+    // A look after the first one found the file: when the wait is over, new
+    // messages seal with key 3, not with key 2.
+    expect(looks('g', t0, t0 + GROUP_KEY_AWAIT_MS)).toBeGreaterThan(0);
+    expect(states['5'].g?.awaitingKey).toBeUndefined();
+    expect(states['5'].g?.currentKeyNumber).toBe(3);
+    expect(sending('g')).toBe(3);
+  });
+
+  it("reads the publisher's own list again while the wait for its new key runs", async () => {
+    loader.setGroups([{ groupId: 5, isAdmin: true }]);
+    await advance(LOAD_MS);
+    expect(states['5'].g?.currentKeyNumber).toBe(2);
+
+    // This window published key 3; its file is on the node 30 s on.
+    const t0 = Date.now();
+    files.g.push({ keyNumber: 3, at: t0 + 30_000 });
+    expect(loader.ownPublish({ groupId: 5, scope: 'g', keyNumber: 3 })).toBe(
+      true
+    );
+    await settle();
+    expect(states['5'].g?.awaitingKey?.until).toBe(t0 + GROUP_KEY_AWAIT_MS);
+
+    await advance(GROUP_KEY_AWAIT_MS);
+    expect(looks('g', t0, t0 + GROUP_KEY_AWAIT_MS)).toBeGreaterThan(0);
+    expect(states['5'].g?.awaitingKey).toBeUndefined();
+    expect(sending('g')).toBe(3);
+  });
+
+  it("reads an admin's group key list at once on its notice, though the admin key's notice came just before", async () => {
+    loader.setGroups([{ groupId: 5, isAdmin: true }]);
+    await advance(LOAD_MS);
+    expect(states['5'].a?.currentKeyNumber).toBe(2);
+
+    // Another admin renews both keys: the admin key's notice first, the
+    // group key's 10 s later; both files are on the node already.
+    files.a.push({ keyNumber: 3, at: Date.now() });
+    files.g.push({ keyNumber: 3, at: Date.now() });
+    expect(loader.groupKeyNotice(notice('a'))).toBe(true);
+    await advance(10_000);
+    const t0 = Date.now();
+    expect(loader.groupKeyNotice(notice('g'))).toBe(true);
+    await advance(LOAD_MS);
+
+    expect(looks('g', t0 - 1, t0 + LOAD_MS)).toBe(1);
+    expect(states['5'].g?.awaitingKey).toBeUndefined();
+    expect(sending('g')).toBe(3);
+    expect(sending('a')).toBe(3);
+  });
+
+  it('reads the list inside the wait for a second key noticed within 3 minutes of the first', async () => {
+    loader.setGroups([{ groupId: 5, isAdmin: false }]);
+    await advance(LOAD_MS);
+
+    // Key 3's file is there at once and ends its wait at the first look.
+    files.g.push({ keyNumber: 3, at: Date.now() });
+    expect(loader.groupKeyNotice(notice('g', 3))).toBe(true);
+    await advance(LOAD_MS);
+    expect(states['5'].g?.currentKeyNumber).toBe(3);
+
+    // Key 4 is noticed 30 s later; its file comes 30 s after that.
+    await advance(30_000);
+    const t0 = Date.now();
+    files.g.push({ keyNumber: 4, at: t0 + 30_000 });
+    expect(loader.groupKeyNotice(notice('g', 4))).toBe(true);
+    const until = states['5'].g?.awaitingKey?.until ?? 0;
+    expect(until).toBeGreaterThan(t0);
+
+    await advance(until - t0);
+    expect(looks('g', t0 - 1, until)).toBeGreaterThan(0);
+    expect(states['5'].g?.awaitingKey).toBeUndefined();
+    expect(sending('g')).toBe(4);
+  });
+
+  it('looks every 30 seconds at most while the wait runs, and every 2 minutes after it', async () => {
+    loader.setGroups([{ groupId: 5, isAdmin: false }]);
+    await advance(LOAD_MS);
+
+    // The key noticed never comes.
+    const t0 = Date.now();
+    expect(loader.groupKeyNotice(notice('g'))).toBe(true);
+    await advance(10 * 60_000);
+
+    const times = starts
+      .filter((item) => item.scope === 'g' && item.at >= t0)
+      .map((item) => item.at);
+    for (let i = 1; i < times.length; i++) {
+      const gap = times[i] - times[i - 1];
+      expect(gap).toBeGreaterThanOrEqual(GROUP_KEY_AWAIT_LOOK_MS);
+      if (times[i - 1] >= t0 + GROUP_KEY_AWAIT_MS)
+        expect(gap).toBeGreaterThanOrEqual(GROUP_KEY_RETRY_MS);
+    }
+    expect(looks('g', t0 - 1, t0 + GROUP_KEY_AWAIT_MS)).toBeLessThanOrEqual(
+      GROUP_KEY_AWAIT_MS / GROUP_KEY_AWAIT_LOOK_MS
+    );
+    expect(states['5'].g?.currentKeyNumber).toBe(2);
+  });
+});
+
 describe("the sending key each load sets, from a current admin's file", () => {
   const current = (keyNumber: number, fill: number) => ({
     ...entry(keyNumber, fill),
@@ -1550,8 +1732,11 @@ describe("a newest key held only in a former admin's kept file", () => {
         keyNumber: 6,
         fingerprint: keyFingerprint(keyBytes(66)),
       });
-      // Held now: back to the long interval.
-      await vi.advanceTimersByTimeAsync(GROUP_KEY_RELOAD_MIN_MS - 1);
+      // Held now (found by a look inside the wait): back to the long
+      // interval from that look.
+      await vi.advanceTimersByTimeAsync(
+        GROUP_KEY_RELOAD_MIN_MS - GROUP_KEY_RETRY_MS - 1
+      );
       expect(loadsOf(5, 'g')).toBe(3);
     });
 

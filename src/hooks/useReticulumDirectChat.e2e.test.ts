@@ -537,6 +537,49 @@ describe('when a DM can’t be sealed', () => {
   });
 });
 
+describe('a DM its caller no longer wants', () => {
+  it('is neither signed nor sent when withdrawn during the key lookup', async () => {
+    e2eStates[PEER] = stateFor(PEER, { encrypted: true });
+    const hook = await mountHook();
+    let wanted = true;
+    const result = await send(hook, {
+      messageText: '<p>withdrawn</p>',
+      resolvePeerPublicKey: async () => {
+        wanted = false;
+        return PEER_KEY;
+      },
+      stillWanted: () => wanted,
+    });
+    expect(result).toMatchObject({ success: false, code: 'withdrawn' });
+    expect(signedFields).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
+  it('is not sent when withdrawn while it was signed', async () => {
+    e2eStates[PEER] = stateFor(PEER, { encrypted: true });
+    const hook = await mountHook();
+    const result = await send(hook, {
+      messageText: '<p>withdrawn</p>',
+      peerPublicKey: PEER_KEY,
+      stillWanted: () => signedFields.length === 0,
+    });
+    expect(result).toMatchObject({ success: false, code: 'withdrawn' });
+    expect(published).toEqual([]);
+  });
+
+  it('goes out sealed while it is still wanted', async () => {
+    e2eStates[PEER] = stateFor(PEER, { encrypted: true });
+    const hook = await mountHook();
+    const result = await send(hook, {
+      messageText: '<p>wanted</p>',
+      peerPublicKey: PEER_KEY,
+      stillWanted: () => true,
+    });
+    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(published).toHaveLength(1);
+  });
+});
+
 describe('the "Not encrypted" mark', () => {
   const plainEvent = (eventId: string, at: number): ReticulumDmEvent => ({
     eventId,

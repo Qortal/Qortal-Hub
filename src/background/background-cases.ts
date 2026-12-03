@@ -1765,7 +1765,9 @@ export async function getGroupNotificationTimestampCase(request, event) {
 
 /**
  * What a key publish answers the window: the publish's own answer, plus the
- * new key's number, fingerprint and recipient count (for the key notice).
+ * new key's number, fingerprint and recipient count (for the key notice), and
+ * the addresses it was sealed for (an admin key update that leaves out a
+ * removed admin keeps the group key asked for).
  */
 const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
   ...(published.data && typeof published.data === 'object'
@@ -1775,6 +1777,7 @@ const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
     keyNumber: published.keyNumber,
     fingerprint: published.fingerprint,
     memberCount: published.memberCount,
+    recipients: published.recipients,
     first: published.first,
   },
 });
@@ -1782,17 +1785,20 @@ const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
 /**
  * Publishes the group key file with a new key on `previousData` (the merged
  * key list, null for a first key). The window's word isn't trusted for who
- * may: the publish checks with Core that the signed-in account is an admin.
+ * may: the publish checks with Core that the signed-in account is an admin,
+ * and that it is still the account that asked (`account`).
  */
 export async function encryptAndPublishSymmetricKeyGroupChatCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, legacyNoticeKeys } = request.payload;
+    const { groupId, previousData, legacyNoticeKeys, account } =
+      request.payload;
     const published = await encryptAndPublishSymmetricKeyGroupChat({
       groupId,
       previousData: previousData ?? null,
+      account,
     });
     event.source.postMessage(
       {
@@ -1823,10 +1829,11 @@ export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
   event
 ) {
   try {
-    const { groupId, previousData } = request.payload;
+    const { groupId, previousData, account } = request.payload;
     const published = await encryptAndPublishSymmetricKeyGroupChatForAdmins({
       groupId,
       previousData: previousData ?? null,
+      account,
     });
 
     event.source.postMessage(

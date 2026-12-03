@@ -1706,6 +1706,33 @@ const RETICULUM_DM_E2E_SCANNED_MAX = 4096;
 // after this many (the rest waits for the next pass).
 const E2E_MARK_BATCH_ROWS = 2_000;
 const E2E_MARK_MAX_BATCHES = 10;
+// What an older version's reset from the raw envelope leaves on an opened
+// message (`rchat_message_projection` as `projection`, `rchat_e2e_derived` as
+// `derived`): has_attachment not what was worked out, no search row, or a
+// mention row missing.
+const E2E_DERIVED_RESET_SQL = `AND (
+  COALESCE(projection.has_attachment, 0) <>
+    CASE WHEN projection.root_event_type = 'attachment_manifest'
+           OR derived.has_attachment = 1 THEN 1 ELSE 0 END
+  OR (
+    COALESCE(derived.search_text, '') <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_search_index AS search
+      WHERE search.event_id = projection.root_event_id
+    )
+  )
+  OR EXISTS (
+    SELECT 1 FROM json_each(
+      CASE WHEN json_valid(derived.mentioned_addresses)
+        THEN derived.mentioned_addresses ELSE '[]' END
+    ) AS wanted
+    WHERE NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_mentions AS mention
+      WHERE mention.event_id = projection.root_event_id
+        AND mention.mentioned_address = wanted.value
+    )
+  )
+)`;
 
 function parseStoredAddressList(value: unknown): string[] | null {
   if (typeof value !== 'string' || !value) return null;
@@ -16519,11 +16546,16 @@ export class ReticulumChatDatabase {
         PRIMARY KEY (group_id, channel_id)
       );
     `);
+    // The reply index finds the replies an admins-only message got before it
+    // came (`getReceivedEventsOn`).
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_e2e_unmarked
         ON reticulum_chat_events (event_id) WHERE e2e_scope IS NULL;
       CREATE INDEX IF NOT EXISTS idx_rchat_dm_events_e2e_unmarked
         ON rchat_dm_events (event_id) WHERE e2e_scope IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_reply_to
+        ON reticulum_chat_events (reply_to_event_id)
+        WHERE reply_to_event_id IS NOT NULL;
     `);
     // Marks only: the statements the re-apply step uses aren't ready yet. The
     // constructor puts derived values back once they are.
@@ -16606,6 +16638,44 @@ export class ReticulumChatDatabase {
   }
 
   /**
+   * Stored group events this Hub didn't publish whose target or reply parent
+   * is `eventId`, as they were signed.
+   */
+  getReceivedEventsOn(groupId: number, eventId: string): ReticulumChatEvent[] {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return [];
+    if (typeof eventId !== 'string' || !eventId) return [];
+    const rows = [
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE target_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE reply_to_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+    ];
+    const seen = new Set<string>();
+    return rows
+      .filter((row) => {
+        if (typeof row?.event_id !== 'string' || seen.has(row.event_id)) {
+          return false;
+        }
+        seen.add(row.event_id);
+        return true;
+      })
+      .map(rowToEvent);
+  }
+
+  /**
+   * Takes a stored group event out of the cache as eviction does (its header
+   * stays): one refused only once something it points to came.
+   */
+  removeCachedEvent(eventId: string): void {
+    if (typeof eventId !== 'string' || !eventId) return;
+    this.deleteCachedEvent(eventId);
+  }
+
+  /**
    * A channel's admin-only flag that came from an envelope's scope (null
    * clears it). Kept apart from the channel row, so a member without the
    * admin key knows the channel is admins-only without knowing its settings.
@@ -16646,6 +16716,75 @@ export class ReticulumChatDatabase {
       flag.headScope,
       Date.now()
     );
+  }
+
+  /** A channel's stored admin-only flag row (`setE2eChannelFlag`), if any. */
+  getE2eChannelFlag(
+    groupId: number,
+    channelId: string
+  ): { adminOnly: boolean; headEventId: string; headScope: 'g' | 'a' } | null {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0 || !normalizedChannelId)
+      return null;
+    const row = this.e2eStatement(
+      `SELECT admin_only, head_event_id, head_scope FROM rchat_e2e_channel_flags
+       WHERE group_id = ? AND channel_id = ? LIMIT 1`
+    ).get(groupId, normalizedChannelId) as
+      | { admin_only?: number; head_event_id?: unknown; head_scope?: unknown }
+      | undefined;
+    if (
+      typeof row?.head_event_id !== 'string' ||
+      !row.head_event_id ||
+      (row.head_scope !== 'g' && row.head_scope !== 'a')
+    ) {
+      return null;
+    }
+    return {
+      adminOnly: Number(row.admin_only) === 1,
+      headEventId: row.head_event_id,
+      headScope: row.head_scope,
+    };
+  }
+
+  /**
+   * Where, by whom and when a group event this Hub stored was signed, from
+   * its header, which stays when the event leaves the cache.
+   */
+  getStoredEventHeader(eventId: string): {
+    groupId: number;
+    channelId: string;
+    authorAddress: string;
+    timestamp: number;
+  } | null {
+    if (typeof eventId !== 'string' || !eventId) return null;
+    const row = this.e2eStatement(
+      `SELECT group_id, channel_id, author_address, timestamp
+       FROM rchat_event_headers WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as
+      | {
+          group_id?: unknown;
+          channel_id?: unknown;
+          author_address?: unknown;
+          timestamp?: unknown;
+        }
+      | undefined;
+    const groupId = Number(row?.group_id);
+    const timestamp = Number(row?.timestamp);
+    if (
+      !Number.isSafeInteger(groupId) ||
+      !Number.isFinite(timestamp) ||
+      typeof row?.channel_id !== 'string' ||
+      typeof row.author_address !== 'string' ||
+      !row.author_address
+    ) {
+      return null;
+    }
+    return {
+      groupId,
+      channelId: normalizeReticulumChatChannelId(row.channel_id),
+      authorAddress: row.author_address,
+      timestamp,
+    };
   }
 
   private migrateE2eSealedMetadataSchema(): void {
@@ -16699,8 +16838,8 @@ export class ReticulumChatDatabase {
 
   /**
    * `channel:<id>` / `category:<id>` of every entity of the group whose
-   * settings were ever projected from an opened envelope (any Hub instance
-   * sharing this database).
+   * settings ever came from an envelope, opened or waiting for its key (any
+   * Hub instance sharing this database).
    */
   getE2eSealedMetadataKeys(groupId: number): Set<string> {
     const keys = new Set(this.e2eSealedMetadataMemory.get(groupId) ?? []);
@@ -16752,9 +16891,9 @@ export class ReticulumChatDatabase {
   /**
    * `channel:<id>` / `category:<id>` of every entity a v3 snapshot may
    * neither carry nor replace (docs/qchat-encryption.md, "Snapshots"): those
-   * in `getE2eSealedMetadataKeys`, and every channel whose newest admin
-   * settings event is an envelope (its flag row), opened here or not. Such
-   * entities sync from their events only.
+   * in `getE2eSealedMetadataKeys`, and every channel whose admins-only flag
+   * an envelope decides (its flag row), opened here or not. Such entities
+   * sync from their events only.
    */
   getE2eSnapshotExcludedKeys(groupId: number): Set<string> {
     const keys = this.getE2eSealedMetadataKeys(groupId);
@@ -17144,7 +17283,10 @@ export class ReticulumChatDatabase {
   backfillE2eRows(now = Date.now()): { marked: number; reapplied: number } {
     const { marked } = this.markUnmarkedE2eRows(now);
     this.upgradeE2eGroupReasons();
-    return { marked, reapplied: this.reapplyE2eDerived() };
+    return {
+      marked,
+      reapplied: this.reapplyE2eDerived({ onlyWhereReset: true }),
+    };
   }
 
   /**
@@ -17338,9 +17480,13 @@ export class ReticulumChatDatabase {
 
   /**
    * Puts back has_attachment, search rows and mention rows that an older
-   * version reset from the raw envelope.
+   * version reset from the raw envelope. At start it looks at every opened
+   * message. After another instance's notification (`onlyWhereReset`) it
+   * looks only at those one query finds with what such a reset leaves
+   * (`E2E_DERIVED_RESET_SQL`), instead of checking every opened message
+   * kept, row by row, after each notification.
    */
-  reapplyE2eDerived(): number {
+  reapplyE2eDerived(options: { onlyWhereReset?: boolean } = {}): number {
     this.dropOrphanE2eRows();
     const rows = this.e2eStatement(
       `SELECT projection.*, derived.has_attachment AS derived_has_attachment,
@@ -17349,7 +17495,8 @@ export class ReticulumChatDatabase {
        FROM rchat_message_projection AS projection
        JOIN rchat_e2e_derived AS derived
          ON derived.event_id = projection.current_event_id
-       WHERE projection.deleted_at IS NULL`
+       WHERE projection.deleted_at IS NULL
+         ${options.onlyWhereReset ? E2E_DERIVED_RESET_SQL : ''}`
     ).all() as Array<
       MessageProjectionRow & {
         derived_has_attachment?: number | null;

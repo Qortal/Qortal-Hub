@@ -133,6 +133,9 @@ import {
   GROUP_KEY_MAX_PER_LIST,
   GroupE2eKeyLoader,
 } from '../../components/Group/groupE2eKeyLoader';
+import { publishGroupKeyUpdate } from '../../components/Group/groupKeyPublish';
+import { GROUP_KEY_PUBLISHED_EVENT } from '../../components/Group/groupKeyEvents';
+import { executeEvent } from '../../utils/events';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -516,6 +519,7 @@ describe('REENCRYPT_GROUP_KEYS for any admin, on the merged key list', () => {
     // A key is added whatever addKey says: the publish always adds one.
     expect(encryptAndPublishSymmetricKeyGroupChat).toHaveBeenCalledWith({
       groupId,
+      account: 'Q-admin',
       previousData: {
         '5': { messageKey: K('ex') },
         '2': { messageKey: K('two') },
@@ -558,6 +562,7 @@ describe('REENCRYPT_GROUP_KEYS for any admin, on the merged key list', () => {
     );
     expect(encryptAndPublishSymmetricKeyGroupChat).toHaveBeenCalledWith({
       groupId,
+      account: 'Q-admin',
       previousData: null,
     });
     expect(sendChatGroup).toHaveBeenCalledWith(
@@ -1228,5 +1233,138 @@ describe('REENCRYPT requests at the same time', () => {
     await expect(reEncryptQortalKeys({ groupId }, false, {})).resolves.toBe(
       true
     );
+  });
+});
+
+// A key file's new version reaches QDN's search (and so the merged list) only
+// once its transaction is confirmed. A second key update in that time, from
+// another entry point, would read the list without the first key, number its
+// key like the first, and its file (same name and identifier) would replace
+// the first on QDN.
+describe('a key published here, then REENCRYPT_GROUP_KEYS before QDN serves it', () => {
+  const realKey = (fill: number) => new Uint8Array(32).fill(fill);
+  const loaderEntry = (keyNumber: number) => ({
+    keyNumber,
+    fingerprint: keyFingerprint(realKey(keyNumber)),
+    entry: { messageKey: bytesToBase64(realKey(keyNumber)) },
+    publisher: 'Admin One',
+    publishedAt: 100,
+    current: true,
+  });
+
+  afterEach(() => {
+    dropGroupSendingKeys();
+    getDefaultStore().set(groupE2eKeyStatesAtom, { account: '', states: {} });
+  });
+
+  it('numbers no second key on the list the first key went on', async () => {
+    const groupId = nextGroupId++;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === `http://localhost/groups/${groupId}`)
+          return {
+            ok: true,
+            json: async () => ({ owner: 'Q-owner', groupName: 'Test group' }),
+          };
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+    vi.mocked(assertSignedInGroupAdmin).mockResolvedValue({
+      address: 'Q-admin',
+      admins: ['Q-admin'],
+    } as any);
+    vi.mocked(encryptAndPublishSymmetricKeyGroupChat).mockResolvedValue({
+      data: { signature: 'TX2' },
+      numberOfMembers: 1,
+      keyNumber: 3,
+      fingerprint: '0011223344556677',
+      memberCount: 2,
+      first: false,
+    } as any);
+    // What QDN serves until the new version's transaction is confirmed: the
+    // admin's file with keys 1 and 2.
+    vi.mocked(loadGroupKeyUnion).mockResolvedValue(
+      union('ok', [entry(2, 'two'), entry(1, 'one')], {
+        newestFileKeys: {
+          '2': { messageKey: K('two') },
+          '1': { messageKey: K('one') },
+        },
+      }) as any
+    );
+    // The group key loader for this account, as it runs in the window.
+    const loader = new GroupE2eKeyLoader({
+      account: 'Q-admin',
+      load: async () => union('ok', [loaderEntry(2), loaderEntry(1)]) as any,
+      sendKeys: async () => ({ ok: true }),
+      getMarked: async () => ({ ok: true, groupIds: [groupId] }),
+      mark: async () => true,
+      onStates: (states) =>
+        getDefaultStore().set(groupE2eKeyStatesAtom, {
+          account: 'Q-admin',
+          states,
+        }),
+    });
+    try {
+      loader.setGroups([{ groupId, isAdmin: true }]);
+      await vi.waitFor(() =>
+        expect(
+          getDefaultStore().get(groupE2eKeyStatesAtom).states[String(groupId)]
+            ?.g?.currentKeyNumber
+        ).toBe(2)
+      );
+
+      // 1. The admin panel or the key prompt publishes key 3.
+      const panel = await publishGroupKeyUpdate(
+        { groupId, scope: 'g' },
+        {
+          publish: async () => ({
+            signature: 'TX1',
+            groupKey: {
+              keyNumber: 3,
+              fingerprint: 'aabbccddeeff0011',
+              memberCount: 2,
+              first: false,
+            },
+          }),
+          sendNotice: async () => ({ ok: true }),
+        }
+      );
+      expect(panel).toMatchObject({ ok: true, keyNumber: 3 });
+      expect(executeEvent).toHaveBeenCalledWith(
+        GROUP_KEY_PUBLISHED_EVENT,
+        expect.objectContaining({ groupId, keyNumber: 3 })
+      );
+      // What useGroupE2eKeyLoader does with that event.
+      loader.ownPublish({ groupId, scope: 'g', keyNumber: 3 });
+
+      // 2. A Q-App asks REENCRYPT_GROUP_KEYS; the admin accepts.
+      simulatePermission(true);
+      await expect(reEncryptQortalKeys({ groupId }, false, {})).rejects.toThrow(
+        'group:message.error.key_publish_busy'
+      );
+      expect(encryptAndPublishSymmetricKeyGroupChat).not.toHaveBeenCalled();
+
+      // 3. Once the list read holds key 3 (under any number), it goes.
+      vi.mocked(loadGroupKeyUnion).mockResolvedValue(
+        union('ok', [
+          { ...entry(3, 'three'), fingerprint: 'aabbccddeeff0011' },
+          entry(2, 'two'),
+          entry(1, 'one'),
+        ]) as any
+      );
+      simulatePermission(true);
+      await expect(reEncryptQortalKeys({ groupId }, false, {})).resolves.toBe(
+        true
+      );
+      expect(
+        Object.keys(
+          vi.mocked(encryptAndPublishSymmetricKeyGroupChat).mock.calls[0][0]
+            .previousData ?? {}
+        )
+      ).toEqual(['1', '2', '3']);
+    } finally {
+      loader.dispose();
+    }
   });
 });

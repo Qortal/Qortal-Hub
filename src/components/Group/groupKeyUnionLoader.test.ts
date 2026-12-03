@@ -31,6 +31,7 @@ import {
   KEY_FILE_MAX_CHARS,
   loadGroupKeyUnion,
 } from './groupKeyUnionLoader';
+import { KEPT_KEY_FILE_MAX_CHARS } from './groupKeyFileStore';
 
 const GROUP = 5;
 const ID_G = 'symmetric-qchat-group-5';
@@ -184,6 +185,49 @@ describe('loading a group key list', () => {
     const later = await load();
     expect(later.status).toBe('ok');
     expect(numbers(later)).toEqual([2, 1]);
+  });
+
+  it('keeps the kept files whose keys a file too large to keep holds', async () => {
+    const keptFiles = () =>
+      (
+        (storage.get('group-key-files-QaccountOne') ?? {}) as Record<
+          string,
+          unknown[]
+        >
+      )['5:g'] ?? [];
+    search = [publish('Admin+Two', 100)];
+    files['Admin+Two/' + ID_G] = sealed(['QaccountOne'], {
+      '1': { messageKey: messageKey(1) },
+      '2': { messageKey: messageKey(2) },
+    });
+    await load();
+    expect(keptFiles()).toHaveLength(1);
+
+    // A group of about 4,200 members (48 bytes each): Admin One's new file,
+    // keys 1 to 3, is larger than a kept file may be.
+    search = [publish('Admin One', 300), publish('Admin+Two', 100)];
+    files['Admin One/' + ID_G] = btoa(
+      JSON.stringify({
+        recipients: ['QaccountOne'],
+        keys: {
+          '1': { messageKey: messageKey(1) },
+          '2': { messageKey: messageKey(2) },
+          '3': { messageKey: messageKey(3) },
+        },
+        sealedCopies: 'A'.repeat(4_200 * 48),
+      })
+    );
+    expect(files['Admin One/' + ID_G].length).toBeGreaterThan(
+      KEPT_KEY_FILE_MAX_CHARS
+    );
+    expect(numbers(await load())).toEqual([3, 2, 1]);
+    expect(keptFiles()).toHaveLength(1);
+
+    // Neither is an admin any more, and no admin has published yet: the
+    // keys kept before the large file came are still there.
+    admins = [{ member: 'QadminThree', primaryName: 'Admin Three' }];
+    search = [];
+    expect(numbers(await load())).toEqual([2, 1]);
   });
 
   it('keeps a kept file that failed to open this time', async () => {
@@ -497,11 +541,7 @@ describe('requests that never end or are too large', () => {
       'fetch',
       vi.fn((url: string) =>
         url.includes('/arbitrary/DOCUMENT_PRIVATE/')
-          ? Promise.resolve({
-              ok: true,
-              headers: new Headers(),
-              text: () => new Promise<string>(() => undefined),
-            } as unknown as Response)
+          ? Promise.resolve(new Response(new ReadableStream<Uint8Array>()))
           : realFetch(url)
       )
     );
@@ -518,6 +558,116 @@ describe('requests that never end or are too large', () => {
     expect(result.status).toBe('network');
     expect(decrypt).not.toHaveBeenCalled();
   });
+
+  // A key file sent the way Core sends `?encoding=base64`: in pieces, as they
+  // are read, with no length (or, compressed, the compressed length).
+  const PIECE = 1024 * 1024;
+  const serveKeyFileOf = (
+    size: number,
+    headers: Record<string, string>,
+    character = 'A'
+  ) => {
+    const sent = { bytes: 0, cancelled: false };
+    const encoder = new TextEncoder();
+    const piece = encoder.encode(
+      character.repeat(Math.floor(PIECE / encoder.encode(character).length))
+    );
+    const realFetch = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (!url.includes('/arbitrary/DOCUMENT_PRIVATE/'))
+          return realFetch(url);
+        fetched.push(url);
+        let bytes = 0;
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (bytes >= size) {
+                controller.close();
+                return;
+              }
+              const next = piece.subarray(
+                0,
+                Math.min(piece.length, size - bytes)
+              );
+              bytes += next.length;
+              sent.bytes += next.length;
+              controller.enqueue(next);
+            },
+            cancel() {
+              sent.cancelled = true;
+            },
+          },
+          { highWaterMark: 0 }
+        );
+        return Promise.resolve(new Response(body, { headers }));
+      })
+    );
+    return sent;
+  };
+
+  it.each<{ how: string; headers: Record<string, string> }>([
+    { how: 'with no length', headers: {} },
+    {
+      how: 'compressed, with a smaller length',
+      headers: { 'content-length': String(PIECE) },
+    },
+  ])(
+    'a file larger than the limit sent $how is not downloaded past the limit',
+    async ({ headers }) => {
+      search = [publish('Admin One', 200)];
+      const sent = serveKeyFileOf(40 * PIECE, headers);
+      const result = await load();
+      expect(result.status).toBe('network');
+      expect(decrypt).not.toHaveBeenCalled();
+      expect(sent.bytes).toBeLessThanOrEqual(KEY_FILE_MAX_CHARS + PIECE);
+      expect(sent.cancelled).toBe(true);
+    },
+    60_000
+  );
+
+  it('a file whose characters take several bytes each is not downloaded past the limit', async () => {
+    search = [publish('Admin One', 200)];
+    // Three bytes a character: the limit's worth of characters would be three
+    // times its bytes.
+    const sent = serveKeyFileOf(40 * PIECE, {}, '\u20ac');
+    const result = await load();
+    expect(result.status).toBe('network');
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(sent.bytes).toBeLessThanOrEqual(KEY_FILE_MAX_CHARS + PIECE);
+    expect(sent.cancelled).toBe(true);
+  }, 60_000);
+
+  it('a file version larger than the limit is not downloaded again', async () => {
+    search = [publish('Admin One', 200)];
+    serveKeyFileOf(KEY_FILE_MAX_CHARS + PIECE, {});
+    const downloads = () =>
+      fetched.filter((url) => url.includes('/arbitrary/DOCUMENT_PRIVATE/'));
+    const cache = new Map();
+    expect((await load('g', { cache })).status).toBe('network');
+    // Still "couldn't check", without a second download.
+    expect((await load('g', { cache })).status).toBe('network');
+    expect(downloads()).toHaveLength(1);
+    // A new version of the file is downloaded.
+    search = [publish('Admin One', 300)];
+    expect((await load('g', { cache })).status).toBe('network');
+    expect(downloads()).toHaveLength(2);
+  }, 60_000);
+
+  it('a file of exactly the limit, sent in pieces, is read whole', async () => {
+    search = [publish('Admin One', 200)];
+    const sent = serveKeyFileOf(KEY_FILE_MAX_CHARS, {});
+    decrypt.mockImplementationOnce(async () => ({
+      data: btoa(JSON.stringify({ '1': { messageKey: messageKey(1) } })),
+      count: 1,
+    }));
+    const result = await load();
+    expect(result.status).toBe('ok');
+    expect(numbers(result)).toEqual([1]);
+    expect(decrypt.mock.calls[0][0]).toHaveLength(KEY_FILE_MAX_CHARS);
+    expect(sent.cancelled).toBe(false);
+  }, 60_000);
 });
 
 describe('which keys a current admin holds', () => {

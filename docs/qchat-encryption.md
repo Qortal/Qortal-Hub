@@ -153,6 +153,8 @@ near-misses. `parseE2eEnvelope(text)` returns the fields, or null.
   `wrong_kind` (DM fields for a group envelope, or the other way round),
   `bad_key`, `bad_info`, `key_mismatch` (the key's fingerprint isn't `kf`),
   `failed` (the authenticator didn't match) and `bad_plaintext` (not UTF-8).
+  `plaintext` is exactly the text that was sealed, a leading U+FEFF included
+  (`TextDecoder` drops it unless `ignoreBOM` is set).
 - `envelopeBytes(plaintextBytes, fields)` gives the envelope's exact size for
   a payload of that many UTF-8 bytes, for the composers' size meters.
 
@@ -202,25 +204,40 @@ account's keys) and hands main copies of the keys it needs.
   instance's notification sees only rows written since. It keeps what it
   worked out from opened text in `rchat_e2e_derived`, and puts it back at
   start and after another instance's notification, since older versions
-  reset it from the raw envelope. Those rows go with their message (expiry,
-  delete, pruning), and rows whose message an older version removed are
-  dropped at the next pass. The database holds opened text for the accounts
-  on that PC (search index, `rchat_e2e_derived`): an updated Hub shows a
-  snippet only to an account that opens the event, but a 3.0.x Hub on the
-  same PC searches without that check.
+  reset it from the raw envelope (after a notification, only where one query
+  finds such a reset: "has files" not as worked out, or a missing search or
+  mention row). Those rows go with their message (expiry, delete, pruning),
+  and rows whose message an older version removed are dropped at the next
+  pass. The database holds opened text for the accounts on that PC (search
+  index, `rchat_e2e_derived`): an updated Hub shows a snippet only to an
+  account that opens the event, but a 3.0.x Hub on the same PC searches
+  without that check.
 - **Admins only**: scope `a` is the readable signal. Such events are served,
   imported and put in digests only for admins, and an account that isn't an
   admin never sees one in its history, counts or summaries, even when another
   account on the PC stored it. An edit, reaction, delete or reply whose target
-  is held as scope `a` is served only to admins too. A channel whose newest
-  admin settings have scope `a` is admins-only, even for a member without the
-  admin key (`rchat_e2e_channel_flags`). Refusals caused only by this are
-  quiet (older Hubs can't see the scope and serve these events to anyone): no
-  violation, and a window that can't be verified because of one is none
-  either. A refusal because of the author (scope `a` from a non-admin) gets
-  the rejected-event marker; one because this account isn't an admin only
-  takes the event out of the gap list, so it comes once the account is one.
-  When an admin check can't be made, the event is tried again later.
+  is held as scope `a` is served only to admins too. An edit, reaction or
+  reply of one must have scope `a` itself: a plain one that comes after its
+  target is refused, and one taken before its target came is refused the
+  same way once the target is stored (marker, and out of the cache as an
+  evicted event; one this Hub published itself stays). A plain delete is
+  taken, whether it comes before or after its target (it has nothing to
+  read, and GO and older Hubs send only plain deletes). A channel whose
+  newest admin settings envelope has scope `a` is admins-only, even for a
+  member without the admin key (`rchat_e2e_channel_flags`). Later plain
+  settings keep it so (an admin whose Hub can't open the `a` settings, GO or
+  3.0.x, sends its stale read mode with any change), also once the `a`
+  settings have left the cache: the flag row names them, and while their
+  author is still an admin, their header (kept on eviction) places them
+  among the settings events still held. Settings sealed with the group key
+  (`g`) open it again. Refusals caused only by this are quiet (older Hubs
+  can't see the scope and serve these events to anyone): no violation, and
+  a window that can't be verified because of one is none either. A refusal
+  because of the author (scope `a` from a non-admin, a plain edit, reaction
+  or reply of an admins-only event) gets the rejected-event marker; one
+  because this account isn't an admin only takes the event out of the gap
+  list, so it comes once the account is one. When an admin check can't be
+  made, the event is tried again later.
 - **Mentions**: an encrypted message's mentioned addresses are checked against
   the keyed hashes when it opens, and recorded as mentions then.
 - **Expiry**: a message's own expiry is the envelope's `expiryDurationMs`;
@@ -237,23 +254,24 @@ account's keys) and hands main copies of the keys it needs.
   well as any whose newest settings event it holds as an envelope. A plain
   later event (an older admin's Hub can't seal, for instance a reorder) doesn't
   bring a channel back. Channels filed under a category left out are left
-  out too (a snapshot naming a category it doesn't hold isn't valid), and a
-  built-in channel left out is left out entirely (without a revision it
-  would have to be in its default state). A v3 snapshot never replaces a
-  channel or category this Hub records as sealed, or a channel an envelope
-  made admins only (`rchat_e2e_channel_flags`), whatever head it names, and
-  a rebuild gives such a channel back to its events. A settings envelope
+  out too (a snapshot naming a category it doesn't hold isn't valid). A
+  sealed built-in channel goes in as its default row, without a revision:
+  Hubs apply only rows with a revision, so nothing changes where it arrives,
+  and members keep listing it. A v3 snapshot never replaces a channel or
+  category this Hub records as sealed, or a channel whose admins-only flag
+  an envelope decides (`rchat_e2e_channel_flags`), whatever head it names,
+  and a rebuild gives such a channel back to its events. A settings envelope
   still waiting for its key counts as sealed too: the channel is left out of
   the snapshot, and the snapshot is still built. A snapshot leaving such a
-  channel out therefore says nothing about who reads it: for an account that
-  isn't an admin, main lists it by its row and its admins-only flag, where a
-  plain channel an older snapshot carried and a newer one leaves out is no
-  longer listed. The shared database keeps a
-  sealed entity's opened settings, but its stored revision carries a hash of
-  the sealed head (`sealedMetadataEntityStateHash`), never of the opened
-  settings: an older Hub sharing the database checks each row against its
-  revision before it signs a snapshot, so it signs none for that group and
-  keeps serving its older one.
+  channel out, or one filed under such a category, therefore says nothing
+  about who reads it: for an account that isn't an admin, main lists it by
+  its row and its admins-only flag, where a plain channel an older snapshot
+  carried and a newer one leaves out is no longer listed. The shared
+  database keeps a sealed entity's opened settings, but its stored revision
+  carries a hash of the sealed head (`sealedMetadataEntityStateHash`), never
+  of the opened settings: an older Hub sharing the database checks each row
+  against its revision before it signs a snapshot, so it signs none for that
+  group and keeps serving its older one.
 - **Admins-only channels**: a channel an envelope made admins only reads as
   `readMode: 'admins'` in main's channel lists whatever its row says (another
   version's write, a snapshot), and main publishes there only events sealed
@@ -369,7 +387,8 @@ becomes ready.
   keys of the conversations in the DM list when it loads, newest first. The
   peer's key comes only from this PC, from the peer's own signed DMs: nothing
   is asked of the node, so the DM list isn't revealed to it. A conversation
-  whose peer key isn't known here gets its key when it is opened.
+  it doesn't reach (beyond the 200 newest, or with no signed DM from the peer
+  among its 50 newest events) gets no key from it.
 - The renderer's keys are dropped and zeroed on lock, sign-out and account
   switch, and derived again after unlock.
 
@@ -382,7 +401,7 @@ becomes ready.
   without one: `no_admin_names`; a file under any other name is left out), and
   the key files this account opened before, which Hub keeps sealed, as
   downloaded, per account (`groupKeyFileStore.ts`: only the files that hold a
-  key no newer file holds, at most 8 per list). So a key whose only publisher
+  key no newer kept file holds, at most 8 per list). So a key whose only publisher
   stopped being an admin, or that a file published from an older copy lacks,
   isn't lost.
 - Hub also remembers, per account and list, which keys it has seen and when
@@ -433,17 +452,19 @@ becomes ready.
   them to main. It loads a list again every 10 to 15 minutes; every 2
   minutes while, in a group that encrypts (or whose record couldn't be read),
   the list doesn't cover this account, couldn't be checked, has no file or has
-  no sending key (its keys not loaded again since an unlock, or its newest key
-  held only in a former admin's kept file); on a validated key notice (the
-  `qchatGroupKeyNotice` event); and when main names a key number above the
-  highest it holds, or a key by fingerprint (at most once per group every
+  no sending key (its newest key held only in a former admin's kept file);
+  when main passes on a validated key notice (IPC
+  `reticulumChat:groupKeyNotice`, through `subscribeGroupKeyNotices` to the
+  loader's `groupKeyNotice`; below); and
+  when main names a key number above the highest it holds, or a key by
+  fingerprint (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2
   minutes for up to 30 minutes until a current admin's file holds that number
   or a higher one, or that key under that number: a former admin's kept key
   isn't the key looked for; at most 16 keys by fingerprint per list, the
   oldest dropped). A number or key held here is handed to main again. At
   most 3 loads run at a time. While Hub is locked it loads nothing and holds
-  no opened key; a
+  no opened key, and every list is `loading` until it is loaded again; a
   sign-out or another account drops everything.
 - Each list is handed to main whole, in its own call, at most 1,024 keys (all
   main keeps per list): the keys a current admin's file holds first, each
@@ -511,11 +532,17 @@ becomes ready.
   admin) are a base like any other: a new key goes on top of them.
 - One publish at a time per account, group and list (`busy` otherwise):
   two at once would read the same list, give two keys one number, and the
-  later file would replace the earlier on QDN. `REENCRYPT_GROUP_KEYS` takes
-  its cooldown before anything is awaited (and gives it back when nothing was
-  published). An admin without a registered name (a key file is published
-  under it) is refused before any member or key is read, and the prompt tells
-  them to ask an admin who has one.
+  later file would replace the earlier on QDN. For the same reason the next
+  one waits until the list read holds this account's last key for it (by
+  fingerprint, under any number), or 10 minutes pass: a key file's new
+  version reaches the search only once its transaction is confirmed. This
+  holds for the admin panel, the prompt and `REENCRYPT_GROUP_KEYS` alike.
+  `REENCRYPT_GROUP_KEYS` takes its cooldown before anything is awaited (and
+  gives it back when nothing was published). An admin without a registered
+  name (a key file is published under it) is refused before the member list
+  or any member's public key is read; the group's key files and Core's
+  admin list have been read by then. The key prompt doesn't offer the
+  button and tells them to ask an admin who has one.
 - Each key is carried exactly as the newest current admin's file holds it (a
   key only kept files hold, as the newest of them does), so the file older
   Hubs read keeps every key they read today as it is; a copy from a former
@@ -627,46 +654,58 @@ becomes ready.
   question for the devs); its kept list is read again when the loader's
   `currentKeyNumber` is above the list's key, since no sending key names it
   then.
-- A validated notice about a key above the highest key a current admin's
-  file holds (`currentKeyNumber`, which can be above the key chat seals with)
-  makes the list's state say so (`awaitingKey`, 2 minutes, or until a current
+- A validated notice about a key above the highest key a current admin's file
+  holds (`currentKeyNumber`, which can be above the key chat seals with) makes
+  the list's state say so (`awaitingKey`, 2 minutes, or until a current
   admin's file holds that number), holds the admins' key prompt back for 10
-  minutes, and loads the list (at most once per group every 3 minutes, then
-  every 2 minutes until a current admin's file holds it). A group key notice
-  records the group as encrypting; a first key's (`f`) only once a load finds
-  a key file, so a publish that never lands leaves no record. Notices can't
-  keep a list waiting: each key number is acted on once, only up to 16 above
-  the highest known, a list waits at most 4 minutes in any 10, and a running
-  prompt hold isn't made longer. A key this window published is waited for
-  the same way (the publisher's own notice doesn't come back to it), and its
-  list is loaded at once. While a group key this window published is waited
-  for (`awaitingKey.own`), the group counts as encrypting, first key
-  included: its messages wait for that key rather than go out plain. It is
-  recorded only once a load finds the file (its entry lists recipients); if
-  the wait ends first, nothing is recorded and the group is as it was.
+  minutes, and loads the list at once (a notice at most once per list every 3
+  minutes: one inside that window loads it at the window's end, or within 30
+  seconds while the list waits for a key). While the wait lasts, the list is
+  loaded again 30 seconds after each load ends, so a file that reaches the
+  node after the first look still ends it; then every 2 minutes until a
+  current admin's file holds it. A group key notice records the group as
+  encrypting; a first key's (`f`) only once a load finds a key file, so a
+  publish that never lands leaves no record. Notices can't keep a list
+  waiting: each key number is acted on once, only up to 16 above the highest
+  known, a list waits at most 4 minutes in any 10, and a running prompt hold
+  isn't made longer. A key this window published is waited for the same way
+  (the publisher's own notice doesn't come back to it), and its list is loaded
+  at once. While a group key this window published is waited for
+  (`awaitingKey.own`), the group counts as encrypting, first key included:
+  its messages wait for that key rather than go out plain. It is recorded
+  only once a load finds the file (its entry lists recipients); if the wait
+  ends first, nothing is recorded and the group is as it was.
 - The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
   compares the newest key's `recipients` with Core's members (or admins) as
   sets; for a key from an older Hub, its sealed-for count, and members who
-  joined after it. It also asks for a new key while chat waits because the
-  newest key known is in a file no current admin publishes any more (its
-  publisher was demoted or left, or their name changed): "the newest group
-  key is no longer published by a current admin". Only admins whose Hub
-  keeps that file see it, and it goes once any current admin's newer key
-  ends the wait. An admin the newest current file doesn't cover is
-  asked to ask another admin, unless a newer file it kept (whose publisher
-  is no longer found) holds the highest key known: that admin holds every key
-  it had and may publish, carrying them all (`newerKeptFile`; keys only the
-  older current file holds, which it can't open, aren't carried, and other
-  Hubs keep merging them from that file). In a group this PC records as
+  joined after it. An admin key that lists someone no longer an admin asks for
+  both keys while the group key's newest file is no newer than the admin
+  key's; once asked for, the group key stays asked for until a newer group key
+  file is loaded, also after the admin key alone was updated. An admin key
+  update that leaves out an address the replaced admin key was sealed for
+  keeps the group key asked for the same way (`publishGroupKeyUpdate`), when
+  the group key's newest file is no newer than the replaced key's, wherever
+  the update was published from: the admin panel too, while the group's chat,
+  where the prompt shows, isn't open. The window remembers this for the
+  signed-in account; a restart forgets it. It also asks for a new key while
+  chat waits because the newest key known is in a file no current admin
+  publishes any more (its publisher was demoted or left, or their name
+  changed): "the newest group key is no longer published by a current admin".
+  Only admins whose Hub keeps that file see it, and it goes once any current
+  admin's newer key ends the wait. An admin the newest current file doesn't
+  cover is asked to ask another admin, unless a newer file it kept (whose
+  publisher is no longer found) holds the highest key known: that admin holds
+  every key it had and may publish, carrying them all (`newerKeptFile`; keys
+  only the older current file holds, which it can't open, aren't carried, and
+  other Hubs keep merging them from that file). In a group this PC records as
   encrypting where every search found no group key (state `error`, reason
   `no_file`, which only a search that succeeded gives, and a failed reload
   turns into "couldn't check"; or `no_key` when the group was recorded after
   such a load), any admin is asked to make the first one: "this group is set
-  to encrypt, but it has no group key yet". One click publishes, the fee
-  shown (`GroupKeyPublishButton.tsx`); an admin without a registered name is
-  told to ask an admin who has one, as for every key. A missing admin key
-  isn't asked for here: it is made where it is needed (an admin-only channel
-  or message).
+  to encrypt, but it has no group key yet". One click publishes, the fee shown
+  (`GroupKeyPublishButton.tsx`); an admin without a registered name is told to
+  ask an admin who has one, as for every key. A missing admin key isn't asked
+  for here: it is made where it is needed (an admin-only channel or message).
 - Q-Apps: `ENCRYPT_QORTAL_GROUP_DATA` and `DECRYPT_QORTAL_GROUP_DATA` use the
   merged list (`src/qortal/qappGroupKeys.ts`): one load per list at a time,
   shared by the requests that come meanwhile, opened files reused by version,
@@ -718,8 +757,9 @@ How a Hub decides whether a Reticulum DM is sent sealed
 - **The send switch** `qchatE2eDmSend` (`src/constants/featureFlags.ts`):
   `'off'` never starts encrypting a conversation; `'when_ready'` starts once
   the peer used at least one stream in it in the last 30 days and every one is
-  ready (Saved Messages: your own streams); `'always'` seals whenever the
-  peer's key is known. With none of this, a DM goes plain with `e2eReady`.
+  ready (Saved Messages: your own streams); `'always'` seals at once, even
+  before the peer's key is known (a message then waits for it, see "No key
+  yet"). With none of this, a DM goes plain with `e2eReady`.
 - **When main can't answer**, nothing is sent (never "plain" by default).
 - **The peer's key**: the caller's, then the one on the peer's newest stored
   DM (checked against the address; in a conversation that encrypts but holds

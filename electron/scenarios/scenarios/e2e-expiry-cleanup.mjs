@@ -12,7 +12,9 @@
  *   when an older version on the same database pruned it.
  * - The marking pass after another instance's notification looks only at
  *   rows nobody marked yet (plain rows are marked `-` once), and still finds
- *   an envelope an older version wrote since, with its projection.
+ *   an envelope an older version wrote since, with its projection. The
+ *   re-apply in the same pass looks only at opened messages where an older
+ *   version reset something, and puts that back.
  *
  * Real better-sqlite3 (the SQL can't be checked in Vitest).
  */
@@ -311,6 +313,62 @@ export default {
           );
         }
         return 'g and g';
+      }
+    );
+
+    // The re-apply in that pass: only opened messages where an older version
+    // reset something are looked at, not every one kept.
+    const visited = [];
+    const reapplyRow = db.reapplyE2eDerivedRow.bind(db);
+    db.reapplyE2eDerivedRow = (row) => {
+      visited.push(row.root_event_id);
+      return reapplyRow(row);
+    };
+    db.backfillE2eRows();
+    await ctx.check(
+      'the re-apply skips opened messages left as they were',
+      () => {
+        if (visited.length !== 0) throw new Error(`visited ${visited}`);
+        return 'none looked at';
+      }
+    );
+    // What an older version's reset does: the full-text row (by the mirror
+    // row's rowid) first, then the mirror row.
+    const resetting = new Database(dbPath);
+    const mirror = resetting
+      .prepare(
+        'SELECT rowid FROM reticulum_chat_search_index WHERE event_id = ?'
+      )
+      .get(sealedLater.eventId);
+    if (!mirror) throw new Error('no search row to reset');
+    resetting
+      .prepare(
+        'DELETE FROM reticulum_chat_search_fts WHERE rowid = ? AND event_id = ?'
+      )
+      .run(mirror.rowid, sealedLater.eventId);
+    resetting
+      .prepare('DELETE FROM reticulum_chat_search_index WHERE event_id = ?')
+      .run(sealedLater.eventId);
+    resetting.close();
+    const { reapplied } = db.backfillE2eRows();
+    await ctx.check(
+      'and puts back the search row an older version removed',
+      () => {
+        const search = readRow(
+          dbPath,
+          'SELECT search_text FROM reticulum_chat_search_index WHERE event_id = ?',
+          sealedLater.eventId
+        );
+        if (
+          visited.join(',') !== sealedLater.eventId ||
+          reapplied !== 1 ||
+          !String(search?.search_text ?? '').includes('needle')
+        ) {
+          throw new Error(
+            `visited ${visited}, reapplied ${reapplied}, search ${search?.search_text}`
+          );
+        }
+        return 'that message only, search row back';
       }
     );
   },

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Paper, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { getBaseApiReact } from '../../App';
-import { groupKeyPromptHoldsAtom } from '../../atoms/groupE2eKeys';
+import {
+  groupKeyAdminRemovalsAtom,
+  groupKeyPromptHoldsAtom,
+} from '../../atoms/groupE2eKeys';
 import type { GroupKeyStates } from './groupE2eKeyLoader';
 import {
   groupKeyPromptFor,
@@ -107,6 +110,7 @@ export function GroupKeyPrompt({
   const { t } = useTranslation(['core', 'group']);
   const holds = useAtomValue(groupKeyPromptHoldsAtom);
   const groupName = useMemberGroupName(groupId);
+  const [removals, setRemovals] = useAtom(groupKeyAdminRemovalsAtom);
   const [core, setCore] = useState<GroupKeyPromptCore | null>(null);
   const [hidden, setHidden] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -162,6 +166,12 @@ export function GroupKeyPrompt({
     return () => clearTimeout(timer);
   }, [nextHoldEnd]);
 
+  // When the group key was first asked for because an admin was removed:
+  // asked for until a newer group key file is loaded.
+  const removalAt =
+    removals.account === myAddress
+      ? removals.groups[String(groupId)]
+      : undefined;
   const prompts: { scope: GroupKeyScope; prompt: GroupKeyPromptValue }[] = [];
   for (const scope of ['g', 'a'] as const) {
     const prompt = groupKeyPromptFor({
@@ -170,10 +180,37 @@ export function GroupKeyPrompt({
       admin: a,
       core,
       hold: holdsFor[`${groupId}:${scope}`],
+      adminRemovalGroupAt: removalAt,
       now,
     });
     if (prompt) prompts.push({ scope, prompt });
   }
+  const groupPrompt = prompts.find((item) => item.scope === 'g')?.prompt;
+  const groupAskedForRemoval =
+    groupPrompt?.action === 'publish' &&
+    groupPrompt.reasons.includes('admin_removed');
+  const groupPublishedAt = g?.newestPublishedAt ?? 0;
+  useEffect(() => {
+    if (!myAddress) return;
+    const remember = groupAskedForRemoval && removalAt === undefined;
+    const forget = removalAt !== undefined && groupPublishedAt > removalAt;
+    if (!remember && !forget) return;
+    setRemovals((previous) => {
+      const groups = {
+        ...(previous.account === myAddress ? previous.groups : {}),
+      };
+      if (forget) delete groups[String(groupId)];
+      else groups[String(groupId)] = groupPublishedAt;
+      return { account: myAddress, groups };
+    });
+  }, [
+    groupAskedForRemoval,
+    groupId,
+    groupPublishedAt,
+    myAddress,
+    removalAt,
+    setRemovals,
+  ]);
 
   if (hidden || prompts.length === 0) return null;
   // "Ask another admin" for the group key comes with "Notify the admins"

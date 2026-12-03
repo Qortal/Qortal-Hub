@@ -198,6 +198,31 @@ describe('the group key prompt', () => {
       ).toBeNull();
     });
 
+    it('keeps asking for it, once asked, after the admin key alone was updated', () => {
+      const ask = (groupPublishedAt: number) =>
+        groupKeyPromptFor({
+          scope: 'g',
+          group: covered({
+            recipients: ['Qowner', 'Qadmin', 'Qmember'],
+            newestPublishedAt: groupPublishedAt,
+          }),
+          // The new admin key lists only the current admins.
+          admin: covered({
+            recipients: ['Qowner', 'Qadmin'],
+            newestPublishedAt: 700,
+          }),
+          core: core(),
+          adminRemovalGroupAt: 300,
+          now: NOW,
+        });
+      expect(ask(300)).toEqual({
+        action: 'publish',
+        reasons: ['admin_removed'],
+      });
+      // A newer group key file ends it.
+      expect(ask(800)).toBeNull();
+    });
+
     it('by count, for an admin key from an older Hub', () => {
       expect(
         groupKeyPromptFor({

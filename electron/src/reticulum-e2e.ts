@@ -126,7 +126,10 @@ function utf8(value: string): Uint8Array {
 
 function decodeUtf8Strict(bytes: Uint8Array): string | null {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // ignoreBOM keeps a leading U+FEFF, which the decoder drops by default.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes
+    );
   } catch {
     return null;
   }
@@ -175,8 +178,17 @@ const BASE64_VALUES = (() => {
   }
   return values;
 })();
-const BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// One character class and a length check, not groups of four: a regex that
+// repeats a group runs out of stack on a few MB of base64.
+const PADDED_BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function isPaddedBase64(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length % 4 === 0 &&
+    PADDED_BASE64_PATTERN.test(value)
+  );
+}
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let out = '';
@@ -207,7 +219,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 /** Standard padded base64 only; `null` for anything else. */
 function base64ToBytesPadded(value: string): Uint8Array | null {
-  if (typeof value !== 'string' || !BASE64_PATTERN.test(value)) return null;
+  if (!isPaddedBase64(value)) return null;
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
   const out = new Uint8Array((value.length / 4) * 3 - padding);
   let o = 0;
@@ -264,7 +276,7 @@ export function forgivingBase64ToBytes(value: string): Uint8Array | null {
  * unused bits zero), or -1 when it isn't canonical. Doesn't decode.
  */
 function canonicalBase64Length(value: string): number {
-  if (typeof value !== 'string' || !BASE64_PATTERN.test(value)) return -1;
+  if (!isPaddedBase64(value)) return -1;
   if (value.endsWith('==')) {
     if (BASE64_VALUES[value.charCodeAt(value.length - 3)] & 0x0f) return -1;
     return (value.length / 4) * 3 - 2;

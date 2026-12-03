@@ -39,6 +39,7 @@ const published = (first = false) => ({
   keyNumber: first ? 1 : 4,
   fingerprint: '0011223344556677',
   memberCount: 3,
+  recipients: ['Qa', 'Qb', 'Qc'],
   first,
 });
 // The merged list (with a key only a kept file held) and the newest admin
@@ -85,6 +86,7 @@ describe('publishing the group key file', () => {
             keyNumber: 4,
             fingerprint: '0011223344556677',
             memberCount: 3,
+            recipients: ['Qa', 'Qb', 'Qc'],
             first: false,
           },
         },
@@ -144,7 +146,13 @@ describe('publishing the admin key file', () => {
     ).toHaveBeenCalledWith({ groupId: 9, previousData: null });
     expect(event.source.postMessage.mock.calls[0][0]).toMatchObject({
       action: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-      payload: { groupKey: { keyNumber: 1, first: true } },
+      payload: {
+        groupKey: {
+          keyNumber: 1,
+          first: true,
+          recipients: ['Qa', 'Qb', 'Qc'],
+        },
+      },
     });
     // The admin key has no legacy notice.
     expect(sendChatGroup).not.toHaveBeenCalled();

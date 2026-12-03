@@ -32,6 +32,7 @@ vi.mock('../../background/background.ts', () => ({
 import { bytesToBase64 } from '../../../electron/src/reticulum-e2e';
 import { nextGroupKeyList } from '../../encryption/encryption';
 import {
+  clearPendingGroupKeyPublishes,
   publishGroupKeyUpdate,
   type GroupKeyPublishRequest,
 } from './groupKeyPublish';
@@ -60,6 +61,7 @@ let files: Record<string, string>;
 
 beforeEach(() => {
   storage.clear();
+  clearPendingGroupKeyPublishes();
   state.account = 'QaccountOne';
   state.failOpen = new Set();
   admins = [];

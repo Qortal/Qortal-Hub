@@ -137,13 +137,22 @@ const getGroupMemberAddresses = async (
   return [...new Set(addresses)];
 };
 
+const accountChanged = () =>
+  new Error(
+    i18n.t('question:message.error.account_changed', {
+      postProcess: 'capitalizeFirstChar',
+    })
+  );
+
 /**
  * The signed-in account's address, checked with Core to be an admin of the
- * group. Any admin may publish the group's keys; a failed check refuses.
+ * group. Any admin may publish the group's keys; a failed check refuses, and
+ * so does another account than `account` (the one that asked) signed in.
  * Answers the group's admin addresses.
  */
 export const assertSignedInGroupAdmin = async (
-  groupId: number
+  groupId: number,
+  account?: string
 ): Promise<{ address: string; admins: string[] }> => {
   const wallet = await getSaveWallet();
   const address = wallet?.address0;
@@ -154,6 +163,7 @@ export const assertSignedInGroupAdmin = async (
       })
     );
   }
+  if (account && address !== account) throw accountChanged();
   const validApi = await getBaseApi();
   const admins = await getGroupMemberAddresses(validApi, groupId, true);
   if (!admins.includes(address)) {
@@ -265,13 +275,15 @@ export type PublishedGroupKey = {
   fingerprint: string;
   /** How many accounts the new key was sealed for. */
   memberCount: number;
+  /** The addresses the new key was sealed for (its `recipients`). */
+  recipients: string[];
   first: boolean;
 };
 
 /**
  * The signed-in account's registered name, which a key file is published
- * under: checked before anything else is read, so an admin without one is
- * told so at once.
+ * under: checked right after the admin check, before the member list is
+ * read, so an admin without one is told so at once.
  */
 const registeredNameForKeyFile = async (): Promise<string> => {
   const name = await getNameInfo();
@@ -284,12 +296,19 @@ const registeredNameForKeyFile = async (): Promise<string> => {
   return name;
 };
 
+/**
+ * Seals the key list and publishes it as `address`, the account checked to be
+ * an admin: another account signed in meanwhile seals, signs and pays for
+ * nothing.
+ */
 const sealAndPublishKeyList = async ({
+  address,
   identifier,
   keys,
   publicKeys,
   registeredName,
 }: {
+  address: string;
   identifier: string;
   keys: Record<string, GroupKeyEntry>;
   publicKeys: string[];
@@ -302,9 +321,12 @@ const sealAndPublishKeyList = async ({
         postProcess: 'capitalizeFirstChar',
       })
     );
+  const data64 = await objectToBase64(keys);
   const { privateKey, publicKey: userPublicKey } = await getKeyPair();
+  const wallet = await getSaveWallet().catch(() => null);
+  if (wallet?.address0 !== address) throw accountChanged();
   const encryptedData = encryptDataGroup({
-    data64: await objectToBase64(keys),
+    data64,
     publicKeys,
     privateKey,
     userPublicKey,
@@ -324,23 +346,30 @@ const sealAndPublishKeyList = async ({
     service: 'DOCUMENT_PRIVATE',
     uploadType: 'base64',
     withFee: true,
+    // Signed with the key pair that sealed it, or not at all.
+    beforeSigning: (signingKey: string) => {
+      if (signingKey !== userPublicKey) throw accountChanged();
+    },
   });
 };
 
 /**
  * Publishes the group key file (`symmetric-qchat-group-<id>`) with a new key
  * added to `previousData` (null for the group's first key), sealed for every
- * member Core lists. Only an admin of the group (checked with Core) may.
+ * member Core lists. Only an admin of the group (checked with Core) may, and
+ * only while `account` (the one that asked), when given, is signed in.
  */
 export const encryptAndPublishSymmetricKeyGroupChat = async ({
   groupId,
   previousData,
+  account,
 }: {
   groupId: number;
   previousData: Object | null;
+  account?: string;
 }): Promise<PublishedGroupKey> => {
   try {
-    const { address } = await assertSignedInGroupAdmin(groupId);
+    const { address } = await assertSignedInGroupAdmin(groupId, account);
     const registeredName = await registeredNameForKeyFile();
     const validApi = await getBaseApi();
     const members = await getVerifiedPublicKeys(
@@ -352,6 +381,7 @@ export const encryptAndPublishSymmetricKeyGroupChat = async ({
     ];
     const next = nextGroupKeyList(previousData, recipients);
     const data = await sealAndPublishKeyList({
+      address,
       identifier: `symmetric-qchat-group-${groupId}`,
       keys: next.keys,
       publicKeys: members.map((member) => member.publicKey),
@@ -363,6 +393,7 @@ export const encryptAndPublishSymmetricKeyGroupChat = async ({
       keyNumber: next.keyNumber,
       fingerprint: next.fingerprint,
       memberCount: recipients.length,
+      recipients,
       first: next.first,
     };
   } catch (error: any) {
@@ -373,25 +404,30 @@ export const encryptAndPublishSymmetricKeyGroupChat = async ({
 /**
  * Publishes the admin key file (`admins-symmetric-qchat-group-<id>`) with a
  * new key added to `previousData`, sealed for every admin Core lists, with or
- * without a registered name. Only an admin of the group may.
+ * without a registered name. Only an admin of the group may, and only while
+ * `account`, when given, is signed in.
  */
 export const encryptAndPublishSymmetricKeyGroupChatForAdmins = async ({
   groupId,
   previousData,
+  account,
 }: {
   groupId: number;
   previousData: Object | null;
+  account?: string;
 }): Promise<PublishedGroupKey> => {
   try {
-    const { admins } = await assertSignedInGroupAdmin(groupId);
+    const { address, admins } = await assertSignedInGroupAdmin(
+      groupId,
+      account
+    );
     const registeredName = await registeredNameForKeyFile();
     const validApi = await getBaseApi();
     const recipients = await getVerifiedPublicKeys(validApi, admins);
-    const next = nextGroupKeyList(
-      previousData,
-      recipients.map((admin) => admin.address)
-    );
+    const addresses = recipients.map((admin) => admin.address);
+    const next = nextGroupKeyList(previousData, addresses);
     const data = await sealAndPublishKeyList({
+      address,
       identifier: `admins-symmetric-qchat-group-${groupId}`,
       keys: next.keys,
       publicKeys: recipients.map((admin) => admin.publicKey),
@@ -403,6 +439,7 @@ export const encryptAndPublishSymmetricKeyGroupChatForAdmins = async ({
       keyNumber: next.keyNumber,
       fingerprint: next.fingerprint,
       memberCount: recipients.length,
+      recipients: addresses,
       first: next.first,
     };
   } catch (error: any) {
