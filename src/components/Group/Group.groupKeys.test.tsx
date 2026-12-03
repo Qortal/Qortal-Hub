@@ -69,20 +69,37 @@ vi.mock('./GroupKeyPrompt', () => ({
     return null;
   },
 }));
-vi.mock('./groupApi', () => ({
-  getAllPublishesFromAdmins: vi.fn(async () => []),
-  getGroupAdmins: vi.fn(async () => ({
+vi.mock('./groupApi', () => {
+  const getGroupAdmins = vi.fn(async (_groupId?: number) => ({
     names: ['Admin One'],
     addresses: ['QadminOne'],
     both: [{ name: 'Admin One', address: 'QadminOne' }],
-  })),
-  getGroupAdminsAddress: vi.fn(async () => []),
-  getGroupMembers: vi.fn(async () => ({})),
-  getNameInfo: vi.fn(async () => ''),
-  getNames: vi.fn(async () => []),
-  getNamesForAdmins: vi.fn(async () => []),
-  getPublishesFromAdmins: vi.fn(async () => []),
-}));
+  }));
+  return {
+    getAllPublishesFromAdmins: vi.fn(async () => []),
+    getGroupAdmins,
+    getGroupAdminsAddress: vi.fn(async () => []),
+    // Core's member list marks the admins too (the open group reads its admins
+    // from it); here they are the same ones getGroupAdmins gives.
+    getGroupMembers: vi.fn(async (groupId: number) => {
+      const admins = await getGroupAdmins(groupId);
+      return {
+        memberCount: admins.addresses.length,
+        members: admins.addresses.map((address: string) => ({
+          member: address,
+          isAdmin: true,
+          primaryName: admins.both.find(
+            (entry: { address: string }) => entry.address === address
+          )?.name,
+        })),
+      };
+    }),
+    getNameInfo: vi.fn(async () => ''),
+    getNames: vi.fn(async () => []),
+    getNamesForAdmins: vi.fn(async () => []),
+    getPublishesFromAdmins: vi.fn(async () => []),
+  };
+});
 vi.mock('./groupDataPublishes', () => ({
   addDataPublishesFunc: vi.fn(),
   decryptResource: vi.fn(),
@@ -280,14 +297,22 @@ describe("a private group's keys in Reticulum chat", () => {
       }
     );
     global.fetch = vi.fn(async (url: string) =>
-      String(url).includes(`/groups/member/${ME}`) &&
-      !String(url).includes('adminOnly')
+      String(url).endsWith(`/groups/${GROUP}`)
         ? new Response(
-            JSON.stringify([
-              { groupId: GROUP, groupName: 'Five', isOpen: false },
-            ])
+            JSON.stringify({
+              groupId: GROUP,
+              owner: 'QadminOne',
+              isOpen: false,
+            })
           )
-        : new Response(JSON.stringify([]))
+        : String(url).includes(`/groups/member/${ME}`) &&
+            !String(url).includes('adminOnly')
+          ? new Response(
+              JSON.stringify([
+                { groupId: GROUP, groupName: 'Five', isOpen: false },
+              ])
+            )
+          : new Response(JSON.stringify([]))
     ) as unknown as typeof fetch;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
