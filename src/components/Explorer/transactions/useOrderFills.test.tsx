@@ -1,8 +1,15 @@
 import { act, render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../App', () => ({
+  getBaseApiReact: () => 'http://node.test',
+}));
+
 import { DEFAULT_ACTIVITY_SETTINGS } from '../../../lib/explorer/activitySettings';
 import {
+  assetTradesRead,
   FILLS_MAX,
+  orderFillsRead,
   type AccountTrades,
   type AssetTrade,
 } from '../../../lib/explorer/assetTrades';
@@ -82,6 +89,8 @@ function stateWith(account: AccountTrades | null, row = tx()) {
 const settle = () =>
   act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('useOrderFills', () => {
   it('only for a confirmed asset order', async () => {
     expect(stateWith(null, tx({ type: 'PAYMENT' }))).toBeNull();
@@ -124,5 +133,48 @@ describe('useOrderFills', () => {
         openOrders: [],
       })
     ).toEqual({ status: 'waiting' });
+  });
+
+  it('an open order not filled at all is still open, also from the account’s Q-Asset trades read first', async () => {
+    const placed = {
+      orderId: ORDER,
+      creator: ME,
+      haveAssetId: 28,
+      haveAssetName: 'GBQ',
+      wantAssetId: 0,
+      wantAssetName: 'QORT',
+      amount: '5.00000000',
+      fulfilled: '0.00000000',
+      price: '20.00000000',
+      timestamp: 1_700_000_000_000,
+      isClosed: false,
+      isFulfilled: false,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = String(url).slice('http://node.test'.length);
+        const query = new URLSearchParams(path.split('?')[1] ?? '');
+        let body: unknown = [];
+        // Only the open state lists it.
+        if (path.startsWith(`/assets/orders/${ME}?`))
+          body = query.get('includeClosed') === 'false' ? [placed] : [];
+        else if (path.startsWith(`/assets/order/${ORDER}/trades`)) body = [];
+        else if (path.startsWith(`/assets/order/${ORDER}`)) body = placed;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(body),
+        } as Response;
+      })
+    );
+    // Its own read: "Not filled yet."
+    expect((await orderFillsRead(ORDER, ME).load()).open).toBe(true);
+    // The Trades or Connections tab read the account's first: the same.
+    expect(stateWith(await assetTradesRead(ME).load())).toMatchObject({
+      status: 'ready',
+      trades: [],
+      open: true,
+    });
   });
 });
