@@ -24,6 +24,20 @@
     "tooltip_block_self": "You cannot block yourself.",
     "tooltip_send_disabled": "This is your own profile."
   },
+  "account_names": {
+    "apps_note": "Q-Apps that ask Hub for your name get the one chosen here. Anyone can see that these names belong to one account.",
+    "apps_use_other_name": "Some open Q-Apps don't use your current name yet.",
+    "list": "your names",
+    "load_failed": "Couldn't load your names.",
+    "no_match": "No name matches your search.",
+    "primary": "primary",
+    "primary_name_is": "Primary name: {{name}}",
+    "reload_apps": "reload them",
+    "search": "search your names",
+    "switch": "switch",
+    "switch_name": "switch name",
+    "title": "Name"
+  },
   "action": {
     "accept": "accept",
     "access": "access",

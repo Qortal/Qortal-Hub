@@ -24,6 +24,20 @@
     "tooltip_block_self": "Et voi estää itseäsi.",
     "tooltip_send_disabled": "Tämä on oma profiilisi."
   },
+  "account_names": {
+    "apps_note": "Q-Appit, jotka kysyvät nimeäsi Hubilta, saavat tässä valitun nimen. Kuka tahansa näkee, että nämä nimet kuuluvat samaan tiliin.",
+    "apps_use_other_name": "Jotkin avoimet Q-Appit eivät vielä käytä nykyistä nimeäsi.",
+    "list": "nimesi",
+    "load_failed": "Nimiäsi ei voitu ladata.",
+    "no_match": "Yksikään nimi ei vastaa hakuasi.",
+    "primary": "ensisijainen",
+    "primary_name_is": "Ensisijainen nimi: {{name}}",
+    "reload_apps": "lataa ne uudelleen",
+    "search": "hae nimistäsi",
+    "switch": "vaihda",
+    "switch_name": "vaihda nimeä",
+    "title": "Nimi"
+  },
   "action": {
     "accept": "hyväksy",
     "access": "pääsy",

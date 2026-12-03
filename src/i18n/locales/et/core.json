@@ -24,6 +24,20 @@
     "tooltip_block_self": "Sa ei saa iseennast blokeerida.",
     "tooltip_send_disabled": "See on sinu enda profiil."
   },
+  "account_names": {
+    "apps_note": "Q-Apid, mis küsivad Hubilt sinu nime, saavad siin valitud nime. Igaüks näeb, et need nimed kuuluvad ühele kontole.",
+    "apps_use_other_name": "Mõned avatud Q-Apid ei kasuta veel sinu praegust nime.",
+    "list": "sinu nimed",
+    "load_failed": "Sinu nimesid ei õnnestunud laadida.",
+    "no_match": "Ükski nimi ei vasta otsingule.",
+    "primary": "peamine",
+    "primary_name_is": "Peamine nimi: {{name}}",
+    "reload_apps": "laadi uuesti",
+    "search": "otsi oma nimede seast",
+    "switch": "vaheta",
+    "switch_name": "vaheta nime",
+    "title": "Nimi"
+  },
   "action": {
     "accept": "nõustu",
     "access": "ligipääs",
