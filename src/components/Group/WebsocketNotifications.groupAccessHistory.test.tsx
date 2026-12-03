@@ -67,6 +67,9 @@ vi.mock('../../atoms/global', async () => {
 vi.mock('./useGroupAccessNotifications', () => ({
   useGroupAccessNotifications: vi.fn(),
 }));
+vi.mock('./useGroupKeyWaitingNotifications', () => ({
+  useGroupKeyWaitingNotifications: vi.fn(),
+}));
 
 import { WebSocketNotifications } from './WebsocketNotifications';
 import { GROUP_INVITE_POLL_INTERVAL_MS } from './useGroupInviteNotifications';
