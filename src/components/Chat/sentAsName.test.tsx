@@ -1,6 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import {
   confirmedSentAsName,
   resetSentAsNameCache,
@@ -58,6 +62,7 @@ afterEach(() => {
 
 describe('what a new message carries', () => {
   it('names the chosen name when it is not the primary one', () => {
+    rememberAccountNames(SENDER, ['Primary Name', 'Second Name']);
     chooseName(SENDER, 'Second Name', 'Primary Name');
     expect(sentAsNamePayload(SENDER, 'Primary Name')).toEqual({
       asName: 'Second Name',
@@ -65,6 +70,7 @@ describe('what a new message carries', () => {
   });
 
   it('carries nothing once the chosen name has become the primary one', () => {
+    rememberAccountNames(SENDER, ['Primary Name', 'Second Name']);
     chooseName(SENDER, 'Second Name', 'Primary Name');
     // The old primary name was sold: Core now calls this one primary.
     expect(sentAsNamePayload(SENDER, 'Second Name')).toEqual({});

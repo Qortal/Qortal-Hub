@@ -15,7 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { darkTheme } from '../../styles/theme-dark';
-import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { resetSentAsNameCache } from './sentAsName';
 
 // A reaction in a Reticulum DM, from the quick reaction button to the list of
@@ -287,6 +291,7 @@ const sentPayloads = () =>
 
 describe('a DM reaction while another of the account’s names is chosen', () => {
   it('is sent as that name and listed under it', async () => {
+    rememberAccountNames(ME, ['Primary Name', 'Second Name']);
     chooseName(ME, 'Second Name', 'Primary Name');
     renderDirect();
 
@@ -319,6 +324,7 @@ describe('a DM reaction while another of the account’s names is chosen', () =>
   });
 
   it('is removed under that name too', async () => {
+    rememberAccountNames(ME, ['Primary Name', 'Second Name']);
     chooseName(ME, 'Second Name', 'Primary Name');
     renderDirect();
     await reactWithThumbsUp();
