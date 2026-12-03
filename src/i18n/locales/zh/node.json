@@ -467,6 +467,10 @@
       "peers": "对等节点：{{peers}}",
       "unavailable": "状态不可用"
     },
+    "switch": {
+      "body": "Hub从这个节点读取，并通过它发送。更换不会停止这个节点：它会继续运行，其上的铸造也会继续。",
+      "title": "正在使用的节点"
+    },
     "sync": {
       "agreement": "相同的最新区块",
       "agreement_value": "此高度{{total}}个中有{{agreeing}}个",

@@ -467,6 +467,10 @@
       "peers": "ピア：{{peers}}",
       "unavailable": "ステータスを取得できません"
     },
+    "switch": {
+      "body": "Hubはこのノードから読み取り、このノードを通して送信します。変更してもこのノードは停止しません。動き続け、このノードでの鋳造も続きます。",
+      "title": "使用中のノード"
+    },
     "sync": {
       "agreement": "同じ最新ブロック",
       "agreement_value": "この高さの{{total}}中{{agreeing}}",

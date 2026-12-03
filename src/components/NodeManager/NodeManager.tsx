@@ -154,6 +154,28 @@ export const NodeManager = ({
     setOpenCoreSetup(true);
   }, [onClose, setOpenCoreSetup]);
 
+  // The public node has only the Overview and Peers. Changed to it from
+  // another section (Node control), the Overview shows, and stays shown when
+  // Hub changes back.
+  const onPublicSection = section === 'overview' || section === 'peers';
+  useEffect(() => {
+    if (open && isPublic && !onPublicSection) onSectionChange('overview');
+  }, [isPublic, onPublicSection, onSectionChange, open]);
+
+  // A change of node mounts the sections afresh, and the control that made
+  // it (Change node) goes with them: focus moves to the section shown in the
+  // list, not to the window's frame.
+  const navRef = useRef<HTMLElement>(null);
+  const focusedNode = useRef(nodeBase);
+  useEffect(() => {
+    if (focusedNode.current === nodeBase) return;
+    focusedNode.current = nodeBase;
+    if (!open) return;
+    navRef.current
+      ?.querySelector<HTMLElement>('[aria-current="page"]')
+      ?.focus();
+  }, [nodeBase, open]);
+
   const sync = syncStateOf(nodeStatus);
   const syncTone: Tone | undefined =
     sync === 'unavailable'
@@ -387,6 +409,7 @@ export const NodeManager = ({
         <Box
           aria-label={t('node:manager.sections', capitalize)}
           component="nav"
+          ref={navRef}
           sx={{
             ...quietSurfaceSx(theme),
             borderBottom: {

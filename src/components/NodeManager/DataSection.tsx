@@ -979,6 +979,7 @@ export const DataSection = ({
                   />
                 ) : null}
                 <NameFilesBody
+                  heldAs={held(name)?.name}
                   removal={removal}
                   name={name}
                   nodeBase={nodeBase}
@@ -1504,12 +1505,18 @@ const SharedData = ({
 /** What the node holds of one name, biggest or newest first. */
 const NameFilesBody = ({
   actions,
+  heldAs,
   name,
   nodeBase,
   onPreview,
   removal,
 }: {
   actions?: ReactNode;
+  /**
+   * How the node spells the name in what it holds, once known. Core's filter
+   * matches names as spelled, and a followed list can spell one differently.
+   */
+  heldAs?: string;
   name: string;
   nodeBase: string;
   onPreview: (item: HostedItem) => void;
@@ -1518,10 +1525,12 @@ const NameFilesBody = ({
   const { i18n, t } = useTranslation(['node', 'core']);
   const language = i18n.language;
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
+  const readAs = heldAs ?? name;
   const files = useNodeRead(
     nodeBase,
-    (base, signal) => readHostedForName(base, name, signal),
-    0
+    (base, signal) => readHostedForName(base, readAs, signal),
+    0,
+    readAs
   );
   const [sort, setSort] = useState<Sort>({ desc: true, key: 'on_disk' });
   const [shown, setShown] = useState(ROWS);

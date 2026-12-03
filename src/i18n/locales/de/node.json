@@ -467,6 +467,10 @@
       "peers": "Peers: {{peers}}",
       "unavailable": "Status nicht verfügbar"
     },
+    "switch": {
+      "body": "Hub liest von diesem Node und sendet über ihn. Ein Wechsel stoppt diesen Node nicht: Er läuft weiter, und das Minting auf ihm geht weiter.",
+      "title": "genutzter Node"
+    },
     "sync": {
       "agreement": "gleicher letzter Block",
       "agreement_value": "{{agreeing}} von {{total}} auf dieser Höhe",

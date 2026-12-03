@@ -467,6 +467,10 @@
       "peers": "Vertaisia: {{peers}}",
       "unavailable": "Tila ei saatavilla"
     },
+    "switch": {
+      "body": "Hub lukee tästä solmusta ja lähettää sen kautta. Vaihtaminen ei pysäytä tätä solmua: se jatkaa toimintaansa, ja minttaus siinä jatkuu.",
+      "title": "käytössä oleva solmu"
+    },
     "sync": {
       "agreement": "sama viimeisin lohko",
       "agreement_value": "{{agreeing}}/{{total}} tällä korkeudella",

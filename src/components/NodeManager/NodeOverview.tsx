@@ -30,6 +30,7 @@ import {
 } from '../../lib/p2pHealth';
 import { manifestData } from '../NotAuthenticated';
 import { formatQortAmount } from '../../utils/numberFunctions';
+import { NodeSwitchOnly } from './NodeSwitch';
 import {
   CardText,
   CheckList,
@@ -289,7 +290,14 @@ export const NodeOverview = ({
           wide
         >
           <CardText>{t('node:manager.public.body')}</CardText>
-          <Box>
+          <Box
+            sx={{
+              alignItems: 'center',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 1,
+            }}
+          >
             <Button
               onClick={onSetUpNode}
               sx={primaryButtonSx(theme)}
@@ -297,6 +305,8 @@ export const NodeOverview = ({
             >
               {t('node:manager.public.set_up', capitalize)}
             </Button>
+            {/* Node control isn't there on the public node: the way back. */}
+            <NodeSwitchOnly />
           </Box>
         </OverviewCard>
       ) : null}

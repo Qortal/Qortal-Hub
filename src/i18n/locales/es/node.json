@@ -467,6 +467,10 @@
       "peers": "Pares: {{peers}}",
       "unavailable": "Estado no disponible"
     },
+    "switch": {
+      "body": "Hub lee de este nodo y envía a través de él. Cambiarlo no detiene este nodo: sigue funcionando y la acuñación en él continúa.",
+      "title": "nodo en uso"
+    },
     "sync": {
       "agreement": "mismo último bloque",
       "agreement_value": "{{agreeing}} de {{total}} a esta altura",

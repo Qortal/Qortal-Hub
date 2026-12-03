@@ -467,6 +467,10 @@
       "peers": "Peers: {{peers}}",
       "unavailable": "Status unavailable"
     },
+    "switch": {
+      "body": "Hub reads from and sends through this node. Changing it doesn't stop this node: it keeps running, and minting on it goes on.",
+      "title": "node in use"
+    },
     "sync": {
       "agreement": "same last block",
       "agreement_value": "{{agreeing}} of {{total}} at this height",

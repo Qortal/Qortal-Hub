@@ -23,6 +23,7 @@ import Base58Untyped from '../../encryption/Base58';
 import { darkTheme } from '../../styles/theme-dark';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { CoreSyncStatus } from '../CoreSyncStatus';
+import { nodeSwitchUnderwayAtom } from '../Group/HomeDesktop/useDashboardNodeMenu';
 import { NodeManagerHost } from './NodeManager';
 import { nodeManagerOpenAtom, openNodeManager } from './nodeManagerEvents';
 
@@ -80,6 +81,14 @@ const fetchMock = vi.fn(async (url: string) => {
 });
 
 const store = getDefaultStore();
+
+/** How long a test waits for the window after a change of node. */
+const SWITCHED = { timeout: 5_000 };
+
+/** Hub's storage, in main: no saved custom nodes, and a node choice kept. */
+const sendMessage = vi.fn(async (type: string) =>
+  type === 'getCustomNodesFromStorage' ? [] : type === 'setApiKey' ? true : null
+);
 
 const STATUS = {
   height: 2000,
@@ -185,14 +194,18 @@ beforeEach(() => {
   hanging = new Set();
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
+  sendMessage.mockClear();
+  vi.stubGlobal('sendMessage', sendMessage);
   store.set(reticulumEnabledAtom, false);
   store.set(appLockedAtom, false);
   store.set(isOpenCoreSetup, false);
+  store.set(nodeSwitchUnderwayAtom, '');
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  delete (window as { coreSetup?: unknown }).coreSetup;
   store.set(appLockedAtom, false);
 });
 
@@ -642,4 +655,118 @@ describe('NodeManager', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add peer' })).toBeNull();
   });
+
+  it('changes to the public node from Node control, and back from the Overview', async () => {
+    const getApiKey = vi.fn(async () => 'local-key');
+    window.coreSetup = { getApiKey } as unknown as typeof window.coreSetup;
+    renderHost();
+    await open('control');
+
+    const inUse = card('control_switch');
+    expect(inUse.getByText('Local Node')).toBeInTheDocument();
+    const change = inUse.getByRole('button', { name: 'Change node' });
+    change.focus();
+    fireEvent.click(change);
+    fireEvent.click(
+      within(await screen.findByRole('menu')).getByRole('menuitemradio', {
+        name: /Public Node/,
+      })
+    );
+
+    // Node control goes with the node: the Overview shows the public one.
+    // Each change mounts the window's sections afresh: slow on a busy PC.
+    expect(
+      await screen.findByText("You're on a public node", {}, SWITCHED)
+    ).toBeInTheDocument();
+    expect(store.get(selectedNodeInfoAtom)?.url).toBe(
+      'https://ext-node.qortal.link'
+    );
+    expect(screen.queryByRole('button', { name: 'Node control' })).toBeNull();
+    expect(nav('Overview')).toHaveAttribute('aria-current', 'page');
+    // Change node went with Node control: focus is on the section shown.
+    expect(nav('Overview')).toHaveFocus();
+
+    fireEvent.click(
+      card('public').getByRole('button', { name: 'Change node' })
+    );
+    fireEvent.click(
+      within(await screen.findByRole('menu')).getByRole('menuitemradio', {
+        name: /Local Node/,
+      })
+    );
+
+    // Back on this PC's node, with Core's key: the Overview stays shown.
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[data-overview-card="public"]')
+        ).toBeNull(),
+      SWITCHED
+    );
+    expect(store.get(selectedNodeInfoAtom)).toEqual({
+      apikey: 'local-key',
+      url: NODE,
+    });
+    expect(nav('Overview')).toHaveAttribute('aria-current', 'page');
+    expect(nav('Overview')).toHaveFocus();
+    expect(nav('Node control')).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('button', { name: 'Restart node' })).toBeNull();
+  }, 15_000);
+
+  it('shows a change of node still under way after Hub locks, and starts no other until it ends', async () => {
+    // Hub asks this PC's Core for its certificate first: a busy Core keeps
+    // the change waiting.
+    let certReady: (value: unknown) => void = () => undefined;
+    const ensureCertForBase = vi.fn(
+      () => new Promise((resolve) => (certReady = resolve))
+    );
+    const api = window as { electronAPI?: object };
+    const electronAPI = api.electronAPI;
+    api.electronAPI = { ...electronAPI, ensureCertForBase };
+    window.coreSetup = {
+      getApiKey: vi.fn(async () => 'local-key'),
+    } as unknown as typeof window.coreSetup;
+    try {
+      renderHost(OTHER_NODE);
+      await open('control');
+      fireEvent.click(
+        card('control_switch').getByRole('button', { name: 'Change node' })
+      );
+      fireEvent.click(
+        within(await screen.findByRole('menu')).getByRole('menuitemradio', {
+          name: /Local Node/,
+        })
+      );
+      await waitFor(() => expect(ensureCertForBase).toHaveBeenCalledTimes(1));
+
+      // Hub locks: the window closes with the change still going.
+      act(() => store.set(appLockedAtom, true));
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+      );
+      act(() => store.set(appLockedAtom, false));
+      await open('control');
+      const change = card('control_switch').getByRole('button', {
+        name: 'Change node',
+      });
+      expect(change).toBeDisabled();
+
+      // Core answers at last: the change made before the lock ends, alone.
+      await act(async () => certReady({ success: true }));
+      await waitFor(
+        () => expect(store.get(selectedNodeInfoAtom)?.url).toBe(NODE),
+        SWITCHED
+      );
+      expect(
+        sendMessage.mock.calls.filter(([type]) => type === 'setApiKey')
+      ).toEqual([['setApiKey', { apikey: 'local-key', url: NODE }]]);
+      expect(
+        await within(
+          await screen.findByRole('dialog', { name: 'Node Manager' })
+        ).findByRole('button', { name: 'Change node' }, SWITCHED)
+      ).toBeEnabled();
+    } finally {
+      api.electronAPI = electronAPI;
+    }
+  }, 15_000);
 });

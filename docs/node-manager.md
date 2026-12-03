@@ -27,14 +27,14 @@ It takes the minting window's look, so the two read as one family. The shared pi
 - **Paths:** they are built with `joinNodeEndpoint`.
 - **Sections:** each is mounted when first shown and kept until the window closes or another node is chosen. What one has under way (a force sync, a restart) carries on while another is shown, and says how it ended when it's shown again. Only the shown section reads from the node.
 - **Reads stop:** they stop when the window closes, and a reopen starts over.
-- **Changing node:** a different node in use starts over too, and answers from the node used before are dropped.
+- **Changing node:** a different node in use starts over too, and answers from the node used before are dropped. Node control's Node in use and the public node's card change it as Home's "Change node" does (`useDashboardNodeMenu`: the same nodes to change to and the same save; the node in use is listed too, ticked). The node left keeps running. After a change to the public node, the Overview shows, and stays shown when Hub changes back; focus goes to the section shown in the list. One change runs at a time across all of Hub's Change node menus (`nodeSwitchUnderwayAtom`), also after the window closed when Hub locked: a reopened window shows it still under way.
 - **Failed reads:** a failed read is never taken as "nothing there".
   - Each card keeps its last good answer and says it couldn't refresh, with Retry.
   - With no answer yet, it says so.
-  - The node's settings are read once each time the window opens. While they're read, This node says it's loading. When some or all of them can't be read, it says so, with Retry, and Help the network names no port to open unless the node said which.
+  - The node's settings are read once each time the Overview is shown. While they're read, This node says it's loading. When some or all of them can't be read, it says so, with Retry, and Help the network names no port to open unless the node said which.
 - **Node status:** the header, Sync, Minting and Help the network take Hub's websocket status only when it came from the node in use. Until that node sends one, after its connection closes, and while the only status is from the node used before, they say "Status unavailable" and don't guess.
   - "Synchronized" only at 100%: Core reports that once its chain is up to date, and no percent while it isn't and isn't syncing either. The window then says "Synchronizing", as the side panel's node card does.
-- **Public node:** on the public node it shows that node's numbers, and offers "Set up my own node" (Core setup).
+- **Public node:** on the public node it shows that node's numbers, and offers "Set up my own node" (Core setup) and "Change node", the way back to a node of your own.
   - It doesn't read that node's minting keys, settings or memory.
   - Its peers show without any way to change them, and there's no Node control.
 
@@ -73,14 +73,15 @@ The pure parts are in `nodeOverview.ts`: peer summaries, version comparison, syn
 
 Only for your own node.
 
-| Card               | Does                                                                                                                     | Node endpoints                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| Restart            | Restarts the node (asks first)                                                                                           | `/admin/restart`                   |
-| Stop               | Stops the node (asks first). Once the node on this PC stops answering: "Start Core" (Core setup's own start)             | `/admin/stop`, `/admin/uptime`     |
-| Bootstrap          | Replaces the node's chain with a fresh copy (asks first)                                                                 | `/admin/bootstrap`                 |
-| API key            | Whether Hub's key works for this node, checked when the section opens                                                    | `/admin/apikey/test`               |
-| Status for support | Copies a short summary for a help chat: versions, height, sync, peers, minting, memory. No addresses, names, IPs or keys | `/admin/info`, `/admin/systeminfo` |
-| Node log           | The newest 200 lines, on request; Refresh and Copy. The log can hold IP addresses and names, and the card says so        | `/admin/logs?limit=200&tail=true`  |
+| Card               | Does                                                                                                                     | Node endpoints                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Restart            | Restarts the node (asks first)                                                                                           | `/admin/restart`                     |
+| Stop               | Stops the node (asks first). Once the node on this PC stops answering: "Start Core" (Core setup's own start)             | `/admin/stop`, `/admin/uptime`       |
+| Bootstrap          | Replaces the node's chain with a fresh copy (asks first)                                                                 | `/admin/bootstrap`                   |
+| API key            | Whether Hub's key works for this node, checked when the section opens                                                    | `/admin/apikey/test`                 |
+| Status for support | Copies a short summary for a help chat: versions, height, sync, peers, minting, memory. No addresses, names, IPs or keys | `/admin/info`, `/admin/systeminfo`   |
+| Node in use        | The node Hub uses, and "Change node" with Home's choices: saved nodes, this PC's node, the public node                   | —                                    |
+| Node log           | The newest 200 lines, on request; Refresh and Copy. The log can hold IP addresses and names, and the card says so        | `/admin/logs?limit=200&reverse=true` |
 
 - "Start Core" shows only once the node stopped answering, and only when Core's process on this PC is gone and Core is where Hub installs it (`isCoreRunningOnSystem`, `isCoreInstalledOnSystem`, every 10 seconds while it's down): a start while Core still runs does nothing. While its process still runs, wherever it runs from, the card says so instead.
 - When Core's process is gone and Core isn't where Hub looks (`~/qortal`, or the folder chosen in Core setup), the card says so and offers Core setup's own folder picker (`pickQortalDirectory`). It keeps the folder only when Core is in it; Hub then looks again at once.
