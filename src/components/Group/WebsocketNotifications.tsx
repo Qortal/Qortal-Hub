@@ -74,6 +74,7 @@ import { reticulumDirectPayloadText } from '../../utils/reticulumOpenedPayload';
 import { useGroupAccessNotifications } from './useGroupAccessNotifications';
 import { useGroupInviteNotifications } from './useGroupInviteNotifications';
 import { useGroupKeyWaitingNotifications } from './useGroupKeyWaitingNotifications';
+import { isGroupAccessNotification } from '../../utils/groupAccessNotifications';
 
 /**
  * Ask the shared gate whether this handler may present this kind for this event.
@@ -1645,8 +1646,14 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
                       listOfMyNamesRef.current.includes(n?.data?.name)
                     )
                 );
+                // Hub's own entries from Core's group data aren't in the
+                // history: they stay.
                 setPaymentNotifications((previous) => [
-                  ...previous.filter(isQChatMentionNotification),
+                  ...previous.filter(
+                    (item) =>
+                      isQChatMentionNotification(item) ||
+                      isGroupAccessNotification(item)
+                  ),
                   ...trimNotificationsToLast3Days(filtered),
                 ]);
               }
