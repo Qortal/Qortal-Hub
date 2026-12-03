@@ -428,7 +428,8 @@ describe('MessageItem: another copy while Copy image is still busy', () => {
     );
     await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
 
-    // Ctrl+C on the message's text.
+    // Ctrl+C on the message's text, which is selected.
+    window.getSelection()?.selectAllChildren(screen.getByText('look at this'));
     fireEvent.copy(screen.getByText('look at this'));
 
     await finishPending(() =>
@@ -437,6 +438,95 @@ describe('MessageItem: another copy while Copy image is still busy', () => {
         url: 'qortal-reticulum-resource://hash-3?fresh',
       })
     );
+
+    expect(written).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(notes).toEqual([]);
+  });
+});
+
+describe('MessageItem: copies that put nothing on the clipboard', () => {
+  // Starts a Copy image that waits for the address, and returns the way to
+  // let it finish.
+  const startBusyImageCopy = async () => {
+    const fetchSpy = serve(new Blob(['png-bytes'], { type: 'image/png' }));
+    let answerFreshUrl: (value: unknown) => void = () => {};
+    const getUrl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        url: 'qortal-reticulum-resource://hash-5?shown',
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerFreshUrl = resolve;
+          })
+      );
+    (window as any).reticulumResources = { getUrl };
+    stubResourceRequests();
+    const { container } = renderMessage({
+      ...baseMessage,
+      images: [
+        {
+          reticulumResource: true,
+          fileHash: 'hash-5',
+          fileName: 'picture.png',
+          mimeType: 'image/png',
+          sizeBytes: 2_000,
+        },
+      ],
+    });
+    await waitFor(() =>
+      expect(messageImage(container).getAttribute('src')).toBe(
+        'qortal-reticulum-resource://hash-5?shown'
+      )
+    );
+    fireEvent.contextMenu(messageImage(container), {
+      clientX: 40,
+      clientY: 50,
+    });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy image' })
+    );
+    await waitFor(() => expect(getUrl).toHaveBeenCalledTimes(2));
+    return {
+      fetchSpy,
+      finish: () =>
+        act(async () => {
+          answerFreshUrl({
+            success: true,
+            url: 'qortal-reticulum-resource://hash-5?fresh',
+          });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }),
+    };
+  };
+
+  it('still copies the image after Ctrl+C with nothing selected', async () => {
+    const { finish } = await startBusyImageCopy();
+    window.getSelection()?.removeAllRanges();
+
+    fireEvent.copy(document.body);
+    fireEvent.cut(document.body);
+    await finish();
+
+    expect(written).toHaveLength(1);
+    expect(notes).toEqual([{ message: 'Image copied', type: 'success' }]);
+  });
+
+  it('gives way to a copy that a handler filled', async () => {
+    const { fetchSpy, finish } = await startBusyImageCopy();
+    window.getSelection()?.removeAllRanges();
+    const fill = (event: Event) => {
+      (event as ClipboardEvent).clipboardData?.setData('text/plain', 'x');
+      event.preventDefault();
+    };
+    document.addEventListener('copy', fill);
+
+    fireEvent.copy(document.body);
+    document.removeEventListener('copy', fill);
+    await finish();
 
     expect(written).toHaveLength(0);
     expect(fetchSpy).not.toHaveBeenCalled();

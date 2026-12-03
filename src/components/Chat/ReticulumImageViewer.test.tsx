@@ -123,8 +123,11 @@ describe('ReticulumImageViewer copying', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy image' }));
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    // Ctrl+C somewhere else in Hub.
-    fireEvent.copy(document.body);
+    // Ctrl+C on selected text somewhere else in Hub.
+    const note = document.body.appendChild(document.createElement('p'));
+    note.textContent = 'some text';
+    window.getSelection()?.selectAllChildren(note);
+    fireEvent.copy(note);
     await act(async () => {
       finishRead({
         ok: true,

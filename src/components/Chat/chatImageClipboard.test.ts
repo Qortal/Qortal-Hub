@@ -136,7 +136,12 @@ describe('copyChatImageToClipboard', () => {
     );
 
     const copy = copyChatImageToClipboard('blob:chat-image', t);
-    document.dispatchEvent(new Event('copy'));
+    const handle = (event: Event) => event.preventDefault();
+    document.addEventListener('copy', handle);
+    document.dispatchEvent(
+      new Event('copy', { bubbles: true, cancelable: true })
+    );
+    document.removeEventListener('copy', handle);
     finishRead({
       ok: true,
       blob: async () => new Blob(['png'], { type: 'image/png' }),

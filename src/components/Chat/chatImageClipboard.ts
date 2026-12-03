@@ -47,6 +47,18 @@ export const toClipboardPng = async (
 // whatever the user copied meanwhile stays on the clipboard.
 let latestClipboardCopy = 0;
 
+const hasSelectedText = (target: EventTarget | null): boolean => {
+  const field = target as Partial<HTMLInputElement> | null;
+  if (
+    typeof field?.selectionStart === 'number' &&
+    typeof field.selectionEnd === 'number' &&
+    field.selectionStart !== field.selectionEnd
+  ) {
+    return true;
+  }
+  return (window.getSelection?.()?.toString() ?? '') !== '';
+};
+
 /** Marks a copy made in Hub, so an image copy still being read gives way. */
 export const noteClipboardCopy = (): number => {
   latestClipboardCopy += 1;
@@ -71,11 +83,22 @@ export const copyChatImageToClipboard = async (
   }
   const copy = noteClipboardCopy();
   const isLatestCopy = () => copy === latestClipboardCopy;
-  const onOtherCopy = () => {
-    noteClipboardCopy();
+  // Only a copy that puts something on the clipboard counts: one with text
+  // selected, or one a handler filled (it sets data or prevents the default).
+  // An empty Ctrl+C leaves the clipboard as it was.
+  const onCopyWithSelection = (event: Event) => {
+    if (hasSelectedText(event.target)) noteClipboardCopy();
   };
-  document.addEventListener('copy', onOtherCopy, true);
-  document.addEventListener('cut', onOtherCopy, true);
+  const onCopyHandled = (event: Event) => {
+    const data = (event as ClipboardEvent).clipboardData;
+    if (event.defaultPrevented || (data && data.types.length > 0)) {
+      noteClipboardCopy();
+    }
+  };
+  document.addEventListener('copy', onCopyWithSelection, true);
+  document.addEventListener('cut', onCopyWithSelection, true);
+  window.addEventListener('copy', onCopyHandled);
+  window.addEventListener('cut', onCopyHandled);
   try {
     const imageSrc = typeof src === 'string' ? src : await src();
     if (!isLatestCopy()) return false;
@@ -91,7 +114,9 @@ export const copyChatImageToClipboard = async (
     ]);
     return true;
   } finally {
-    document.removeEventListener('copy', onOtherCopy, true);
-    document.removeEventListener('cut', onOtherCopy, true);
+    document.removeEventListener('copy', onCopyWithSelection, true);
+    document.removeEventListener('cut', onCopyWithSelection, true);
+    window.removeEventListener('copy', onCopyHandled);
+    window.removeEventListener('cut', onCopyHandled);
   }
 };
