@@ -47,6 +47,7 @@ const {
   getNotificationDeliveryMethod,
   presentationSink,
   useGroupAccessNotifications,
+  useGroupInviteNotifications,
 } = vi.hoisted(() => {
   const presented: string[] = [];
   /**
@@ -68,6 +69,7 @@ const {
     getNotificationDeliveryMethod: vi.fn(async () => 'native'),
     presentationSink: { presented, forward },
     useGroupAccessNotifications: vi.fn(),
+    useGroupInviteNotifications: vi.fn(),
   };
 });
 
@@ -155,6 +157,10 @@ vi.mock('../../atoms/global', async () => {
 // (useGroupAccessNotifications.test.tsx); it isn't what this test is about.
 vi.mock('./useGroupAccessNotifications', () => ({
   useGroupAccessNotifications,
+}));
+// Invite polling too (useGroupInviteNotifications.test.tsx).
+vi.mock('./useGroupInviteNotifications', () => ({
+  useGroupInviteNotifications,
 }));
 
 // Imported after the mocks so the component binds to them.
@@ -438,5 +444,10 @@ describe('WebsocketNotifications across an account switch', () => {
   it('reads the join requests of the signed-in account', () => {
     renderFor(ACCOUNT_A);
     expect(useGroupAccessNotifications).toHaveBeenLastCalledWith(ACCOUNT_A);
+  });
+
+  it('reads the invites sent to the signed-in account', () => {
+    renderFor(ACCOUNT_A);
+    expect(useGroupInviteNotifications).toHaveBeenLastCalledWith(ACCOUNT_A);
   });
 });

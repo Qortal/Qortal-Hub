@@ -128,3 +128,42 @@ describe('join and group key requests in the bell list', () => {
     expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', { from: 8 });
   });
 });
+
+describe('group invites in the bell list, for the account invited', () => {
+  const inviteEntry = (flag: 'qChatGroupInvite' | 'qChatJoinAccepted') => ({
+    appName: 'Q-Chat',
+    appService: 'INTERNAL',
+    event: flag === 'qChatGroupInvite' ? 'GROUP_INVITE' : 'GROUP_JOIN_ACCEPTED',
+    notificationId: 'group-invite-9',
+    message: { en: `${flag} for group 9` },
+    timestamp: Date.now(),
+    data: {
+      created: Date.now(),
+      groupId: 9,
+      groupName: 'Group 9',
+      [flag]: true,
+    },
+  });
+
+  it("opens Hub's invites for an invite and clears the entry", async () => {
+    store.set(atoms.notifications, [inviteEntry('qChatGroupInvite')]);
+    await openBell();
+    expect(screen.getByText('Group 9')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByText('qChatGroupInvite for group 9'));
+    });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', {
+      openInvites: true,
+    });
+    expect(store.get(atoms.notifications)).toEqual([]);
+  });
+
+  it('opens the group for an accepted request to join', async () => {
+    store.set(atoms.notifications, [inviteEntry('qChatJoinAccepted')]);
+    await openBell();
+    await act(async () => {
+      fireEvent.click(screen.getByText('qChatJoinAccepted for group 9'));
+    });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', { from: 9 });
+  });
+});

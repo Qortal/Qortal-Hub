@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { getBaseApiReact } from '../../App';
 import {
   myGroupsWhereIAmAdminAtom,
   paymentNotificationsAtom,
@@ -26,6 +25,7 @@ import {
 import { isHubBeingViewed } from '../../utils/reticulumDmNotifications';
 import LogoSelected from '../../assets/svgs/LogoSelected.svg';
 import qortPng from '../../assets/qort.png';
+import { displayName, groupNameFromCore, readCore } from './groupAccessCore';
 
 /** How often an admin's Hub reads the join requests of its groups. */
 export const JOIN_REQUEST_POLL_INTERVAL_MS = 3 * 60_000;
@@ -38,7 +38,6 @@ export const JOIN_REQUEST_FOCUS_MIN_GAP_MS = 30_000;
  * and so does Hub learning that the account now administers a group.
  */
 export const JOIN_REQUEST_IDLE_POLL_INTERVAL_MS = 15 * 60_000;
-const CORE_READ_TIMEOUT_MS = 10_000;
 const NOTIFICATION_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** In-app entries this hook adds (bell list). */
@@ -103,49 +102,6 @@ function noticeMessages(notice: Notice): Record<string, string> {
     message[lng] = noticeText(notice, lng);
   }
   return message;
-}
-
-const shortAddress = (address: string) =>
-  address.length > 14 ? `${address.slice(0, 7)}…${address.slice(-5)}` : address;
-
-async function readCore(path: string): Promise<unknown> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CORE_READ_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${getBaseApiReact()}${path}`, {
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`Core answered ${response.status}`);
-    return await response.json();
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function displayName(address: string): Promise<string> {
-  try {
-    const data = (await readCore(
-      `/names/primary/${encodeURIComponent(address)}`
-    )) as { name?: unknown };
-    if (typeof data?.name === 'string' && data.name) return data.name;
-  } catch {
-    // Shown by address instead.
-  }
-  return shortAddress(address);
-}
-
-async function groupNameFromCore(groupId: number): Promise<string> {
-  try {
-    const data = (await readCore(`/groups/${groupId}`)) as {
-      groupName?: unknown;
-    };
-    if (typeof data?.groupName === 'string' && data.groupName) {
-      return data.groupName;
-    }
-  } catch {
-    // Shown by number instead.
-  }
-  return String(groupId);
 }
 
 const isGroupId = (value: unknown): value is number =>

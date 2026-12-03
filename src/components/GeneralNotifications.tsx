@@ -66,10 +66,15 @@ const isReticulumDmMissedCallNotification = (notification) =>
 const isReticulumCalendarNotification = (notification) =>
   notification?.data?.reticulumCalendarReminder === true;
 
-/** Join requests and members waiting for the group key (admins only). */
+/**
+ * Join requests and members waiting for the group key (admins), and group
+ * invites and accepted requests to join (the account invited).
+ */
 const isGroupAccessNotification = (notification) =>
   notification?.data?.qChatJoinRequest === true ||
-  notification?.data?.qChatKeyRequest === true;
+  notification?.data?.qChatKeyRequest === true ||
+  notification?.data?.qChatGroupInvite === true ||
+  notification?.data?.qChatJoinAccepted === true;
 
 function toTimestampMs(value) {
   if (value == null || typeof value !== 'number') return null;
@@ -408,7 +413,14 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { channelId: notification?.data?.channelId, eventId: notification?.data?.eventId, from: notification?.data?.groupId } });
+                    setPendingNotificationNav({
+                      eventName: 'openGroupMessage',
+                      detail: {
+                        channelId: notification?.data?.channelId,
+                        eventId: notification?.data?.eventId,
+                        from: notification?.data?.groupId,
+                      },
+                    });
                     openQChatTab();
                     executeEvent('openGroupMessage', {
                       channelId: notification?.data?.channelId,
@@ -426,7 +438,13 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openDirectMessageInternal', detail: { address: notification?.data?.from, name: notification?.data?.name } });
+                    setPendingNotificationNav({
+                      eventName: 'openDirectMessageInternal',
+                      detail: {
+                        address: notification?.data?.from,
+                        name: notification?.data?.name,
+                      },
+                    });
                     openQChatTab();
                     executeEvent('openDirectMessageInternal', {
                       address: notification?.data?.from,
@@ -442,7 +460,16 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: notification?.data?.groupId, eventId: notification?.data?.eventId, occurrenceStart: notification?.data?.occurrenceStart, timezone: notification?.data?.timezone, openCalendar: true } });
+                    setPendingNotificationNav({
+                      eventName: 'openGroupMessage',
+                      detail: {
+                        from: notification?.data?.groupId,
+                        eventId: notification?.data?.eventId,
+                        occurrenceStart: notification?.data?.occurrenceStart,
+                        timezone: notification?.data?.timezone,
+                        openCalendar: true,
+                      },
+                    });
                     openQChatTab();
                     executeEvent('openGroupMessage', {
                       from: notification?.data?.groupId,
@@ -461,12 +488,16 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    const detail = {
-                      from: notification?.data?.groupId,
-                      ...(notification?.data?.qChatJoinRequest === true
-                        ? { openJoinRequests: true }
-                        : {}),
-                    };
+                    // An invite opens Hub's invites, where it is taken up.
+                    const detail =
+                      notification?.data?.qChatGroupInvite === true
+                        ? { openInvites: true }
+                        : {
+                            from: notification?.data?.groupId,
+                            ...(notification?.data?.qChatJoinRequest === true
+                              ? { openJoinRequests: true }
+                              : {}),
+                          };
                     setPendingNotificationNav({
                       eventName: 'openGroupMessage',
                       detail,

@@ -8,11 +8,13 @@ import { I18nextProvider } from 'react-i18next';
 
 // Group draws the whole signed-in window. Everything it only draws is left
 // out here; its own handlers, its member list and the event bus are real.
-const { none, wrap, manageMembers } = vi.hoisted(() => ({
+const { none, wrap, manageMembers, addGroup } = vi.hoisted(() => ({
   none: () => null,
   wrap: ({ children }: { children?: ReactNode }) => children ?? null,
   // Draws nothing; its props show what Group asks of the members panel.
   manageMembers: vi.fn((_props: Record<string, unknown>) => null),
+  // Draws nothing; its props show which tab of the groups window opens.
+  addGroup: vi.fn((_props: Record<string, unknown>) => null),
 }));
 
 vi.mock('../../App', () => ({
@@ -140,7 +142,7 @@ vi.mock('./Group.styles', () => ({
   SelectedDirectOverlay: wrap,
   SelectedGroupWrapper: wrap,
 }));
-vi.mock('./AddGroup', () => ({ AddGroup: none }));
+vi.mock('./AddGroup', () => ({ AddGroup: addGroup }));
 vi.mock('./FindGroupModal', () => ({
   FindGroupModal: none,
   FindGroupOverviewModal: none,
@@ -352,5 +354,62 @@ describe("a join-request notification, for the group's admin", () => {
   it('opens the members window with Reticulum chat off', async () => {
     await openFromNotification({ from: 6, openJoinRequests: true });
     await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+  });
+});
+
+describe('a group invite notification, for the account invited', () => {
+  beforeEach(() => {
+    addGroup.mockClear();
+    (window as unknown as { sendMessage: unknown }).sendMessage = vi.fn(
+      async () => ({})
+    );
+    global.fetch = vi.fn(
+      async () => new Response(JSON.stringify([]))
+    ) as unknown as typeof fetch;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const lastAddGroupProps = () => addGroup.mock.calls.at(-1)?.[0];
+
+  it('opens the groups window on its invites, where the invite is taken up', async () => {
+    const store = renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    expect(addGroup).not.toHaveBeenCalled();
+    const selectedBefore = store.get(selectedGroupIdAtom);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // No group is opened for it: the account isn't in the group yet.
+    expect(store.get(selectedGroupIdAtom)).toBe(selectedBefore);
+  });
+
+  it('opens it on its invites when the window is already open elsewhere', async () => {
+    renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // Closed from inside the window: the next opening starts on Create.
+    await act(async () => {
+      (lastAddGroupProps()?.setOpen as (open: boolean) => void)(false);
+    });
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
   });
 });
