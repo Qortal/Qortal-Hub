@@ -64,8 +64,8 @@ describe('new open invites', () => {
   const b = { groupId: 7, inviter: 'QOtherAdmin', expiry: 20 };
   const c = { groupId: 8, inviter: ADMIN, expiry: null };
 
-  it('are none on the first read on a device', () => {
-    expect(freshOpenInvites(null, [a, c])).toEqual([]);
+  it('are every open invite on the first read on a device: they still wait', () => {
+    expect(freshOpenInvites(null, [a, c])).toEqual([a, c]);
   });
 
   it('are those not seen before, one per group: the one that runs longest', () => {

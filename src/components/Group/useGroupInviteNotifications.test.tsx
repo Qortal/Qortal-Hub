@@ -207,12 +207,17 @@ const acceptedInto = (groupId: number, at: number) => {
 };
 
 describe('an open invite, for the account invited', () => {
-  it('stays silent on the first read on a device, then tells about a new invite once', async () => {
+  it('shows open invites in the bell on the first read on a device, without a pop-up, then tells about a new invite once', async () => {
+    // As when the account first signs in on this Hub after it was invited.
     openInvites = [{ groupId: 5, inviter: ADMIN }];
     renderHook(() => useGroupInviteNotifications(ME));
     await flush();
-    expect(inApp()).toEqual([]);
+    expect(bellTexts()).toEqual([
+      'group:access_requests.invited_you|Group-Admin|Group 5',
+    ]);
+    expect(osCalls()).toHaveLength(0);
     expect(seenNow().invites).toHaveLength(1);
+    getDefaultStore().set(notificationsAtomHolder.atom, []);
 
     openInvites.push({ groupId: 7, inviter: ADMIN });
     await poll();
