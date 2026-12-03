@@ -32,14 +32,14 @@ import {
  * For each private group: the group key, and the admin key when the account
  * is an admin. Each list is loaded again every 10 to 15 minutes; every 2
  * minutes while, in a group that encrypts, it is missing, doesn't cover this
- * account, couldn't be checked or has no sending key (its keys not loaded
- * since an unlock, or a former admin's kept key above every current admin's
- * key); when a validated key notice comes; and when main stores a message
- * naming a key it lacks (at most once per group every 3 minutes, then every
- * 2 minutes until a current admin's file holds that number or a higher one,
- * or the key main named under that number: a former admin's kept key isn't
- * the key looked for). A few loads run at a time. While Hub is locked it
- * loads nothing and keeps no opened key.
+ * account, couldn't be checked or has no sending key (a former admin's kept
+ * key above every current admin's key); when a validated key notice comes;
+ * and when main stores a message naming a key it lacks (at most once per
+ * group every 3 minutes, then every 2 minutes until a current admin's file
+ * holds that number or a higher one, or the key main named under that
+ * number: a former admin's kept key isn't the key looked for). A few loads
+ * run at a time. While Hub is locked it loads nothing and keeps no opened
+ * key.
  *
  * After each load it sets the list's sending key (e2eGroupKeys.ts): the
  * highest key a current admin's file holds, when the newest current admin's
@@ -393,18 +393,15 @@ export class GroupE2eKeyLoader {
    * and key notices load it sooner). 2 minutes while a group that encrypts (or
    * may: its record couldn't be read) lacks its key or couldn't be checked,
    * and while main waits for a key number, or a key it named by fingerprint,
-   * that no current admin's file here holds. A covered
-   * list counts as settled only while it holds its keys and its sending key
-   * isn't withheld: after an unlock whose first load failed, or while a
-   * former admin's kept key is above every current admin's key, no key seals
-   * then, and a current admin's new key may come without a notice.
+   * that no current admin's file here holds. A covered list counts as
+   * settled only while its sending key isn't withheld: while a former admin's
+   * kept key is above every current admin's key no key seals, and a current
+   * admin's new key may come without a notice.
    */
   private nextDelay(slot: Slot) {
     const info = slot.info;
     const settled =
-      (info.state === 'covered' &&
-        slot.entries.length > 0 &&
-        info.sendingKeyWithheld === undefined) ||
+      (info.state === 'covered' && info.sendingKeyWithheld === undefined) ||
       info.state === 'no_key';
     if (
       slot.wanted === 0 &&

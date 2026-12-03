@@ -434,10 +434,10 @@ becomes ready.
   them to main. It loads a list again every 10 to 15 minutes; every 2
   minutes while, in a group that encrypts (or whose record couldn't be read),
   the list doesn't cover this account, couldn't be checked, has no file or has
-  no sending key (its keys not loaded again since an unlock, or its newest key
-  held only in a former admin's kept file); when main passes on a validated
-  key notice (IPC `reticulumChat:groupKeyNotice`, through
-  `subscribeGroupKeyNotices` to the loader's `groupKeyNotice`; below); and
+  no sending key (its newest key held only in a former admin's kept file);
+  when main passes on a validated key notice (IPC
+  `reticulumChat:groupKeyNotice`, through `subscribeGroupKeyNotices` to the
+  loader's `groupKeyNotice`; below); and
   when main names a key number above the highest it holds, or a key by
   fingerprint (at most once per group every
   3 minutes, a request inside that window waiting for its end, then every 2

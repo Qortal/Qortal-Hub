@@ -426,7 +426,7 @@ describe('lock, sign-out and another account', () => {
     expect(sendKeys).toHaveBeenCalledTimes(1);
   });
 
-  it('after an unlock whose first load fails, looks again every 2 minutes in a group that encrypts: no key is held', async () => {
+  it('after an unlock whose first load fails, no key seals until the load 2 minutes later opens the list', async () => {
     getMarked.mockResolvedValue({ ok: true, groupIds: [5] });
     answer(5, 'g', result(5, 'g', 'ok', [{ ...entry(4, 4), current: true }]));
     makeLoader(0).setGroups([{ groupId: 5, isAdmin: false }]);
@@ -439,8 +439,11 @@ describe('lock, sign-out and another account', () => {
     loader.setLocked(false);
     await settle();
     expect(loadsOf(5, 'g')).toBe(2);
-    // The state found before the lock stays; its keys went with the lock.
-    expect(states['5'].g?.state).toBe('covered');
+    // The list couldn't be checked; its keys went with the lock.
+    expect(states['5'].g).toMatchObject({
+      state: 'error',
+      errorReason: 'network',
+    });
     expect(sendingKey()).toBeNull();
     answer(5, 'g', result(5, 'g', 'ok', [{ ...entry(4, 4), current: true }]));
     await vi.advanceTimersByTimeAsync(GROUP_KEY_RETRY_MS);
