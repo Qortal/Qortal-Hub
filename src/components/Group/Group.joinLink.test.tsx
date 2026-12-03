@@ -375,7 +375,8 @@ describe('a group invite notification, for the account invited', () => {
     vi.restoreAllMocks();
   });
 
-  const lastAddGroupProps = () => addGroup.mock.calls.at(-1)?.[0];
+  const lastAddGroupProps = () =>
+    addGroup.mock.calls[addGroup.mock.calls.length - 1]?.[0];
 
   it('opens the groups window on its invites, where the invite is taken up', async () => {
     const store = renderHub();

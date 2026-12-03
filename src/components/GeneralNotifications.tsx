@@ -413,14 +413,7 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({
-                      eventName: 'openGroupMessage',
-                      detail: {
-                        channelId: notification?.data?.channelId,
-                        eventId: notification?.data?.eventId,
-                        from: notification?.data?.groupId,
-                      },
-                    });
+                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { channelId: notification?.data?.channelId, eventId: notification?.data?.eventId, from: notification?.data?.groupId } });
                     openQChatTab();
                     executeEvent('openGroupMessage', {
                       channelId: notification?.data?.channelId,
@@ -438,13 +431,7 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({
-                      eventName: 'openDirectMessageInternal',
-                      detail: {
-                        address: notification?.data?.from,
-                        name: notification?.data?.name,
-                      },
-                    });
+                    setPendingNotificationNav({ eventName: 'openDirectMessageInternal', detail: { address: notification?.data?.from, name: notification?.data?.name } });
                     openQChatTab();
                     executeEvent('openDirectMessageInternal', {
                       address: notification?.data?.from,
@@ -460,16 +447,7 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    setPendingNotificationNav({
-                      eventName: 'openGroupMessage',
-                      detail: {
-                        from: notification?.data?.groupId,
-                        eventId: notification?.data?.eventId,
-                        occurrenceStart: notification?.data?.occurrenceStart,
-                        timezone: notification?.data?.timezone,
-                        openCalendar: true,
-                      },
-                    });
+                    setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: notification?.data?.groupId, eventId: notification?.data?.eventId, occurrenceStart: notification?.data?.occurrenceStart, timezone: notification?.data?.timezone, openCalendar: true } });
                     openQChatTab();
                     executeEvent('openGroupMessage', {
                       from: notification?.data?.groupId,

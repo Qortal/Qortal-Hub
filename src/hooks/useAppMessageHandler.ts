@@ -34,30 +34,15 @@ export function useAppMessageHandler(
           (event as any).origin
         );
       } else if (message.action === 'NOTIFICATION_OPEN_DIRECT') {
-        setPendingNotificationNav({
-          eventName: 'openDirectMessage',
-          detail: { from: message.payload?.from },
-        });
+        setPendingNotificationNav({ eventName: 'openDirectMessage', detail: { from: message.payload?.from } });
         openQChatTab();
         executeEvent('openDirectMessage', { from: message.payload?.from });
       } else if (message.action === 'NOTIFICATION_OPEN_GROUP') {
-        setPendingNotificationNav({
-          eventName: 'openGroupMessage',
-          detail: {
-            from: message.payload?.from,
-            channelId: message.payload?.channelId,
-          },
-        });
+        setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: message.payload?.from, channelId: message.payload?.channelId } });
         openQChatTab();
-        executeEvent('openGroupMessage', {
-          from: message.payload?.from,
-          channelId: message.payload?.channelId,
-        });
+        executeEvent('openGroupMessage', { from: message.payload?.from, channelId: message.payload?.channelId });
       } else if (message.action === 'NOTIFICATION_OPEN_ANNOUNCEMENT_GROUP') {
-        setPendingNotificationNav({
-          eventName: 'openGroupAnnouncement',
-          detail: { from: message.payload?.from },
-        });
+        setPendingNotificationNav({ eventName: 'openGroupAnnouncement', detail: { from: message.payload?.from } });
         openQChatTab();
         executeEvent('openGroupAnnouncement', { from: message.payload?.from });
       } else if (message.action === 'NOTIFICATION_OPEN_THREAD_NEW_POST') {
@@ -65,15 +50,9 @@ export function useAppMessageHandler(
       } else if (message.action === 'NOTIFICATION_OPEN_APP') {
         const payload = message.payload;
         if (payload?.reticulumDirectMessage) {
-          setPendingNotificationNav({
-            eventName: 'openDirectMessageInternal',
-            detail: { address: payload.from, name: payload.name },
-          });
+          setPendingNotificationNav({ eventName: 'openDirectMessageInternal', detail: { address: payload.from, name: payload.name } });
           openQChatTab();
-          executeEvent('openDirectMessageInternal', {
-            address: payload.from,
-            name: payload.name,
-          });
+          executeEvent('openDirectMessageInternal', { address: payload.from, name: payload.name });
         } else if (
           payload?.qChatMention ||
           payload?.qChatMessage ||
@@ -85,39 +64,13 @@ export function useAppMessageHandler(
           payload?.qChatWelcome ||
           payload?.qChatReaction
         ) {
-          setPendingNotificationNav({
-            eventName: 'openGroupMessage',
-            detail: {
-              channelId: payload.channelId,
-              eventId: payload.eventId,
-              from: payload.from,
-            },
-          });
+          setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { channelId: payload.channelId, eventId: payload.eventId, from: payload.from } });
           openQChatTab();
-          executeEvent('openGroupMessage', {
-            channelId: payload.channelId,
-            eventId: payload.eventId,
-            from: payload.from,
-          });
+          executeEvent('openGroupMessage', { channelId: payload.channelId, eventId: payload.eventId, from: payload.from });
         } else if (payload?.openCalendar) {
-          setPendingNotificationNav({
-            eventName: 'openGroupMessage',
-            detail: {
-              from: payload.from,
-              eventId: payload.eventId,
-              occurrenceStart: payload.occurrenceStart,
-              timezone: payload.timezone,
-              openCalendar: true,
-            },
-          });
+          setPendingNotificationNav({ eventName: 'openGroupMessage', detail: { from: payload.from, eventId: payload.eventId, occurrenceStart: payload.occurrenceStart, timezone: payload.timezone, openCalendar: true } });
           openQChatTab();
-          executeEvent('openGroupMessage', {
-            from: payload.from,
-            eventId: payload.eventId,
-            occurrenceStart: payload.occurrenceStart,
-            timezone: payload.timezone,
-            openCalendar: true,
-          });
+          executeEvent('openGroupMessage', { from: payload.from, eventId: payload.eventId, occurrenceStart: payload.occurrenceStart, timezone: payload.timezone, openCalendar: true });
         } else if (
           payload?.qChatJoinRequest ||
           payload?.qChatKeyRequest ||
