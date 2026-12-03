@@ -48,6 +48,7 @@ const {
   presentationSink,
   useGroupAccessNotifications,
   useGroupInviteNotifications,
+  useGroupKeyWaitingNotifications,
 } = vi.hoisted(() => {
   const presented: string[] = [];
   /**
@@ -70,6 +71,7 @@ const {
     presentationSink: { presented, forward },
     useGroupAccessNotifications: vi.fn(),
     useGroupInviteNotifications: vi.fn(),
+    useGroupKeyWaitingNotifications: vi.fn(),
   };
 });
 
@@ -161,6 +163,11 @@ vi.mock('./useGroupAccessNotifications', () => ({
 // Invite polling too (useGroupInviteNotifications.test.tsx).
 vi.mock('./useGroupInviteNotifications', () => ({
   useGroupInviteNotifications,
+}));
+// And the admins' check for members waiting for the group key
+// (useGroupKeyWaitingNotifications.test.tsx).
+vi.mock('./useGroupKeyWaitingNotifications', () => ({
+  useGroupKeyWaitingNotifications,
 }));
 
 // Imported after the mocks so the component binds to them.
@@ -449,5 +456,10 @@ describe('WebsocketNotifications across an account switch', () => {
   it('reads the invites sent to the signed-in account', () => {
     renderFor(ACCOUNT_A);
     expect(useGroupInviteNotifications).toHaveBeenLastCalledWith(ACCOUNT_A);
+  });
+
+  it("checks who waits for the group key in the signed-in admin's groups", () => {
+    renderFor(ACCOUNT_A);
+    expect(useGroupKeyWaitingNotifications).toHaveBeenLastCalledWith(ACCOUNT_A);
   });
 });

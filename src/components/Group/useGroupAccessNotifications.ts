@@ -26,6 +26,7 @@ import { isHubBeingViewed } from '../../utils/reticulumDmNotifications';
 import LogoSelected from '../../assets/svgs/LogoSelected.svg';
 import qortPng from '../../assets/qort.png';
 import { displayName, groupNameFromCore, readCore } from './groupAccessCore';
+import { tellGroupKeyWaitingNote } from './useGroupKeyWaitingNotifications';
 
 /** How often an admin's Hub reads the join requests of its groups. */
 export const JOIN_REQUEST_POLL_INTERVAL_MS = 3 * 60_000;
@@ -365,6 +366,11 @@ export function useGroupAccessNotifications(myAddress: string | undefined) {
             (row) => row?.address === requester && row?.isMember === true
           );
         if (!isMember) return;
+        // Where this Hub watches the group for members waiting for the key,
+        // its one entry for the group names them (with a pop-up for the
+        // note): no entry of their own.
+        if (await tellGroupKeyWaitingNote(address, groupId, requester)) return;
+        if (!alive()) return;
         const [groupName, name] = await Promise.all([
           groupNames.get(groupId) ?? groupNameFromCore(groupId),
           displayName(requester),
