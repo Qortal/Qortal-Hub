@@ -34,6 +34,10 @@ type ValidatorInternals = {
     groupId: number,
     address: unknown
   ): Promise<string>;
+  isValidatedGroupJoiner(
+    groupId: number,
+    address: unknown
+  ): Promise<boolean | null>;
 };
 
 function makeManager() {
@@ -43,6 +47,7 @@ function makeManager() {
     // `localGroupIds` shortcut taken when no validator is configured.
     validateGroupMember: async () => true,
     validateGroupAdmin: async () => false,
+    validateGroupJoinRequest: async () => true,
   });
 }
 
@@ -111,6 +116,30 @@ describe('Reticulum chat address validators', () => {
       await expect(
         internals(manager).getValidatedGroupAdminStatus(716, value)
       ).resolves.toBe('not_admin');
+    }
+    cleanup();
+  });
+
+  it('isValidatedGroupJoiner returns false for an undefined or non-string address', async () => {
+    const manager = makeManager();
+    MANAGED.push(manager);
+
+    for (const value of [undefined, null, 42, {}, [], '', '   ']) {
+      await expect(
+        internals(manager).isValidatedGroupJoiner(716, value)
+      ).resolves.toBe(false);
+    }
+    cleanup();
+  });
+
+  it('isValidatedGroupJoiner returns false for an invalid group id', async () => {
+    const manager = makeManager();
+    MANAGED.push(manager);
+
+    for (const groupId of [0, -1, 1.5, Number.NaN]) {
+      await expect(
+        internals(manager).isValidatedGroupJoiner(groupId, undefined)
+      ).resolves.toBe(false);
     }
     cleanup();
   });

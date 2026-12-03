@@ -41,6 +41,11 @@ export interface GroupNotificationStore {
   /** Group-only setting: hide muted channels in the UI. Not per-channel. */
   hideMutedChannels?: boolean;
   /**
+   * Group-only setting, for its owner and admins: whether join requests and
+   * members waiting for the group key notify. Unset means on.
+   */
+  notifyOnAccessRequests?: boolean;
+  /**
    * Set once the legacy settings for this group have been migrated.
    *
    * This is a marker of *having migrated*, not of holding data. Without it the
@@ -198,6 +203,9 @@ export async function getGroupNotificationStore(
     globalVersion: store.globalVersion,
     notifyOnWelcomePosts: store.notifyOnWelcomePosts,
     hideMutedChannels: store.hideMutedChannels,
+    ...(typeof store.notifyOnAccessRequests === 'boolean'
+      ? { notifyOnAccessRequests: store.notifyOnAccessRequests }
+      : {}),
     // Must be carried through. This reader rebuilds the store from a fixed set
     // of fields, so a marker it does not name is dropped on every read and the
     // migration can never see that a group was already migrated. Adding the
@@ -1055,6 +1063,23 @@ export async function setHideMutedChannels(
   await setGroupNotificationStore(groupId, store);
 }
 
+/** Whether join and group-key requests for this group notify (default on). */
+export async function getNotifyOnAccessRequests(
+  groupId: string | number
+): Promise<boolean> {
+  const store = await getGroupNotificationStore(groupId);
+  return store.notifyOnAccessRequests !== false;
+}
+
+export async function setNotifyOnAccessRequests(
+  groupId: string | number,
+  value: boolean
+): Promise<void> {
+  const store = await getGroupNotificationStore(groupId);
+  store.notifyOnAccessRequests = value;
+  await setGroupNotificationStore(groupId, store);
+}
+
 // ---------------------------------------------------------------------------
 // Migration from the legacy nested model
 // ---------------------------------------------------------------------------
@@ -1312,6 +1337,11 @@ export async function migrateNotificationSettings(
     }
     if (legacy?.notifyOnWelcomePosts !== undefined) {
       store.notifyOnWelcomePosts = legacy.notifyOnWelcomePosts;
+    }
+    // Not a legacy setting: a choice made in this build, before this group's
+    // pass ran. The rewrite keeps it.
+    if (typeof existing.notifyOnAccessRequests === 'boolean') {
+      store.notifyOnAccessRequests = existing.notifyOnAccessRequests;
     }
 
     const legacyGroupMute =

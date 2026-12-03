@@ -1238,6 +1238,25 @@ declare global {
         cb: (payload: { groupId: number; eventId?: string }) => void
       ) => () => void;
       onCalendarReminderDue: (cb: (payload: unknown) => void) => () => void;
+      /** "Notify the admins": `j` = a join request waits, `r` = waiting for the key. */
+      sendGroupAccessPing?: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) => Promise<
+        | { ok: true; reachedAdmins: number; routed: boolean }
+        | {
+            ok: false;
+            reason:
+              | 'invalid'
+              | 'not-ready'
+              | 'signing-failed'
+              | 'cooldown'
+              | 'unsent';
+            retryAfterMs?: number;
+          }
+      >;
+      onGroupAccessRequest?: (cb: (payload: unknown) => void) => () => void;
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => () => void;
       onDirectCallHistory: (
         cb: (payload: { record: unknown }) => void

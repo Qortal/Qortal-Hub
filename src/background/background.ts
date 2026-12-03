@@ -146,6 +146,7 @@ import {
   userInfoCase,
   validApiCase,
   validateGroupAdminsCase,
+  validateGroupJoinRequestsCase,
   validateGroupMembersCase,
   versionCase,
   voteOnPollCase,
@@ -2770,6 +2771,9 @@ function setupMessageListener() {
         break;
       case 'validateGroupAdmins':
         validateGroupAdminsCase(request, event);
+        break;
+      case 'validateGroupJoinRequests':
+        validateGroupJoinRequestsCase(request, event);
         break;
       case 'name':
         nameCase(request, event);

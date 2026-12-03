@@ -27,6 +27,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoSizer, List } from 'react-virtualized';
 import { QORTAL_APP_CONTEXT, getBaseApiReact } from '../../App';
 import { LoadingButton } from '@mui/lab';
+import { JoinRequestNotifyAdmins } from './NotifyAdminsButton';
 import { getFee } from '../../background/background.ts';
 import LockIcon from '@mui/icons-material/Lock';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
@@ -1414,6 +1415,14 @@ export const AddGroupList = ({
                       ? t('group:find_groups.action_join_group')
                       : t('group:find_groups.action_apply_to_join')}
               </LoadingButton>
+              {!isSelectedGroupJoined &&
+                !isSelectedGroupOpen &&
+                Number(selectedGroup?.groupId) > 0 && (
+                  <JoinRequestNotifyAdmins
+                    groupId={Number(selectedGroup.groupId)}
+                    groupName={selectedGroup?.groupName ?? ''}
+                  />
+                )}
             </Box>
           </DialogContent>
         )}

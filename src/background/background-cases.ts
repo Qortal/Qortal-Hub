@@ -79,6 +79,7 @@ import { createTransaction } from '../transactions/transactions';
 import { getData, storeData } from '../utils/chromeStorage';
 import publicKeyToAddress from '../utils/generateWallet/publicKeyToAddress';
 import { getWalletErrorMessage } from '../utils/walletErrorMessages.ts';
+import { fetchGroupJoinRequestValidationRows } from './groupJoinRequestValidation';
 import {
   assertAllowedPresenceSigningPayload,
   assertAllowedReticulumSigningPayload,
@@ -306,6 +307,46 @@ export async function validateGroupMembersCase(request, event) {
       {
         requestId: request.requestId,
         action: 'validateGroupMembers',
+        error: error?.message,
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  }
+}
+
+export async function validateGroupJoinRequestsCase(request, event) {
+  try {
+    const groupId = Number(request?.payload?.groupId);
+    const addresses = Array.isArray(request?.payload?.addresses)
+      ? request.payload.addresses
+          .map((address) => (typeof address === 'string' ? address.trim() : ''))
+          .filter(Boolean)
+      : [];
+    if (!Number.isInteger(groupId) || groupId <= 0 || addresses.length === 0) {
+      throw new Error('Invalid groupId or addresses');
+    }
+    // Like admin checks, this stays on the user's selected Core: an admin is
+    // shown someone's note only when their own Core lists the request.
+    const rows = await fetchGroupJoinRequestValidationRows(
+      await getBaseApi(),
+      groupId,
+      addresses
+    );
+    event.source.postMessage(
+      {
+        requestId: request.requestId,
+        action: 'validateGroupJoinRequests',
+        payload: rows,
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  } catch (error) {
+    event.source.postMessage(
+      {
+        requestId: request.requestId,
+        action: 'validateGroupJoinRequests',
         error: error?.message,
         type: 'backgroundMessageResponse',
       },
