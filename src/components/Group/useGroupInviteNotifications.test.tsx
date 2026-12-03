@@ -157,7 +157,8 @@ beforeEach(() => {
       }
       const group = path.match(/^\/groups\/(\d+)$/);
       if (group) return respond({ groupName: `Group ${group[1]}` });
-      if (path.startsWith('/names/primary/')) return respond({ name: 'Alice' });
+      if (path.startsWith('/names/primary/'))
+        return respond({ name: 'Group-Admin' });
       return respond({ error: 'not found' }, false);
     })
   );
@@ -187,7 +188,7 @@ describe('group invites, for the account invited', () => {
     openInvites.push(7);
     await poll();
     expect(bellTexts()).toEqual([
-      'group:access_requests.invited_you|Alice|Group 7',
+      'group:access_requests.invited_you|Group-Admin|Group 7',
     ]);
     expect(inApp()[0].data).toMatchObject({
       groupId: 7,
@@ -213,7 +214,7 @@ describe('group invites, for the account invited', () => {
     renderHook(() => useGroupInviteNotifications(ME));
     await flush();
     expect(bellTexts()).toEqual([
-      'group:access_requests.invited_you|Alice|Group 7',
+      'group:access_requests.invited_you|Group-Admin|Group 7',
     ]);
   });
 
@@ -226,7 +227,7 @@ describe('group invites, for the account invited', () => {
     renderHook(() => useGroupInviteNotifications(ME));
     await flush();
     expect(bellTexts()).toEqual([
-      'group:access_requests.accepted_your_request|Alice|Group 7',
+      'group:access_requests.accepted_your_request|Group-Admin|Group 7',
     ]);
     expect(inApp()[0].data).toMatchObject({ qChatJoinAccepted: true });
     expect(osCalls()[0][1]).toBe(
@@ -272,7 +273,7 @@ describe('group invites, for the account invited', () => {
     renderHook(() => useGroupInviteNotifications(ME));
     await flush();
     expect(bellTexts()).toEqual([
-      'group:access_requests.invited_you|Alice|Group 8',
+      'group:access_requests.invited_you|Group-Admin|Group 8',
     ]);
   });
 
@@ -287,8 +288,8 @@ describe('group invites, for the account invited', () => {
     renderHook(() => useGroupInviteNotifications(ME));
     await flush();
     expect(bellTexts()).toEqual([
-      'group:access_requests.invited_you|Alice|Group 8',
-      'group:access_requests.invited_you|Alice|Group 7',
+      'group:access_requests.invited_you|Group-Admin|Group 8',
+      'group:access_requests.invited_you|Group-Admin|Group 7',
     ]);
     expect(osCalls()).toHaveLength(2);
     expect(
@@ -309,7 +310,7 @@ describe('group invites, for the account invited', () => {
     failInviteRead = false;
     await poll();
     expect(bellTexts()).toEqual([
-      'group:access_requests.invited_you|Alice|Group 7',
+      'group:access_requests.invited_you|Group-Admin|Group 7',
     ]);
   });
 
@@ -326,7 +327,7 @@ describe('group invites, for the account invited', () => {
     failMembersRead = false;
     await poll();
     expect(bellTexts()).toEqual([
-      'group:access_requests.accepted_your_request|Alice|Group 7',
+      'group:access_requests.accepted_your_request|Group-Admin|Group 7',
     ]);
   });
 

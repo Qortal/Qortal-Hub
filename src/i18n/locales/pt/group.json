@@ -4,11 +4,11 @@
   "3_groups": "3. Grupos Qortal",
   "4_obtain_qort": "4. Obtendo QORTs",
   "access_requests": {
-    "accepted_your_request": "{{name}} aceitou o seu pedido para entrar em {{group}}",
+    "accepted_your_request": "{{name}} aceitou seu pedido para entrar em {{group}}",
     "asked_while_away": "{{name}} pediu para entrar em {{group}} enquanto você estava fora",
     "asks_to_join": "{{name}} pede para entrar em {{group}}",
     "invite_title": "Convite para um grupo",
-    "invited_you": "{{name}} convidou-o para entrar em {{group}}",
+    "invited_you": "{{name}} convidou você para entrar em {{group}}",
     "join_request_title": "Pedido de entrada",
     "key_request_title": "Pedido da chave do grupo",
     "key_waiting_name_and_others_one": "{{name}} e mais {{count}} membro estão esperando a chave do grupo em {{group}}",
@@ -24,7 +24,7 @@
     "many_ask_to_join_other": "{{count}} pessoas pedem para entrar em {{group}}",
     "many_asked_while_away_one": "{{count}} pessoa pediu para entrar em {{group}} enquanto você estava fora",
     "many_asked_while_away_other": "{{count}} pessoas pediram para entrar em {{group}} enquanto você estava fora",
-    "request_accepted_title": "Pedido de entrada aceite",
+    "request_accepted_title": "Pedido de entrada aceito",
     "waiting_for_key": "{{name}} está esperando a chave do grupo em {{group}}. Você pode criar uma nova chave no painel de administração do grupo."
   },
   "action": {
