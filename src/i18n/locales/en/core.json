@@ -26,7 +26,7 @@
   },
   "account_names": {
     "apps_note": "Q-Apps that ask Hub for your name get the one chosen here. Anyone can see that these names belong to one account.",
-    "apps_use_earlier_name": "Some open Q-Apps still use the name you had chosen before.",
+    "apps_use_other_name": "Some open Q-Apps don't use your current name yet.",
     "list": "your names",
     "load_failed": "Couldn't load your names.",
     "no_match": "No name matches your search.",

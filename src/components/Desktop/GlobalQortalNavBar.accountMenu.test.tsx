@@ -326,13 +326,30 @@ describe('Account panel: names', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Second/ }));
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Some open Q-Apps still use the name you had chosen before.'
+      "Some open Q-Apps don't use your current name yet."
     );
     fireEvent.click(screen.getByRole('button', { name: 'Reload them' }));
     document.removeEventListener('refreshApp', onRefresh);
 
     expect(refreshed).toEqual([{ tabId: 't1' }]);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('offers to reload a Q-App that signed in before the account had a name', async () => {
+    // The app signed in while the account had no name yet.
+    await nameForApp(ADDRESS, {
+      ownAddress: ADDRESS,
+      primaryNameOf: async () => '',
+      nameOwnerOf: async () => null,
+      tabId: 't1',
+    });
+    // Then the account registered its first name: nothing was ever chosen.
+    renderMenu({ openTabIds: ['t1'] });
+    openPanel();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "Some open Q-Apps don't use your current name yet."
+    );
+    expect(localStorage.getItem(`chosen-name-v1:${ADDRESS}`)).toBeNull();
   });
 
   it('offers to reload the Q-Apps outside the tab strip given an earlier name', async () => {
@@ -361,7 +378,7 @@ describe('Account panel: names', () => {
       fireEvent.click(screen.getByRole('button', { name: /^Second/ }));
 
       expect(await screen.findByRole('status')).toHaveTextContent(
-        'Some open Q-Apps still use the name you had chosen before.'
+        "Some open Q-Apps don't use your current name yet."
       );
       fireEvent.click(screen.getByRole('button', { name: 'Reload them' }));
       expect(reloadQManager).toHaveBeenCalledTimes(1);

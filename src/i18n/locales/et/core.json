@@ -26,7 +26,7 @@
   },
   "account_names": {
     "apps_note": "Q-Apid, mis küsivad Hubilt sinu nime, saavad siin valitud nime. Igaüks näeb, et need nimed kuuluvad ühele kontole.",
-    "apps_use_earlier_name": "Mõned avatud Q-Apid kasutavad veel varem valitud nime.",
+    "apps_use_other_name": "Mõned avatud Q-Apid ei kasuta veel sinu praegust nime.",
     "list": "sinu nimed",
     "load_failed": "Sinu nimesid ei õnnestunud laadida.",
     "no_match": "Ükski nimi ei vasta otsingule.",

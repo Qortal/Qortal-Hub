@@ -26,7 +26,7 @@
   },
   "account_names": {
     "apps_note": "As Q-Apps que pedem o seu nome ao Hub recebem o escolhido aqui. Qualquer pessoa pode ver que estes nomes pertencem a uma mesma conta.",
-    "apps_use_earlier_name": "Algumas Q-Apps abertas ainda usam o nome escolhido antes.",
+    "apps_use_other_name": "Algumas Q-Apps abertas ainda não usam o seu nome atual.",
     "list": "os seus nomes",
     "load_failed": "Não foi possível carregar os seus nomes.",
     "no_match": "Nenhum nome corresponde à sua pesquisa.",

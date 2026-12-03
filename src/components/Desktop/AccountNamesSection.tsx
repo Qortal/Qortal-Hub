@@ -403,7 +403,7 @@ export function AccountNamesSection({
           }}
         >
           <Typography sx={{ flex: 1, fontSize: 12, lineHeight: 1.35 }}>
-            {t('core:account_names.apps_use_earlier_name')}
+            {t('core:account_names.apps_use_other_name')}
           </Typography>
           <Button
             size="small"
