@@ -135,8 +135,8 @@ NODE
 
 npm run bundle:reticulum
 
-# The Video publisher's ffmpeg and ffprobe, always built here, against this
-# image's glibc (a copy built on the host may need a newer one), with the
+# The Video publisher's ffmpeg and ffprobe, always built here (static, with
+# this image's glibc and zlib inside, named in their NOTICE.txt), with the
 # image's nasm, pkg-config, cmake, meson, ninja and zlib. --release stops
 # when the AV1 parts can't be built.
 echo "Building ffmpeg for Linux ${BUILD_ARCH}…"

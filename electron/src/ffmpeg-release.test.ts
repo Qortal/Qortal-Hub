@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,8 +13,10 @@ import {
   ffmpegTargetsFor,
   hostTarget,
   isFolderCurrent,
+  isStaticElf,
   recipeOf,
 } from '../scripts/ffmpeg-release.mjs';
+import { staticFlagsFor } from '../scripts/build-ffmpeg.mjs';
 
 describe('the ffmpeg folders a package carries', () => {
   it('is the platform of the package', () => {
@@ -169,4 +177,83 @@ describe('a folder built earlier', () => {
     expect(recipeOf('one\r\ntwo\r\n')).toBe(recipeOf('one\ntwo\n'));
     expect(recipeOf('one\ntwo\n')).not.toBe(recipeOf('one\ntwo!\n'));
   });
+});
+
+describe('how the programs are built', () => {
+  it('statically on Linux, so they start whatever the glibc of the PC', () => {
+    for (const target of ['linux-x64', 'linux-arm64']) {
+      expect(staticFlagsFor(target)).toContain('--extra-ldflags=-static');
+    }
+  });
+
+  it("without iconv on Linux, whose static glibc would load the PC's own modules", () => {
+    for (const target of ['linux-x64', 'linux-arm64']) {
+      expect(staticFlagsFor(target)).toContain('--disable-iconv');
+    }
+  });
+
+  it("leaves macOS's and Windows' to their own flags", () => {
+    for (const target of ['darwin-x64', 'darwin-arm64', 'win-x64']) {
+      expect(staticFlagsFor(target)).toEqual([]);
+    }
+  });
+
+  it('is part of the recipe, so a folder built with other flags is built again', () => {
+    const script = readFileSync(
+      path.resolve(__dirname, '..', 'scripts', 'build-ffmpeg.mjs'),
+      'utf8'
+    );
+    expect(script).toContain('export function staticFlagsFor(');
+    expect(
+      recipeOf(script.replace('--disable-iconv', '--enable-iconv'))
+    ).not.toBe(recipeOf(script));
+  });
+});
+
+/** A 64-bit little-endian ELF header and program headers of these types. */
+function elfWith(types: number[]): Buffer {
+  const entrySize = 56;
+  const buffer = Buffer.alloc(64 + entrySize * types.length);
+  buffer.writeUInt32BE(0x7f454c46, 0);
+  buffer[4] = 2;
+  buffer[5] = 1;
+  buffer.writeBigUInt64LE(64n, 0x20);
+  buffer.writeUInt16LE(entrySize, 0x36);
+  buffer.writeUInt16LE(types.length, 0x38);
+  types.forEach((type, index) => {
+    buffer.writeUInt32LE(type, 64 + index * entrySize);
+  });
+  return buffer;
+}
+
+describe('a Linux program the build made', () => {
+  const PT_LOAD = 1;
+  const PT_DYNAMIC = 2;
+  const PT_INTERP = 3;
+
+  it('is static without a loader, also as a static PIE', () => {
+    expect(isStaticElf(elfWith([PT_LOAD, PT_LOAD]))).toBe(true);
+    expect(isStaticElf(elfWith([PT_LOAD, PT_DYNAMIC]))).toBe(true);
+  });
+
+  it('is not static when it names a loader', () => {
+    expect(isStaticElf(elfWith([PT_LOAD, PT_INTERP, PT_DYNAMIC]))).toBe(false);
+  });
+
+  it('is not static when it is not a whole 64-bit little-endian ELF', () => {
+    expect(isStaticElf(Buffer.from('#!/bin/sh\n'))).toBe(false);
+    expect(isStaticElf(elfWith([]))).toBe(false);
+    const big = elfWith([PT_LOAD]);
+    big[5] = 2;
+    expect(isStaticElf(big)).toBe(false);
+    const cut = elfWith([PT_LOAD, PT_LOAD]);
+    expect(isStaticElf(cut.subarray(0, cut.length - 10))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'linux')(
+    'is not static when it is a dynamic program, as node is',
+    () => {
+      expect(isStaticElf(readFileSync(process.execPath))).toBe(false);
+    }
+  );
 });

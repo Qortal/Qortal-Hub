@@ -16,6 +16,8 @@
  * BUILD_INFO.json (versions, hashes, configure line) go next to the
  * binaries, in resources/ffmpeg/<platform>-<arch>/. No path of the machine
  * that built it is written into them (configure's paths are relative).
+ * Linux's are linked statically (glibc, zlib and libgcc inside, named in
+ * NOTICE.txt), so they start on any Linux whatever its glibc.
  *
  *   node scripts/build-ffmpeg.mjs [--target linux-x64|linux-arm64|win-x64|
  *     darwin-x64|darwin-arm64] [--release] [--if-needed] [--work <dir>]
@@ -40,6 +42,7 @@ import {
   canBuildHere,
   hostTarget,
   isFolderCurrent,
+  isStaticElf,
   recipeOf,
 } from './ffmpeg-release.mjs';
 
@@ -227,6 +230,51 @@ function unpack(archive, buildDir) {
     throw new Error(`Could not find the unpacked ${archive}`);
   }
   return path.join(buildDir, added[0]);
+}
+
+/**
+ * The configure flags that make a target's programs static. Linux's are
+ * linked with -static (glibc, libm, zlib and libgcc inside), so they start
+ * on any Linux of their processor whatever its glibc: built on a new
+ * distribution, they'd otherwise need its glibc, and Home would show no
+ * Video publisher on older ones. iconv stays out: a static glibc's iconv
+ * loads the PC's own gconv modules, which crash it when that glibc differs
+ * (the MPEG-TS reader converts service names with it; Hub reads subtitle
+ * encodings itself). Here, not in ffmpeg-release.mjs, so the recipe covers
+ * them. Windows' cross build adds its own static flag; macOS can't link
+ * statically and targets macOS 11 instead.
+ */
+export function staticFlagsFor(target) {
+  return target.startsWith('linux-')
+    ? ['--disable-iconv', '--extra-ldflags=-static']
+    : [];
+}
+
+/**
+ * What a static Linux build takes in, for its NOTICE: the glibc version
+ * (getconf), zlib's (the compiler's zlib.h), and on Debian or Ubuntu the
+ * exact packages (dpkg-query), whose source is what the LGPL asks to go
+ * with the programs: a distribution's glibc carries its own patches.
+ * 'unknown' / null when one can't be read.
+ */
+function linkedLibraryVersions(env) {
+  const read = (command, args, input) =>
+    String(
+      spawnSync(command, args, { encoding: 'utf8', env, input }).stdout || ''
+    ).trim();
+  const packageVersion = (name) =>
+    read('dpkg-query', ['-W', '-f=${Version}', name]) || null;
+  return {
+    glibc:
+      /^glibc\s+(\S+)/.exec(read('getconf', ['GNU_LIBC_VERSION']))?.[1] ||
+      'unknown',
+    glibcPackage: packageVersion('libc6-dev'),
+    zlib:
+      /#define ZLIB_VERSION "([^"]+)"/.exec(
+        read('cc', ['-E', '-dM', '-include', 'zlib.h', '-x', 'c', '-'], '')
+      )?.[1] || 'unknown',
+    zlibPackage: packageVersion('zlib1g-dev'),
+  };
 }
 
 function freshUnpack(archive, buildDir) {
@@ -490,9 +538,7 @@ async function main() {
   if (withDav1d) configure.push('--enable-libdav1d');
   // MKV's compressed headers and PNG need zlib on every platform.
   configure.push('--enable-zlib');
-  if (platform === 'linux') {
-    configure.push('--extra-ldflags=-static-libgcc');
-  }
+  configure.push(...staticFlagsFor(target));
   if (cross) {
     configure.push(
       '--target-os=mingw32',
@@ -539,9 +585,7 @@ async function main() {
     '--enable-zlib',
   ];
   if (withDav1d) probeConfigure.push('--enable-libdav1d');
-  if (platform === 'linux') {
-    probeConfigure.push('--extra-ldflags=-static-libgcc');
-  }
+  probeConfigure.push(...staticFlagsFor(target));
   if (cross) {
     probeConfigure.push(
       '--target-os=mingw32',
@@ -576,7 +620,15 @@ async function main() {
     fs.chmodSync(out, 0o755);
     const strip = cross ? `${cross}strip` : 'strip';
     spawnSync(strip, [out], { stdio: 'inherit' });
+    if (platform === 'linux' && !isStaticElf(fs.readFileSync(out))) {
+      throw new Error(
+        `${program} for ${target} needs a loader: it would start only on ` +
+          'a Linux with this glibc or a newer one.'
+      );
+    }
   }
+  // What the Linux programs carry from the build machine (statically).
+  const linkedIn = platform === 'linux' ? linkedLibraryVersions(env) : null;
   // Each part's licence goes beside the programs (a missing one stops the
   // build), with a NOTICE.txt saying what they are and where the source is.
   const svtDir = path.join(buildDir, `SVT-AV1-v${SOURCES.svtav1.version}`);
@@ -647,6 +699,29 @@ async function main() {
             "runtime, from the build machine's mingw-w64 packages.",
           ]
         : []),
+      ...(linkedIn
+        ? [
+            '',
+            "Also linked in, statically, from the build machine's packages:",
+            `- the GNU C Library ${linkedIn.glibc} (libc and libm)` +
+              (linkedIn.glibcPackage
+                ? `, package libc6-dev ${linkedIn.glibcPackage}:`
+                : ':'),
+            '  LGPL-2.1-or-later, the licence text in ffmpeg-COPYING.LGPLv2.1.',
+            linkedIn.glibcPackage
+              ? `  Source: that package's (apt-get source glibc=${linkedIn.glibcPackage}),`
+              : `  Source: glibc-${linkedIn.glibc} and the distribution's changes,`,
+            '  to be passed on with these programs.',
+            `- zlib ${linkedIn.zlib}` +
+              (linkedIn.zlibPackage
+                ? ` (zlib1g-dev ${linkedIn.zlibPackage})`
+                : '') +
+              ': zlib licence.',
+            '- libgcc: GPL-3.0 with the GCC Runtime Library Exception.',
+            'To link them with other versions, build again with',
+            'build-ffmpeg.mjs.',
+          ]
+        : []),
       '',
     ].join('\n')
   );
@@ -664,6 +739,7 @@ async function main() {
         ),
         configure,
         ffprobeConfigure: probeConfigure,
+        ...(linkedIn ? { linkedIn } : {}),
       },
       null,
       2

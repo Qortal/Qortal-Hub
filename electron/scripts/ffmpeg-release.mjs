@@ -74,6 +74,37 @@ export const programName = (target, program) =>
   target.startsWith('win-') ? `${program}.exe` : program;
 
 /**
+ * Whether an ELF program starts without a loader: no PT_INTERP program
+ * header. Only 64-bit little-endian ELF (the Linux targets) is read;
+ * anything else counts as not static.
+ */
+export function isStaticElf(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (data.length < 64) return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (view.getUint32(0) !== 0x7f454c46) return false;
+  // ELFCLASS64, little-endian.
+  if (data[4] !== 2 || data[5] !== 1) return false;
+  const tableAt = Number(view.getBigUint64(0x20, true));
+  const entrySize = view.getUint16(0x36, true);
+  const entries = view.getUint16(0x38, true);
+  if (
+    entries === 0 ||
+    entrySize < 4 ||
+    tableAt + entrySize * entries > data.length
+  ) {
+    return false;
+  }
+  const PT_INTERP = 3;
+  for (let index = 0; index < entries; index += 1) {
+    if (view.getUint32(tableAt + index * entrySize, true) === PT_INTERP) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Whether resources/ffmpeg/<target> holds both programs, built by this
  * recipe (its BUILD_INFO.json says so). With `release`, also with every
  * part a package carries (SVT-AV1, Opus and dav1d): one built without AV1

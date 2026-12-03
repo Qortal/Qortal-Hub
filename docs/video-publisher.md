@@ -31,10 +31,10 @@ there: `VideoToolService.hasBinaries`, passed to the preload as
 checksummed sources: SVT-AV1 2.3.0 (the only video writer; cmake from
 `uv`), libopus 1.6.1 (the Opus writer: ffmpeg's own is experimental) and
 dav1d 1.5.1 (AV1 reading; meson/ninja from `uv`). The AAC writer stays for
-sound saved as M4A. ffmpeg (readers, the writers, filters) is 24.7 MB;
-ffprobe is built apart, from its own copy of the source with readers only
-(no writers, filters or swscale), 12.8 MB (from the same build it would
-carry every encoder): 37.5 MB per platform in all. No path of the build
+sound saved as M4A. ffmpeg (readers, the writers, filters) is 25.5 MB on
+linux-x64; ffprobe is built apart, from its own copy of the source with
+readers only (no writers, filters or swscale), 13.8 MB (from the same build
+it would carry every encoder): 39.3 MB in all. No path of the build
 machine is written into them: configure gets relative `-I`/`-L` paths and a
 placeholder prefix (ffmpeg keeps its configure line, `-buildconf`), and
 SVT-AV1 and libopus are compiled with `-ffile-prefix-map` (their messages
@@ -46,14 +46,27 @@ hash, `recipe`) go beside them. A part's licence that can't be copied stops
 the build, and so does a missing cmake (without SVT-AV1 nothing could be
 converted).
 
+On Linux both programs are linked statically (glibc, libm, zlib and libgcc
+inside), so they start on any Linux of their processor whatever its glibc,
+also when they were built on a new distribution: linked dynamically there,
+they'd need its glibc, and on an older Linux Home would show no Video
+publisher. iconv is left out (`--disable-iconv`): a static glibc's iconv
+loads the PC's own gconv modules, and those crash it when that glibc
+differs; ffmpeg used it only for MPEG-TS service names (Hub reads subtitle
+encodings itself), so a .ts with them would otherwise fail on most PCs. The
+flags are in `staticFlagsFor`, in build-ffmpeg.mjs so the recipe covers
+them. The build stops if one still names a loader (`isStaticElf`), and
+NOTICE.txt and BUILD_INFO.json (`linkedIn`) say which glibc and zlib went
+in, with their Debian/Ubuntu package versions.
+
 #### In release builds
 
 `resources/ffmpeg/*/` is git-ignored: the packaging scripts make it.
 
 - `electron:make-lin-docker` (and `-appimage`, `make-arm-docker`) builds it
-  inside the Debian 11 image every time (its glibc, checked against the
-  2.31 baseline like better-sqlite3), with `--release`: no AV1 reading, no
-  package. The image has the tools (nasm, pkg-config, cmake, meson, ninja).
+  inside the Debian 11 image every time, with `--release`: no AV1 reading,
+  no package. The 2.31 glibc baseline check (as for better-sqlite3) finds no
+  glibc symbols in it, as it's static. The image has the tools (nasm, pkg-config, cmake, meson, ninja).
   Under QEMU (arm64 from an x64 host) the build takes much longer.
 - `electron:make-*` (`run-electron-package.mjs`) builds each folder the
   package carries (`ffmpegTargetsFor`: the platform's, both processors' for
@@ -77,12 +90,18 @@ converted).
   reading, is built again.
 - macOS builds target macOS 11 (`MACOSX_DEPLOYMENT_TARGET`), so a build
   made on a newer Mac still starts on older ones.
-- Only linux-x64 has been built and run so far (here, against a new glibc,
-  and in test builds); the Docker, arm64, Windows and macOS builds haven't
-  been tried.
+- Only linux-x64 has been built and run so far (here, statically, and in
+  test builds); the Docker, arm64, Windows and macOS builds haven't been
+  tried.
 - The licences: nothing GPL-only is built in (no `--enable-gpl`), so the
   two programs are LGPL-2.1-or-later; SVT-AV1 is BSD-3-Clause-Clear with
-  the AOMedia patent licence, libopus BSD-3-Clause, dav1d BSD-2-Clause. Hub
+  the AOMedia patent licence, libopus BSD-3-Clause, dav1d BSD-2-Clause. On
+  Linux, glibc (LGPL-2.1-or-later), zlib (zlib licence) and libgcc (GPL-3.0
+  with the GCC Runtime Library Exception) are linked in too; building again
+  with the script links other versions of them. The LGPL asks for that
+  glibc's own source with the programs: NOTICE.txt names the package
+  (`apt-get source glibc=<version>` on Debian/Ubuntu), and a release can
+  attach it with the other archives. Hub
   runs them as separate programs. Their source is the pinned archives (URLs and SHA-256 in
   BUILD_INFO.json and NOTICE.txt) plus this script; a release can attach
   those archives (kept in the build folder's `src/`) to be sure they stay
