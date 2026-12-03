@@ -737,6 +737,64 @@ describe("a private group's keys in Reticulum chat", () => {
       await waitFor(() => expect(adminGroupReads()).toBe(readsBefore + 1));
     });
 
+    it('never lets an older read of them overwrite the answer of a newer one', async () => {
+      type Ask = { groupId: number; account: string };
+      const subscribed: { listener: ((ask: Ask) => void) | null } = {
+        listener: null,
+      };
+      const memberships: unknown[] = [];
+      main({
+        setLocalGroupMemberships: async (list: unknown) => {
+          memberships.push(list);
+          return { success: true };
+        },
+        onAdminGroupsStale: (listener: (ask: Ask) => void) => {
+          subscribed.listener = listener;
+          return () => {
+            subscribed.listener = null;
+          };
+        },
+      });
+      await openPrivateGroup();
+      await waitFor(() => expect(subscribed.listener).toBeTruthy());
+      // Two reads in flight: the older one is answered last.
+      const answers: Array<(groups: unknown[]) => void> = [];
+      const answer = global.fetch;
+      global.fetch = vi.fn(async (url: string) =>
+        String(url).includes('?adminOnly=true')
+          ? new Promise<Response>((resolve) => {
+              answers.push((groups) =>
+                resolve(new Response(JSON.stringify(groups)))
+              );
+            })
+          : answer(url)
+      ) as unknown as typeof fetch;
+      act(() => subscribed.listener?.({ groupId: GROUP, account: ME }));
+      await waitFor(() => expect(answers).toHaveLength(1));
+      const realNow = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000);
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(answers).toHaveLength(2));
+      const newer = [{ groupId: GROUP, groupName: 'Five' }];
+      await act(async () => {
+        answers[1](newer);
+      });
+      await waitFor(() =>
+        expect(memberships[memberships.length - 1]).toEqual([
+          expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+        ])
+      );
+      await act(async () => {
+        answers[0]([]);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(memberships[memberships.length - 1]).toEqual([
+        expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+      ]);
+    });
+
     it("doesn't read them for an account no longer signed in when the group's admin list comes late", async () => {
       let release: (admins: typeof adminsWithMe) => void = () => undefined;
       vi.mocked(getGroupAdmins).mockImplementation(

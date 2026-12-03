@@ -3758,10 +3758,15 @@ export const Group = ({
     }
   }, []);
 
+  // Reads of the account's admin groups can overlap: the answer of a read
+  // that started before one already applied is out of date and is ignored.
+  const adminGroupsReadStartedRef = useRef(0);
+  const adminGroupsReadAppliedRef = useRef(0);
   const getGroupsWhereIAmAMember = useCallback(
     async (_groups) => {
       if (!myAddress) return false;
       const requestedAddress = myAddress;
+      const readNumber = (adminGroupsReadStartedRef.current += 1);
       try {
         // Bound the fetch so a hanging Core/gateway cannot leave the admin list
         // permanently non-authoritative; the next periodic retry will succeed.
@@ -3781,6 +3786,8 @@ export const Group = ({
         }
         const data = await response.json();
         if (myAddressRef.current !== requestedAddress) return false;
+        if (readNumber < adminGroupsReadAppliedRef.current) return true;
+        adminGroupsReadAppliedRef.current = readNumber;
         const groupsAsAdmin = Array.isArray(data) ? data : (data?.groups ?? []);
         setMyGroupsWhereIAmAdmin((current) =>
           areKeysEqual(
@@ -3802,7 +3809,10 @@ export const Group = ({
         // (restart, syncing, brief unreachability) must not be treated as
         // "admin nowhere". Do NOT mark the list loaded, so the engine keeps the
         // admin status non-authoritative and asks Core instead of skipping.
-        if (myAddressRef.current === requestedAddress) {
+        if (
+          myAddressRef.current === requestedAddress &&
+          readNumber >= adminGroupsReadAppliedRef.current
+        ) {
           setReticulumAdminGroupsLoadedAddress('');
         }
         return false;
