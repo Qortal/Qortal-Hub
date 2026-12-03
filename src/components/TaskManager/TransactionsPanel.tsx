@@ -223,7 +223,7 @@ export function TransactionsPanel({
     return successor ? recordKey(successor) : null;
   })();
 
-  const section = (label: string, list: TaskRecord[]) =>
+  const section = (label: string, list: TaskRecord[], explorable = true) =>
     list.length === 0 ? null : (
       <Box component="section" sx={{ pb: 0.5 }}>
         <Typography
@@ -244,7 +244,11 @@ export function TransactionsPanel({
               now={now}
               read={read}
               record={record}
-              onExplore={signature ? () => seeInExplorer(signature) : undefined}
+              onExplore={
+                signature && explorable
+                  ? () => seeInExplorer(signature)
+                  : undefined
+              }
               onRetry={onRetry}
               onToggle={() =>
                 setOpen(
@@ -368,7 +372,8 @@ export function TransactionsPanel({
           </Typography>
         )}
         {section(t('core:tx_window.section.pending', cap), pending)}
-        {section(t('core:tx_window.section.dropped', cap), dropped)}
+        {/* The Explorer finds nothing for a send that never reached a block. */}
+        {section(t('core:tx_window.section.dropped', cap), dropped, false)}
         {section(t('core:tx_window.section.done', cap), done)}
       </Box>
     </Box>
@@ -383,7 +388,7 @@ interface TxRowProps {
   expanded: boolean;
   onToggle: () => void;
   onRetry: () => void;
-  /** Opens it in the Explorer: only a row with a signature has one. */
+  /** Opens it in the Explorer: only a row with a signature, not dropped, has one. */
   onExplore?: () => void;
 }
 

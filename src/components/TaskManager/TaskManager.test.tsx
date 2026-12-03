@@ -982,6 +982,27 @@ describe('a transaction Hub only knows as sent', () => {
     expect(doneOf(store)).toBe(true);
   });
 
+  it('offers See in Explorer on a dropped send no more, but still on one on its way', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {};
+    renderTasks([sent()]);
+    const dialog = openWindow();
+    expect(
+      within(dialog).getAllByRole('button', { name: 'See in Explorer' })
+    ).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SENT_DROPPED_AFTER_MS + SENT_CHECK_INTERVAL_MS
+      );
+    });
+    expect(
+      within(sectionOf(dialog, 'Dropped')).getByText(/Dropped by/)
+    ).toBeTruthy();
+    expect(
+      within(dialog).queryByRole('button', { name: 'See in Explorer' })
+    ).toBeNull();
+  });
+
   it('is filed apart from Done, never with the check mark, once the node dropped it', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = {};
