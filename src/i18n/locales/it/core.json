@@ -2004,7 +2004,6 @@
   "tx_window": {
     "bar": {
       "confirmed": "transazioni in corso: tutte confermate",
-      "failed": "transazioni in corso: una non è andata a buon fine",
       "pending": "transazioni in corso: in arrivo"
     },
     "copy_failed": "impossibile copiare",

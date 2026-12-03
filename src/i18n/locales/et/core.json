@@ -2004,7 +2004,6 @@
   "tx_window": {
     "bar": {
       "confirmed": "kestvad tehingud: kõik kinnitatud",
-      "failed": "kestvad tehingud: üks ei läinud läbi",
       "pending": "kestvad tehingud: teel"
     },
     "copy_failed": "kopeerimine ebaõnnestus",

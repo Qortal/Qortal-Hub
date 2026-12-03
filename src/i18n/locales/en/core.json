@@ -2004,7 +2004,6 @@
   "tx_window": {
     "bar": {
       "confirmed": "ongoing transactions: all confirmed",
-      "failed": "ongoing transactions: one didn't go through",
       "pending": "ongoing transactions: on their way"
     },
     "copy_failed": "couldn't copy",

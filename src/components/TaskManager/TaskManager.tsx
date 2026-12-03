@@ -490,7 +490,9 @@ export const TaskManager = ({
   const barLabel = t(
     barState === 'idle'
       ? 'core:message.generic.ongoing_transactions'
-      : `core:tx_window.bar.${barState}`,
+      : barState === 'failed'
+        ? 'core:tx_window.section.dropped'
+        : `core:tx_window.bar.${barState}`,
     { postProcess: 'capitalizeFirstChar' }
   );
   const barColor: Record<BarState, string | undefined> = {

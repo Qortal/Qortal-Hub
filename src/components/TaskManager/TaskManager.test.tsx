@@ -158,7 +158,7 @@ const renderTasks = (records: object[], theme: Theme = lightTheme) => {
 const openWindow = () => {
   if (!screen.queryByRole('dialog'))
     fireEvent.click(
-      screen.getByRole('button', { name: /^Ongoing transactions/ })
+      screen.getByRole('button', { name: /^(Ongoing transactions|Dropped$)/ })
     );
   return screen.getByRole('dialog', { name: 'Ongoing transactions' });
 };
@@ -171,7 +171,7 @@ const settle = () =>
 
 /** The bar's button, whatever its state says. */
 const barButton = () =>
-  screen.getByRole('button', { name: /^Ongoing transactions/ });
+  screen.getByRole('button', { name: /^(Ongoing transactions|Dropped$)/ });
 
 const closeWindow = async () => {
   fireEvent.click(
@@ -651,7 +651,7 @@ describe('more of the window', () => {
     renderTasks([nameRecord]);
     expect(
       screen
-        .getByRole('button', { name: /^Ongoing transactions/ })
+        .getByRole('button', { name: /^(Ongoing transactions|Dropped$)/ })
         .getAttribute('aria-haspopup')
     ).toBe('dialog');
   });
@@ -1168,9 +1168,7 @@ describe('the bar’s button', () => {
       );
     });
     expect(barButton().getAttribute('data-state')).toBe('failed');
-    expect(barButton().getAttribute('aria-label')).toBe(
-      "Ongoing transactions: one didn't go through"
-    );
+    expect(barButton().getAttribute('aria-label')).toBe('Dropped');
     expect(iconColor()).toBe(rgb(lightTheme.palette.error.main));
     openWindow();
     expect(barButton().getAttribute('data-state')).toBe('idle');

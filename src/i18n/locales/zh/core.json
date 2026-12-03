@@ -2004,7 +2004,6 @@
   "tx_window": {
     "bar": {
       "confirmed": "正在进行的交易：全部已确认",
-      "failed": "正在进行的交易：有一笔未成功",
       "pending": "正在进行的交易：处理中"
     },
     "copy_failed": "无法复制",

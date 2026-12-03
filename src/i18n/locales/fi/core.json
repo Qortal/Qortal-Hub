@@ -2004,7 +2004,6 @@
   "tx_window": {
     "bar": {
       "confirmed": "käynnissä olevat tapahtumat: kaikki vahvistettu",
-      "failed": "käynnissä olevat tapahtumat: yksi ei mennyt läpi",
       "pending": "käynnissä olevat tapahtumat: matkalla"
     },
     "copy_failed": "kopiointi epäonnistui",
