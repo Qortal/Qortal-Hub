@@ -7,6 +7,7 @@ import {
   parseMemberGroupIds,
   parseOpenGroupInvites,
   readSeenGroupInvites,
+  toldOpenInvites,
   writeSeenGroupInvites,
 } from './groupInviteNotifications';
 
@@ -87,6 +88,25 @@ describe('new open invites', () => {
   });
 });
 
+describe('open invites told about before', () => {
+  const a = { groupId: 7, inviter: ADMIN, expiry: 10 };
+  const b = { groupId: 7, inviter: 'QOtherAdmin', expiry: 20 };
+  const c = { groupId: 8, inviter: ADMIN, expiry: null };
+
+  it('are none on the first read on a device', () => {
+    expect(toldOpenInvites(null, [a, c])).toEqual([]);
+  });
+
+  it('are those seen before, one per group: the one that runs longest', () => {
+    expect(
+      toldOpenInvites(
+        { invites: [openInviteKey(a), openInviteKey(b)], groups: [] },
+        [a, b, c]
+      )
+    ).toEqual([b]);
+  });
+});
+
 describe('the invite that made the account a member', () => {
   const tx = (fields: Record<string, unknown>) => ({
     type: 'GROUP_INVITE',
@@ -153,6 +173,22 @@ describe('the seen set on this device', () => {
     expect(readSeenGroupInvites(ME)).toEqual({
       invites: ['7:x:1'],
       groups: null,
+    });
+  });
+
+  it('keeps when each open invite was first told, and drops times it holds no invite for', () => {
+    window.localStorage.setItem(
+      'qortal-group-invites-seen-v1-' + ME,
+      JSON.stringify({
+        invites: ['7:x:1', '8:x:1'],
+        groups: [],
+        told: { '7:x:1': 500, '8:x:1': 'soon', '9:x:1': 600 },
+      })
+    );
+    expect(readSeenGroupInvites(ME)).toEqual({
+      invites: ['7:x:1', '8:x:1'],
+      groups: [],
+      told: { '7:x:1': 500 },
     });
   });
 

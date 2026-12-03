@@ -526,7 +526,11 @@ describe('a first read cut short', () => {
     await flush();
     rerender({ address: OTHER });
     await flush();
-    expect(seenNow()).toEqual({ invites: [expect.any(String)], groups: null });
+    expect(seenNow()).toEqual({
+      invites: [expect.any(String)],
+      groups: null,
+      told: { [`5:${ADMIN}:10000000000`]: 1_000_000 },
+    });
 
     // Signed in again: group 3 is recorded, not told about.
     getGlobalNotificationSettings.mockImplementation(async () => ({
@@ -539,6 +543,76 @@ describe('a first read cut short', () => {
       'group:access_requests.accepted_your_request|Group-Admin|Group 3'
     );
     expect(seenNow().groups).toEqual([3]);
+  });
+});
+
+describe('after Hub starts again', () => {
+  /** Shown before Hub restarted: the bell, kept only while Hub runs, is empty. */
+  const toldBefore = (told?: Record<string, number>) =>
+    window.localStorage.setItem(
+      SEEN_KEY(ME),
+      JSON.stringify({
+        invites: [`7:${ADMIN}:10000000000`],
+        groups: [],
+        ...(told ? { told } : {}),
+      })
+    );
+
+  it('puts an open invite told about before back in the bell once, without a pop-up, dated when it was told', async () => {
+    toldBefore({ [`7:${ADMIN}:10000000000`]: 400_000 });
+    openInvites = [{ groupId: 7, inviter: ADMIN }];
+    renderHook(() => useGroupInviteNotifications(ME));
+    await flush();
+    expect(bellTexts()).toEqual([
+      'group:access_requests.invited_you|Group-Admin|Group 7',
+    ]);
+    expect(inApp()[0]).toMatchObject({
+      timestamp: 400_000,
+      data: { created: 400_000, groupId: 7, qChatGroupInvite: true },
+    });
+    expect(osCalls()).toHaveLength(0);
+
+    // Clicked away: the next reads leave it out.
+    getDefaultStore().set(notificationsAtomHolder.atom, []);
+    await poll();
+    await poll();
+    expect(inApp()).toEqual([]);
+    expect(osCalls()).toHaveLength(0);
+  });
+
+  it('dates an invite an older Hub recorded without its time now, and keeps that time', async () => {
+    toldBefore();
+    openInvites = [{ groupId: 7, inviter: ADMIN }];
+    renderHook(() => useGroupInviteNotifications(ME));
+    await flush();
+    expect(inApp()[0].data.created).toBe(1_000_000);
+    expect(osCalls()).toHaveLength(0);
+    expect(seenNow().told).toEqual({ [`7:${ADMIN}:10000000000`]: 1_000_000 });
+  });
+
+  it('leaves out an invite first told more than 3 days ago, as the bell keeps nothing older', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    vi.setSystemTime(10 * day);
+    toldBefore({ [`7:${ADMIN}:10000000000`]: 6 * day });
+    openInvites = [{ groupId: 7, inviter: ADMIN }];
+    renderHook(() => useGroupInviteNotifications(ME));
+    await flush();
+    expect(inApp()).toEqual([]);
+    expect(osCalls()).toHaveLength(0);
+  });
+
+  it('brings back only invites still open, and a new one beside them as news', async () => {
+    toldBefore({ [`7:${ADMIN}:10000000000`]: 400_000 });
+    openInvites = [{ groupId: 8, inviter: SECOND_ADMIN }];
+    renderHook(() => useGroupInviteNotifications(ME));
+    await flush();
+    expect(bellTexts()).toEqual([
+      'group:access_requests.invited_you|Second-Admin|Group 8',
+    ]);
+    expect(osCalls()).toHaveLength(1);
+    expect(seenNow().told).toEqual({
+      [`8:${SECOND_ADMIN}:10000000000`]: 1_000_000,
+    });
   });
 });
 

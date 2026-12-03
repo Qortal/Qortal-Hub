@@ -12,7 +12,9 @@
  * What was seen is kept per account on this device: invites that came in
  * while the account was away show at its next sign-in. The very first read
  * on a device shows the open invites (they wait to be taken up) and only
- * records the groups.
+ * records the groups. The bell keeps its entries only while Hub runs, so
+ * what was seen also says when each open invite was first shown: after a
+ * restart it goes back in the bell with that time.
  */
 
 /** How many GROUP_INVITE transactions one page of the search asks for. */
@@ -36,6 +38,11 @@ export type SeenGroupInvites = {
    * them was read once on this device (that read only records them).
    */
   groups: number[] | null;
+  /**
+   * When each open invite in `invites` was first shown (ms), by its key.
+   * Missing in what an older Hub stored.
+   */
+  told?: Record<string, number>;
 };
 
 const SEEN_STORAGE_PREFIX = 'qortal-group-invites-seen-v1-';
@@ -100,9 +107,28 @@ export function freshOpenInvites(
   invites: OpenGroupInvite[]
 ): OpenGroupInvite[] {
   const before = new Set(seen?.invites ?? []);
+  return onePerGroup(
+    invites.filter((invite) => !before.has(openInviteKey(invite)))
+  );
+}
+
+/**
+ * The open invites the account was already told about, one per group (the
+ * one that runs longest): after a restart they go back in the bell.
+ */
+export function toldOpenInvites(
+  seen: SeenGroupInvites | null,
+  invites: OpenGroupInvite[]
+): OpenGroupInvite[] {
+  const before = new Set(seen?.invites ?? []);
+  return onePerGroup(
+    invites.filter((invite) => before.has(openInviteKey(invite)))
+  );
+}
+
+function onePerGroup(invites: OpenGroupInvite[]): OpenGroupInvite[] {
   const byGroup = new Map<number, OpenGroupInvite>();
   for (const invite of invites) {
-    if (before.has(openInviteKey(invite))) continue;
     const other = byGroup.get(invite.groupId);
     const runsLonger =
       !other ||
@@ -167,7 +193,7 @@ export function readSeenGroupInvites(address: string): SeenGroupInvites | null {
     ) {
       return null;
     }
-    return {
+    const seen: SeenGroupInvites = {
       invites: parsed.invites.filter(
         (key: unknown): key is string => typeof key === 'string'
       ),
@@ -175,6 +201,16 @@ export function readSeenGroupInvites(address: string): SeenGroupInvites | null {
         ? parsed.groups.filter(isGroupId)
         : null,
     };
+    if (parsed.told && typeof parsed.told === 'object') {
+      seen.told = {};
+      for (const key of seen.invites) {
+        const time = parsed.told[key];
+        if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+          seen.told[key] = time;
+        }
+      }
+    }
+    return seen;
   } catch {
     return null;
   }
