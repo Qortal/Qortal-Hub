@@ -16,6 +16,9 @@ export const MessageQueueProvider = ({ children }) => {
   const messageQueueRef = useRef([]);
   const [queueChats, setQueueChats] = useState({}); // Stores chats and status for display
   const maxRetries = 2;
+  // Between the attempts of one send, so a failure that comes back at once
+  // is not retried in a tight loop.
+  const retryDelayMs = 750;
 
   const clearStatesMessageQueueProvider = useCallback(() => {
     setQueueChats({});
@@ -77,6 +80,9 @@ export const MessageQueueProvider = ({ children }) => {
     while (messageQueueRef.current.length > 0) {
       const currentMessage = messageQueueRef.current[0]; // Get the first message in the queue
       const { groupDirectId, identifier } = currentMessage;
+      // Counted on the message itself, not in React state: the loop decides
+      // at once whether to try again or move on.
+      currentMessage.attempts = (currentMessage.attempts || 0) + 1;
 
       // Update the chat status to 'sending'
       setQueueChats((prev) => {
@@ -121,28 +127,32 @@ export const MessageQueueProvider = ({ children }) => {
         console.error('Message sending failed', error);
 
         // Retry logic
+        const retries = currentMessage.attempts - 1;
         setQueueChats((prev) => {
           const updatedChats = { ...prev };
           const chatIndex = updatedChats[groupDirectId]?.findIndex(
             (item) => item.identifier === identifier
           );
           if (chatIndex !== -1) {
-            const retries = updatedChats[groupDirectId][chatIndex].retries;
             if (retries < maxRetries) {
               // Increment retry count and set status to 'failed'
-              updatedChats[groupDirectId][chatIndex].retries += 1;
+              updatedChats[groupDirectId][chatIndex].retries = retries + 1;
               updatedChats[groupDirectId][chatIndex].status = 'failed';
             } else {
               // Max retries reached, set status to 'failed-permanent'
               updatedChats[groupDirectId][chatIndex].status =
                 'failed-permanent';
-
-              // Remove the message from the queue after max retries
-              messageQueueRef.current.shift();
             }
           }
           return updatedChats;
         });
+        if (retries < maxRetries) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
+        // Max retries reached: the message is given up on, and the next one
+        // is sent.
+        messageQueueRef.current.shift();
       }
 
       // Optional delay between processing messages

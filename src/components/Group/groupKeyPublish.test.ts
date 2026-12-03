@@ -8,15 +8,24 @@ import {
   type Mock,
 } from 'vitest';
 
+// The signed-in account.
+const signedIn = vi.hoisted(() => ({ account: 'Qme' }));
 vi.mock('../../background/background.ts', () => ({
-  getSaveWallet: vi.fn(async () => ({ address0: 'QwalletAccount' })),
+  getSaveWallet: vi.fn(async () => ({ address0: signedIn.account })),
 }));
 vi.mock('./groupKeyUnionLoader', () => ({ loadGroupKeyUnion: vi.fn() }));
 
+import { getDefaultStore } from 'jotai';
 import { keyFingerprint } from '../../../electron/src/reticulum-e2e';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyAdminRemovalsAtom,
+} from '../../atoms/groupE2eKeys';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
 import {
+  clearPendingGroupKeyPublishes,
+  GROUP_KEY_PUBLISH_PENDING_MS,
   groupKeyPublishFailureKey,
   keyListForPublish,
   keyListForPublishAtLimit,
@@ -85,6 +94,8 @@ let deps: {
 };
 
 beforeEach(() => {
+  signedIn.account = 'Qme';
+  clearPendingGroupKeyPublishes();
   deps = {
     load: vi.fn<Deps['load']>(),
     publish: vi.fn<Deps['publish']>(async () => answer()),
@@ -453,6 +464,7 @@ describe('publishing a key', () => {
       expect.objectContaining({ account: 'Qme' })
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -484,12 +496,28 @@ describe('publishing a key', () => {
   });
 
   it('uses the signed-in account when none is given', async () => {
+    signedIn.account = 'QwalletAccount';
     deps.load.mockResolvedValue(union('ok', [entry(1, 1)]));
     await publishGroupKeyUpdate({ groupId: 5, scope: 'g' }, deps);
     expect(deps.load).toHaveBeenCalledWith(
       5,
       'g',
       expect.objectContaining({ account: 'QwalletAccount' })
+    );
+  });
+
+  it('publishes nothing when another account signs in while the list is read', async () => {
+    deps.load.mockImplementation(async () => {
+      signedIn.account = 'Qother';
+      return union('ok', [entry(1, 1)]);
+    });
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toEqual({ ok: false, code: 'account_changed' });
+    expect(deps.publish).not.toHaveBeenCalled();
+    expect(deps.sendNotice).not.toHaveBeenCalled();
+    expect(groupKeyPublishFailureKey('account_changed')).toBe(
+      'question:message.error.account_changed'
     );
   });
 
@@ -533,6 +561,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: null,
@@ -553,6 +582,7 @@ describe('publishing a key', () => {
       publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true, first: false, keyNumber: 3 });
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'a',
       previousData: { '2': { messageKey: keyOf(2) } },
@@ -610,6 +640,7 @@ describe('publishing a key', () => {
     expect(deps.load).toHaveBeenCalledTimes(2);
     // Every key that opened is carried; the new key goes above the highest.
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -664,6 +695,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'g',
       previousData: {
@@ -703,16 +735,91 @@ describe('publishing a key', () => {
     await expect(
       publishGroupKeyUpdate({ groupId: 6, scope: 'g', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qother';
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qother' }, deps)
     ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qme';
     release();
     await expect(first).resolves.toMatchObject({ ok: true });
     expect(deps.publish).toHaveBeenCalledTimes(4);
-    // Once it is done, the next one goes.
+    // Once it is done and the list holds its key, the next one goes.
+    deps.load.mockResolvedValue(
+      union('ok', [
+        { ...entry(5, 5), fingerprint: 'aabbccddeeff0011' },
+        entry(4, 4),
+      ])
+    );
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("waits for this account's last key in the list before publishing it again", async () => {
+    deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true, keyNumber: 4 });
+    // Its file isn't in the search yet: the list read still lacks it.
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toEqual({ ok: false, code: 'busy' });
+    expect(deps.publish).toHaveBeenCalledTimes(1);
+    expect(deps.sendNotice).toHaveBeenCalledTimes(1);
+    // Another list, group or account isn't held up.
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      publishGroupKeyUpdate({ groupId: 6, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qother';
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qother' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    signedIn.account = 'Qme';
+    // The list holds it, under any number: the next key goes on top of it.
+    deps.load.mockResolvedValue(
+      union('ok', [
+        { ...entry(7, 7), fingerprint: 'aabbccddeeff0011' },
+        entry(4, 4),
+      ])
+    );
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    expect(deps.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        groupId: 5,
+        scope: 'g',
+        previousData: {
+          '7': { messageKey: keyOf(7) },
+          '4': { messageKey: keyOf(4) },
+        },
+      })
+    );
+  });
+
+  it('publishes the list again once the wait for its last key runs out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toMatchObject({ ok: true });
+      vi.setSystemTime(Date.now() + GROUP_KEY_PUBLISH_PENDING_MS - 1_000);
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toEqual({ ok: false, code: 'busy' });
+      // A publish that never lands doesn't hold the list for good.
+      vi.setSystemTime(Date.now() + 1_000);
+      await expect(
+        publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+      ).resolves.toMatchObject({ ok: true });
+      expect(deps.publish).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('frees the list for the next publish after one that failed or threw', async () => {
@@ -783,6 +890,7 @@ describe('publishing a key', () => {
           )
         ).resolves.toMatchObject({ ok: true, first: true, keyNumber: 1 });
         expect(deps.publish).toHaveBeenCalledWith({
+          account: 'Qme',
           groupId: 5,
           scope: 'g',
           previousData: null,
@@ -864,6 +972,7 @@ describe('publishing a key', () => {
       deps
     );
     expect(deps.publish).toHaveBeenCalledWith({
+      account: 'Qme',
       groupId: 5,
       scope: 'a',
       previousData: null,
@@ -974,5 +1083,98 @@ describe('publishing a key', () => {
     expect(groupKeyPublishFailureKey('publish_failed')).toBe(
       'auth:message.error.reencrypt_secret_key'
     );
+  });
+});
+
+describe('an admin key update that leaves out an admin the key it replaces lists', () => {
+  const store = getDefaultStore();
+  // The group key's newest file time, as the key loader last loaded it.
+  const groupKeyLoaded = (newestPublishedAt: number, account = 'Qme') =>
+    store.set(groupE2eKeyStatesAtom, {
+      account,
+      states: {
+        '5': { g: { state: 'covered', newestPublishedAt, marked: true } },
+      },
+    });
+  // The admin key replaced: its newest file is from 500.
+  const adminKeyRead = (extra: Partial<GroupKeyUnionResult>) =>
+    deps.load.mockResolvedValue({
+      ...union('ok', [entry(2, 2, { publishedAt: 500 })], {
+        newestPublishedAt: 500,
+        ...extra,
+      }),
+      scope: 'a',
+    });
+  const sealedFor = (recipients: string[]) =>
+    deps.publish.mockResolvedValue({
+      ...answer(3),
+      groupKey: { ...answer(3).groupKey, recipients },
+    });
+  const updateAdminKey = () =>
+    publishGroupKeyUpdate({ groupId: 5, scope: 'a', account: 'Qme' }, deps);
+
+  beforeEach(() => {
+    store.set(groupKeyAdminRemovalsAtom, { account: '', groups: {} });
+    store.set(groupE2eKeyStatesAtom, { account: '', states: {} });
+  });
+
+  it("records the group key's newest file time for the group, for this account", async () => {
+    store.set(groupKeyAdminRemovalsAtom, {
+      account: 'Qme',
+      groups: { '6': 100 },
+    });
+    groupKeyLoaded(300);
+    adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+    sealedFor(['Qowner', 'Qme']);
+    await expect(updateAdminKey()).resolves.toMatchObject({ ok: true });
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: 'Qme',
+      groups: { '5': 300, '6': 100 },
+    });
+  });
+
+  it('compares the sealed-for count for an admin key from an older Hub', async () => {
+    groupKeyLoaded(300);
+    adminKeyRead({ memberCount: 3 });
+    sealedFor(['Qowner', 'Qme']);
+    await updateAdminKey();
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: 'Qme',
+      groups: { '5': 300 },
+    });
+  });
+
+  it.each([
+    [
+      'no admin is left out',
+      () => {
+        groupKeyLoaded(300);
+        adminKeyRead({ recipients: ['Qowner', 'Qme'] });
+        sealedFor(['Qowner', 'Qme', 'Qpromoted']);
+      },
+    ],
+    [
+      'the group key file is newer than the admin key replaced',
+      () => {
+        groupKeyLoaded(600);
+        adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+        sealedFor(['Qowner', 'Qme']);
+      },
+    ],
+    [
+      "only another account's group key is loaded",
+      () => {
+        groupKeyLoaded(300, 'Qother');
+        adminKeyRead({ recipients: ['Qowner', 'Qme', 'Qdemoted'] });
+        sealedFor(['Qowner', 'Qme']);
+      },
+    ],
+  ])('records nothing when %s', async (_case, setUp) => {
+    setUp();
+    await expect(updateAdminKey()).resolves.toMatchObject({ ok: true });
+    expect(store.get(groupKeyAdminRemovalsAtom)).toEqual({
+      account: '',
+      groups: {},
+    });
   });
 });

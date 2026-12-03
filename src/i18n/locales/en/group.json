@@ -120,6 +120,7 @@
     "composer_admins_only": "Message the admins (only admins will see it)",
     "seal_failed": "This couldn't be encrypted, so it wasn't sent.",
     "send_wait": {
+      "awaiting_admin_key": "The new admin key didn't arrive in time, so nothing was sent.",
       "awaiting_key": "The new group key didn't arrive in time, so nothing was sent.",
       "check_failed": "Couldn't check the group key, so nothing was sent.",
       "checking": "Hub is still getting the group key, so nothing was sent. Try again in a moment.",
@@ -150,6 +151,7 @@
     },
     "not_covered": "You'll be able to read and write here once an admin adds you to the group key.",
     "notice": {
+      "awaiting_admin_key": "Getting the new admin key…",
       "awaiting_key": "Getting the new group key…",
       "check_failed": "Couldn't check the group key, so messages can't be sent here yet.",
       "checking": "Checking the group key…",
@@ -163,6 +165,8 @@
       "no_file": "This group's key wasn't found, so messages can't be sent here yet. You can make the group key, or look for it again.",
       "no_file_member": "This group's key wasn't found, so messages can't be sent here yet. An admin needs to make it.",
       "not_covered": "You'll be able to write here once an admin adds you to the group key.",
+      "not_encrypted_admins_only": "This group isn't encrypted, so admins-only messages can't be sent here.",
+      "not_encrypted_target": "This group isn't encrypted now, so a reply to or an edit of an encrypted message can't be sent here.",
       "privacy_unknown": "Checking whether this group is private…"
     }
   },
@@ -1314,6 +1318,8 @@
       },
       "encryption": {
         "description": "DMs and private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages, and a private group once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always": "DMs are now sent end-to-end encrypted, and private groups can be too: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always_only": "DMs are now sent end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. Photos and files aren't encrypted yet.",
         "description_dm_only": "DMs can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages. Photos and files aren't encrypted yet.",
         "description_group_only": "Private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
         "title": "Private conversations, encrypted"

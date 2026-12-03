@@ -14,7 +14,7 @@ const {
   notificationsAtomHolder,
 } = vi.hoisted(() => ({
   adminGroupsAtomHolder: { atom: null as any },
-  fireOsNotificationPayment: vi.fn(),
+  fireOsNotificationPayment: vi.fn<(...args: unknown[]) => void>(),
   getNotifyOnAccessRequests: vi.fn(async (_groupId: unknown) => true),
   notificationsAtomHolder: { atom: null as any },
 }));
@@ -84,7 +84,8 @@ async function flush() {
   });
 }
 
-const inApp = () => getDefaultStore().get(notificationsAtomHolder.atom);
+const inApp = (): any[] => getDefaultStore().get(notificationsAtomHolder.atom);
+const bellTexts = () => inApp().map((item: any) => String(item?.message?.en));
 const adminReads = () =>
   (fetch as any).mock.calls.filter((call: unknown[]) =>
     String(call[0]).includes('/groups/joinrequests/admin/')
@@ -168,6 +169,31 @@ describe('join request notifications for admins', () => {
     });
     await flush();
     expect(fireOsNotificationPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds a bell entry for a second joiner in the same group, keeping the first', async () => {
+    localStorage.setItem(SEEN_KEY(ADMIN), JSON.stringify({}));
+    let joiners = [JOINER_A];
+    routes['/groups/joinrequests/admin/'] = () =>
+      adminAnswer([[7, 'Group Seven', joiners]]);
+    routes['/names/primary/'] = (path) =>
+      path.includes(JOINER_A) ? { name: 'Ann' } : { name: 'Bee' };
+    renderHook(() => useGroupAccessNotifications(ADMIN));
+    await flush();
+    expect(bellTexts()).toEqual([
+      'group:access_requests.asked_while_away|Ann|Group Seven|1',
+    ]);
+
+    joiners = [JOINER_A, JOINER_B];
+    act(() => {
+      vi.advanceTimersByTime(JOIN_REQUEST_POLL_INTERVAL_MS);
+    });
+    await flush();
+    expect(fireOsNotificationPayment).toHaveBeenCalledTimes(2);
+    expect(bellTexts()).toEqual([
+      'group:access_requests.asks_to_join|Bee|Group Seven|1',
+      'group:access_requests.asked_while_away|Ann|Group Seven|1',
+    ]);
   });
 
   it('tells once per group at sign-in about requests made while signed out', async () => {
@@ -452,5 +478,40 @@ describe('"Notify the admins" notes for admins', () => {
       { groupId: 7, addresses: [JOINER_A] },
       10_000
     );
+  });
+
+  it('adds a bell entry for each member waiting for the key in the same group', async () => {
+    routes['/groups/joinrequests/admin/'] = () => [];
+    routes['/groups/7'] = () => ({ groupName: 'Group Seven' });
+    routes['/names/primary/'] = (path) =>
+      path.includes(JOINER_A) ? { name: 'Ann' } : { name: 'Bee' };
+    (window as any).sendMessage = vi.fn(
+      async (_action: string, payload: { addresses: string[] }) =>
+        payload.addresses.map((address) => ({ address, isMember: true }))
+    );
+    renderHook(() => useGroupAccessNotifications(ADMIN));
+    await flush();
+    // Ann's note comes again later: it replaces her own entry.
+    for (const requester of [JOINER_A, JOINER_B, JOINER_A]) {
+      act(() => {
+        accessListener?.({
+          groupId: 7,
+          adminAddress: ADMIN,
+          requesterAddress: requester,
+          reason: 'key',
+        });
+      });
+      await flush();
+    }
+    expect(fireOsNotificationPayment).toHaveBeenCalledTimes(3);
+    // One OS queue key per requester: Bee's doesn't replace Ann's while it waits.
+    const queueKeys = fireOsNotificationPayment.mock.calls.map(
+      (call) => call[9]
+    );
+    expect(new Set(queueKeys).size).toBe(2);
+    expect(bellTexts()).toEqual([
+      'group:access_requests.waiting_for_key|Ann|Group Seven|1',
+      'group:access_requests.waiting_for_key|Bee|Group Seven|1',
+    ]);
   });
 });

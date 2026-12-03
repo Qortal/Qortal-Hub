@@ -5837,15 +5837,45 @@ export function verifyReticulumMetadataSnapshotRequest(
 }
 
 /**
+ * General's or qortal-land's default row: the only row a v3 snapshot may
+ * carry for a built-in channel without a revision.
+ */
+function reticulumBuiltInChannelBase(
+  groupId: number,
+  channelId: string
+): ReticulumGroupChannel {
+  return {
+    groupId,
+    channelId,
+    name: channelId,
+    position: channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ? 0 : 1,
+    archived: false,
+    writeMode: RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS,
+    readMode: RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS,
+    writeModeUpdatedAt: 0,
+    expiryDurationMs:
+      channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID
+        ? RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS
+        : RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
+    createdBy: '',
+    createdAt: 0,
+    updatedAt: 0,
+  };
+}
+
+/**
  * What a v3 metadata snapshot this Hub builds may carry
  * (docs/qchat-encryption.md, "Snapshots"). A snapshot carries settings, and a
  * hash of them, in the clear, so a channel or category whose settings came
  * from an envelope (`isSealed`) is left out with its revision, and so is
  * every channel filed under a category left out (the channel names it, and a
- * snapshot naming a category it doesn't hold isn't valid). A built-in channel
- * left out is left out entirely: without a revision it would have to be in
- * its default state. Everything else is as before: built-in channels, and the
- * channels and categories with a revision that isn't a deletion.
+ * snapshot naming a category it doesn't hold isn't valid). A sealed built-in
+ * channel goes in as its default row instead, with no revision: that is the
+ * only row a snapshot may carry for one without a revision, Hubs apply only
+ * rows with a revision, and a member's Hub stops listing a channel the
+ * newest public snapshot leaves out. Everything else is as before: built-in
+ * channels, and the channels and categories with a revision that isn't a
+ * deletion.
  */
 export function selectV3SnapshotEntities(input: {
   channels: ReticulumGroupChannel[];
@@ -5877,18 +5907,19 @@ export function selectV3SnapshotEntities(input: {
   const activeRevisionKeys = new Set(
     revisions.filter((revision) => !revision.deleted).map(keyOf)
   );
-  const channels = input.channels.filter((channel) => {
-    if (
-      leftOut.has(
-        `channel:${normalizeReticulumChatChannelId(channel.channelId)}`
-      )
-    )
-      return false;
-    return (
-      channel.channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
-      channel.channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID ||
-      activeRevisionKeys.has(`channel:${channel.channelId}`)
-    );
+  const channels = input.channels.flatMap((channel) => {
+    const channelId = normalizeReticulumChatChannelId(channel.channelId);
+    const builtIn =
+      channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
+      channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID;
+    if (leftOut.has(`channel:${channelId}`)) {
+      return builtIn
+        ? [reticulumBuiltInChannelBase(channel.groupId, channelId)]
+        : [];
+    }
+    return builtIn || activeRevisionKeys.has(`channel:${channel.channelId}`)
+      ? [channel]
+      : [];
   });
   const categories = input.categories.filter((category) =>
     activeRevisionKeys.has(`category:${category.categoryId}`)
@@ -6048,23 +6079,10 @@ export function metadataSnapshotHasConsistentRevisions(
       channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ||
       channelId === RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID;
     if (isBuiltIn && !revision) {
-      const canonicalChannel: ReticulumGroupChannel = {
-        groupId: snapshot.groupId,
-        channelId,
-        name: channelId,
-        position: channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID ? 0 : 1,
-        archived: false,
-        writeMode: RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS,
-        readMode: RETICULUM_CHAT_CHANNEL_READ_MODE_MEMBERS,
-        writeModeUpdatedAt: 0,
-        expiryDurationMs:
-          channelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID
-            ? RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS
-            : RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
-        createdBy: '',
-        createdAt: 0,
-        updatedAt: 0,
-      };
+      const canonicalChannel = reticulumBuiltInChannelBase(
+        snapshot.groupId,
+        channelId
+      );
       const channelStateHash = hashReticulumChatMetadataEntityState(
         'channel',
         channelId,
@@ -12367,8 +12385,10 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Members' Hubs a notice goes to directly: Hubs known by their account
    * leases whose account Core lists as a member (an admin, for the admin
-   * key), and this account's other Hubs. Newest leases first, bounded. Core is
-   * asked about many accounts at once where it can be (one question per
+   * key), and this account's other Hubs. Newest leases first, each account's
+   * newest Hub before any account's next one (one account's many Hubs can't
+   * take every place), each Hub once, bounded. Core is asked about many
+   * accounts at once where it can be (one question per
    * RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH accounts), else one
    * by one for fewer. No Core answer, no direct send: the routed copy still
    * goes.
@@ -12439,13 +12459,27 @@ export class ReticulumChatManager extends EventEmitter {
         });
       }
     }
+    const lists = addresses
+      .filter((address) => accepted.has(address))
+      .map((address) => hashesByAddress.get(address) ?? []);
     const peers: string[] = [];
-    for (const address of addresses) {
-      if (accepted.has(address)) {
-        peers.push(...(hashesByAddress.get(address) ?? []));
+    const taken = new Set<string>();
+    for (
+      let round = 0;
+      peers.length < RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS &&
+      lists.some((hashes) => round < hashes.length);
+      round++
+    ) {
+      for (const hashes of lists) {
+        const hash = hashes[round];
+        if (!hash || taken.has(hash)) continue;
+        taken.add(hash);
+        peers.push(hash);
+        if (peers.length >= RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS)
+          break;
       }
     }
-    return peers.slice(0, RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS);
+    return peers;
   }
 
   /** Route-independent: the same notice through two relays is one notice. */
@@ -14660,6 +14694,8 @@ export class ReticulumChatManager extends EventEmitter {
         (targetId) =>
           !!targetId &&
           !scopeA &&
+          // A delete has nothing to read (as at import).
+          event.eventType !== 'delete' &&
           ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       )
     ) {
@@ -26898,9 +26934,9 @@ export class ReticulumChatManager extends EventEmitter {
    */
   /**
    * Served only to admins: an admins-only event (a deleted one too), or one
-   * whose target or reply parent this Hub holds as admins-only (an edit,
-   * reaction, delete or reply that came before the rule could see its
-   * target).
+   * whose target or reply parent this Hub holds as admins-only (a plain
+   * delete, or a plain edit, reaction or reply an older version stored, or
+   * that this Hub published before it held the target).
    */
   private isAdminScopeForServing(event: ReticulumChatEvent): boolean {
     if (this.isHeldAdminScopeEvent(event)) return true;
@@ -26922,12 +26958,13 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Refusals caused only by admins-only encryption, which Hubs on 3.0.x can't
    * see and so serve to anyone: scope `a` from a non-admin or for a non-admin
-   * here, a targeted event whose target is admins-only but which isn't, and
-   * an admins-only flag that came from an envelope. These are dropped
-   * quietly: never counted as a peer's violation.
+   * here, a reply, edit or reaction whose target is admins-only but which
+   * isn't, and an admins-only flag that came from an envelope. These are
+   * dropped quietly: never counted as a peer's violation.
    * - `refuse_author`: the event itself is wrong for every reader (scope `a`
-   *   from a non-admin, a non-`a` event on an admins-only target): recorded
-   *   with the rejected-event marker, as a non-member's event is.
+   *   from a non-admin, a non-`a` reply, edit or reaction on an admins-only
+   *   target): recorded with the rejected-event marker, as a non-member's
+   *   event is.
    * - `refuse_reader`: only this Hub's account may not read it now. No
    *   marker (the shared database outlives roles and accounts): the author's
    *   sequence is cleared from the gaps instead.
@@ -26942,10 +26979,14 @@ export class ReticulumChatManager extends EventEmitter {
     // a stream that mixes them would count admins' activity in the group's
     // shared streams.
     if (this.db.authorStreamAudienceConflict(event)) return 'refuse_author';
+    // A delete has nothing to read, and GO and older Hubs can send only plain
+    // ones: a plain delete of an admins-only event is taken whether it comes
+    // before or after its target, so every Hub ends the same.
     for (const targetId of [event.targetEventId, event.replyToEventId]) {
       if (!targetId) continue;
       if (
         !scopeA &&
+        event.eventType !== 'delete' &&
         ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
       ) {
         return 'refuse_author';
@@ -31124,6 +31165,9 @@ export class ReticulumChatManager extends EventEmitter {
       if (this.openGroupEventPayload(event).state === 'waiting_key') {
         this.noteE2eKeyNeeded(event);
       }
+      if (ReticulumChatManager.isAdminScopeEvent(event)) {
+        this.refuseStoredPlainEventsOn(event);
+      }
       this.syncGroupResourceReferences(event, ownEvent);
       this.invalidateGroupDigestSnapshot(event.groupId);
       this.updateAuthorTreeCacheForEvent(event);
@@ -31150,6 +31194,31 @@ export class ReticulumChatManager extends EventEmitter {
       }
     }
     return inserted;
+  }
+
+  /**
+   * An edit, reaction or reply of an admins-only event that isn't admins-only
+   * itself is refused at import (`e2eOnlyRefusal`). One that came before its
+   * target is refused the same way once the target is stored: it gets the
+   * rejected-event marker and leaves the cache (its header stays, as for an
+   * evicted event), so both orders end the same. A plain delete stays (it
+   * has nothing to read), and so does an event this Hub published itself.
+   */
+  private refuseStoredPlainEventsOn(target: ReticulumChatEvent): void {
+    for (const event of this.db.getReceivedEventsOn(
+      target.groupId,
+      target.eventId
+    )) {
+      if (
+        event.eventType === 'delete' ||
+        ReticulumChatManager.isAdminScopeEvent(event)
+      ) {
+        continue;
+      }
+      this.markAuthoritativeRejectedEvent(event);
+      this.db.removeCachedEvent(event.eventId);
+      this.invalidateStateHeadsCache(event.groupId);
+    }
   }
 
   private async privilegedMentionStatusForEvent(
@@ -31638,13 +31707,15 @@ export class ReticulumChatManager extends EventEmitter {
         // Metadata newer than the snapshot is live state that has not yet been
         // captured by the next snapshot. Older omitted state is no longer
         // public, except where no snapshot can carry the channel: settings
-        // that came sealed stay out of every snapshot (as the snapshot
-        // builder decides), so there the row and the admins-only flag say
-        // who reads it.
+        // that came sealed, its own or its category's, stay out of every
+        // snapshot (as the snapshot builder decides), so there the row and
+        // the admins-only flag say who reads it.
         sealedEntityKeys ??= this.db.getE2eSnapshotExcludedKeys(groupId);
+        const categoryId = normalizeReticulumChatCategoryId(channel.categoryId);
         readable =
           (!!revision && revision.timestamp > publicSnapshot!.createdAt) ||
           sealedEntityKeys.has(`channel:${normalizedChannelId}`) ||
+          (!!categoryId && sealedEntityKeys.has(`category:${categoryId}`)) ||
           (!!revision && this.db.isEventHeldAsEnvelope(revision.eventId));
       }
       decisions.set(normalizedChannelId, readable);
@@ -32019,11 +32090,45 @@ export class ReticulumChatManager extends EventEmitter {
       }
     };
     const adminStatuses = new Map<string, ReticulumChatAdminValidationStatus>();
-    // The newest admin-authored channel_create / channel_update decides the
-    // admin-only flag: scope `a` sets it, a `g` envelope clears it, plain
-    // settings decide by their read mode (docs/qchat-encryption.md).
+    // The newest admin-authored channel_create / channel_update.
     let settingsHead: { eventId: string; scope: 'g' | 'a' | 'plain' } | null =
       null;
+    // The one that decides the admin-only flag: scope `a` sets it, a `g`
+    // envelope clears it, plain settings decide by their read mode, except
+    // after scope `a`: a Hub that can't open those settings (GO, 3.0.x)
+    // sends its stale read mode with any change, so they keep the flag
+    // (docs/qchat-encryption.md).
+    let flagHead: typeof settingsHead = null;
+    // Settings with scope `a` that decided the flag here and have left the
+    // cache since (non-own events are evicted; their header stays): they
+    // count in their place among the events, so plain settings after them
+    // still keep the channel admins-only and only a newer settings envelope
+    // decides again.
+    let evictedFlagHead: { eventId: string; timestamp: number } | null = null;
+    const storedFlag = this.db.getE2eChannelFlag(groupId, normalizedChannelId);
+    if (
+      storedFlag?.headScope === 'a' &&
+      !this.db.hasEvent(storedFlag.headEventId)
+    ) {
+      const header = this.db.getStoredEventHeader(storedFlag.headEventId);
+      if (
+        header?.groupId === groupId &&
+        header.channelId === normalizedChannelId
+      ) {
+        const adminStatus = await this.getValidatedGroupAdminStatus(
+          groupId,
+          header.authorAddress
+        );
+        adminStatuses.set(header.authorAddress, adminStatus);
+        if (this.isClosed || adminStatus === 'unknown') return 'deferred';
+        if (adminStatus === 'admin') {
+          evictedFlagHead = {
+            eventId: storedFlag.headEventId,
+            timestamp: header.timestamp,
+          };
+        }
+      }
+    }
     let waitingForKey = false;
     // An admin's settings envelope for this channel, opened or waiting.
     let sealedEventId = '';
@@ -32037,6 +32142,15 @@ export class ReticulumChatManager extends EventEmitter {
     for (const event of events) {
       scanned += 1;
       if (scanned % 50 === 0) await this.yieldEventPageImportTurn();
+      if (
+        evictedFlagHead &&
+        (event.timestamp > evictedFlagHead.timestamp ||
+          (event.timestamp === evictedFlagHead.timestamp &&
+            event.eventId.localeCompare(evictedFlagHead.eventId) > 0))
+      ) {
+        flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+        evictedFlagHead = null;
+      }
       const envelope = parseE2eEnvelope(event.encryptedPayload);
       const text = this.readableGroupEventPayload(event);
       let payload: unknown = null;
@@ -32088,6 +32202,9 @@ export class ReticulumChatManager extends EventEmitter {
           eventId: event.eventId,
           scope: envelope?.s === 'a' ? 'a' : envelope ? 'g' : 'plain',
         };
+        if (settingsHead.scope !== 'plain' || flagHead?.scope !== 'a') {
+          flagHead = settingsHead;
+        }
       }
       if (text === null) {
         // Parked until its key comes; its scope already counted above.
@@ -32140,6 +32257,9 @@ export class ReticulumChatManager extends EventEmitter {
       revision = nextRevision;
       projectedEventIds.push(event.eventId);
     }
+    if (evictedFlagHead) {
+      flagHead = { eventId: evictedFlagHead.eventId, scope: 'a' };
+    }
     // Settings from an envelope, opened or waiting for their key, are in (or
     // will be in) this channel's state: v3 snapshots leave it out from here
     // on and never replace it, even once the event is gone, and its stored
@@ -32153,18 +32273,18 @@ export class ReticulumChatManager extends EventEmitter {
       );
     }
     const adminOnlyFromEnvelope =
-      settingsHead?.scope === 'a' &&
+      flagHead?.scope === 'a' &&
       !isReticulumChatBuiltInChannelId(normalizedChannelId);
-    if (settingsHead && settingsHead.scope !== 'plain') {
+    if (flagHead && flagHead.scope !== 'plain') {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, {
         adminOnly: adminOnlyFromEnvelope,
-        headEventId: settingsHead.eventId,
-        headScope: settingsHead.scope,
+        headEventId: flagHead.eventId,
+        headScope: flagHead.scope,
       });
-    } else if (settingsHead) {
+    } else if (flagHead) {
       this.db.setE2eChannelFlag(groupId, normalizedChannelId, null);
     }
-    if (channel && settingsHead && settingsHead.scope !== 'plain') {
+    if (channel && flagHead && flagHead.scope !== 'plain') {
       channel = {
         ...channel,
         readMode: adminOnlyFromEnvelope

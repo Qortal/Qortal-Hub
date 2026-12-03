@@ -271,11 +271,21 @@ describe('no key file in a group that encrypts', () => {
     expect(backgroundCalls).toEqual([
       {
         type: 'encryptAndPublishSymmetricKeyGroupChat',
-        payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
+        payload: {
+          account: 'QAdminOne',
+          groupId: GROUP,
+          previousData: null,
+          legacyNoticeKeys: null,
+        },
       },
       {
         type: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-        payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
+        payload: {
+          account: 'QAdminOne',
+          groupId: GROUP,
+          previousData: null,
+          legacyNoticeKeys: null,
+        },
       },
     ]);
     expect(published?.keyNumber).toBe(1);

@@ -1,4 +1,9 @@
+import { getDefaultStore } from 'jotai';
 import type { GroupKeyEntry } from '../../../electron/src/reticulum-e2e';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyAdminRemovalsAtom,
+} from '../../atoms/groupE2eKeys';
 import { getSaveWallet } from '../../background/background.ts';
 import { executeEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
@@ -40,8 +45,13 @@ export type GroupKeyPublishFailure =
   | 'not_covered'
   /** Every key number up to the highest allowed is taken: no key can be added. */
   | 'key_number_limit'
-  /** This account is already publishing this list's key: one at a time. */
+  /**
+   * This account is already publishing this list's key, or the list read
+   * doesn't hold its last key yet: one at a time.
+   */
   | 'busy'
+  /** Another account signed in before the publish: nothing is published. */
+  | 'account_changed'
   /** The publish itself failed (the node, the fee, the admin check). */
   | 'publish_failed'
   /** Only a first key was asked for, and this list already has keys. */
@@ -61,6 +71,8 @@ export const groupKeyPublishFailureKey = (code: string): string => {
       return 'group:message.error.key_not_covered';
     case 'busy':
       return 'group:message.error.key_publish_busy';
+    case 'account_changed':
+      return 'question:message.error.account_changed';
     default:
       return 'auth:message.error.reencrypt_secret_key';
   }
@@ -90,6 +102,8 @@ export type GroupKeyPublishResult =
   | { ok: false; code: GroupKeyPublishFailure; message?: string };
 
 export type GroupKeyPublishRequest = {
+  /** The account that asked: the background publishes for it only. */
+  account: string;
   groupId: number;
   scope: GroupKeyScope;
   /** The merged key list (renumbered), or null for a first key. */
@@ -115,6 +129,7 @@ const publishThroughBackground = (request: GroupKeyPublishRequest) =>
       ? 'encryptAndPublishSymmetricKeyGroupChatForAdmins'
       : 'encryptAndPublishSymmetricKeyGroupChat',
     {
+      account: request.account,
       groupId: request.groupId,
       previousData: request.previousData,
       legacyNoticeKeys: request.legacyNoticeKeys,
@@ -345,10 +360,82 @@ const signedInAccount = async (): Promise<string> => {
  */
 const publishesRunning = new Set<string>();
 
+/** How long a list's next publish waits for this account's last key in it. */
+export const GROUP_KEY_PUBLISH_PENDING_MS = 10 * 60_000;
+
+/**
+ * This account's last key per group and list, until a read of the list holds
+ * it (by fingerprint, under any number) or GROUP_KEY_PUBLISH_PENDING_MS
+ * passes: a key file's new version reaches the search only once its
+ * transaction is confirmed, and a publish before that would read the list
+ * without it, give the next key the same number, and its file would replace
+ * the first on QDN.
+ */
+const publishedPending = new Map<string, { fingerprint: string; at: number }>();
+
+/** Forgets the keys published here that are waited for (tests). */
+export function clearPendingGroupKeyPublishes() {
+  publishedPending.clear();
+}
+
+/**
+ * After an admin key update: when the admin key it replaced (`replaced`, the
+ * list read for it) was sealed for an address the new key isn't
+ * (`sealedFor`: an admin removed), and the group key's newest file, as this
+ * account's key loader last loaded it, is no newer than that admin key's,
+ * that file time is recorded for the group (`groupKeyAdminRemovalsAtom`): the
+ * key prompt keeps asking for the group key until a newer group key file is
+ * loaded. The prompt records the same when it shows the removal, but it is
+ * shown only in the group's chat, and once the new admin key no longer lists
+ * the removed admin nothing else would ask for the group key. A key from an
+ * older Hub lists no addresses: its sealed-for count, as the prompt does.
+ */
+function rememberAdminRemoval(
+  account: string,
+  groupId: number,
+  replaced: GroupKeyUnionResult | null,
+  sealedFor: unknown
+) {
+  if (!replaced || !Array.isArray(sealedFor)) return;
+  const sealed = new Set(sealedFor);
+  const removed = replaced.recipients?.length
+    ? replaced.recipients.some((address) => !sealed.has(address))
+    : typeof replaced.memberCount === 'number' &&
+      replaced.memberCount > sealed.size;
+  if (!removed) return;
+  try {
+    const store = getDefaultStore();
+    const states = store.get(groupE2eKeyStatesAtom);
+    const groupPublishedAt =
+      states.account === account
+        ? states.states[String(groupId)]?.g?.newestPublishedAt
+        : undefined;
+    // No group key file loaded yet, or one newer than the admin key replaced
+    // (the group key was updated after the removal): nothing to ask for.
+    if (
+      typeof groupPublishedAt !== 'number' ||
+      groupPublishedAt > (replaced.newestPublishedAt ?? 0)
+    )
+      return;
+    store.set(groupKeyAdminRemovalsAtom, (previous) => ({
+      account,
+      groups: {
+        ...(previous.account === account ? previous.groups : {}),
+        [String(groupId)]: groupPublishedAt,
+      },
+    }));
+  } catch (error) {
+    console.warn('Group key update: admin removal not recorded', error);
+  }
+}
+
 /**
  * Publishes a new key for the group (`g`) or its admins (`a`) on the merged
  * list read now, then sends the key notice. One at a time per account, group
- * and list (another answers `busy`). Never throws.
+ * and list, and not again until the list read holds this account's last key
+ * for it (another answers `busy`). An admin key that leaves out an admin the
+ * key it replaces lists keeps the group key asked for (`rememberAdminRemoval`).
+ * Never throws.
  */
 export async function publishGroupKeyUpdate(
   input: {
@@ -478,7 +565,28 @@ async function publishOnce(
         return { ok: false, code: 'check_failed' };
     }
 
+    // This account's last key for the list isn't in it yet: its file is on
+    // its way, and a key added now would take its number.
+    const slot = `${account}|${groupId}|${scope}`;
+    const pending = publishedPending.get(slot);
+    if (pending) {
+      const now = Date.now();
+      if (
+        union?.entries?.some(
+          (item) => item.fingerprint === pending.fingerprint
+        ) ||
+        now < pending.at ||
+        now - pending.at >= GROUP_KEY_PUBLISH_PENDING_MS
+      )
+        publishedPending.delete(slot);
+      else return { ok: false, code: 'busy' };
+    }
+    // The list was read for `account`: another account signed in meanwhile
+    // would publish it under its own name and pay for it.
+    if ((await signedInAccount()) !== account)
+      return { ok: false, code: 'account_changed' };
     const response = await publish({
+      account,
       groupId,
       scope,
       previousData,
@@ -495,6 +603,12 @@ async function publishOnce(
           : {}),
       };
     }
+    publishedPending.set(slot, {
+      fingerprint: String(groupKey.fingerprint),
+      at: Date.now(),
+    });
+    if (scope === 'a')
+      rememberAdminRemoval(account, groupId, union, groupKey.recipients);
     const first = previousData === null;
     // Q-Apps' copy of the list now lacks the new key: read again next time.
     dropQappGroupKeys(groupId, scope);

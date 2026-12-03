@@ -120,6 +120,7 @@
     "composer_admins_only": "Mensagem para os administradores (só os administradores a verão)",
     "seal_failed": "Não foi possível cifrar isto, por isso não foi enviado.",
     "send_wait": {
+      "awaiting_admin_key": "A nova chave dos administradores não chegou a tempo, por isso nada foi enviado.",
       "awaiting_key": "A nova chave do grupo não chegou a tempo, por isso nada foi enviado.",
       "check_failed": "Não foi possível verificar a chave do grupo, por isso nada foi enviado.",
       "checking": "O Hub ainda está a obter a chave do grupo, por isso nada foi enviado. Tente novamente daqui a pouco.",
@@ -150,6 +151,7 @@
     },
     "not_covered": "Você poderá ler e escrever aqui assim que um administrador adicionar você à chave do grupo.",
     "notice": {
+      "awaiting_admin_key": "Obtendo a nova chave dos administradores…",
       "awaiting_key": "Obtendo a nova chave do grupo…",
       "check_failed": "Não foi possível verificar a chave do grupo, então ainda não dá para enviar mensagens aqui.",
       "checking": "Verificando a chave do grupo…",
@@ -163,6 +165,8 @@
       "no_file": "A chave deste grupo não foi encontrada, então ainda não dá para enviar mensagens aqui. Você pode criar a chave do grupo ou procurá-la de novo.",
       "no_file_member": "A chave deste grupo não foi encontrada, então ainda não dá para enviar mensagens aqui. Um administrador precisa criá-la.",
       "not_covered": "Você poderá escrever aqui assim que um administrador adicionar você à chave do grupo.",
+      "not_encrypted_admins_only": "Este grupo não está criptografado, por isso não é possível enviar mensagens só para administradores aqui.",
+      "not_encrypted_target": "Este grupo não está criptografado agora, por isso não é possível enviar aqui uma resposta a uma mensagem criptografada nem uma edição dela.",
       "privacy_unknown": "Verificando se este grupo é privado…"
     }
   },
@@ -1306,6 +1310,8 @@
       },
       "encryption": {
         "description": "As mensagens diretas e os grupos privados podem agora ser encriptados ponta a ponta: as mensagens são encriptadas no teu dispositivo e só as pessoas da conversa as conseguem ler. Uma mensagem direta passa a ser encriptada quando o Hub da outra pessoa consegue ler mensagens encriptadas, e um grupo privado quando um administrador ativa a encriptação. As fotos e os ficheiros ainda não são encriptados.",
+        "description_dm_always": "As mensagens diretas são agora enviadas encriptadas ponta a ponta, e os grupos privados também podem ser: as mensagens são encriptadas no teu dispositivo e só as pessoas da conversa as conseguem ler. Um grupo privado passa a ser encriptado quando um administrador ativa a encriptação. As fotos e os ficheiros ainda não são encriptados.",
+        "description_dm_always_only": "As mensagens diretas são agora enviadas encriptadas ponta a ponta: as mensagens são encriptadas no teu dispositivo e só as pessoas da conversa as conseguem ler. As fotos e os ficheiros ainda não são encriptados.",
         "description_dm_only": "As mensagens diretas podem agora ser encriptadas ponta a ponta: as mensagens são encriptadas no teu dispositivo e só as pessoas da conversa as conseguem ler. Uma mensagem direta passa a ser encriptada quando o Hub da outra pessoa consegue ler mensagens encriptadas. As fotos e os ficheiros ainda não são encriptados.",
         "description_group_only": "Os grupos privados podem agora ser encriptados ponta a ponta: as mensagens são encriptadas no teu dispositivo e só as pessoas da conversa as conseguem ler. Um grupo privado passa a ser encriptado quando um administrador ativa a encriptação. As fotos e os ficheiros ainda não são encriptados.",
         "title": "Conversas privadas, encriptadas"

@@ -41,11 +41,6 @@ export const JOIN_REQUEST_IDLE_POLL_INTERVAL_MS = 15 * 60_000;
 const CORE_READ_TIMEOUT_MS = 10_000;
 const NOTIFICATION_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
-const joinRequestNotificationId = (groupId: number) =>
-  `group-join-requests-${groupId}`;
-const keyRequestNotificationId = (groupId: number) =>
-  `group-key-requests-${groupId}`;
-
 /** In-app entries this hook adds (bell list). */
 const isGroupAccessNotification = (notification: any): boolean =>
   notification?.data?.qChatJoinRequest === true ||
@@ -55,12 +50,26 @@ type Notice = {
   kind: 'join' | 'key';
   groupId: number;
   groupName: string;
+  /** Who asked: one address, or several in a counted notice. */
+  requesters: string[];
   /** Shown when one person is named. */
   name: string;
   count: number;
   /** Came in while the account was signed out. */
   whileAway: boolean;
 };
+
+/**
+ * Keyed by the group and who asked, so a request from someone else in the
+ * same group adds a bell entry, and the same single request told about again
+ * (asked again, or a note repeated hours later) replaces its own. A request
+ * first told about inside a counted notice keeps that entry and gets its own
+ * when it comes again.
+ */
+const accessNotificationId = (notice: Notice) =>
+  `group-${notice.kind}-requests-${notice.groupId}-${[...notice.requesters]
+    .sort()
+    .join('-')}`;
 
 function noticeText(notice: Notice, lng?: string): string {
   const options = {
@@ -188,10 +197,7 @@ export function useGroupAccessNotifications(myAddress: string | undefined) {
         () => 'native' as const
       );
       if (!alive()) return;
-      const notificationId =
-        notice.kind === 'join'
-          ? joinRequestNotificationId(notice.groupId)
-          : keyRequestNotificationId(notice.groupId);
+      const notificationId = accessNotificationId(notice);
       const now = Date.now();
       const flag =
         notice.kind === 'join'
@@ -270,6 +276,7 @@ export function useGroupAccessNotifications(myAddress: string | undefined) {
         kind: 'join',
         groupId,
         groupName,
+        requesters: joiners,
         name,
         count: joiners.length,
         whileAway,
@@ -411,6 +418,7 @@ export function useGroupAccessNotifications(myAddress: string | undefined) {
           kind: 'key',
           groupId,
           groupName,
+          requesters: [requester],
           name,
           count: 1,
           whileAway: false,

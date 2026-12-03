@@ -10,8 +10,10 @@
  * - In a public group everything is plain.
  * - With the send switch on, a private group encrypts when this PC records it
  *   as encrypting (for any reason), or when its group key list's newest entry
- *   lists its recipients (a key an updated Hub published). Groups with only
- *   older key files stay plain; their admins see "Turn on encryption". While
+ *   lists its recipients (a key an updated Hub published), or while it waits
+ *   for a group key this window published (until a load finds the file and
+ *   records it, or the wait ends). Groups with only older key files stay
+ *   plain; their admins see "Turn on encryption". While
  *   a group that isn't recorded is on its first key load, or that load
  *   couldn't check the key list (network, no admin with a registered name),
  *   events wait: a check that failed is never taken as "no key".
@@ -35,7 +37,8 @@
  * - Scope `a` (admins only) is sealed only with the admin key: never with the
  *   group key, never plain. In a group that doesn't encrypt the decision is
  *   `plain` whatever the scope: the caller doesn't offer an admins-only
- *   message there.
+ *   message there, and refuses one marked elsewhere (the composer's
+ *   `not_encrypted`).
  * - The key sealing new data is the registry's sending key: the highest key a
  *   current admin's file holds, set only while the newest current admin's
  *   file covers this account. A member the newest file doesn't name waits
@@ -111,17 +114,31 @@ function sealedEventsStoredHere(g: GroupKeyStateInfo): boolean | null {
 }
 
 /**
- * Whether the group encrypts. Switch on: recorded (for any reason), or the g
- * list's newest entry has recipients. Switch off: sealed events were stored
- * on this PC. Null while that can't be told yet (privacy unknown with the
- * switch on or sealed events possibly stored, no key state, the record or
- * its flag unreadable, and with the switch on an unrecorded list's first
- * load running or failed, or the newest file leaving this account out).
+ * A group key this window published is waited for (`awaitingKey.own`), and
+ * the wait hasn't ended by `now` (when given).
+ */
+function awaitingOwnGroupKey(g: GroupKeyStateInfo, now?: number) {
+  const awaiting = g.awaitingKey;
+  if (awaiting?.own !== true) return false;
+  return now === undefined || awaiting.until > now;
+}
+
+/**
+ * Whether the group encrypts. Switch on: recorded (for any reason), the g
+ * list's newest entry has recipients, or the g list waits for a key this
+ * window published (its file not found yet: messages wait for it rather
+ * than go out plain). Switch off: sealed events were stored on this PC. Null
+ * while that can't be told yet (privacy unknown with the switch on or sealed
+ * events possibly stored, no key state, the record or its flag unreadable,
+ * and with the switch on an unrecorded list's first load running or failed,
+ * or the newest file leaving this account out).
  */
 export function groupEncrypts(input: {
   sendSwitchOn: boolean;
   isPrivate: boolean | null;
   keyState: KeyStatePair;
+  /** When given, an own key's wait that ended by then no longer counts. */
+  now?: number;
 }): boolean | null {
   const switchOn = input?.sendSwitchOn === true;
   if (input?.isPrivate === false) return false;
@@ -141,6 +158,7 @@ export function groupEncrypts(input: {
   }
   if (g.marked === true) return true;
   if (hasRecipients(g)) return true;
+  if (awaitingOwnGroupKey(g, input.now)) return true;
   // The record couldn't be read: the group may encrypt.
   if (g.marked !== false) return null;
   // Not recorded as encrypting, and the first load hasn't said yet whether
@@ -236,6 +254,7 @@ export function decideGroupSend(input: {
     sendSwitchOn: input?.sendSwitchOn,
     isPrivate: input?.isPrivate,
     keyState: input?.keyState ?? null,
+    now: input?.now,
   });
   if (encrypts === false) return { mode: 'plain' };
   if (input.locked !== false) return wait('locked');

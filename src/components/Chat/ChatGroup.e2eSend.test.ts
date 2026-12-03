@@ -3,8 +3,12 @@ import { runInNewContext } from 'node:vm';
 import { act, renderHook } from '@testing-library/react';
 import * as React from 'react';
 import ts from 'typescript';
+import { createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import componentSource from './ChatGroup.tsx?raw';
+import { groupsPropertiesAtom } from '../../atoms/global';
+import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
+import { qortalLandGroupIsPrivate } from '../QortalLand/useQortalLandGroupSend';
 import {
   keyFingerprint,
   parseE2eEnvelope,
@@ -171,13 +175,20 @@ function publisher(setup: Setup = {}) {
     isPrivate: setup.isPrivate === undefined ? true : setup.isPrivate,
     keyState: setup.keyState === undefined ? { g: covered() } : setup.keyState,
   };
+  // Where Group's atoms hold every group's privacy and key state.
+  const store = createStore();
   const decideGroupSendNow = lift('decideGroupSendNow', {
     decideGroupSend,
+    groupE2eKeyStatesAtom,
     groupSendInputsRef: { current: inputs },
+    groupsPropertiesAtom,
     isHubLocked: () => setup.locked === true,
+    jotaiStore: store,
     myAddress: ME,
     qchatE2eGroupSend: setup.sendSwitchOn !== false,
+    qortalLandGroupIsPrivate,
     Date,
+    String,
   });
   const reserveAuthorSequence = vi.fn(async () => ({
     authorStreamId: STREAM,
@@ -243,6 +254,7 @@ function publisher(setup: Setup = {}) {
     releaseAuthorSequence,
     sign,
     inputs,
+    store,
   };
 }
 
@@ -867,6 +879,43 @@ describe('ChatGroup seal point', () => {
     });
   });
 
+  it.each([
+    [
+      'an admins-only message',
+      true,
+      'group:chat_e2e.send_wait.awaiting_admin_key',
+    ],
+    ['a message', false, 'group:chat_e2e.send_wait.awaiting_key'],
+  ])(
+    "says which newer key didn't arrive in time for %s",
+    async (_label, adminsOnly, text) => {
+      holdKey('g', 3, GROUP_KEY);
+      holdKey('a', 1, ADMIN_KEY);
+      const until = Date.now() + 120_000;
+      const mock = publisher({
+        keyState: {
+          g: covered({ awaitingKey: { keyNumber: 4, until } }),
+          a: covered({ keyNumber: 1, awaitingKey: { keyNumber: 2, until } }),
+        },
+      });
+      // The send's own cap on the wait (130 s), made short.
+      const publish = lift('publishReticulumGroupChatEvent', {
+        ...mock.scope,
+        resolveGroupSendPlan: (
+          options: Parameters<typeof resolveGroupSendPlan>[0]
+        ) => resolveGroupSendPlan({ ...options, maxWaitMs: 30 }),
+      });
+      await expect(
+        publish({
+          payload: '{"messageText":"x"}',
+          eventType: 'message',
+          adminsOnly,
+        })
+      ).rejects.toThrow(text);
+      expect(mock.reserveAuthorSequence).not.toHaveBeenCalled();
+    }
+  );
+
   it('stays plain in a group that does not encrypt, as today', async () => {
     const setups: Setup[] = [
       { isPrivate: false },
@@ -929,16 +978,47 @@ describe('ChatGroup seal point', () => {
     expect(handed[0].every((byte) => byte === 0)).toBe(true);
   });
 
-  it("decides only with the state of the event's own group and account", () => {
+  it("decides with the state of the event's own group, also once another group is open, and only for its account", () => {
     holdKey('g', 3, GROUP_KEY);
     const mock = publisher();
-    expect(mock.decideGroupSendNow(GROUP, 'g').mode).toBe('seal');
-    // The chat moved to another group (or account) while a send waited.
+    expect(previewGroupSend(mock.decideGroupSendNow(GROUP, 'g')).mode).toBe(
+      'seal'
+    );
+    // The chat moved to another group while a send was queued or waited:
+    // the event's group decides with its own state, read where Group reads
+    // the selected group's.
     mock.inputs.groupId = GROUP + 1;
+    expect(mock.decideGroupSendNow(GROUP, 'g')).toEqual({
+      mode: 'wait',
+      reason: 'privacy_unknown',
+    });
+    mock.store.set(groupsPropertiesAtom, { [GROUP]: { isOpen: false } });
     expect(mock.decideGroupSendNow(GROUP, 'g')).toEqual({
       mode: 'wait',
       reason: 'checking',
     });
+    mock.store.set(groupE2eKeyStatesAtom, {
+      account: ME,
+      states: { [GROUP]: { g: covered() } },
+    });
+    expect(previewGroupSend(mock.decideGroupSendNow(GROUP, 'g'))).toEqual({
+      mode: 'seal',
+      scope: 'g',
+      keyNumber: 3,
+    });
+    // Another account's key states are never taken.
+    mock.store.set(groupE2eKeyStatesAtom, {
+      account: MEMBER,
+      states: { [GROUP]: { g: covered() } },
+    });
+    expect(mock.decideGroupSendNow(GROUP, 'g')).toEqual({
+      mode: 'wait',
+      reason: 'checking',
+    });
+    // A public group sends plain, as before.
+    mock.store.set(groupsPropertiesAtom, { [GROUP]: { isOpen: true } });
+    expect(mock.decideGroupSendNow(GROUP, 'g')).toEqual({ mode: 'plain' });
+    // The chat moved to another account: nothing to decide with.
     mock.inputs.groupId = GROUP;
     mock.inputs.account = MEMBER;
     expect(mock.decideGroupSendNow(GROUP, 'g')).toEqual({
@@ -1131,14 +1211,21 @@ describe('ChatGroup callers hand plaintext and the scope to the seal point', () 
       async (..._args: unknown[]) => publishResult
     );
     const addToQueue = vi.fn();
+    // Only the admin key is held: the check before queueing asks for it.
+    holdKey('a', 1, ADMIN_KEY);
+    const { decideGroupSendNow } = publisher({
+      keyState: { g: covered(), a: covered({ keyNumber: 1 }) },
+    });
     const handleReaction = lift('handleReaction', {
       addToQueue,
       balance: 10,
       console,
       Date,
+      decideGroupSendNow,
       Error,
       getSecretKey: vi.fn(),
       groupEnvelopeScopeOf,
+      groupEventScope,
       isPrivate: true,
       isSending: false,
       JSON,
@@ -1147,12 +1234,16 @@ describe('ChatGroup callers hand plaintext and the scope to the seal point', () 
       myName: 'Me',
       objectToBase64: async () => 'b64',
       pauseAllQueues: vi.fn(),
+      previewGroupSend,
       publishReticulumGroupChatEvent,
       RESOURCE_TYPE_NUMBER_GROUP_CHAT_REACTIONS: 2,
       resumeAllQueues: vi.fn(),
       reticulumChatEnabled: true,
       reticulumChatQueueId: 'queue',
+      reticulumSelectedChannelReadModeUnknown: false,
       selectedGroup: GROUP,
+      selectedReticulumChannel: CHANNELS[1],
+      selectedReticulumChannelId: 'ch-room',
       setInfoSnack: vi.fn(),
       setIsSending: vi.fn(),
       setOpenSnack: vi.fn(),
@@ -1607,8 +1698,12 @@ describe("the composer's encryption state", () => {
       canCreateAdminKey,
       groupComposerE2eState,
       groupE2eEncrypts: true,
+      groupEnvelopeScopeOf,
       groupKeyState: { g: covered(), ...(a ? { a } : {}) },
       isPrivate: true,
+      onEditMessage: null,
+      replyMessage: null,
+      reticulumAdminsOnlyMessage: false,
       isReticulumChannelAdmin: true,
       qchatE2eGroupSend: true,
       RETICULUM_CHANNEL_READ_MODE_ADMINS: 'admins',

@@ -20,6 +20,7 @@ import {
   userInfoAtom,
   balanceAtom,
   blockedAddressesAtom,
+  groupsPropertiesAtom,
   groupQManagerPopupSizeAtom,
   reticulumChatTextScaleAtom,
   reticulumLegacyThreadsEnabledAtom,
@@ -223,6 +224,7 @@ import {
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
 import { appLockedAtom, isHubLocked } from '../../atoms/presence';
+import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import { qchatE2eGroupSend } from '../../constants/featureFlags';
 import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
 import { subscribeGroupSendingKeys } from '../../lib/reticulum/e2eGroupKeys';
@@ -270,6 +272,7 @@ import {
   positionAtEnd,
   positionsByAudience,
 } from './groupChannelAudience';
+import { qortalLandGroupIsPrivate } from '../QortalLand/useQortalLandGroupSend';
 import { GroupKeyPublishButton } from '../Group/GroupKeyPublishButton';
 
 type PendingReticulumResourceFile = {
@@ -2631,7 +2634,8 @@ export const ChatGroup = ({
   // key can't seal (a newer key on its way, Hub locked, keys reloading, no
   // admin key) the message waits, never sent to everyone instead. It belongs
   // to the draft, which is kept when the channel or group changes, so it is
-  // cleared there only when the composer holds no draft; and a reply to an
+  // cleared there only when the composer holds no draft (in a group that
+  // doesn't encrypt, Send is refused while it is on); and a reply to an
   // admins-only message, whose target belongs to the channel left, carries
   // its scope over as the mark.
   const [reticulumAdminsOnlyMessage, setReticulumAdminsOnlyMessage] =
@@ -2668,15 +2672,31 @@ export const ChatGroup = ({
   const decideGroupSendNow = useCallback(
     (groupId: number, wantScope: GroupSendScope) => {
       const inputs = groupSendInputsRef.current;
-      // The state on hand belongs to another group or account (switched
-      // while this send waited): nothing to decide with, so it waits.
-      if (inputs.groupId !== groupId || inputs.account !== myAddress) {
+      // The state on hand belongs to another account (switched while this
+      // send waited): nothing to decide with, so it waits.
+      if (inputs.account !== myAddress) {
         return { mode: 'wait' as const, reason: 'checking' as const };
+      }
+      // A send queued or waiting in a group the chat has left since decides
+      // with that group's own state, read where Group reads the selected
+      // group's: it goes to its group as before, or waits there, never
+      // refused because another group is open now.
+      let { isPrivate, keyState } = inputs;
+      if (inputs.groupId !== groupId) {
+        isPrivate = qortalLandGroupIsPrivate(
+          groupId,
+          jotaiStore.get(groupsPropertiesAtom)
+        );
+        const keyStates = jotaiStore.get(groupE2eKeyStatesAtom);
+        keyState =
+          isPrivate !== false && keyStates?.account === myAddress
+            ? (keyStates.states?.[String(groupId)] ?? null)
+            : null;
       }
       return decideGroupSend({
         sendSwitchOn: qchatE2eGroupSend,
-        isPrivate: inputs.isPrivate,
-        keyState: inputs.keyState,
+        isPrivate,
+        keyState,
         wantScope,
         account: myAddress,
         groupId,
@@ -2684,7 +2704,7 @@ export const ChatGroup = ({
         now: Date.now(),
       });
     },
-    [myAddress]
+    [jotaiStore, myAddress]
   );
   // When a newer key's wait ends, the previews change by the clock alone.
   const [groupSendClock, setGroupSendClock] = useState(0);
@@ -2863,6 +2883,14 @@ export const ChatGroup = ({
     channelAdminsOnly:
       selectedReticulumChannel?.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS,
     composer: reticulumComposerSendPreview,
+    // As the seal point refuses plain: the mark (kept with a draft taken
+    // into a group that doesn't encrypt), or an encrypted edit or reply
+    // target.
+    sealRequired:
+      (!onEditMessage && reticulumAdminsOnlyMessage) ||
+      groupEnvelopeScopeOf(
+        onEditMessage ? onEditMessage?.e2eScope : replyMessage?.e2eScope
+      ) !== null,
     admin: reticulumAdminScopePreview,
     group: reticulumGroupKeyPreview,
   });
@@ -5012,7 +5040,15 @@ export const ChatGroup = ({
         });
       } catch (error) {
         if (isGroupSendWaitError(error)) {
-          throw new Error(t(`group:chat_e2e.send_wait.${error.reason}`));
+          // An admins-only event waited for a newer admin key, not the
+          // group key.
+          throw new Error(
+            t(
+              wantScope === 'a' && error.reason === 'awaiting_key'
+                ? 'group:chat_e2e.send_wait.awaiting_admin_key'
+                : `group:chat_e2e.send_wait.${error.reason}`
+            )
+          );
         }
         throw error;
       }
@@ -8062,6 +8098,34 @@ export const ChatGroup = ({
               postProcess: 'capitalizeFirstChar',
             })
           );
+        // A reaction the seal point would refuse now isn't queued: nothing
+        // would be sent, and this says why (the composer's notice does for a
+        // message). A newer key on its way is waited for there, as for a
+        // message. The seal point decides again when it runs.
+        if (reticulumChatEnabled) {
+          const targetScope = groupEnvelopeScopeOf(chatMessage?.e2eScope);
+          const wantScope = groupEventScope({
+            eventType: reactionState ? 'reaction_add' : 'reaction_remove',
+            channelId: selectedReticulumChannelId,
+            channelReadMode: selectedReticulumChannel?.readMode,
+            targetScope,
+          });
+          let preview = previewGroupSend(
+            decideGroupSendNow(Number(selectedGroup), wantScope)
+          );
+          // As at the seal point: while the channel list reloads, the
+          // channel's read mode isn't known, so the group key isn't taken.
+          if (
+            wantScope === 'g' &&
+            reticulumSelectedChannelReadModeUnknown &&
+            preview.mode !== 'plain'
+          )
+            preview = { mode: 'wait', reason: 'checking' };
+          if (preview.mode === 'wait' && preview.reason !== 'awaiting_key')
+            throw new Error(t(`group:chat_e2e.send_wait.${preview.reason}`));
+          if (preview.mode === 'plain' && targetScope !== null)
+            throw new Error(t('group:chat_e2e.seal_failed'));
+        }
 
         pauseAllQueues();
         setIsSending(true);
@@ -8143,9 +8207,12 @@ export const ChatGroup = ({
       applyReticulumChatItem,
       balance,
       convertReticulumEventToChatItem,
+      decideGroupSendNow,
       isPrivate,
       publishReticulumGroupChatEvent,
       reticulumChatEnabled,
+      reticulumSelectedChannelReadModeUnknown,
+      selectedReticulumChannel,
     ]
   );
 

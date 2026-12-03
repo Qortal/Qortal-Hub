@@ -358,14 +358,15 @@ describe('key notices and publishes in the window', () => {
         );
       publish(2);
       await settle();
-      const afterFirst = loadsOfG();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       await settle();
+      // The list was looked at during key 2's wait too: count from here.
+      const before = loadsOfG();
       publish(3);
       await settle();
-      expect(loadsOfG()).toBe(afterFirst + 1);
+      expect(loadsOfG()).toBe(before + 1);
       expect(
         store.get(groupE2eKeyStatesAtom).states['5'].g.awaitingKey
       ).toEqual(expect.objectContaining({ keyNumber: 3 }));

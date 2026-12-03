@@ -7,7 +7,8 @@ import ShieldRoundedIcon from '@mui/icons-material/ShieldRounded';
 import { useTranslation } from 'react-i18next';
 import { GroupKeyPublishButton } from '../Group/GroupKeyPublishButton';
 import { NotifyAdminsButton } from '../Group/NotifyAdminsButton';
-import type { GroupSendScope, GroupSendWaitReason } from './groupE2eSendPolicy';
+import type { GroupComposerWaitReason } from './groupE2eSend';
+import type { GroupSendScope } from './groupE2eSendPolicy';
 import {
   canCreateAdminKey,
   canPublishNewKey,
@@ -18,7 +19,7 @@ import {
 } from './groupE2eUi';
 
 export type GroupE2eComposerNoticeProps = {
-  reason: GroupSendWaitReason;
+  reason: GroupComposerWaitReason;
   groupId: number;
   isAdmin: boolean;
   onRetry?: () => void;
@@ -33,6 +34,9 @@ export type GroupE2eComposerNoticeProps = {
 /**
  * Why a message can't be sent yet in a group that encrypts, in plain words,
  * with the one action that helps: Retry when the key couldn't be checked;
+ * where a message that must be sealed meets a group that doesn't encrypt
+ * (`not_encrypted`), that it can't be sent there (an "Admins only" mark is
+ * turned off with its toggle);
  * where no key file was found, Retry and the button that makes the group key
  * for an admin and "Notify the admins" for a member; where the
  * newest key is no longer published by a current admin, the button that
@@ -41,8 +45,11 @@ export type GroupE2eComposerNoticeProps = {
  * the admins" for a member waiting for the key. An admin without a
  * registered name can't make a key (it is published under one): where the
  * button would be, they are told so and get "Notify the admins", as the key
- * prompt does. It is the one place the chat says a key check failed. Nothing
- * here sends anything plain.
+ * prompt does. Never where the wait is for the admin key: the note says
+ * only that its sender waits for the group key (and with no admin's Hub
+ * reached, the owner is asked to make a new group key), so it would ask for
+ * the wrong key. It is the one place the chat says a key check failed.
+ * Nothing here sends anything plain.
  */
 export function GroupE2eComposerNotice({
   reason,
@@ -90,7 +97,12 @@ export function GroupE2eComposerNotice({
       break;
     case 'awaiting_key':
       busy = true;
-      text = t('group:chat_e2e_ui.notice.awaiting_key');
+      // An admins-only message waits for the newer admin key.
+      text = t(
+        scope === 'a'
+          ? 'group:chat_e2e_ui.notice.awaiting_admin_key'
+          : 'group:chat_e2e_ui.notice.awaiting_key'
+      );
       break;
     case 'check_failed':
       warning = true;
@@ -146,8 +158,8 @@ export function GroupE2eComposerNotice({
           />
         );
       } else if (isAdmin && withheld === 'a') {
+        // No "Notify the admins": its note would ask for the group key.
         text = t('group:chat_e2e_ui.notice.no_admin_key_ask');
-        action = notifyAdmins;
       } else {
         text = t('group:chat_e2e_ui.notice.newest_key_not_current_member');
         action = notifyAdmins;
@@ -164,9 +176,10 @@ export function GroupE2eComposerNotice({
       if (!isAdmin) {
         text = t('group:chat_e2e_ui.notice.no_admin_key_member');
       } else if (canCreateAdminKey(keyStates) && nameless) {
+        // No "Notify the admins" for the admin key: its note would ask for
+        // the group key.
         text = t('group:chat_e2e_ui.notice.no_admin_key_create');
         nameNote = askWithName();
-        action = notifyAdmins;
       } else if (canCreateAdminKey(keyStates)) {
         text = t('group:chat_e2e_ui.notice.no_admin_key_create');
         action = (
@@ -179,12 +192,26 @@ export function GroupE2eComposerNotice({
         );
       } else {
         text = t('group:chat_e2e_ui.notice.no_admin_key_ask');
-        action = notifyAdmins;
       }
       break;
     case 'locked':
       icon = <LockRoundedIcon aria-hidden fontSize="small" />;
       text = t('group:chat_e2e_ui.notice.locked');
+      break;
+    case 'not_encrypted':
+      // Never sent plain in place of an encrypted message: the draft stays.
+      warning = true;
+      icon =
+        scope === 'a' ? (
+          <ShieldRoundedIcon aria-hidden fontSize="small" />
+        ) : (
+          <ErrorOutlineRoundedIcon aria-hidden fontSize="small" />
+        );
+      text = t(
+        scope === 'a'
+          ? 'group:chat_e2e_ui.notice.not_encrypted_admins_only'
+          : 'group:chat_e2e_ui.notice.not_encrypted_target'
+      );
       break;
     default:
       busy = true;

@@ -358,9 +358,17 @@ export function groupPayloadSentBytes(
   }
 }
 
+/**
+ * Why a message from the composer can't go now: a wait of the send policy,
+ * or `not_encrypted`: it must be sealed ("Admins only", or an edit or reply
+ * to an encrypted message) and the group doesn't encrypt, so the seal point
+ * would refuse it.
+ */
+export type GroupComposerWaitReason = GroupSendWaitReason | 'not_encrypted';
+
 export type GroupComposerE2eState = {
   /** Why a message from the composer would wait now (null: it wouldn't). */
-  waitReason: GroupSendWaitReason | null;
+  waitReason: GroupComposerWaitReason | null;
   /** The not-covered panel stands in for the composer (switch on). */
   showsNotCoveredPanel: boolean;
   /** Sending is refused (the draft stays): any wait but a newer key's. */
@@ -391,7 +399,10 @@ export type GroupHeaderE2eStatus =
 /**
  * What the group chat shows about encryption, from the send previews
  * (docs/qchat-encryption.md, "What people see"):
- * - a wait other than a newer key's refuses sending and shows its notice; a
+ * - a wait other than a newer key's refuses sending and shows its notice, and
+ *   so does a message that must be sealed (`sealRequired`) where the group
+ *   doesn't encrypt (`not_encrypted`: the "Admins only" mark kept with a
+ *   draft taken into such a group), which the seal point would refuse; a
  *   member not in the group key of a group that encrypts sees the
  *   not-covered panel in place of the composer (with the send switch on, as
  *   every coverage state); where it can't be told whether the group
@@ -431,13 +442,23 @@ export function groupComposerE2eState(input: {
   adminKeyCreatable: boolean;
   channelAdminsOnly: boolean;
   composer: GroupSendPreview;
+  /**
+   * The composer's message must be sealed: marked "Admins only", or an edit
+   * or reply to an encrypted message. Never sent plain.
+   */
+  sealRequired?: boolean;
   admin: GroupSendPreview;
   /** What a send with the group key would do now (the header's state). */
   group?: GroupSendPreview;
 }): GroupComposerE2eState {
   const enabled = input.reticulumChatEnabled === true;
-  const waitReason =
-    enabled && input.composer?.mode === 'wait' ? input.composer.reason : null;
+  const waitReason: GroupComposerWaitReason | null = !enabled
+    ? null
+    : input.composer?.mode === 'wait'
+      ? input.composer.reason
+      : input.composer?.mode === 'plain' && input.sealRequired === true
+        ? 'not_encrypted'
+        : null;
   const adminWait =
     enabled && input.isAdmin && input.admin?.mode === 'wait'
       ? input.admin.reason

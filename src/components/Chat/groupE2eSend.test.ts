@@ -522,6 +522,37 @@ describe('groupComposerE2eState', () => {
     });
   });
 
+  it('refuses a message that must be sealed where it would go plain (the seal point would refuse it)', () => {
+    const plain = { ...base, composer: { mode: 'plain' } as const };
+    expect(
+      groupComposerE2eState({ ...plain, sealRequired: true })
+    ).toMatchObject({ waitReason: 'not_encrypted', sendBlocked: true });
+    // A plain message goes plain, as today.
+    expect(groupComposerE2eState(plain)).toMatchObject({
+      waitReason: null,
+      sendBlocked: false,
+    });
+    // Where it seals, or waits, that decides.
+    expect(
+      groupComposerE2eState({ ...base, sealRequired: true })
+    ).toMatchObject({ waitReason: null, sendBlocked: false });
+    expect(
+      groupComposerE2eState({
+        ...base,
+        sealRequired: true,
+        composer: { mode: 'wait', reason: 'no_admin_key' },
+      })
+    ).toMatchObject({ waitReason: 'no_admin_key', sendBlocked: true });
+    // Nothing is said with Reticulum chat off.
+    expect(
+      groupComposerE2eState({
+        ...plain,
+        sealRequired: true,
+        reticulumChatEnabled: false,
+      })
+    ).toMatchObject({ waitReason: null, sendBlocked: false });
+  });
+
   it('puts the not-covered panel in place of the composer only with the switch on', () => {
     const notCovered = {
       ...base,

@@ -120,6 +120,7 @@
     "composer_admins_only": "Mensaje a los admins (solo los admins lo verán)",
     "seal_failed": "No se pudo cifrar, así que no se envió.",
     "send_wait": {
+      "awaiting_admin_key": "La nueva clave de admins no llegó a tiempo, así que no se envió nada.",
       "awaiting_key": "La nueva clave del grupo no llegó a tiempo, así que no se envió nada.",
       "check_failed": "No se pudo comprobar la clave del grupo, así que no se envió nada.",
       "checking": "Hub aún está obteniendo la clave del grupo, así que no se envió nada. Inténtalo de nuevo en un momento.",
@@ -150,6 +151,7 @@
     },
     "not_covered": "Podrás leer y escribir aquí cuando un admin te añada a la clave del grupo.",
     "notice": {
+      "awaiting_admin_key": "Obteniendo la nueva clave de admins…",
       "awaiting_key": "Obteniendo la nueva clave del grupo…",
       "check_failed": "No se pudo comprobar la clave del grupo, así que aún no se pueden enviar mensajes aquí.",
       "checking": "Comprobando la clave del grupo…",
@@ -163,6 +165,8 @@
       "no_file": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Puedes crear la clave del grupo o volver a buscarla.",
       "no_file_member": "No se encontró la clave de este grupo, así que aún no se pueden enviar mensajes aquí. Un admin tiene que crearla.",
       "not_covered": "Podrás escribir aquí cuando un admin te añada a la clave del grupo.",
+      "not_encrypted_admins_only": "Este grupo no está cifrado, así que aquí no se pueden enviar mensajes solo para admins.",
+      "not_encrypted_target": "Este grupo no está cifrado ahora, así que aquí no se puede enviar una respuesta a un mensaje cifrado ni una edición de uno.",
       "privacy_unknown": "Comprobando si este grupo es privado…"
     }
   },
@@ -1306,6 +1310,8 @@
       },
       "encryption": {
         "description": "Los mensajes directos y los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados, y un grupo privado cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "description_dm_always": "Los mensajes directos ahora se envían cifrados de extremo a extremo, y los grupos privados también pueden cifrarse: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un grupo privado pasa a cifrarse cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
+        "description_dm_always_only": "Los mensajes directos ahora se envían cifrados de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Las fotos y los archivos aún no se cifran.",
         "description_dm_only": "Los mensajes directos ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un mensaje directo pasa a cifrarse cuando el Hub de la otra persona puede leer mensajes cifrados. Las fotos y los archivos aún no se cifran.",
         "description_group_only": "Los grupos privados ya pueden cifrarse de extremo a extremo: los mensajes se cifran en tu dispositivo y solo las personas de la conversación pueden leerlos. Un grupo privado pasa a cifrarse cuando un admin activa el cifrado. Las fotos y los archivos aún no se cifran.",
         "title": "Conversaciones privadas, cifradas"

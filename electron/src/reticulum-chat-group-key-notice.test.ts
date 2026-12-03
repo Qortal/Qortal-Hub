@@ -21,6 +21,7 @@ import {
 } from './reticulum-chat';
 import {
   buildReticulumChatGroupKeyNoticeSignedFields,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_RESEND_MS,
   reticulumChatGroupKeyNoticeWireBody,
@@ -1094,6 +1095,70 @@ describe('Reticulum chat key notice', () => {
       100, 51,
     ]);
     expect(sender.memberChecks).toEqual([]);
+  });
+
+  it("reaches every member account's Hub before any account's second one", async () => {
+    const admin = createIdentity();
+    const many = createIdentity();
+    const one = createIdentity();
+    const now = Date.now();
+    // One member account is leased from 130 Hubs, all newer than the other
+    // member's one Hub.
+    const manyLeases = Array.from({ length: 130 }, (_, i) => ({
+      address: many.address,
+      destinationHash: (i + 1).toString(16).padStart(32, '0'),
+      lastSeen: now - i,
+    }));
+    const sender = makeSender(admin, {
+      members: [many.address, one.address],
+      batchMembers: {},
+      leases: [
+        ...manyLeases,
+        {
+          address: one.address,
+          destinationHash: MEMBER_HASH,
+          lastSeen: now - 5_000,
+        },
+      ],
+    });
+    await expect(
+      sender.manager.sendGroupKeyNotice(NOTICE)
+    ).resolves.toMatchObject({ ok: true, routed: true });
+    await vi.waitFor(() =>
+      expect(noticesSent(sender.sent)).toHaveLength(
+        RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS
+      )
+    );
+    const targets = noticesSent(sender.sent).map((item) => item.target);
+    expect(targets.slice(0, 3)).toEqual([
+      manyLeases[0].destinationHash,
+      MEMBER_HASH,
+      manyLeases[1].destinationHash,
+    ]);
+    expect(new Set(targets).size).toBe(targets.length);
+  });
+
+  it('sends a Hub one copy when two member accounts are leased on it', async () => {
+    const admin = createIdentity();
+    const member = createIdentity();
+    const other = createIdentity();
+    const sender = makeSender(admin, {
+      members: [member.address, other.address],
+      batchMembers: {},
+      leases: [
+        { address: member.address, destinationHash: MEMBER_HASH },
+        { address: other.address, destinationHash: MEMBER_HASH },
+        { address: other.address, destinationHash: OTHER_HASH },
+      ],
+    });
+    await sender.manager.sendGroupKeyNotice(NOTICE);
+    await vi.waitFor(() =>
+      expect(
+        noticesSent(sender.sent)
+          .map((item) => item.target)
+          .sort()
+      ).toEqual([MEMBER_HASH, OTHER_HASH].sort())
+    );
   });
 
   it("answers once the routed copy went out, without waiting for members' Hubs", async () => {

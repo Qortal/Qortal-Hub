@@ -34,7 +34,7 @@ vi.mock('../../utils/chromeStorage', () => ({
 }));
 vi.mock('../Group/groupDataPublishes', () => ({ decryptResource: decrypt }));
 vi.mock('../../background/background.ts', () => ({
-  getSaveWallet: vi.fn(async () => ({ address0: 'Qunused' })),
+  getSaveWallet: vi.fn(async () => ({ address0: opener.account })),
 }));
 
 import {
@@ -48,7 +48,10 @@ import {
   GroupE2eKeyLoader,
   type GroupKeyStates,
 } from '../Group/groupE2eKeyLoader';
-import { publishGroupKeyUpdate } from '../Group/groupKeyPublish';
+import {
+  clearPendingGroupKeyPublishes,
+  publishGroupKeyUpdate,
+} from '../Group/groupKeyPublish';
 import { loadGroupKeyUnion } from '../Group/groupKeyUnionLoader';
 import { groupComposerE2eState, previewGroupSend } from './groupE2eSend';
 import { decideGroupSend, type GroupSendScope } from './groupE2eSendPolicy';
@@ -87,6 +90,7 @@ const loaders: GroupE2eKeyLoader[] = [];
 
 beforeEach(() => {
   storage.clear();
+  clearPendingGroupKeyPublishes();
   opener.account = AMY;
   loadsDone = 0;
   admins = [];

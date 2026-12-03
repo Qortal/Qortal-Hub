@@ -6998,6 +6998,15 @@ export const signTransaction = async (data, isFromExtension, appInfo?) => {
   // the prompt, so the user is never asked to approve a fee that will not be
   // signed.
   checkSignedTransactionFee(decodedData);
+  // A publish (ARBITRARY) goes out under the signer's name: never as a group
+  // key file.
+  if (isGroupKeyFileIdentifier(decodedData?.identifier)) {
+    throw new Error(
+      i18n.t('group:message.generic.invalid_data', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   const resPermission = await getUserPermission(
     {
       text1: shouldProcess
@@ -8498,6 +8507,15 @@ export const multiPaymentWithPrivateData = async (
           }
         }
 
+        // Published under the account's name: never as a group key file.
+        if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
+          throw new Error(
+            i18n.t('group:message.generic.invalid_data', {
+              postProcess: 'capitalizeFirstChar',
+            })
+          );
+        }
+
         if (!name) {
           const getName = await getNameInfo();
           if (!getName)
@@ -8554,6 +8572,15 @@ export const multiPaymentWithPrivateData = async (
             })
           );
         }
+      }
+
+      // Published under the account's name: never as a group key file.
+      if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
+        throw new Error(
+          i18n.t('group:message.generic.invalid_data', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
       }
 
       if (!name) {
@@ -8990,8 +9017,8 @@ const reEncryptGroupKeys = async (
 
   const groupInfo = await response.json();
   // Any admin of the group may add a key, as Core lists them now; the publish
-  // checks again.
-  await assertSignedInGroupAdmin(groupId);
+  // checks again, and publishes only for the account asked here.
+  const { address: account } = await assertSignedInGroupAdmin(groupId);
   let skip = false;
   let acceptedVar = false;
   if (
@@ -9026,12 +9053,13 @@ const reEncryptGroupKeys = async (
     // Every key update adds a key on the merged key list (a Q-App's `addKey`
     // no longer matters), and sends the key notice and the legacy notices.
     const result = await publishGroupKeyUpdate(
-      { groupId, scope: 'g' },
+      { groupId, scope: 'g', account },
       {
         publish: async (request) => {
           const published = await encryptAndPublishSymmetricKeyGroupChat({
             groupId: request.groupId,
             previousData: request.previousData,
+            account: request.account,
           });
           sendLegacyGroupKeyNotices(
             request.groupId,

@@ -120,6 +120,7 @@
     "composer_admins_only": "Message aux admins (seuls les admins le verront)",
     "seal_failed": "Impossible de chiffrer ceci, il n'a donc pas été envoyé.",
     "send_wait": {
+      "awaiting_admin_key": "La nouvelle clé des admins n'est pas arrivée à temps, rien n'a donc été envoyé.",
       "awaiting_key": "La nouvelle clé du groupe n'est pas arrivée à temps, rien n'a donc été envoyé.",
       "check_failed": "Impossible de vérifier la clé du groupe, rien n'a donc été envoyé.",
       "checking": "Hub récupère encore la clé du groupe, rien n'a donc été envoyé. Réessayez dans un instant.",
@@ -150,6 +151,7 @@
     },
     "not_covered": "Vous pourrez lire et écrire ici dès qu'un admin vous aura ajouté à la clé du groupe.",
     "notice": {
+      "awaiting_admin_key": "Récupération de la nouvelle clé des admins…",
       "awaiting_key": "Récupération de la nouvelle clé du groupe…",
       "check_failed": "Impossible de vérifier la clé du groupe, les messages ne peuvent donc pas encore être envoyés ici.",
       "checking": "Vérification de la clé du groupe…",
@@ -163,6 +165,8 @@
       "no_file": "La clé de ce groupe est introuvable, les messages ne peuvent donc pas encore être envoyés ici. Vous pouvez créer la clé du groupe ou la chercher à nouveau.",
       "no_file_member": "La clé de ce groupe est introuvable, les messages ne peuvent donc pas encore être envoyés ici. Un admin doit la créer.",
       "not_covered": "Vous pourrez écrire ici dès qu'un admin vous aura ajouté à la clé du groupe.",
+      "not_encrypted_admins_only": "Ce groupe n'est pas chiffré, les messages réservés aux admins ne peuvent donc pas être envoyés ici.",
+      "not_encrypted_target": "Ce groupe n'est pas chiffré pour le moment, une réponse à un message chiffré ou sa modification ne peut donc pas être envoyée ici.",
       "privacy_unknown": "Vérification du caractère privé de ce groupe…"
     }
   },
@@ -1306,6 +1310,8 @@
       },
       "encryption": {
         "description": "Les messages privés et les groupes privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un message privé passe au chiffrement dès que le Hub de l'autre personne peut lire les messages chiffrés, et un groupe privé dès qu'un admin active le chiffrement. Les photos et les fichiers ne sont pas encore chiffrés.",
+        "description_dm_always": "Les messages privés sont désormais envoyés chiffrés de bout en bout, et les groupes privés peuvent l'être aussi : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un groupe privé passe au chiffrement dès qu'un admin l'active. Les photos et les fichiers ne sont pas encore chiffrés.",
+        "description_dm_always_only": "Les messages privés sont désormais envoyés chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Les photos et les fichiers ne sont pas encore chiffrés.",
         "description_dm_only": "Les messages privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un message privé passe au chiffrement dès que le Hub de l'autre personne peut lire les messages chiffrés. Les photos et les fichiers ne sont pas encore chiffrés.",
         "description_group_only": "Les groupes privés peuvent désormais être chiffrés de bout en bout : les messages sont chiffrés sur votre appareil, et seules les personnes de la conversation peuvent les lire. Un groupe privé passe au chiffrement dès qu'un admin l'active. Les photos et les fichiers ne sont pas encore chiffrés.",
         "title": "Conversations privées, chiffrées"

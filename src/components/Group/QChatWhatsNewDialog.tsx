@@ -53,16 +53,25 @@ const RELEASE_HIGHLIGHTS: ReleaseHighlight[] = [
 /**
  * The encryption card's text, by the send switches (docs/qchat-encryption.md):
  * only what this build starts to encrypt is said, and nothing while both
- * switches are off (a build that only reads encrypted messages).
+ * switches are off (a build that only reads encrypted messages). A DM
+ * switches over once the other person's Hub can read encrypted messages only
+ * with `'when_ready'`: `'always'` encrypts every DM, and its text says so.
  */
 export function encryptionHighlightDescriptionKey(switches: {
   dmSend: string;
   groupSend: boolean;
 }): string | null {
   const dms = switches.dmSend === 'when_ready' || switches.dmSend === 'always';
+  const dmsAlways = switches.dmSend === 'always';
   const groups = switches.groupSend === true;
-  if (dms && groups) return 'group:whats_new.highlights.encryption.description';
-  if (dms) return 'group:whats_new.highlights.encryption.description_dm_only';
+  if (dms && groups)
+    return dmsAlways
+      ? 'group:whats_new.highlights.encryption.description_dm_always'
+      : 'group:whats_new.highlights.encryption.description';
+  if (dms)
+    return dmsAlways
+      ? 'group:whats_new.highlights.encryption.description_dm_always_only'
+      : 'group:whats_new.highlights.encryption.description_dm_only';
   if (groups)
     return 'group:whats_new.highlights.encryption.description_group_only';
   return null;

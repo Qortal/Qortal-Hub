@@ -120,6 +120,7 @@
     "composer_admins_only": "Nachricht an die Admins (nur Admins sehen sie)",
     "seal_failed": "Das konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
     "send_wait": {
+      "awaiting_admin_key": "Der neue Admin-Schlüssel kam nicht rechtzeitig an, daher wurde nichts gesendet.",
       "awaiting_key": "Der neue Gruppenschlüssel kam nicht rechtzeitig an, daher wurde nichts gesendet.",
       "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher wurde nichts gesendet.",
       "checking": "Hub holt noch den Gruppenschlüssel, daher wurde nichts gesendet. Versuche es gleich noch einmal.",
@@ -150,6 +151,7 @@
     },
     "not_covered": "Du kannst hier lesen und schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
     "notice": {
+      "awaiting_admin_key": "Der neue Admin-Schlüssel wird geholt…",
       "awaiting_key": "Der neue Gruppenschlüssel wird geholt…",
       "check_failed": "Der Gruppenschlüssel konnte nicht geprüft werden, daher können hier noch keine Nachrichten gesendet werden.",
       "checking": "Gruppenschlüssel wird geprüft…",
@@ -163,6 +165,8 @@
       "no_file": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Du kannst den Gruppenschlüssel erstellen oder erneut danach suchen.",
       "no_file_member": "Der Schlüssel dieser Gruppe wurde nicht gefunden, daher können hier noch keine Nachrichten gesendet werden. Ein Admin muss ihn erstellen.",
       "not_covered": "Du kannst hier schreiben, sobald ein Admin dich zum Gruppenschlüssel hinzufügt.",
+      "not_encrypted_admins_only": "Diese Gruppe ist nicht verschlüsselt, daher können hier keine Nachrichten nur für Admins gesendet werden.",
+      "not_encrypted_target": "Diese Gruppe ist gerade nicht verschlüsselt, daher können hier keine Antwort auf eine verschlüsselte Nachricht und keine Bearbeitung einer solchen gesendet werden.",
       "privacy_unknown": "Es wird geprüft, ob diese Gruppe privat ist…"
     }
   },
@@ -1306,6 +1310,8 @@
       },
       "encryption": {
         "description": "Direktnachrichten und private Gruppen können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine Direktnachricht wechselt um, sobald der Hub der anderen Person verschlüsselte Nachrichten lesen kann, und eine private Gruppe, sobald ein Admin die Verschlüsselung einschaltet. Fotos und Dateien sind noch nicht verschlüsselt.",
+        "description_dm_always": "Direktnachrichten werden jetzt Ende-zu-Ende-verschlüsselt gesendet, und private Gruppen können es auch werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine private Gruppe wechselt um, sobald ein Admin die Verschlüsselung einschaltet. Fotos und Dateien sind noch nicht verschlüsselt.",
+        "description_dm_always_only": "Direktnachrichten werden jetzt Ende-zu-Ende-verschlüsselt gesendet: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Fotos und Dateien sind noch nicht verschlüsselt.",
         "description_dm_only": "Direktnachrichten können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine Direktnachricht wechselt um, sobald der Hub der anderen Person verschlüsselte Nachrichten lesen kann. Fotos und Dateien sind noch nicht verschlüsselt.",
         "description_group_only": "Private Gruppen können jetzt Ende-zu-Ende-verschlüsselt werden: Nachrichten werden auf deinem Gerät verschlüsselt, und nur die Personen in der Unterhaltung können sie lesen. Eine private Gruppe wechselt um, sobald ein Admin die Verschlüsselung einschaltet. Fotos und Dateien sind noch nicht verschlüsselt.",
         "title": "Private Unterhaltungen, verschlüsselt"

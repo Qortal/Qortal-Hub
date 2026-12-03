@@ -219,3 +219,38 @@ describe("the wait while the newest key is a former admin's", () => {
     expect(translations.size).toBe(LANGUAGES.length);
   });
 });
+
+describe("the notices of a message that must be sealed, and of the admin key's wait", () => {
+  const KEYS = [
+    'chat_e2e.send_wait.awaiting_admin_key',
+    'chat_e2e_ui.notice.awaiting_admin_key',
+    'chat_e2e_ui.notice.not_encrypted_admins_only',
+    'chat_e2e_ui.notice.not_encrypted_target',
+  ];
+  const valueAt = (language: string, key: string) => {
+    const file = join(
+      process.cwd(),
+      'src',
+      'i18n',
+      'locales',
+      language,
+      'group.json'
+    );
+    let node: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    for (const part of key.split('.'))
+      node = (node as Record<string, unknown>)?.[part];
+    return node;
+  };
+
+  it.each(KEYS)('%s is in every language, translated', (key) => {
+    const english = valueAt('en', key);
+    expect(typeof english, key).toBe('string');
+    for (const language of LANGUAGES) {
+      const value = valueAt(language, key);
+      expect(typeof value, `${language} ${key}`).toBe('string');
+      expect((value as string).trim(), `${language} ${key}`).not.toBe('');
+      if (language !== 'en')
+        expect(value, `${language} ${key}`).not.toBe(english);
+    }
+  });
+});

@@ -32,14 +32,14 @@ import {
  * For each private group: the group key, and the admin key when the account
  * is an admin. Each list is loaded again every 10 to 15 minutes; every 2
  * minutes while, in a group that encrypts, it is missing, doesn't cover this
- * account, couldn't be checked or has no sending key (its keys not loaded
- * since an unlock, or a former admin's kept key above every current admin's
- * key); when a validated key notice comes; and when main stores a message
- * naming a key it lacks (at most once per group every 3 minutes, then every
- * 2 minutes until a current admin's file holds that number or a higher one,
- * or the key main named under that number: a former admin's kept key isn't
- * the key looked for). A few loads run at a time. While Hub is locked it
- * loads nothing and keeps no opened key.
+ * account, couldn't be checked or has no sending key (a former admin's kept
+ * key above every current admin's key); when a validated key notice comes;
+ * and when main stores a message naming a key it lacks (at most once per
+ * group every 3 minutes, then every 2 minutes until a current admin's file
+ * holds that number or a higher one, or the key main named under that
+ * number: a former admin's kept key isn't the key looked for). A few loads
+ * run at a time. While Hub is locked it loads nothing and keeps no opened
+ * key.
  *
  * After each load it sets the list's sending key (e2eGroupKeys.ts): the
  * highest key a current admin's file holds, when the newest current admin's
@@ -54,14 +54,18 @@ import {
  *
  * A validated key notice (main checked that an admin of the group signed it)
  * records that the group encrypts (a first key's notice once a load finds its
- * file) and loads its list again, at most once per group every 3 minutes.
+ * file) and loads its list again, at most once per list every 3 minutes.
  * When it names a key above the highest key a current admin's file holds
  * (`currentKeyNumber`, which may be above the key chat seals with),
  * the list's state says a newer key is on its way (`awaitingKey`) for 2
- * minutes, or until a current admin's file holds that number.
+ * minutes, or until a current admin's file holds that number. While it
+ * waits, the list is looked at every 30 seconds, so a file that reaches the
+ * node after the first look still ends the wait.
  * Notices can't keep a list waiting: a number is waited for once, at most 16
  * above the highest known, and for at most 4 minutes in any 10. A key this
- * window published is waited for the same way, and looked for at once.
+ * window published is waited for the same way, and looked for at once; the
+ * wait says so (`own`), and like any key with recipients it is recorded once
+ * a load finds its file.
  */
 
 export type GroupKeyState =
@@ -114,8 +118,11 @@ export type GroupKeyStateInfo = {
   /**
    * A validated key notice named this key number, above the highest held:
    * new messages wait for it until `until` (ms), then go with the key held.
+   * `own`: this window published it. While such a group key is waited for,
+   * the group counts as encrypting (groupEncrypts), though nothing records
+   * it before a load finds the file.
    */
-  awaitingKey?: { keyNumber: number; until: number };
+  awaitingKey?: { keyNumber: number; until: number; own?: true };
   /**
    * With `not_covered`: the highest key known comes from a key file this
    * account kept that is newer than the newest current admin's file, so this
@@ -190,10 +197,15 @@ export const GROUP_KEY_MAX_CONCURRENT_LOADS = 3;
 export const GROUP_KEY_MAX_PER_LIST = 1_024;
 /** Keys main named by fingerprint that a list looks for at once, at most. */
 export const GROUP_KEY_WANTED_FINGERPRINTS_MAX = 16;
-/** A key notice loads a group's lists at most this often. */
+/** A key notice loads each of a group's lists at most this often. */
 export const GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS = 3 * 60_000;
 /** How long new messages wait for a key a notice named. */
 export const GROUP_KEY_AWAIT_MS = 2 * 60_000;
+/**
+ * While new messages wait for a key, its list is looked at again this long
+ * after each load ends (a few looks inside the wait).
+ */
+export const GROUP_KEY_AWAIT_LOOK_MS = 30_000;
 /**
  * Notices can make a list wait at most this long in any
  * `GROUP_KEY_AWAIT_WINDOW_MS` (two key updates in a row each get their wait).
@@ -241,8 +253,11 @@ type Slot = {
    * that no current admin's file here holds yet, and since when.
    */
   wantedKeys: Map<string, number>;
-  /** A newer key a validated notice named, and how long to wait for it. */
-  awaiting: { keyNumber: number; until: number } | null;
+  /**
+   * A newer key a validated notice named (or this window published: `own`),
+   * and how long to wait for it.
+   */
+  awaiting: { keyNumber: number; until: number; own?: true } | null;
   awaitingTimer: ReturnType<typeof setTimeout> | null;
   /** The highest key number a notice or publish was acted on for. */
   awaitedUpTo: number;
@@ -314,7 +329,7 @@ export class GroupE2eKeyLoader {
   private readonly slots = new Map<string, Slot>();
   private readonly cache: GroupKeyFileCache = new Map();
   private readonly keysNeededAt = new Map<number, number>();
-  private readonly noticeReloadAt = new Map<number, number>();
+  private readonly noticeReloadAt = new Map<string, number>();
   private groups = new Map<number, GroupKeyLoaderGroup>();
   private marked: Set<number> | null = null;
   /** Groups whose sealed events main stored (null: unknown). */
@@ -460,17 +475,15 @@ export class GroupE2eKeyLoader {
    * group that encrypts (or may: its record couldn't be read) lacks its key
    * or couldn't be checked, and while main waits for a key number, or a key
    * it named by fingerprint, that no current admin's file here holds. A
-   * covered list counts as settled only while it holds its keys and its
-   * sending key isn't withheld: after an unlock whose first load failed, or while a
-   * former admin's kept key is above every current admin's key, no key seals
-   * then, and a current admin's new key may come without a notice.
+   * covered list counts as settled only while its sending key isn't
+   * withheld: while a former admin's kept key is above every current admin's
+   * key no key seals, and a current admin's new key may come without a
+   * notice.
    */
   private nextDelay(slot: Slot) {
     const info = slot.info;
     const settled =
-      (info.state === 'covered' &&
-        slot.entries.length > 0 &&
-        info.sendingKeyWithheld === undefined) ||
+      (info.state === 'covered' && info.sendingKeyWithheld === undefined) ||
       info.state === 'no_key';
     const sendWaitsForKey =
       this.deps.sendSwitchOn === true && info.state === 'not_covered';
@@ -486,6 +499,16 @@ export class GroupE2eKeyLoader {
       );
     }
     return GROUP_KEY_RETRY_MS;
+  }
+
+  /**
+   * When a list is looked at after a load: as `nextDelay` says, but every 30
+   * seconds while new messages wait for a newer key, so the wait can end
+   * with a file that reaches the node after the first look.
+   */
+  private lookDelay(slot: Slot) {
+    const delay = this.nextDelay(slot);
+    return slot.awaiting ? Math.min(delay, GROUP_KEY_AWAIT_LOOK_MS) : delay;
   }
 
   /**
@@ -880,7 +903,7 @@ export class GroupE2eKeyLoader {
       if (slot.inFlight === token) slot.inFlight = null;
       if (isCurrent() && slot.inFlight === null) {
         if (slot.again) void this.run(slot);
-        else this.schedule(slot, this.nextDelay(slot));
+        else this.schedule(slot, this.lookDelay(slot));
       }
     }
   }
@@ -979,8 +1002,9 @@ export class GroupE2eKeyLoader {
   }
 
   /**
-   * A validated key notice for a group: the group encrypts from now on, and
-   * its keys are loaded again.
+   * `GROUP_KEY_NOTICE_EVENT` for a group: the group encrypts from now on, and
+   * its keys are loaded again. Validated key notices from main go to
+   * `groupKeyNotice` instead.
    */
   async keyNotice(groupId: number): Promise<void> {
     if (!this.active() || !this.groups.has(groupId)) return;
@@ -996,11 +1020,12 @@ export class GroupE2eKeyLoader {
   /**
    * A key notice main validated (an admin of the group signed it). The group
    * key's notice records that the group encrypts. The list is loaded again,
-   * at most once per group every 3 minutes (a notice inside that window loads
-   * it at the window's end). Answers whether new messages now wait for the
-   * key it names (above the highest key a current admin's file holds; see
-   * the class comment for the limits). An admin key notice counts only where
-   * this account is an admin.
+   * at most once per list every 3 minutes (a notice inside that window loads
+   * it at the window's end, or within 30 seconds while the list waits for a
+   * key). Answers whether new messages now wait for the key it names (above
+   * the highest key a current admin's file holds; see the class comment for
+   * the limits). An admin key notice counts only where this account is an
+   * admin.
    */
   groupKeyNotice(notice: E2eGroupKeyNotice): boolean {
     if (!this.active() || !notice) return false;
@@ -1062,12 +1087,17 @@ export class GroupE2eKeyLoader {
       if (slot.wantedSince === 0) slot.wantedSince = now;
       this.publish();
     }
-    const last = this.noticeReloadAt.get(notice.groupId);
+    const reloadKey = slotKey(notice.groupId, notice.scope);
+    const last = this.noticeReloadAt.get(reloadKey);
     if (
       last !== undefined &&
       now - last < GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS
     ) {
-      const delay = last + GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS - now;
+      const windowEnd = last + GROUP_KEY_NOTICE_RELOAD_INTERVAL_MS - now;
+      // A list that waits for a key is looked at inside the wait.
+      const delay = slot.awaiting
+        ? Math.min(windowEnd, GROUP_KEY_AWAIT_LOOK_MS)
+        : windowEnd;
       if (
         slot.inFlight === null &&
         (slot.dueAt === null || slot.dueAt > now + delay)
@@ -1075,7 +1105,7 @@ export class GroupE2eKeyLoader {
         this.schedule(slot, delay);
       return waits;
     }
-    this.noticeReloadAt.set(notice.groupId, now);
+    this.noticeReloadAt.set(reloadKey, now);
     void this.run(slot);
     return waits;
   }
@@ -1084,7 +1114,11 @@ export class GroupE2eKeyLoader {
    * This window published a key for a list: new messages wait for it as for
    * a notice's (2 minutes, or until it seals), and the list is loaded now,
    * not held back by the limits on main's requests. The key isn't used
-   * before a load finds it. Answers whether the list waits for it.
+   * before a load finds it. The wait is marked as this window's own: a group
+   * that didn't encrypt counts as encrypting while it runs, so its messages
+   * wait for the key rather than go out plain. Nothing is recorded before a
+   * load finds the file (its entry lists recipients): a publish that never
+   * lands leaves no record. Answers whether the list waits for it.
    */
   ownPublish(published: {
     groupId: number;
@@ -1103,7 +1137,12 @@ export class GroupE2eKeyLoader {
       published.keyNumber > (slot.awaiting?.keyNumber ?? 0)
     ) {
       slot.awaitedUpTo = Math.max(slot.awaitedUpTo, published.keyNumber);
-      this.setAwaiting(slot, published.keyNumber, now + GROUP_KEY_AWAIT_MS);
+      this.setAwaiting(
+        slot,
+        published.keyNumber,
+        now + GROUP_KEY_AWAIT_MS,
+        true
+      );
       waits = true;
     }
     if (published.keyNumber > slot.wanted) slot.wanted = published.keyNumber;
@@ -1131,11 +1170,18 @@ export class GroupE2eKeyLoader {
     if (last && last.to > this.now()) last.to = this.now();
   }
 
-  private setAwaiting(slot: Slot, keyNumber: number, until: number) {
+  private setAwaiting(
+    slot: Slot,
+    keyNumber: number,
+    until: number,
+    own = false
+  ) {
     if (slot.awaitingTimer) clearTimeout(slot.awaitingTimer);
     this.closeAwaitLog(slot);
     slot.awaitLog.push({ from: this.now(), to: until });
-    slot.awaiting = { keyNumber, until };
+    slot.awaiting = own
+      ? { keyNumber, until, own: true }
+      : { keyNumber, until };
     const generation = this.generation;
     slot.awaitingTimer = setTimeout(
       () => {
@@ -1261,6 +1307,12 @@ export class GroupE2eKeyLoader {
     if (locked) {
       this.generation++;
       this.dropKeys();
+      // What the last loads found isn't held any more: every list is loading
+      // until it is loaded again, so a failed load after the unlock is
+      // "couldn't check", never the earlier "covered".
+      for (const slot of this.slots.values())
+        slot.info = { state: 'loading', marked: slot.info.marked };
+      this.publish();
       return;
     }
     for (const slot of this.slots.values()) void this.run(slot);

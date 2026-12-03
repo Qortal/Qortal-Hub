@@ -2,8 +2,12 @@ import { useAtomValue } from 'jotai';
 import { memberGroupsAtom, userInfoAtom } from '../../atoms/global';
 import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import type { GroupKeyStateInfo } from '../Group/groupE2eKeyLoader';
-import { groupComposerE2eState, type GroupSendPreview } from './groupE2eSend';
-import type { GroupSendScope, GroupSendWaitReason } from './groupE2eSendPolicy';
+import {
+  groupComposerE2eState,
+  type GroupComposerWaitReason,
+  type GroupSendPreview,
+} from './groupE2eSend';
+import type { GroupSendScope } from './groupE2eSendPolicy';
 
 /**
  * Small readers shared by the group encryption notices
@@ -138,7 +142,7 @@ export type ThreadReplyE2e = {
   groupId: number;
   isAdmin: boolean;
   /** Why a reply would wait now (null: it wouldn't). */
-  waitReason: GroupSendWaitReason | null;
+  waitReason: GroupComposerWaitReason | null;
   /** The not-covered panel stands in for the reply box (switch on). */
   showsNotCoveredPanel: boolean;
   /** Sending is refused (the draft stays): any wait but a newer key's. */

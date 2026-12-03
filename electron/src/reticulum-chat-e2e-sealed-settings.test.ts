@@ -28,13 +28,15 @@ import { sealPayload } from './reticulum-e2e';
 
 // v3 metadata snapshots carry channel and category settings in the clear:
 // what a Hub builds must leave out every entity whose settings came from an
-// envelope (docs/qchat-encryption.md, "Snapshots").
+// envelope, and a snapshot never replaces one (docs/qchat-encryption.md,
+// "Snapshots").
 
 const GROUP_ID = 5150;
+const DAY = 24 * 60 * 60 * 1000;
 
 function tempDbPath(): string {
   return path.join(
-    fs.mkdtempSync(path.join(os.tmpdir(), 'reticulum-chat-e2e-snapshot-')),
+    fs.mkdtempSync(path.join(os.tmpdir(), 'reticulum-chat-e2e-sealed-')),
     'reticulum-chat.db'
   );
 }
@@ -69,10 +71,7 @@ function signGroupEvent(
     eventType: ReticulumChatEvent['eventType'];
     timestamp: number;
     authorSeq: number;
-    /** Default: the author's admin stream for admins-only events, else its shared one. */
-    authorStreamId?: string;
     settings: Record<string, unknown>;
-    targetEventId?: string;
     sealed?: boolean;
     seal?: {
       scope: 'g' | 'a';
@@ -111,13 +110,10 @@ function signGroupEvent(
     channelId,
     authorAddress: author.address,
     authorPublicKey: author.publicKey,
-    authorStreamId:
-      fields.authorStreamId ??
-      (seal?.scope === 'a' ? 'a'.repeat(32) : 'e'.repeat(32)),
+    authorStreamId: 'e'.repeat(32),
     authorSeq: fields.authorSeq,
     timestamp: fields.timestamp,
     eventType: fields.eventType,
-    ...(fields.targetEventId ? { targetEventId: fields.targetEventId } : {}),
     encryptedPayload,
     payloadHash: hashReticulumChatPayload(encryptedPayload),
     mentionAddressHashes: [],
@@ -190,6 +186,15 @@ async function project(
 ) {
   expect((manager as any).acceptEvent(event, false)).toBe(true);
   return (manager as any).tryApplyPublicChannelMetadata(event);
+}
+
+/** This Hub's own settings event, stored and applied as its Hub does. */
+async function storeOwnAndApply(
+  manager: ReticulumChatManager,
+  event: ReticulumChatEvent
+) {
+  expect((manager as any).db.insertEvent(event, true)).toBe(true);
+  await manager.applyChannelMetadataEvent(event.eventId);
 }
 
 function channel(
@@ -316,9 +321,10 @@ describe('v3 snapshots: what an updated Hub leaves out', () => {
     );
   });
 
-  it('leaves out a built-in channel whose settings were sealed, and keeps one never changed', () => {
+  it('keeps a built-in channel whose settings were sealed as its default row, without a revision', () => {
     const general = channel('general', {
       position: 0,
+      name: 'Lobby',
       description: 'Secret description',
     });
     const land = channel('qortal-land', { position: 1 });
@@ -329,9 +335,29 @@ describe('v3 snapshots: what an updated Hub leaves out', () => {
       isSealed: (revision) => revision.eventId === 'g1',
     });
     expect(result.channels.map((item) => item.channelId)).toEqual([
+      'general',
       'qortal-land',
     ]);
+    expect(result.channels[0]).toMatchObject({
+      name: 'general',
+      position: 0,
+      createdBy: '',
+      updatedAt: 0,
+    });
+    expect(result.channels[0].description).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain('Secret description');
+    expect(JSON.stringify(result)).not.toContain('Lobby');
     expect(result.revisions).toEqual([]);
+    // The one row a snapshot may carry for general without a revision.
+    expect(
+      metadataSnapshotHasConsistentRevisions(
+        snapshotOf({
+          channels: [result.channels[0]],
+          categories: [],
+          revisions: [],
+        })
+      )
+    ).toBe(true);
   });
 });
 
@@ -508,7 +534,18 @@ describe('v3 snapshots: sealed settings are remembered', () => {
     expect(metadataSnapshotHasConsistentRevisions(snapshot)).toBe(true);
     expect(
       snapshot.channels.map((item: ReticulumGroupChannel) => item.channelId)
-    ).toEqual(expect.arrayContaining(['ch-plain', 'qortal-land']));
+    ).toEqual(expect.arrayContaining(['ch-plain', 'qortal-land', 'general']));
+    // General stays listed, as its default row with no revision.
+    expect(
+      snapshot.channels.find(
+        (item: ReticulumGroupChannel) => item.channelId === 'general'
+      )
+    ).toMatchObject({ name: 'general', createdBy: '', updatedAt: 0 });
+    expect(
+      snapshot.revisions.map(
+        (item: ReticulumChatMetadataEntityRevision) => item.entityId
+      )
+    ).not.toContain('general');
     const ids = [
       ...snapshot.channels.map((item: ReticulumGroupChannel) => item.channelId),
       ...snapshot.categories.map(
@@ -518,16 +555,106 @@ describe('v3 snapshots: sealed settings are remembered', () => {
         (item: ReticulumChatMetadataEntityRevision) => item.entityId
       ),
     ];
-    for (const id of [
-      'general',
-      'ch-renamed',
-      'ch-gone',
-      'cat-team',
-      'ch-filed',
-    ]) {
+    for (const id of ['ch-renamed', 'ch-gone', 'cat-team', 'ch-filed']) {
       expect(ids).not.toContain(id);
     }
     expect(JSON.stringify(snapshot)).not.toMatch(/Secret/);
+    manager.close();
+  });
+});
+
+// What this Hub signs and sends: its full snapshot, and the public one it
+// gives members and peers subscribed to the group.
+describe('v3 snapshots this Hub sends', () => {
+  it('keep sealed settings out when a plain event is the newest', async () => {
+    const { manager, local } = adminManagerWithIdentity([
+      { scope: 'g', keyNumber: 1, key: GROUP_KEY },
+    ]);
+    const t0 = Date.now() - 60_000;
+    // A channel made plain, renamed with sealed settings, then moved by an
+    // admin whose Hub can't seal (a plain channel_reorder).
+    await storeOwnAndApply(
+      manager,
+      signGroupEvent(local, {
+        eventId: 'own-plain-create',
+        channelId: 'ch-renamed',
+        eventType: 'channel_create',
+        timestamp: t0,
+        authorSeq: 1,
+        settings: { channelId: 'ch-renamed', name: 'Old Name', position: 2 },
+      })
+    );
+    await storeOwnAndApply(
+      manager,
+      signGroupEvent(local, {
+        eventId: 'own-sealed-update',
+        channelId: 'ch-renamed',
+        eventType: 'channel_update',
+        timestamp: t0 + 1_000,
+        authorSeq: 2,
+        settings: {
+          channelId: 'ch-renamed',
+          name: 'Sealed Room Name',
+          description: 'sealed description text',
+        },
+        sealed: true,
+      })
+    );
+    await storeOwnAndApply(
+      manager,
+      signGroupEvent(local, {
+        eventId: 'own-plain-reorder',
+        channelId: 'ch-renamed',
+        eventType: 'channel_reorder',
+        timestamp: t0 + 2_000,
+        authorSeq: 3,
+        settings: { channelId: 'ch-renamed', position: 5 },
+      })
+    );
+    const db = (manager as any).db as ReticulumChatDatabase;
+    expect(db.getChannel(GROUP_ID, 'ch-renamed')).toMatchObject({
+      name: 'Sealed Room Name',
+      position: 5,
+    });
+
+    const full = await (manager as any).ensureLocalMetadataSnapshot(GROUP_ID);
+    expect(full).toBeTruthy();
+    const pub = await (manager as any).getPublicMetadataSnapshotForSend(
+      GROUP_ID
+    );
+    expect(pub?.snapshot?.scope).toBe('public');
+    for (const snapshot of [full, pub.snapshot]) {
+      const wire = JSON.stringify(snapshot);
+      expect(wire).not.toContain('ch-renamed');
+      expect(wire).not.toContain('Sealed Room Name');
+      expect(wire).not.toContain('sealed description text');
+    }
+    manager.close();
+  });
+
+  it("keep being built after general's settings are sealed, without them", async () => {
+    const { manager, local } = adminManagerWithIdentity([
+      { scope: 'g', keyNumber: 1, key: GROUP_KEY },
+    ]);
+    await storeOwnAndApply(
+      manager,
+      signGroupEvent(local, {
+        eventId: 'own-sealed-general',
+        channelId: 'general',
+        eventType: 'channel_update',
+        timestamp: Date.now() - 60_000,
+        authorSeq: 1,
+        settings: { channelId: 'general', description: 'sealed general topic' },
+        sealed: true,
+      })
+    );
+    const db = (manager as any).db as ReticulumChatDatabase;
+    expect(db.getChannel(GROUP_ID, 'general')?.description).toBe(
+      'sealed general topic'
+    );
+    const full = await (manager as any).ensureLocalMetadataSnapshot(GROUP_ID);
+    expect(full).toBeTruthy();
+    expect(JSON.stringify(full)).not.toContain('sealed general topic');
     manager.close();
   });
 });
@@ -623,7 +750,7 @@ describe('v3 snapshots never replace settings that came from an envelope', () =>
     });
     db.applyStoredMetadataSnapshotProjection(olderSnapshot);
     expect(db.getChannel(GROUP_ID, 'ch-y')?.name).toBe('Secret new name');
-    db.deleteCachedEvent(rename.eventId);
+    (db as any).deleteCachedEvent(rename.eventId);
     expect(db.getEvent(rename.eventId)).toBeNull();
     db.applyStoredMetadataSnapshotProjection(olderSnapshot);
     expect(db.getChannel(GROUP_ID, 'ch-y')?.name).toBe('Secret new name');
@@ -722,9 +849,9 @@ describe('the stored revision of sealed settings', () => {
       expect(await project(manager, item)).not.toBe('deferred');
     }
     const db = (manager as any).db as ReticulumChatDatabase;
-    const category = db.getCategory(GROUP_ID, 'cat-team')!;
+    const categoryRow = db.getCategory(GROUP_ID, 'cat-team')!;
     const channelRow = db.getChannel(GROUP_ID, 'ch-x')!;
-    expect(category.name).toBe('Secret category');
+    expect(categoryRow.name).toBe('Secret category');
     expect(channelRow.name).toBe('Secret channel');
     const revisionOfEntity = (type: 'channel' | 'category', id: string) =>
       db
@@ -747,7 +874,7 @@ describe('the stored revision of sealed settings', () => {
       ),
     });
     const openedHashes = [
-      hashReticulumChatMetadataEntityState('category', 'cat-team', category),
+      hashReticulumChatMetadataEntityState('category', 'cat-team', categoryRow),
       hashReticulumChatMetadataEntityState('channel', 'ch-x', channelRow),
     ];
     const stored = JSON.stringify(db.getMetadataEntityRevisions(GROUP_ID));
@@ -822,9 +949,9 @@ describe('sealed category settings applied again', () => {
     }
     let writes = 0;
     const upsertCategory = db.upsertCategory.bind(db);
-    db.upsertCategory = (category) => {
+    db.upsertCategory = (item) => {
       writes += 1;
-      return upsertCategory(category);
+      return upsertCategory(item);
     };
     for (const update of sealed) {
       expect(await (manager as any).tryApplyPublicChannelMetadata(update)).toBe(
@@ -836,10 +963,11 @@ describe('sealed category settings applied again', () => {
   });
 });
 
-// A settings envelope an admin's Hub can't open yet (no admin key, or a key
-// number it doesn't hold) still decides the channel's read mode and expiry:
-// the row then differs from its last plain revision. The channel is left out
-// of snapshots all the same, and the snapshot is built.
+// A settings envelope this Hub can't open yet (no admin key, a key number it
+// doesn't hold, or no key at all) still decides the channel's read mode and
+// expiry: the row then differs from its last plain revision. The channel is
+// left out of snapshots all the same, the snapshot is built, and a snapshot of
+// the last plain head doesn't take the channel back.
 describe('v3 snapshots: a settings head waiting for its key', () => {
   async function settle(manager: ReticulumChatManager) {
     const m = manager as any;
@@ -950,194 +1078,122 @@ describe('v3 snapshots: a settings head waiting for its key', () => {
       scope: 'g',
       key: GROUP_KEY_2,
       keyNumber: 2,
-      expiryDurationMs: 86_400_000,
+      expiryDurationMs: DAY,
     });
-    expect(db.getChannel(GROUP_ID, 'ch-u')?.expiryDurationMs).toBe(86_400_000);
+    expect(db.getChannel(GROUP_ID, 'ch-u')?.expiryDurationMs).toBe(DAY);
     await expectLeftOut(m);
     manager.close();
   });
-});
 
-// Admins-only by an envelope's scope: Hub's window is told so, and main never
-// publishes an event sealed with the group key there (every member could read
-// it). The flag lives in a table this test database doesn't keep: it is set
-// through the database's own check here, and on real SQLite in the scenarios.
-describe('a channel admins-only by an envelope', () => {
-  it('reads as admins-only and takes only admins-only events', async () => {
-    const { manager, local } = adminManagerWithIdentity([
-      { scope: 'g', keyNumber: 1, key: GROUP_KEY },
-      { scope: 'a', keyNumber: 1, key: ADMIN_KEY },
-    ]);
-    const m = manager as any;
-    const db = m.db as ReticulumChatDatabase;
+  /**
+   * The plain create (30 days), then a sealed update this Hub holds no key
+   * for (1 day, in the clear); and a v3 snapshot of the plain create, as an
+   * admin's Hub that can't open the update, or hasn't got it yet, signs it.
+   */
+  function expiryChannel() {
+    const { manager } = adminManagerWithIdentity([]);
+    const db = (manager as any).db as ReticulumChatDatabase;
+    const admin = identity();
     const t0 = Date.now() - 60_000;
-    expect(
-      await project(
-        manager,
-        signGroupEvent(local, {
-          eventId: 'ao-create',
-          channelId: 'ch-z',
+    const create = signGroupEvent(admin, {
+      eventId: 'expiry-create',
+      channelId: 'ch-x',
+      eventType: 'channel_create',
+      timestamp: t0,
+      authorSeq: 1,
+      settings: { channelId: 'ch-x', name: 'X', expiryDurationMs: 30 * DAY },
+    });
+    const update = signGroupEvent(admin, {
+      eventId: 'expiry-shorter',
+      channelId: 'ch-x',
+      eventType: 'channel_update',
+      timestamp: t0 + 1_000,
+      authorSeq: 2,
+      settings: { channelId: 'ch-x', expiryDurationMs: DAY },
+      seal: { scope: 'g', key: GROUP_KEY, keyNumber: 1, expiryDurationMs: DAY },
+    });
+    const createdChannel: ReticulumGroupChannel = {
+      groupId: GROUP_ID,
+      channelId: 'ch-x',
+      name: 'X',
+      position: 1,
+      archived: false,
+      writeMode: 'members',
+      readMode: 'members',
+      writeModeUpdatedAt: create.timestamp,
+      expiryDurationMs: 30 * DAY,
+      createdBy: admin.address,
+      createdAt: create.timestamp,
+      updatedAt: create.timestamp,
+    };
+    const snapshotOfCreate = snapshotOf({
+      channels: [createdChannel],
+      categories: [],
+      revisions: [
+        {
+          entityType: 'channel',
+          entityId: 'ch-x',
+          eventId: create.eventId,
           eventType: 'channel_create',
-          timestamp: t0,
-          authorSeq: 1,
-          settings: {
-            channelId: 'ch-z',
-            name: 'Team room',
-            position: 2,
-            readMode: 'members',
-            writeMode: 'members',
-          },
-        })
-      )
-    ).not.toBe('deferred');
-    // Another version's write left the row at members.
-    expect(db.getChannel(GROUP_ID, 'ch-z')?.readMode).toBe('members');
-    const flagged = (groupId: number, channelId: string) =>
-      groupId === GROUP_ID && channelId === 'ch-z';
-    db.isE2eChannelAdminOnly = flagged;
-    expect(
-      manager
-        .getChannels(GROUP_ID, true)
-        .find((item) => item.channelId === 'ch-z')?.readMode
-    ).toBe('admins');
-    expect(
-      manager
-        .getChannelMetadataBundle(GROUP_ID, true)
-        .channels.find((item) => item.channelId === 'ch-z')?.readMode
-    ).toBe('admins');
+          timestamp: create.timestamp,
+          deleted: false,
+          stateHash: hashReticulumChatMetadataEntityState(
+            'channel',
+            'ch-x',
+            createdChannel
+          ),
+        },
+      ],
+    });
+    const accept = (event: ReticulumChatEvent) =>
+      expect((manager as any).acceptEvent(event, false)).toBe(true);
+    const rebuild = () =>
+      (manager as any).rebuildChannelMetadataProjection(GROUP_ID, 'ch-x');
+    return { manager, db, create, update, snapshotOfCreate, accept, rebuild };
+  }
 
-    // This Hub's own admins-only events go on its admin stream.
-    const adminStream = db.reserveAuthorSequence(GROUP_ID, local.address, 'a');
-    db.releaseAuthorSequence(
-      GROUP_ID,
-      local.address,
-      adminStream.authorStreamId,
-      adminStream.authorSeq
-    );
-    const message = (
-      eventId: string,
-      authorSeq: number,
-      seal: { scope: 'g' | 'a'; key: Uint8Array } | null,
-      eventType: ReticulumChatEvent['eventType'] = 'message'
-    ) =>
-      signGroupEvent(local, {
-        eventId,
-        channelId: 'ch-z',
-        eventType,
-        timestamp: Date.now(),
-        authorSeq: seal?.scope === 'a' ? adminStream.authorSeq : authorSeq,
-        ...(seal?.scope === 'a'
-          ? { authorStreamId: adminStream.authorStreamId }
-          : {}),
-        settings:
-          eventType === 'message'
-            ? { messageText: 'board talk' }
-            : { channelId: 'ch-z', name: 'Team room', readMode: 'members' },
-        ...(seal ? { seal: { ...seal, keyNumber: 1 } } : {}),
-      });
-    const refusedG = await manager.publishEvent(
-      message('ao-g-msg', 2, { scope: 'g', key: GROUP_KEY })
-    );
-    expect(refusedG.ok).toBe(false);
-    // A code the window turns into its own words, never why.
-    expect(refusedG.error).toBe('channel_admins_only');
-    expect(db.hasEvent('ao-g-msg')).toBe(false);
-    const sentA = await manager.publishEvent(
-      message('ao-a-msg', 3, { scope: 'a', key: ADMIN_KEY })
-    );
-    expect(String(sentA.error ?? '')).not.toMatch(/channel_admins_only/);
-    expect(sentA.ok).toBe(true);
-    // Settings may open it to members again.
-    const reopened = await manager.publishEvent(
-      message('ao-g-open', 4, { scope: 'g', key: GROUP_KEY }, 'channel_update')
-    );
-    expect(String(reopened.error ?? '')).not.toMatch(/channel_admins_only/);
-    expect(reopened.ok).toBe(true);
+  it("keeps the waiting update's clear expiry after a snapshot of the plain create", async () => {
+    const { manager, db, create, update, snapshotOfCreate, accept, rebuild } =
+      expiryChannel();
+    accept(create);
+    await rebuild();
+    accept(update);
+    await rebuild();
+    expect(db.getChannel(GROUP_ID, 'ch-x')?.expiryDurationMs).toBe(DAY);
+    expect(manager.openEventPayload(update).state).toBe('waiting_key');
+
+    db.applyStoredMetadataSnapshotProjection(snapshotOfCreate);
+    await rebuild();
+    expect(db.getChannel(GROUP_ID, 'ch-x')?.expiryDurationMs).toBe(DAY);
+    // A message posted in the channel now goes after a day.
+    const message = signGroupEvent(identity(), {
+      eventId: 'expiry-message',
+      channelId: 'ch-x',
+      eventType: 'message',
+      timestamp: Date.now() - 1_000,
+      authorSeq: 1,
+      settings: { messageText: 'short-lived' },
+    });
+    accept(message);
+    const expiresAt = (manager as any).eventForRenderer(
+      db.getEvent(message.eventId)
+    ).expiresAt;
+    expect(expiresAt - message.timestamp).toBe(DAY);
     manager.close();
   });
 
-  it('refuses a plain event there too, whatever its type', async () => {
-    const { manager, local } = adminManagerWithIdentity([
-      { scope: 'g', keyNumber: 1, key: GROUP_KEY },
-      { scope: 'a', keyNumber: 1, key: ADMIN_KEY },
-    ]);
-    const m = manager as any;
-    const db = m.db as ReticulumChatDatabase;
-    expect(
-      await project(
-        manager,
-        signGroupEvent(local, {
-          eventId: 'ao-plain-create',
-          channelId: 'ch-z',
-          eventType: 'channel_create',
-          timestamp: Date.now() - 60_000,
-          authorSeq: 1,
-          settings: {
-            channelId: 'ch-z',
-            name: 'Team room',
-            position: 2,
-            readMode: 'members',
-            writeMode: 'members',
-          },
-        })
-      )
-    ).not.toBe('deferred');
-    db.isE2eChannelAdminOnly = (groupId: number, channelId: string) =>
-      groupId === GROUP_ID && channelId === 'ch-z';
-    // A Hub whose record read is stale (switch off) decides plain for an
-    // admins-only channel's message: main never lets it out readable.
-    let seq = 2;
-    for (const eventType of [
-      'message',
-      'edit',
-      'delete',
-      'reaction_add',
-      'reaction_remove',
-    ] as const) {
-      const eventId = `ao-plain-${eventType}`;
-      const refused = await manager.publishEvent(
-        signGroupEvent(local, {
-          eventId,
-          channelId: 'ch-z',
-          eventType,
-          timestamp: Date.now(),
-          authorSeq: seq++,
-          settings: { messageText: 'board talk' },
-          ...(eventType === 'message' ? {} : { targetEventId: 'ao-a-root' }),
-        })
-      );
-      expect(refused.ok, eventType).toBe(false);
-      expect(refused.error, eventType).toBe('channel_admins_only');
-      expect(db.hasEvent(eventId), eventType).toBe(false);
-    }
-    // Plain settings may still open it to members again (as an older
-    // admin's Hub would), and a channel without the flag takes plain.
-    const reopened = await manager.publishEvent(
-      signGroupEvent(local, {
-        eventId: 'ao-plain-open',
-        channelId: 'ch-z',
-        eventType: 'channel_update',
-        timestamp: Date.now(),
-        authorSeq: seq++,
-        settings: { channelId: 'ch-z', name: 'Team room', readMode: 'members' },
-      })
-    );
-    expect(String(reopened.error ?? '')).not.toMatch(/channel_admins_only/);
-    db.isE2eChannelAdminOnly = () => false;
-    const plainElsewhere = await manager.publishEvent(
-      signGroupEvent(local, {
-        eventId: 'ao-plain-unflagged',
-        channelId: 'ch-z',
-        eventType: 'message',
-        timestamp: Date.now(),
-        authorSeq: seq++,
-        settings: { messageText: 'hello' },
-      })
-    );
-    expect(String(plainElsewhere.error ?? '')).not.toMatch(
-      /channel_admins_only/
-    );
-    expect(plainElsewhere.ok).toBe(true);
+  it('lets an update that comes after a snapshot of the plain create set the expiry', async () => {
+    const { manager, db, create, update, snapshotOfCreate, accept, rebuild } =
+      expiryChannel();
+    accept(create);
+    await rebuild();
+    // A joining member's usual order: the group's snapshot, then events.
+    db.applyStoredMetadataSnapshotProjection(snapshotOfCreate);
+    expect(db.getChannel(GROUP_ID, 'ch-x')?.expiryDurationMs).toBe(30 * DAY);
+    accept(update);
+    await rebuild();
+    expect(manager.openEventPayload(update).state).toBe('waiting_key');
+    expect(db.getChannel(GROUP_ID, 'ch-x')?.expiryDurationMs).toBe(DAY);
     manager.close();
   });
 });
@@ -1189,8 +1245,7 @@ describe("a member's Hub beside the newest public snapshot", () => {
           sealed,
         })
       );
-    // Settings sealed for members, as every channel made in a group that
-    // encrypts.
+    // Settings sealed for members.
     expect(await create('ch-sealed', true)).not.toBe('deferred');
     // Sealed too, then made admins only by an envelope's scope.
     expect(await create('ch-board', true)).not.toBe('deferred');
@@ -1295,5 +1350,183 @@ describe("a member's Hub beside the newest public snapshot", () => {
     expect(manager.getHistory(GROUP_ID, 'ch-plain-gone')).toEqual([]);
     expect(manager.getHistory(GROUP_ID, 'ch-board')).toEqual([]);
     manager.close();
+  });
+});
+
+function memberManager(withGroupKey: boolean) {
+  const local = identity();
+  const manager = new ReticulumChatManager({
+    dbPath: tempDbPath(),
+    signLocalFields: testSigner(local) as any,
+    validateGroupMember: async () => true,
+    validateGroupAdmin: async (_groupId: number, address: string) =>
+      address !== local.address,
+  });
+  manager.setLocalDmAddresses([local.address]);
+  manager.setLocalGroupMemberships([
+    { groupId: GROUP_ID, isAdmin: false, localAddress: local.address } as any,
+  ]);
+  if (withGroupKey) {
+    expect(
+      manager.setE2eKeys({
+        group: [
+          { groupId: GROUP_ID, scope: 'g', keyNumber: 1, key: GROUP_KEY },
+        ],
+      }).ok
+    ).toBe(true);
+  }
+  return manager;
+}
+
+// What an admin's Hub builds once settings were sealed, as a member's Hub
+// reads it: a member's Hub stops listing a members channel the newest public
+// snapshot leaves out, unless it knows no snapshot can carry it.
+describe("a member's Hub after an admin's snapshot of sealed settings", () => {
+  it("keeps listing general after an admin's public snapshot that follows a sealed general update", async () => {
+    const { manager: admin, local } = adminManagerWithIdentity([
+      { scope: 'g', keyNumber: 1, key: GROUP_KEY },
+    ]);
+    await storeOwnAndApply(
+      admin,
+      signGroupEvent(local, {
+        eventId: 'mv-sealed-general',
+        channelId: 'general',
+        eventType: 'channel_update',
+        timestamp: Date.now() - 60_000,
+        authorSeq: 1,
+        settings: { channelId: 'general', description: 'sealed general topic' },
+        sealed: true,
+      })
+    );
+    const full = await (admin as any).ensureLocalMetadataSnapshot(GROUP_ID);
+    expect(full).toBeTruthy();
+    const pub = await (admin as any).getPublicMetadataSnapshotForSend(GROUP_ID);
+    expect(pub?.snapshot?.scope).toBe('public');
+    for (const snapshot of [full, pub.snapshot]) {
+      const general = snapshot.channels.find(
+        (item: ReticulumGroupChannel) => item.channelId === 'general'
+      );
+      expect(general).toMatchObject({ name: 'general', createdBy: '' });
+      expect(
+        snapshot.revisions.some(
+          (revision: ReticulumChatMetadataEntityRevision) =>
+            revision.entityId === 'general'
+        )
+      ).toBe(false);
+      expect(JSON.stringify(snapshot)).not.toContain('sealed general topic');
+    }
+    admin.close();
+
+    // A member's Hub without the sealed event (one that joins now, or an
+    // older Hub): only the newest public snapshot.
+    const member = memberManager(false);
+    const db = (member as any).db as ReticulumChatDatabase;
+    expect(
+      member.getChannels(GROUP_ID).map((item) => item.channelId)
+    ).toContain('general');
+    expect(db.applyMetadataSnapshot(pub.snapshot)).toBe(true);
+    expect(
+      member.getChannels(GROUP_ID).map((item) => item.channelId)
+    ).toContain('general');
+    expect(db.getChannel(GROUP_ID, 'general')?.description).toBeUndefined();
+    member.close();
+  });
+
+  it('keeps listing a plain channel filed under a category renamed with sealed settings', async () => {
+    const member = memberManager(true);
+    const db = (member as any).db as ReticulumChatDatabase;
+    const admin = identity();
+    const t0 = Date.now() - 60_000;
+    expect(
+      await project(
+        member,
+        signGroupEvent(admin, {
+          eventId: 'mv-cat-create',
+          eventType: 'category_create',
+          timestamp: t0,
+          authorSeq: 1,
+          settings: { categoryId: 'cat-alpha', name: 'Cat A', position: 1 },
+        })
+      )
+    ).not.toBe('deferred');
+    expect(
+      await project(
+        member,
+        signGroupEvent(admin, {
+          eventId: 'mv-ch-create',
+          channelId: 'ch-filed',
+          eventType: 'channel_create',
+          timestamp: t0 + 1_000,
+          authorSeq: 2,
+          settings: {
+            channelId: 'ch-filed',
+            name: 'ch-filed',
+            position: 2,
+            categoryId: 'cat-alpha',
+          },
+        })
+      )
+    ).not.toBe('deferred');
+    expect(
+      await project(
+        member,
+        signGroupEvent(admin, {
+          eventId: 'mv-cat-sealed',
+          eventType: 'category_update',
+          timestamp: t0 + 2_000,
+          authorSeq: 3,
+          settings: {
+            categoryId: 'cat-alpha',
+            name: 'Secret Cat',
+            position: 1,
+          },
+          sealed: true,
+        })
+      )
+    ).not.toBe('deferred');
+    expect(db.getCategory(GROUP_ID, 'cat-alpha')?.name).toBe('Secret Cat');
+    expect(db.getChannel(GROUP_ID, 'ch-filed')?.categoryId).toBe('cat-alpha');
+    expect([...db.getE2eSnapshotExcludedKeys(GROUP_ID)]).toEqual([
+      'category:cat-alpha',
+    ]);
+    // What an updated admin's Hub builds for this state.
+    const excluded = db.getE2eSnapshotExcludedKeys(GROUP_ID);
+    const selected = selectV3SnapshotEntities({
+      channels: db.getChannels(GROUP_ID, true),
+      categories: db.getCategories(GROUP_ID),
+      revisions: db.getMetadataEntityRevisions(GROUP_ID),
+      isSealed: (revision) =>
+        excluded.has(`${revision.entityType}:${revision.entityId}`),
+    });
+    expect(selected.channels.map((item) => item.channelId)).not.toContain(
+      'ch-filed'
+    );
+    const listed = () =>
+      member.getChannels(GROUP_ID).map((item) => item.channelId);
+    expect(listed()).toContain('ch-filed');
+    expect(
+      db.upsertMetadataSnapshot({
+        groupId: GROUP_ID,
+        snapshotId: 'public-newer',
+        scope: 'public',
+        parentSnapshotHash: '',
+        version: 2,
+        createdAt: t0 + 10_000,
+        latestEventId: '',
+        latestFeedTimestamp: 0,
+        snapshotHash: 'b'.repeat(64),
+        adminAddress: admin.address,
+        adminPublicKey: admin.publicKey,
+        signature: 'sig',
+        channels: selected.channels,
+        categories: selected.categories,
+        revisions: selected.revisions,
+      })
+    ).toBe(true);
+    expect(listed()).toContain('ch-filed');
+    expect(
+      member.getHistory(GROUP_ID, 'ch-filed').map((event) => event.eventId)
+    ).toContain('mv-ch-create');
+    member.close();
   });
 });
