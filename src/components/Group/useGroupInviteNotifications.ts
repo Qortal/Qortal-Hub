@@ -268,7 +268,9 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
         const before = seen;
         let next: SeenGroupInvites = {
           invites: before?.invites ?? [],
-          groups: before?.groups ?? [],
+          // Not read yet on this device: stays so until it is, also when
+          // this read is cut short by a sign-out while invites are told.
+          groups: before?.groups ?? null,
         };
 
         if (invites) {
@@ -291,14 +293,16 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
         }
 
         if (groups) {
-          const known = new Set(before?.groups ?? []);
-          // A group left drops out; the first read on a device records all.
+          const knownList = before?.groups ?? null;
+          const known = new Set(knownList ?? []);
+          // A group left drops out; the first read of the groups on a device
+          // records them all.
           next = {
             ...next,
-            groups: before ? groups.filter((id) => known.has(id)) : groups,
+            groups: knownList ? groups.filter((id) => known.has(id)) : groups,
           };
           record(next);
-          const added = before ? groups.filter((id) => !known.has(id)) : [];
+          const added = knownList ? groups.filter((id) => !known.has(id)) : [];
           for (const groupId of added) {
             const inviter = await inviterThatMadeMember(groupId);
             if (!alive()) return;
@@ -307,7 +311,7 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
               await tell('accepted', groupId, inviter);
               if (!alive()) return;
             }
-            next = { ...next, groups: [...next.groups, groupId] };
+            next = { ...next, groups: [...(next.groups ?? []), groupId] };
             record(next);
           }
         }

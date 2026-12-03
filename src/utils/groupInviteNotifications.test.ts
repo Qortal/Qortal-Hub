@@ -148,6 +148,14 @@ describe('the seen set on this device', () => {
     expect(readSeenGroupInvites(ADMIN)).toBeNull();
   });
 
+  it('keeps groups not read yet as not read', () => {
+    writeSeenGroupInvites(ME, { invites: ['7:x:1'], groups: null });
+    expect(readSeenGroupInvites(ME)).toEqual({
+      invites: ['7:x:1'],
+      groups: null,
+    });
+  });
+
   it('reads a damaged entry as a first read (silent)', () => {
     const key = 'qortal-group-invites-seen-v1-' + ME;
     window.localStorage.setItem(key, '["sig"]');

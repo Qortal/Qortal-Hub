@@ -31,8 +31,11 @@ export type OpenGroupInvite = {
 export type SeenGroupInvites = {
   /** `openInviteKey` of the open invites already shown or recorded. */
   invites: string[];
-  /** The groups the account was in at the last read. */
-  groups: number[];
+  /**
+   * The groups the account was in at the last read; null until Core's list of
+   * them was read once on this device (that read only records them).
+   */
+  groups: number[] | null;
 };
 
 const SEEN_STORAGE_PREFIX = 'qortal-group-invites-seen-v1-';
@@ -160,7 +163,7 @@ export function readSeenGroupInvites(address: string): SeenGroupInvites | null {
       !parsed ||
       typeof parsed !== 'object' ||
       !Array.isArray(parsed.invites) ||
-      !Array.isArray(parsed.groups)
+      !(Array.isArray(parsed.groups) || parsed.groups === null)
     ) {
       return null;
     }
@@ -168,7 +171,9 @@ export function readSeenGroupInvites(address: string): SeenGroupInvites | null {
       invites: parsed.invites.filter(
         (key: unknown): key is string => typeof key === 'string'
       ),
-      groups: parsed.groups.filter(isGroupId),
+      groups: Array.isArray(parsed.groups)
+        ? parsed.groups.filter(isGroupId)
+        : null,
     };
   } catch {
     return null;
