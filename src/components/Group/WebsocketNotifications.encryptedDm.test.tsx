@@ -79,6 +79,14 @@ vi.mock('../../atoms/global', async () => {
 vi.mock('./useGroupAccessNotifications', () => ({
   useGroupAccessNotifications: () => {},
 }));
+// Invite polling and the admins' check for members waiting for the group key
+// too (each has its own tests).
+vi.mock('./useGroupInviteNotifications', () => ({
+  useGroupInviteNotifications: () => {},
+}));
+vi.mock('./useGroupKeyWaitingNotifications', () => ({
+  useGroupKeyWaitingNotifications: () => {},
+}));
 
 import { WebSocketNotifications } from './WebsocketNotifications';
 
