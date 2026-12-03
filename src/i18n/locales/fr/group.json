@@ -861,7 +861,10 @@
     "newest_key_not_current_admin": "la dernière clé des administrateurs n'est plus publiée par un administrateur actuel : créez une nouvelle clé des administrateurs.",
     "newest_key_not_current_group": "la dernière clé du groupe n'est plus publiée par un administrateur actuel : créez une nouvelle clé du groupe.",
     "no_key_yet": "ce groupe est configuré pour chiffrer, mais il n'a pas encore de clé du groupe : créez la clé du groupe.",
-    "someone_left": "quelqu'un a quitté le groupe : créez une nouvelle clé du groupe."
+    "someone_left": "quelqu'un a quitté le groupe : créez une nouvelle clé du groupe.",
+    "title": "chiffrement du groupe",
+    "waiting_members": "membres qui attendent la clé du groupe",
+    "waiting_more": "et {{count}} de plus"
   },
   "key_publish": {
     "create_admin_key": "créer la clé des administrateurs",

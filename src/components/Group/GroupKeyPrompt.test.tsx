@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { createStore, getDefaultStore, Provider } from 'jotai';
 
@@ -128,6 +129,47 @@ describe('the key prompt in a private group', () => {
         'http://node/groups/members/5?limit=0&onlyAdmins=true',
       ])
     );
+  });
+
+  it('names the members waiting, with their pictures, under that reason', async () => {
+    // A member no other test names (names are kept for the session).
+    members = ['Qowner', ME, 'Qfresh'];
+    mocks.fetch.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.includes('/names/primary/Qfresh')
+          ? { name: 'New-Member' }
+          : {
+              members: (url.includes('onlyAdmins') ? admins : members).map(
+                (member) => ({ member, joined: 10 })
+              ),
+            },
+    }));
+    view({ g: covered(['Qowner', ME]) });
+    const list = await screen.findByRole('list', {
+      name: 'group:key_prompt.waiting_members',
+    });
+    expect(await within(list).findByText('New-Member')).toBeInTheDocument();
+    expect(
+      within(list).getByRole('img', { name: 'New-Member' })
+    ).toHaveAttribute(
+      'src',
+      'http://node/arbitrary/THUMBNAIL/New-Member/qortal_avatar?async=true'
+    );
+    // Only those waiting: not the owner or this admin.
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it("names no one where only the old key file's count says members wait", async () => {
+    view({
+      g: { ...covered([]), recipients: undefined, memberCount: 1 },
+    });
+    expect(
+      await screen.findByText('group:key_prompt.members_waiting')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('list', { name: 'group:key_prompt.waiting_members' })
+    ).toBeNull();
   });
 
   it('shows nothing when the key covers exactly the members', async () => {

@@ -869,7 +869,10 @@
     "newest_key_not_current_admin": "the newest admin key is no longer published by a current admin: make a new admin key.",
     "newest_key_not_current_group": "the newest group key is no longer published by a current admin: make a new group key.",
     "no_key_yet": "this group is set to encrypt, but it has no group key yet: make the group key.",
-    "someone_left": "someone left the group: make a new group key."
+    "someone_left": "someone left the group: make a new group key.",
+    "title": "group encryption",
+    "waiting_members": "members waiting for the group key",
+    "waiting_more": "and {{count}} more"
   },
   "key_publish": {
     "create_admin_key": "create the admin key",

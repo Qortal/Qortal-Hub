@@ -861,7 +861,10 @@
     "newest_key_not_current_admin": "最新的管理员密钥已不再由现任管理员发布：请创建新的管理员密钥。",
     "newest_key_not_current_group": "最新的群组密钥已不再由现任管理员发布：请创建新的群组密钥。",
     "no_key_yet": "此群组已设置为加密，但还没有群组密钥：请创建群组密钥。",
-    "someone_left": "有人离开了群组：请创建新的群组密钥。"
+    "someone_left": "有人离开了群组：请创建新的群组密钥。",
+    "title": "群组加密",
+    "waiting_members": "正在等待群组密钥的成员",
+    "waiting_more": "还有{{count}}人"
   },
   "key_publish": {
     "create_admin_key": "创建管理员密钥",

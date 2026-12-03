@@ -861,7 +861,10 @@
     "newest_key_not_current_admin": "uusimat administraatorite võtit ei avalda enam ükski praegune administraator: loo uus administraatorite võti.",
     "newest_key_not_current_group": "uusimat grupi võtit ei avalda enam ükski praegune administraator: loo uus grupi võti.",
     "no_key_yet": "see grupp on seatud krüpteerima, aga tal pole veel grupi võtit: loo grupi võti.",
-    "someone_left": "keegi lahkus grupist: loo uus grupi võti."
+    "someone_left": "keegi lahkus grupist: loo uus grupi võti.",
+    "title": "rühma krüpteerimine",
+    "waiting_members": "rühma võtit ootavad liikmed",
+    "waiting_more": "ja veel {{count}}"
   },
   "key_publish": {
     "create_admin_key": "loo administraatorite võti",

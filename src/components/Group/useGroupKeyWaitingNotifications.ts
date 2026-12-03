@@ -21,7 +21,12 @@ import {
 import { isHubBeingViewed } from '../../utils/reticulumDmNotifications';
 import LogoSelected from '../../assets/svgs/LogoSelected.svg';
 import qortPng from '../../assets/qort.png';
-import { displayName, groupNameFromCore, readCore } from './groupAccessCore';
+import {
+  groupNameFromCore,
+  primaryName,
+  readCore,
+  shortAddress,
+} from './groupAccessCore';
 import type { GroupKeyStateInfo } from './groupE2eKeyLoader';
 import { holdActive } from './groupKeyPrompt';
 import {
@@ -33,6 +38,8 @@ import {
   type GroupKeyWaiting,
 } from './groupKeyWaiting';
 
+/** How many waiting members' pictures a bell entry shows. */
+export const GROUP_KEY_WAITING_PICTURES = 3;
 /** How often an admin's Hub reads the members of the groups it can update. */
 export const GROUP_KEY_WAITING_CHECK_MS = 5 * 60_000;
 const NOTIFICATION_AGE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -220,13 +227,31 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
         return true;
       }
       const shown = groupKeyWaitingShownNames(waiting);
-      const [groupName, deliveryMethod, ...names] = await Promise.all([
+      // The entry's pictures: the first few waiting, with their names.
+      const pictured = waiting.addresses.slice(
+        0,
+        Math.max(shown, GROUP_KEY_WAITING_PICTURES)
+      );
+      const [groupName, deliveryMethod, ...primaryNames] = await Promise.all([
         groupNameFromCore(groupId),
         getNotificationDeliveryMethod().catch(() => 'native' as const),
-        ...waiting.addresses.slice(0, shown).map(displayName),
+        ...pictured.map(primaryName),
       ]);
       if (!alive()) return false;
-      const text = groupKeyWaitingText(waiting, names, groupName);
+      const names = pictured.map(
+        (address, index) => primaryNames[index] || shortAddress(address)
+      );
+      const members = pictured
+        .slice(0, GROUP_KEY_WAITING_PICTURES)
+        .map((address, index) => ({
+          address,
+          name: primaryNames[index] || '',
+        }));
+      const text = groupKeyWaitingText(
+        waiting,
+        names.slice(0, shown),
+        groupName
+      );
       const message: Record<string, string> = {};
       for (const lng of Object.keys(supportedLanguages)) {
         message[lng] = i18n.t(text.key, { ...text.options, lng });
@@ -263,6 +288,7 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
               identifier: notificationId,
               qChatKeyRequest: true,
               keyWaiting: groupKeyWaitingKey(waiting),
+              keyWaitingMembers: members,
             },
           },
           ...previous.filter(
