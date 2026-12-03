@@ -486,7 +486,7 @@ export function useGroupCreationWatcher(
           ) {
             failedNotifiedRef.current.add(entry.signature);
             notify(
-              translate('group:add_group.failed_message', {
+              translate('group:add_group.failed_maybe_message', {
                 group_name: entry.groupName,
               }),
               'error'

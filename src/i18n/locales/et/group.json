@@ -75,7 +75,7 @@
     "description_placeholder": "Millest see grupp räägib?",
     "description_too_long": "Kirjeldus ei tohi olla pikem kui {{max}} tähemärki",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Rühma {{group_name}} ei loodud: võrk loobus selle tehingust.",
+    "failed_maybe_message": "Rühma {{group_name}} ei pruugi olla loodud: võrk loobus selle tehingust. Kui see siiski loodi, ilmub see teie loendisse.",
     "failed_tooltip": "Rühma {{group_name}} ei loodud: võrk loobus selle tehingust.",
     "max_delay_label": "Suurim kinnitamise viivitus",
     "min_delay_label": "Vähim kinnitamise viivitus",

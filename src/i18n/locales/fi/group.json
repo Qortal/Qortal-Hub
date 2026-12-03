@@ -75,7 +75,7 @@
     "description_placeholder": "Mistä tämä ryhmä kertoo?",
     "description_too_long": "Kuvaus saa olla enintään {{max}} merkkiä",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Ryhmää {{group_name}} ei luotu: verkko hylkäsi sen tapahtuman.",
+    "failed_maybe_message": "Ryhmää {{group_name}} ei ehkä luotu: verkko hylkäsi sen tapahtuman. Jos se kuitenkin luotiin, se ilmestyy luetteloosi.",
     "failed_tooltip": "Ryhmää {{group_name}} ei luotu: verkko hylkäsi sen tapahtuman.",
     "max_delay_label": "Suurin hyväksynnän viive",
     "min_delay_label": "Pienin hyväksynnän viive",

@@ -75,7 +75,7 @@
     "description_placeholder": "这个群组是关于什么的？",
     "description_too_long": "描述不能超过 {{max}} 个字符",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "群组 {{group_name}} 未创建：网络丢弃了它的交易。",
+    "failed_maybe_message": "群组 {{group_name}} 可能未创建：网络丢弃了它的交易。如果它最终已创建，会出现在您的列表中。",
     "failed_tooltip": "{{group_name}} 未创建：网络丢弃了它的交易。",
     "max_delay_label": "最长批准延迟",
     "min_delay_label": "最短批准延迟",

@@ -75,7 +75,7 @@
     "description_placeholder": "¿De qué trata este grupo?",
     "description_too_long": "La descripción no puede superar los {{max}} caracteres",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "El grupo {{group_name}} no se creó: la red descartó su transacción.",
+    "failed_maybe_message": "Puede que el grupo {{group_name}} no se haya creado: la red descartó su transacción. Si se creó al final, aparecerá en su lista.",
     "failed_tooltip": "{{group_name}} no se creó: la red descartó su transacción.",
     "max_delay_label": "Retraso máximo de aprobación",
     "min_delay_label": "Retraso mínimo de aprobación",

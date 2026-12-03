@@ -71,7 +71,9 @@ export const GROUP_CREATION_DROPPED_LIMIT_MS = 60_000;
  * A failed creation is still asked about this often, for a day after Create:
  * the node Hub reads from may only have been behind (another node picked in
  * the node settings), and then has the block with it later. Core never puts
- * a transaction more than a day old in a block.
+ * a transaction more than a day old in a block. This assumes the node Hub
+ * reads from is less than a day behind the chain: a node further behind may
+ * still lack the block after the day, and the entry is no longer asked about.
  */
 export const GROUP_CREATION_FAILED_POLL_MS = 60_000;
 export const GROUP_CREATION_FAILED_RECHECK_MS = 24 * 60 * 60_000;

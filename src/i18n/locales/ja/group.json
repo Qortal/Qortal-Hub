@@ -75,7 +75,7 @@
     "description_placeholder": "このグループはどのようなグループですか？",
     "description_too_long": "説明は{{max}}文字以内にしてください",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "グループ {{group_name}} は作成されませんでした：ネットワークがトランザクションを破棄しました。",
+    "failed_maybe_message": "グループ {{group_name}} は作成されていない可能性があります：ネットワークがトランザクションを破棄しました。実際に作成されていれば、リストに表示されます。",
     "failed_tooltip": "{{group_name}} は作成されませんでした：ネットワークがトランザクションを破棄しました。",
     "max_delay_label": "承認の最大待ち時間",
     "min_delay_label": "承認の最小待ち時間",

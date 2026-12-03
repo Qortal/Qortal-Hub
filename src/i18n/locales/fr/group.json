@@ -75,7 +75,7 @@
     "description_placeholder": "De quoi parle ce groupe ?",
     "description_too_long": "La description ne doit pas dépasser {{max}} caractères",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Le groupe {{group_name}} n'a pas été créé : le réseau a abandonné sa transaction.",
+    "failed_maybe_message": "Le groupe {{group_name}} n'a peut-être pas été créé : le réseau a abandonné sa transaction. S'il a finalement été créé, il apparaîtra dans votre liste.",
     "failed_tooltip": "{{group_name}} n'a pas été créé : le réseau a abandonné sa transaction.",
     "max_delay_label": "Délai d'approbation maximal",
     "min_delay_label": "Délai d'approbation minimal",

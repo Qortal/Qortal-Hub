@@ -75,7 +75,7 @@
     "description_placeholder": "Worum geht es in dieser Gruppe?",
     "description_too_long": "Die Beschreibung darf höchstens {{max}} Zeichen lang sein",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Die Gruppe {{group_name}} wurde nicht erstellt: Das Netzwerk hat ihre Transaktion verworfen.",
+    "failed_maybe_message": "Die Gruppe {{group_name}} wurde möglicherweise nicht erstellt: Das Netzwerk hat ihre Transaktion verworfen. Falls sie doch erstellt wurde, erscheint sie in Ihrer Liste.",
     "failed_tooltip": "{{group_name}} wurde nicht erstellt: Das Netzwerk hat ihre Transaktion verworfen.",
     "max_delay_label": "Maximale Genehmigungsverzögerung",
     "min_delay_label": "Minimale Genehmigungsverzögerung",

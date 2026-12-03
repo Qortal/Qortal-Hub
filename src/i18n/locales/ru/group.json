@@ -75,7 +75,7 @@
     "description_placeholder": "О чём эта группа?",
     "description_too_long": "Описание не должно превышать {{max}} символов",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Группа {{group_name}} не создана: сеть отбросила её транзакцию.",
+    "failed_maybe_message": "Группа {{group_name}}, возможно, не создана: сеть отбросила её транзакцию. Если она всё же создана, она появится в вашем списке.",
     "failed_tooltip": "Группа {{group_name}} не создана: сеть отбросила её транзакцию.",
     "max_delay_label": "Максимальная задержка одобрения",
     "min_delay_label": "Минимальная задержка одобрения",

@@ -517,7 +517,7 @@ describe('useGroupCreationWatcher', () => {
     expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
     expect(snackbars).toEqual([
       {
-        message: 'group:add_group.failed_message|Night Owls',
+        message: 'group:add_group.failed_maybe_message|Night Owls',
         type: 'error',
       },
     ]);
@@ -568,7 +568,7 @@ describe('useGroupCreationWatcher', () => {
     ).toEqual([]);
     expect(loadGroupCreations(ME)).toEqual([]);
     expect(snackbars.map((note) => note.message)).toEqual([
-      'group:add_group.failed_message|Night Owls',
+      'group:add_group.failed_maybe_message|Night Owls',
       'group:add_group.ready_message|Night Owls',
     ]);
   });
@@ -1129,8 +1129,23 @@ describe('useGroupCreationWatcher', () => {
     await flush(70_000);
     expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
     expect(
-      snackbars.filter((note) => note.message.includes('failed_message'))
+      snackbars.filter((note) => note.message.includes('failed_maybe_message'))
     ).toHaveLength(1);
+  });
+
+  it("the failed note does not promise the group wasn't created", async () => {
+    const locales = import.meta.glob('../i18n/locales/*/group.json', {
+      eager: true,
+      import: 'default',
+    }) as Record<string, any>;
+    const files = Object.values(locales);
+    expect(files).toHaveLength(12);
+    expect(
+      locales['../i18n/locales/en/group.json'].add_group
+    ).not.toHaveProperty('failed_message');
+    expect(
+      locales['../i18n/locales/en/group.json'].add_group.failed_maybe_message
+    ).toContain('may not have been created');
   });
 
   it('a publish failing because the account signed out is tried at the next sign-in, with a note if it fails again', async () => {

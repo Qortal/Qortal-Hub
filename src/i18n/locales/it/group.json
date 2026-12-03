@@ -75,7 +75,7 @@
     "description_placeholder": "Di cosa si occupa questo gruppo?",
     "description_too_long": "La descrizione non può superare i {{max}} caratteri",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "Il gruppo {{group_name}} non è stato creato: la rete ha scartato la sua transazione.",
+    "failed_maybe_message": "Il gruppo {{group_name}} potrebbe non essere stato creato: la rete ha scartato la sua transazione. Se invece è stato creato, apparirà nel tuo elenco.",
     "failed_tooltip": "{{group_name}} non è stato creato: la rete ha scartato la sua transazione.",
     "max_delay_label": "Ritardo massimo di approvazione",
     "min_delay_label": "Ritardo minimo di approvazione",

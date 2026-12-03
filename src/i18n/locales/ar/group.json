@@ -75,7 +75,7 @@
     "description_placeholder": "عن ماذا تدور هذه المجموعة؟",
     "description_too_long": "يجب ألا يتجاوز الوصف {{max}} حرفًا",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "لم يتم إنشاء المجموعة {{group_name}}: أسقطت الشبكة معاملتها.",
+    "failed_maybe_message": "ربما لم يتم إنشاء المجموعة {{group_name}}: أسقطت الشبكة معاملتها. إذا تم إنشاؤها في النهاية، فستظهر في قائمتك.",
     "failed_tooltip": "لم يتم إنشاء {{group_name}}: أسقطت الشبكة معاملتها.",
     "max_delay_label": "الحد الأقصى لتأخير الموافقة",
     "min_delay_label": "الحد الأدنى لتأخير الموافقة",

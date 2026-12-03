@@ -75,7 +75,7 @@
     "description_placeholder": "What is this group about?",
     "description_too_long": "Description must be {{max}} characters or fewer",
     "description_update": "Modify group settings and update configuration.",
-    "failed_message": "The group {{group_name}} wasn't created: the network dropped its transaction.",
+    "failed_maybe_message": "The group {{group_name}} may not have been created: the network dropped its transaction. If it was created after all, it will appear in your list.",
     "failed_tooltip": "{{group_name}} wasn't created: the network dropped its transaction.",
     "max_delay_label": "Maximum approval delay",
     "min_delay_label": "Minimum approval delay",
