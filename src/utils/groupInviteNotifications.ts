@@ -1,99 +1,146 @@
 /**
- * Group invites sent to an account, and which of them the account was already
- * told about.
+ * Group invites sent to an account, and the groups it is in, as far as the
+ * account was already told about them.
  *
- * Core has no push event for invites, so Hub reads the account's newest
- * GROUP_INVITE transactions (`/transactions/search?txType=GROUP_INVITE&
- * address=<address>`, which also lists the invites the account sent) and
- * compares the ones naming it as invitee with those it has seen. An invite to
- * someone who asked to join makes them a member at once; any other waits for
- * them to join. The seen set is kept per account on this device: the very
- * first read on a device only records what is there, and invites that came in
- * while the account was away show at its next sign-in.
+ * Core has no push event for invites, so Hub reads them:
+ * - the account's open invites (`/groups/invites/<address>`): an invite shows
+ *   there once it takes effect (an invite that needs the group's approval,
+ *   once approved), until it is taken up, cancelled or runs out;
+ * - the account's groups (`/groups/member/<address>`): an invite to someone
+ *   who asked to join makes them a member at once, and leaves no open invite.
+ *
+ * What was seen is kept per account on this device: the very first read on a
+ * device only records what is there, and invites that came in while the
+ * account was away show at its next sign-in.
  */
 
-/** How many of the account's newest invite transactions each read asks for. */
-export const GROUP_INVITE_READ_LIMIT = 50;
+/** How many GROUP_INVITE transactions one page of the search asks for. */
+export const GROUP_INVITE_SEARCH_PAGE = 50;
+/** Pages read at most when looking for the invite that made a member. */
+export const GROUP_INVITE_SEARCH_MAX_PAGES = 10;
 
-export type ReceivedGroupInvite = {
-  signature: string;
+export type OpenGroupInvite = {
   groupId: number;
   /** Who sent it (the admin). */
   inviter: string;
-  /** When it was signed (ms). */
-  timestamp: number;
-  /** Seconds it stays open; 0 or none means it doesn't expire. */
-  timeToLive: number;
+  /** When it runs out (ms), or null when it doesn't. */
+  expiry: number | null;
 };
 
-/** Signatures of the invites already shown or recorded. */
-export type SeenGroupInvites = string[];
+export type SeenGroupInvites = {
+  /** `openInviteKey` of the open invites already shown or recorded. */
+  invites: string[];
+  /** The groups the account was in at the last read. */
+  groups: number[];
+};
 
 const SEEN_STORAGE_PREFIX = 'qortal-group-invites-seen-v1-';
 
 const isGroupId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
+/** One open invite: a re-invite (a new expiry) is a new one. */
+export const openInviteKey = (invite: OpenGroupInvite) =>
+  `${invite.groupId}:${invite.inviter}:${invite.expiry ?? 'none'}`;
+
 /**
- * Reads Core's answer: the invites naming `address` as invitee, newest first
- * as Core lists them. Null for anything that isn't a list, so a failed or odd
- * read is never taken for "no invites".
+ * Core's open invites for `address`, without those that ran out by `now`.
+ * Null for anything that isn't a list, so a failed or odd read is never taken
+ * for "no invites".
  */
-export function parseReceivedGroupInvites(
+export function parseOpenGroupInvites(
   data: unknown,
-  address: string
-): ReceivedGroupInvite[] | null {
+  address: string,
+  now: number
+): OpenGroupInvite[] | null {
   if (!Array.isArray(data)) return null;
-  const invites: ReceivedGroupInvite[] = [];
+  const invites: OpenGroupInvite[] = [];
   for (const entry of data) {
     if (!entry || typeof entry !== 'object') continue;
-    const tx = entry as Record<string, unknown>;
-    if (tx.type !== 'GROUP_INVITE' || tx.invitee !== address) continue;
-    const groupId = Number(tx.groupId);
-    const timestamp = Number(tx.timestamp);
-    if (!isGroupId(groupId) || !Number.isFinite(timestamp)) continue;
-    if (typeof tx.signature !== 'string' || !tx.signature) continue;
-    if (typeof tx.creatorAddress !== 'string' || !tx.creatorAddress) continue;
-    // Core refuses an invite to oneself; never shown if one came.
-    if (tx.creatorAddress === address) continue;
-    const ttl = Number(tx.timeToLive);
-    invites.push({
-      signature: tx.signature,
-      groupId,
-      inviter: tx.creatorAddress,
-      timestamp,
-      timeToLive: Number.isFinite(ttl) && ttl > 0 ? ttl : 0,
-    });
+    const row = entry as Record<string, unknown>;
+    const groupId = Number(row.groupId);
+    if (!isGroupId(groupId) || row.invitee !== address) continue;
+    if (typeof row.inviter !== 'string' || !row.inviter) continue;
+    if (row.inviter === address) continue;
+    const expiry =
+      typeof row.expiry === 'number' && Number.isFinite(row.expiry)
+        ? row.expiry
+        : null;
+    if (expiry !== null && expiry <= now) continue;
+    invites.push({ groupId, inviter: row.inviter, expiry });
   }
   return invites;
 }
 
 /**
- * Compares a read with what was seen.
- *
- * `seen` null means nothing was ever recorded for this account on this device:
- * everything is recorded and nothing is new. Only what the read lists is kept,
- * so the set stays as small as one read.
+ * The group ids in Core's `/groups/member/<address>` answer, or null when it
+ * isn't a list.
  */
-export function diffGroupInvites(
-  seen: SeenGroupInvites | null,
-  invites: ReceivedGroupInvite[]
-): { next: SeenGroupInvites; fresh: ReceivedGroupInvite[] } {
-  const next = [...new Set(invites.map((invite) => invite.signature))];
-  if (!seen) return { next, fresh: [] };
-  const before = new Set(seen);
-  const fresh = invites.filter((invite) => !before.has(invite.signature));
-  return { next, fresh };
+export function parseMemberGroupIds(data: unknown): number[] | null {
+  if (!Array.isArray(data)) return null;
+  const ids = new Set<number>();
+  for (const entry of data) {
+    const groupId = Number((entry as { groupId?: unknown })?.groupId);
+    if (isGroupId(groupId)) ids.add(groupId);
+  }
+  return [...ids];
 }
 
-/** Whether an invite still waits to be taken up at `now` (ms). */
-export function groupInviteOpen(
-  invite: Pick<ReceivedGroupInvite, 'timestamp' | 'timeToLive'>,
-  now: number
-): boolean {
-  return (
-    invite.timeToLive === 0 || invite.timestamp + invite.timeToLive * 1000 > now
-  );
+/**
+ * The new open invites, one per group (the one that runs longest), compared
+ * with what was seen. Nothing is new on the first read on a device (`seen`
+ * null).
+ */
+export function freshOpenInvites(
+  seen: SeenGroupInvites | null,
+  invites: OpenGroupInvite[]
+): OpenGroupInvite[] {
+  if (!seen) return [];
+  const before = new Set(seen.invites);
+  const byGroup = new Map<number, OpenGroupInvite>();
+  for (const invite of invites) {
+    if (before.has(openInviteKey(invite))) continue;
+    const other = byGroup.get(invite.groupId);
+    const runsLonger =
+      !other ||
+      invite.expiry === null ||
+      (other.expiry !== null && invite.expiry > other.expiry);
+    if (runsLonger) byGroup.set(invite.groupId, invite);
+  }
+  return [...byGroup.values()];
+}
+
+/**
+ * Among GROUP_INVITE transactions (newest first), the one to `address` for
+ * `groupId` signed at `joined`: an invite that made the account a member at
+ * once has the member's join time as its own time. `done` says whether the
+ * search can stop (it reached transactions older than the join).
+ */
+export function inviteThatMadeMember(
+  data: unknown,
+  address: string,
+  groupId: number,
+  joined: number
+): { inviter: string | null; done: boolean } | null {
+  if (!Array.isArray(data)) return null;
+  let done = data.length < GROUP_INVITE_SEARCH_PAGE;
+  for (const entry of data) {
+    const tx = entry as Record<string, unknown> | null;
+    const timestamp = Number(tx?.timestamp);
+    if (Number.isFinite(timestamp) && timestamp < joined) done = true;
+    if (
+      tx?.type === 'GROUP_INVITE' &&
+      tx.invitee === address &&
+      Number(tx.groupId) === groupId &&
+      timestamp === joined &&
+      typeof tx.creatorAddress === 'string' &&
+      tx.creatorAddress &&
+      tx.creatorAddress !== address
+    ) {
+      return { inviter: tx.creatorAddress, done: true };
+    }
+  }
+  return { inviter: null, done };
 }
 
 function seenStorageKey(address: string): string {
@@ -109,10 +156,20 @@ export function readSeenGroupInvites(address: string): SeenGroupInvites | null {
     const raw = window.localStorage.getItem(seenStorageKey(address));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    return parsed.filter(
-      (signature): signature is string => typeof signature === 'string'
-    );
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !Array.isArray(parsed.invites) ||
+      !Array.isArray(parsed.groups)
+    ) {
+      return null;
+    }
+    return {
+      invites: parsed.invites.filter(
+        (key: unknown): key is string => typeof key === 'string'
+      ),
+      groups: parsed.groups.filter(isGroupId),
+    };
   } catch {
     return null;
   }
