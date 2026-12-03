@@ -85,9 +85,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Clave secreta del grupo (GSK)",
+    "public_group_note": "Este grupo es público, así que sus mensajes no se cifran y Q-Chat no necesita clave secreta del grupo ni clave secreta de administradores. Las Q-Apps aún pueden usarlas para sus propios datos.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer."
+    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer.",
+    "qapp_keys_toggle": "Claves para Q-Apps"
   },
   "advanced_options": "opciones avanzadas",
   "announcement_placeholder": "Write an announcement...",
