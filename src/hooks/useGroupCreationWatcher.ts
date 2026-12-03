@@ -284,6 +284,8 @@ export function useGroupCreationWatcher(
   const inFlightRef = useRef(new Set<string>());
   /** When this watcher last asked about each failed entry. */
   const failedAskedAtRef = useRef(new Map<string, number>());
+  /** Creations whose failed note was shown while this watcher is mounted. */
+  const failedNotifiedRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (!myAddress) {
@@ -476,7 +478,13 @@ export function useGroupCreationWatcher(
               'success'
             );
           }
-          if (result.outcome === 'failed') {
+          // Told once per creation while Hub is signed in: one that comes
+          // back and is lost again does not repeat it.
+          if (
+            result.outcome === 'failed' &&
+            !failedNotifiedRef.current.has(entry.signature)
+          ) {
+            failedNotifiedRef.current.add(entry.signature);
             notify(
               translate('group:add_group.failed_message', {
                 group_name: entry.groupName,

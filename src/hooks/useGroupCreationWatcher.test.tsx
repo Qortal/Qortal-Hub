@@ -1109,6 +1109,30 @@ describe('useGroupCreationWatcher', () => {
     expect(publishAvatar).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the failed note once when a lost creation comes back and is lost again', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [creation()]);
+    const answers: Answers = { [txPath()]: unconfirmedTx };
+    const { deps } = fakeDeps(answers, () => Date.now());
+    mount(store, deps);
+    await flush();
+
+    answers[txPath()] = { status: 404, body: { error: 311 } };
+    await flush(70_000);
+    expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
+
+    answers[txPath()] = unconfirmedTx;
+    await flush(GROUP_CREATION_FAILED_POLL_MS);
+    expect(store.get(groupCreationsAtom)[0].status).toBe('pending');
+
+    answers[txPath()] = { status: 404, body: { error: 311 } };
+    await flush(70_000);
+    expect(store.get(groupCreationsAtom)[0].status).toBe('failed');
+    expect(
+      snackbars.filter((note) => note.message.includes('failed_message'))
+    ).toHaveLength(1);
+  });
+
   it('a publish failing because the account signed out is tried at the next sign-in, with a note if it fails again', async () => {
     const store = createStore();
     store.set(groupCreationsAtom, [
