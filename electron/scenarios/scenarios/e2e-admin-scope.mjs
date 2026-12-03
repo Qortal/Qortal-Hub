@@ -357,7 +357,8 @@ export default {
       eventId: 'e2e-scope-a-target',
       groupId: GROUP,
       timestamp: now - 400,
-      authorSeq: 6,
+      authorStreamId: adminStream,
+      authorSeq: 4,
       seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"board"}' },
     });
     const plainOn = (eventId, authorSeq, fields) =>
