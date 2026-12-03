@@ -17,6 +17,7 @@ import {
   chosenNameFor,
   nameForApp,
   resetChosenNameMemory,
+  showAppOutsideStrip,
 } from '../../utils/chosenName';
 import { AuthenticatedUserMenu } from './GlobalQortalNavBar';
 
@@ -332,6 +333,43 @@ describe('Account panel: names', () => {
 
     expect(refreshed).toEqual([{ tabId: 't1' }]);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('offers to reload the Q-Apps outside the tab strip given an earlier name', async () => {
+    accountNames = ['Publisher', 'Second'];
+    // Q-Manager in a group's chat and a Home widget signed in under the
+    // primary name; the app in the strip never asked.
+    const qManager = '5558588';
+    const widget = 'home-widget:Widget-App:';
+    for (const tabId of [qManager, widget]) {
+      await nameForApp(ADDRESS, {
+        ownAddress: ADDRESS,
+        primaryNameOf: async () => 'Publisher',
+        nameOwnerOf: async () => ADDRESS,
+        tabId,
+      });
+    }
+    const reloadQManager = vi.fn();
+    const reloadWidget = vi.fn();
+    const shown = [
+      showAppOutsideStrip(qManager, reloadQManager),
+      showAppOutsideStrip(widget, reloadWidget),
+    ];
+    try {
+      renderMenu({ openTabIds: ['t1'] });
+      await openNames();
+      fireEvent.click(screen.getByRole('button', { name: /^Second/ }));
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Some open Q-Apps still use the name you had chosen before.'
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Reload them' }));
+      expect(reloadQManager).toHaveBeenCalledTimes(1);
+      expect(reloadWidget).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      shown.forEach((stop) => stop());
+    }
   });
 
   it('offers a retry when the names cannot be read', async () => {

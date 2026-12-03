@@ -15,11 +15,13 @@ import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import SearchIcon from '@mui/icons-material/Search';
 import { useTranslation } from 'react-i18next';
 import type { AccountNamesStatus } from '../../hooks/useAccountNames';
+import { useAppTabIdsOutsideStrip } from '../../hooks/useAppsOutsideStrip';
 import {
   chooseName,
   filterNames,
   forgetNamesGivenToTabs,
   readNameUses,
+  reloadAppOutsideStrip,
   sortNamesForPicker,
   tabsGivenOtherName,
 } from '../../utils/chosenName';
@@ -62,7 +64,10 @@ export function AccountNamesSection({
   address: string;
   names: string[];
   onRetry: () => void;
-  /** The tabs open in the strip. */
+  /**
+   * The tabs open in the strip. The Q-Apps shown outside it (Q-Manager in a
+   * group, the wallets app, Home widgets) are checked too.
+   */
   openTabIds: readonly string[];
   primaryName: string;
   /** The name in use: the chosen one, or the primary name. */
@@ -85,10 +90,18 @@ export function AccountNamesSection({
   const hasSearch = names.length > NAME_SEARCH_FROM;
   // A search left from before the list got shorter filters nothing.
   const shownNames = filterNames(sortedNames, hasSearch ? query : '');
+  const tabIdsOutsideStrip = useAppTabIdsOutsideStrip();
   const tabsWithEarlierName = useMemo(
-    () => (shownName ? tabsGivenOtherName(address, openTabIds, shownName) : []),
+    () =>
+      shownName
+        ? tabsGivenOtherName(
+            address,
+            [...new Set([...openTabIds, ...tabIdsOutsideStrip])],
+            shownName
+          )
+        : [],
     // `reloads`: the tabs were reloaded, and forgot the name they had.
-    [address, openTabIds, reloads, shownName]
+    [address, openTabIds, reloads, shownName, tabIdsOutsideStrip]
   );
 
   const hasOtherNames = names.length > 1;
@@ -103,9 +116,9 @@ export function AccountNamesSection({
   };
 
   const reloadTabs = () => {
-    tabsWithEarlierName.forEach((tabId) =>
-      executeEvent('refreshApp', { tabId })
-    );
+    tabsWithEarlierName.forEach((tabId) => {
+      if (!reloadAppOutsideStrip(tabId)) executeEvent('refreshApp', { tabId });
+    });
     forgetNamesGivenToTabs(address, tabsWithEarlierName);
     setReloads((count) => count + 1);
   };
