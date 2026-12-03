@@ -207,6 +207,9 @@
     "unread_reply": "Lukematon vastaus",
     "write_not_allowed": "Et voi kirjoittaa tähän kanavaan"
   },
+  "chat_keys": {
+    "check_failed": "ryhmän avainta ei voitu tarkistaa."
+  },
   "context_menu": {
     "about_group": "Tietoja ryhmästä",
     "change_group_avatar": "Vaihda ryhmän profiilikuva",
@@ -786,6 +789,7 @@
       "group_promotion": "virhe julkaistaessa mainosta. Yritä uudelleen",
       "group_secret_key": "ryhmän salaista avainta ei voitu hakea",
       "name_required": "kirjoita nimi",
+      "no_admin_names": "yhdelläkään tämän ryhmän ylläpitäjällä ei ole rekisteröityä nimeä, joten ryhmällä ei ole avaintiedostoa",
       "notify_admins": "kokeile ilmoittaa jollekin alla olevista ylläpitäjistä:",
       "qortals_required": "sinulla on oltava vähintään {{ quantity }} QORT viestin lähettämiseen",
       "thread_id": "ketjun tunnusta ei löytynyt",
@@ -886,6 +890,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Levytilaa ei ole riittävästi tämän liitteen tallentamiseen",
+    "cannot_open": "Tätä viestiä ei voi avata",
     "delete_shortcut": "Poista (Vaihto+Del)",
     "download_failed": "Lataus epäonnistui",
     "file_attachment": "Tiedostoliite",
@@ -905,7 +910,8 @@
     "replying_to_you": "Vastaa sinulle",
     "try_again": "Yritä uudelleen",
     "unencrypted": "Salaamaton",
-    "verification_failed": "Vahvistus epäonnistui"
+    "verification_failed": "Vahvistus epäonnistui",
+    "waiting_for_key": "Odotetaan avainta tämän viestin näyttämiseksi"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

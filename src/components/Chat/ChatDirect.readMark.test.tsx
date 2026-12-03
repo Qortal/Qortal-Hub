@@ -208,6 +208,14 @@ beforeEach(() => {
     setActiveDirectChat: vi.fn(),
     sendDirectTyping: vi.fn(async () => ({ success: true })),
     getDirectAuthorStreamId: vi.fn(async () => 'a'.repeat(32)),
+    // A plain conversation: nothing is sealed.
+    getDirectE2eState: vi.fn(async (me: string, peer: string) => ({
+      success: true,
+      conversationId: conversationOf(me, peer),
+      encrypted: false,
+      streams: [],
+      peerPublicKey: null,
+    })),
   };
   (window as any).sendMessage = vi.fn(async (type: string) =>
     type === 'signReticulumChatEvent'

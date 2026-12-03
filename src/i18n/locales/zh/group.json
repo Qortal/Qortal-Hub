@@ -207,6 +207,9 @@
     "unread_reply": "未读回复",
     "write_not_allowed": "你无法在此频道发言"
   },
+  "chat_keys": {
+    "check_failed": "无法检查群组密钥。"
+  },
   "context_menu": {
     "about_group": "关于群组",
     "change_group_avatar": "更改群组头像",
@@ -786,6 +789,7 @@
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
       "name_required": "请提供名称",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
       "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
@@ -886,6 +890,7 @@
   },
   "message_item": {
     "attachment_disk_full": "磁盘空间不足，无法保存此附件",
+    "cannot_open": "无法打开此消息",
     "delete_shortcut": "删除 (Shift+Del)",
     "download_failed": "下载失败",
     "file_attachment": "文件附件",
@@ -905,7 +910,8 @@
     "replying_to_you": "正在回复你",
     "try_again": "重试",
     "unencrypted": "未加密",
-    "verification_failed": "验证失败"
+    "verification_failed": "验证失败",
+    "waiting_for_key": "正在等待密钥以显示此消息"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

@@ -193,6 +193,10 @@ import {
   type ReticulumChatEvent,
   type ReticulumChatHistoryReadOptions,
 } from './reticulum-chat';
+import {
+  registerReticulumChatE2eIpc,
+  reticulumChatKeysNeededForRenderer,
+} from './reticulum-chat-e2e-ipc';
 import { startCallManager, stopCallManager, getCallManager } from './call';
 import type { DmCallLinkControlPayload } from './call';
 import {
@@ -4608,6 +4612,8 @@ const reticulumDirectTypingSubscribers = new Set<Electron.WebContents>();
 const reticulumDirectSummarySubscribers = new Set<Electron.WebContents>();
 const reticulumChatResourceSubscribers = new Set<Electron.WebContents>();
 const reticulumChatSilenceSubscribers = new Set<Electron.WebContents>();
+const reticulumChatKeysNeededSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumCalendarSubscribers = new Set<Electron.WebContents>();
 const reticulumCalendarReminderSubscribers = new Set<Electron.WebContents>();
 const pendingReticulumCalendarReminders: Array<{
@@ -4794,6 +4800,20 @@ export function attachReticulumChatListeners(
     )
   );
 
+  // Main asks Hub's window for keys it lacks; never for the admin key list of
+  // a group the account doesn't admin.
+  manager.on('keysNeeded', (payload: unknown) => {
+    const need = reticulumChatKeysNeededForRenderer(payload, manager);
+    if (!need) return;
+    for (const wc of reticulumChatKeysNeededSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:keysNeeded', need) === 'destroyed'
+      ) {
+        reticulumChatKeysNeededSubscription.drop(wc);
+      }
+    }
+  });
+
   manager.on('calendarChanged', (payload: unknown) =>
     broadcastToSet(
       reticulumCalendarSubscribers,
@@ -4815,6 +4835,9 @@ ipcMain.handle('reticulumChat:getReadinessStatus', () =>
 );
 
 let reticulumLocalAccountLifecycleGeneration = 0;
+// The generation an account was last registered in (setLocalDmAddresses);
+// Q-Chat keys are taken only while it is the current one.
+let reticulumE2eKeysAccountGeneration: number | null = null;
 
 ipcMain.handle(
   'reticulumChat:setLocalGroupMemberships',
@@ -4919,11 +4942,16 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     if (!isReticulumChatEffectivelyEnabled(settings)) {
+      reticulumE2eKeysAccountGeneration = null;
       manager.setLocalDmAddresses([]);
       if (normalizedAddresses.length === 0) return { success: true };
       return { success: false, error: 'Reticulum chat is disabled' };
     }
     manager.setLocalDmAddresses(normalizedAddresses);
+    reticulumE2eKeysAccountGeneration =
+      normalizedAddresses.length > 0
+        ? reticulumLocalAccountLifecycleGeneration
+        : null;
     return { success: true };
   }
 );
@@ -4947,6 +4975,68 @@ ipcMain.handle('reticulumChat:clearLocalAccountState', async (event) => {
   const manager = getReticulumChatManager();
   if (manager) await manager.clearLocalAccountState();
   return { success: true };
+});
+
+// Whether a DM conversation encrypts, and the peer's streams' readiness
+// (docs/qchat-encryption.md, "Encrypted DMs"). Hub's own window only.
+ipcMain.handle(
+  'reticulumChat:getDirectE2eState',
+  async (event, localAddress: unknown, peerAddress: unknown) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    const manager = getReticulumChatManager();
+    if (!manager) {
+      return { success: false, error: 'Reticulum chat manager is not running' };
+    }
+    const state = manager.getDirectE2eState(
+      String(localAddress ?? ''),
+      String(peerAddress ?? '')
+    );
+    if (!state) return { success: false, error: 'not_local_account' };
+    return { success: true, ...state };
+  }
+);
+
+// Hub's lock state, from its own window. While locked, main holds no Q-Chat
+// keys or opened text and takes none (docs/qchat-encryption.md).
+ipcMain.handle('reticulumChat:setLocked', async (event, locked: unknown) => {
+  validateQAppReticulumIpcSender(event);
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+  if (typeof locked !== 'boolean') {
+    return { success: false, error: 'locked must be a boolean' };
+  }
+  getReticulumChatManager()?.setLocked(locked);
+  return { success: true };
+});
+
+// Q-Chat keys and the group marker, from Hub's own window, main frame only
+// (docs/qchat-encryption.md, "How a Hub gets its keys").
+function assertHubMainFrameReticulumIpc(event: unknown): void {
+  const ipcEvent = event as Electron.IpcMainInvokeEvent;
+  validateQAppReticulumIpcSender(ipcEvent);
+  if (ipcEvent.senderFrame !== ipcEvent.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+}
+
+registerReticulumChatE2eIpc(ipcMain, {
+  assertHubMainFrame: assertHubMainFrameReticulumIpc,
+  getManager: () => getReticulumChatManager(),
+  accountGeneration: () => reticulumLocalAccountLifecycleGeneration,
+  registeredAccountGeneration: () => reticulumE2eKeysAccountGeneration,
+});
+
+ipcMain.on('reticulumChat:keysNeeded:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatKeysNeededSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:keysNeeded:unsubscribe', (event) => {
+  reticulumChatKeysNeededSubscription.unsubscribe(event.sender);
 });
 
 ipcMain.handle(

@@ -4,6 +4,7 @@ import Base58 from '../../encryption/Base58';
 import ed2curve from '../../encryption/ed2curve';
 import nacl from '../../encryption/nacl-fast';
 import i18n from '../../i18n/i18n';
+import { notInKeyFileError } from './groupKeyFileErrors';
 
 export function base64ToUint8Array(base64: string) {
   const binaryString = atob(base64);
@@ -617,6 +618,19 @@ export function decryptGroupData(
     countStartPosition + 4
   );
   const count = new Uint32Array(countArray.buffer)[0];
+  // A count the data can't hold (a damaged file, or another format) is
+  // refused before the loop, which would otherwise run up to 2^32 times.
+  const fixedBytes = strUint8Array.length + 24 + 24 + 32 + 16 + 4;
+  if (
+    allCombined.length < fixedBytes ||
+    count > Math.floor((allCombined.length - fixedBytes) / 48)
+  ) {
+    throw new Error(
+      i18n.t('question:message.error.decrypt', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   // Then use count to calculate encryptedData
   const encryptedDataStartPosition = senderPublicKeyEndPosition; // start position of encryptedData
   const encryptedDataEndPosition = allCombined.length - (count * (32 + 16) + 4);
@@ -669,7 +683,9 @@ export function decryptGroupData(
       }
     }
   }
-  throw new Error(
+  // No copy of the key opened: the account isn't in this key file. Callers
+  // tell it by the error's code, not by its text.
+  throw notInKeyFileError(
     i18n.t('question:message.error.decrypt', {
       postProcess: 'capitalizeFirstChar',
     })

@@ -14,10 +14,12 @@ node electron/scenarios/runner.mjs group-message-roundtrip
 
 The runner exits `0` when every assertion passes, `1` on assertion failure, and
 `2` if the runner itself broke. `npm test` does not run these — they need
-`electron/build/` to be compiled first:
+`electron/build/` to be compiled first, as CI does (plain `tsc`: the scenarios
+run under Node, so `npm run build`'s Electron rebuild of `better-sqlite3` is
+not wanted here):
 
 ```bash
-cd electron && npm run build
+cd electron && npx tsc -p tsconfig.json
 ```
 
 ## Shape
@@ -29,6 +31,7 @@ export default {
   name: 'group-message-roundtrip',
   delivery: 'resource', // or 'direct' where transport is intentionally skipped
   timeoutMs: 30_000, // optional, default 30s
+  needsLegacyBuild: true, // optional, see "Older Hubs"
   async run(ctx) {
     await ctx.check('does the thing', () => {
       if (!something) throw new Error('what was observed instead');
@@ -68,9 +71,39 @@ A scenario claiming delivery coverage must not use `'direct'`.
 | `ctx.settle(ms)`                                       | Let queued work land                                                             |
 | `ctx.workDir`                                          | Temp directory, removed at teardown                                              |
 | `ctx.onCleanup(fn)`                                    | Teardown, run in reverse order even on failure                                   |
+| `ctx.legacyBuild`                                      | The older build `QCHAT_LEGACY_BUILD` names, see "Older Hubs"                     |
 
 `ctx.chat` is the compiled `reticulum-chat` module, for helpers like
 `hashReticulumChatPayload` and `buildReticulumChatSignedFields`.
+
+## Older Hubs
+
+A scenario can run an older Hub's manager beside this checkout's, to check that
+a change still works with Hubs that haven't updated. Compile the older Hub's
+`electron/src` into a folder of its own, and name that folder in
+`QCHAT_LEGACY_BUILD`. For Hub 3.0.3 (`f3b75daa`), from the repo root:
+
+```bash
+repo=$PWD out=~/.cache/qchat-legacy-303 src=$(mktemp -d)
+rm -rf "$out"
+git archive f3b75daa electron/src electron/tsconfig.json | tar -x -C "$src"
+ln -s "$repo/electron/node_modules" "$src/electron/node_modules"
+(cd "$src/electron" && "$repo/electron/node_modules/.bin/tsc" -p tsconfig.json --outDir "$out" --noCheck)
+ln -sfn "$repo/electron/node_modules" "$out/node_modules"
+rm -rf "$src"
+QCHAT_LEGACY_BUILD="$out" npm run test:scenarios
+```
+
+Each run starts from an empty folder, so it can be run again after a pull. The
+older code runs on this checkout's packages (the `node_modules` link), and
+`--noCheck` skips type checking against them.
+
+A scenario that sets `needsLegacyBuild: true` gets that build as
+`ctx.legacyBuild` and passes it to `ctx.makeManager({ ..., build })`, and to
+`ctx.makeIdentity({ ..., build })` so that the older Hub's identity signs in
+that build's canonical form; see `scenarios/legacy-hub-group-message.mjs`. Without `QCHAT_LEGACY_BUILD` the
+runner skips it and prints `SKIP` with the reason; a folder that holds no
+compiled Hub fails it.
 
 ## Things the first spike proved, so you do not rediscover them
 

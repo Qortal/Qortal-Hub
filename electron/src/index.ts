@@ -57,6 +57,7 @@ import {
   DEFAULT_API_PORT,
 } from './p2p-network';
 import { startChatManager, flushChatStore } from './chat';
+import { getReticulumChatManager } from './reticulum-chat';
 import { readAppSettings } from './setup';
 import {
   isReticulumSharedDaemonOwnedByAnotherLiveInstance,
@@ -179,6 +180,9 @@ function delay(ms: number): Promise<void> {
 
 function requestAuthenticatedRendererLock(): void {
   if (automaticAppLockDisabled) return;
+  // Drop Q-Chat keys now: the renderer may be frozen before it gets the IPC.
+  // Its lock screen sends setLocked(false) again after unlocking.
+  getReticulumChatManager()?.setLocked(true);
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
     window.webContents.send('system:lock-requested');

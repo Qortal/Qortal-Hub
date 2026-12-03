@@ -1,7 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
+import { appLockedAtom } from '../atoms/presence';
 import { getPrimaryNamesForAddresses } from '../components/Group/groupApi';
 import { mergeReticulumPayloadWithVerifiedEnvelope } from '../utils/reticulumEventEnvelope';
+import {
+  reticulumDirectPayloadText,
+  reticulumPayloadState,
+} from '../utils/reticulumOpenedPayload';
 import { TIME_MONTHS_1_IN_MILLISECONDS } from '../constants/constants';
+import {
+  qchatE2eDmSend,
+  type QchatE2eDmSendMode,
+} from '../constants/featureFlags';
+import { envelopeBytes, sealPayload } from '../../electron/src/reticulum-e2e';
+import { getReticulumDmKey } from '../lib/reticulum/e2eDmKeys';
+import {
+  RETICULUM_DM_PAYLOAD_MAX_BYTES,
+  readReticulumDirectE2eState,
+  shouldSealReticulumDirectEvent,
+  utf8ByteLength,
+  type ReticulumDirectE2eState,
+} from '../lib/reticulum/dmE2eSend';
 
 const RETICULUM_DIRECT_EVENT_BATCH_MS = 250;
 
@@ -26,6 +45,9 @@ export type ReticulumDmEvent = {
   localDeliveryStatus?: 'pending' | 'sent' | 'received';
   localDeliveryUpdatedAt?: number;
   expiresAt?: number | null;
+  /** Set by main: the opened text of an end-to-end envelope. */
+  openedPayload?: string;
+  payloadState?: 'plain' | 'opened' | 'waiting_key' | 'unreadable';
 };
 
 type ReticulumDmChatReference = {
@@ -101,8 +123,184 @@ const randomDirectEventId = () => {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 };
 
+type ReticulumDmEventType = ReticulumDmEvent['eventType'];
+
+/**
+ * publishDirectEvent's error for a plain event in a conversation that
+ * encrypts (main's RETICULUM_DM_E2E_REQUIRED_ERROR).
+ */
+const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
+
+/**
+ * A DM event's payload string. Plain payloads carry `"e2eReady": 1`, which
+ * tells the peer's Hub this installation reads encrypted DMs; a sealed one is
+ * today's payload, unchanged (docs/qchat-encryption.md, "Encrypted DMs").
+ */
+export const buildReticulumDirectPayload = ({
+  chatReference,
+  messageText,
+  otherData,
+  eventType,
+  expiryDurationMs,
+  e2eReady,
+}: {
+  chatReference?: string;
+  messageText: string;
+  otherData?: Record<string, unknown>;
+  eventType: ReticulumDmEventType;
+  expiryDurationMs: number | null | undefined;
+  e2eReady: boolean;
+}): string => {
+  const hasOtherData = hasPayloadData(otherData);
+  const hasExpiry = eventType === 'message';
+  if (!chatReference && !hasOtherData && !hasExpiry && !e2eReady) {
+    return messageText;
+  }
+  return JSON.stringify({
+    ...(chatReference ? { chatReference } : {}),
+    messageText,
+    ...(hasOtherData ? { otherData } : {}),
+    ...(hasExpiry ? { expiryDurationMs: expiryDurationMs ?? 0 } : {}),
+    ...(e2eReady ? { e2eReady: 1 } : {}),
+  });
+};
+
+export type ReticulumDirectPublishFailureCode =
+  /** The message would be sealed but the peer's key isn't known yet. */
+  | 'peer_key_unknown'
+  /** Over main's 32 KiB, envelope included. */
+  | 'too_large'
+  /** Whether the conversation encrypts couldn't be read: nothing sent. */
+  | 'e2e_state_unavailable'
+  /** The conversation key couldn't be made: nothing sent. */
+  | 'e2e_key_failed'
+  /** Main refused a plain event in a conversation that encrypts. */
+  | 'e2e_required'
+  /** The caller no longer wanted it (`stillWanted`): nothing signed or sent. */
+  | 'withdrawn';
+
+export type ReticulumDirectPublishResult = {
+  success: boolean;
+  error?: string;
+  eventId?: string;
+  /** Whether the event went out sealed. */
+  sealed?: boolean;
+  code?: ReticulumDirectPublishFailureCode;
+  /** getReticulumDmKey's code when `code` is e2e_key_failed. */
+  keyFailure?: string;
+};
+
+const publishFailure = (
+  code: ReticulumDirectPublishFailureCode,
+  keyFailure?: string
+): ReticulumDirectPublishResult => ({
+  success: false,
+  error: code,
+  code,
+  ...(keyFailure ? { keyFailure } : {}),
+});
+
+/**
+ * The conversation key for sealing, from the peer keys to try in order
+ * (the caller's, then the one on the peer's stored DMs). A key that doesn't
+ * belong to the peer's address is skipped; any other failure stops.
+ */
+const conversationKeyForSealing = async (
+  account: string,
+  peerAddress: string,
+  conversationId: string,
+  peerPublicKeys: string[],
+  resolvePeerPublicKey?: () => Promise<string | null | undefined>
+): Promise<
+  | { ok: true; key: Uint8Array }
+  | { ok: false; code: 'peer_key_unknown' | 'e2e_key_failed'; reason?: string }
+> => {
+  const tried = new Set<string>();
+  let reason = '';
+  let resolved = false;
+  for (let index = 0; ; index += 1) {
+    let peerPublicKey = peerPublicKeys[index];
+    if (peerPublicKey === undefined) {
+      // Asked only when the known keys are used up (it may ask Core).
+      if (resolved || typeof resolvePeerPublicKey !== 'function') break;
+      resolved = true;
+      try {
+        peerPublicKey = String((await resolvePeerPublicKey()) || '').trim();
+      } catch {
+        peerPublicKey = '';
+      }
+    }
+    if (!peerPublicKey || tried.has(peerPublicKey)) continue;
+    tried.add(peerPublicKey);
+    const result = await getReticulumDmKey({
+      account,
+      peerAddress,
+      peerPublicKey,
+    });
+    if (result.ok === true) {
+      if (
+        result.account !== account ||
+        result.conversationId !== conversationId
+      ) {
+        result.key.fill(0);
+        return { ok: false, code: 'e2e_key_failed', reason: 'mismatch' };
+      }
+      return { ok: true, key: result.key };
+    }
+    reason = (result as { code?: string }).code || 'error';
+    if (reason !== 'bad_peer_key') break;
+  }
+  // No key at all: the message waits for one. A key that isn't the peer's,
+  // or any other failure, is an error: never plain instead.
+  return reason
+    ? { ok: false, code: 'e2e_key_failed', reason }
+    : { ok: false, code: 'peer_key_unknown' };
+};
+
+/**
+ * The bytes main counts for a DM payload (envelope included when sealed),
+ * against RETICULUM_DM_PAYLOAD_MAX_BYTES.
+ */
+export const reticulumDirectWireBytes = ({
+  chatReference,
+  messageText,
+  otherData,
+  eventType,
+  expiryDurationMs,
+  sealed,
+}: {
+  chatReference?: string;
+  messageText: string;
+  otherData?: Record<string, unknown>;
+  eventType: ReticulumDmEventType;
+  expiryDurationMs: number | null | undefined;
+  sealed: boolean;
+}): number => {
+  const plainBytes = utf8ByteLength(
+    buildReticulumDirectPayload({
+      chatReference,
+      messageText,
+      otherData,
+      eventType,
+      expiryDurationMs,
+      e2eReady: !sealed,
+    })
+  );
+  return sealed
+    ? envelopeBytes(plainBytes, {
+        scope: 'd',
+        ...(eventType === 'message'
+          ? { expiryDurationMs: expiryDurationMs ?? 0 }
+          : {}),
+      })
+    : plainBytes;
+};
+
 export const reticulumDmEventToChatMessage = (event: ReticulumDmEvent) => {
-  const payload = parsePayload(event.payload);
+  // Main opens end-to-end envelopes; one that isn't open shows no text.
+  const payloadText = reticulumDirectPayloadText(event);
+  const payload = payloadText === null ? {} : parsePayload(payloadText);
+  const payloadState = reticulumPayloadState(event, event.payload);
   const otherData =
     payload.otherData && typeof payload.otherData === 'object'
       ? payload.otherData
@@ -138,6 +336,11 @@ export const reticulumDmEventToChatMessage = (event: ReticulumDmEvent) => {
     reticulumDirect: true,
     reticulumDeliveryStatus: event.localDeliveryStatus,
     reticulumDeliveryUpdatedAt: event.localDeliveryUpdatedAt,
+    reticulumPayloadState: payloadState,
+    reticulumPayloadPending:
+      payloadState === 'waiting_key' || payloadState === 'unreadable'
+        ? payloadState
+        : undefined,
     expiresAt:
       event.expiresAt == null || !Number.isFinite(Number(event.expiresAt))
         ? null
@@ -168,6 +371,8 @@ export const projectReticulumDmEvents = (events: ReticulumDmEvent[]) => {
         reference.deleted = true;
         continue;
       }
+      // An edit still sealed for its key leaves the message as it was.
+      if (reticulumDirectPayloadText(event) === null) continue;
       reference.edit = reticulumDmEventToChatMessage(event);
       continue;
     }
@@ -293,7 +498,130 @@ export function useReticulumDirectChat(
     () => projectReticulumDmEvents(conversationEvents),
     [conversationEvents]
   );
-  const messages = projection.messages;
+  const [e2eState, setE2eState] = useState<ReticulumDirectE2eState | null>(
+    null
+  );
+  const e2eStateKeyRef = useRef('');
+  // Main's answer for this conversation, read again as its events change (a
+  // peer's newer DM can make it ready, an envelope makes it encrypt).
+  const conversationEventCount = conversationEvents.length;
+  const lastConversationEventId =
+    conversationEvents[conversationEventCount - 1]?.eventId || '';
+  useEffect(() => {
+    if (!enabled || !valid || !myAddress || !peerAddress) {
+      e2eStateKeyRef.current = '';
+      setE2eState(null);
+      return;
+    }
+    const key = `${myAddress}:${peerAddress}`;
+    if (e2eStateKeyRef.current !== key) {
+      e2eStateKeyRef.current = key;
+      setE2eState(null);
+    }
+    let cancelled = false;
+    void readReticulumDirectE2eState(myAddress, peerAddress).then((state) => {
+      if (cancelled || e2eStateKeyRef.current !== key || !state) return;
+      setE2eState((current) =>
+        // Encrypted is for good: an older answer never takes it back.
+        current?.encrypted && current.conversationId === state.conversationId
+          ? { ...state, encrypted: true }
+          : state
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    enabled,
+    valid,
+    myAddress,
+    peerAddress,
+    conversationEventCount,
+    lastConversationEventId,
+  ]);
+  // An encrypted conversation gets its key when it is opened, so main can
+  // open its envelopes (the DM list derives keys only for the conversations
+  // whose peer key it finds). Asked again only when the lock, the account,
+  // the conversation or main's peer key changes: keys are dropped on lock
+  // and account change. The peer key is main's, from the peer's stored
+  // events: the node is asked nothing.
+  const locked = useAtomValue(appLockedAtom);
+  const e2eEncrypted = e2eState?.encrypted === true;
+  const e2eConversationId = e2eState?.conversationId || '';
+  const e2ePeerPublicKey = e2eState?.peerPublicKey?.trim() || '';
+  useEffect(() => {
+    if (locked || !enabled || !valid || !myAddress || !peerAddress) return;
+    if (!e2eEncrypted || !e2eConversationId || !e2ePeerPublicKey) return;
+    let cancelled = false;
+    void (async () => {
+      // Until main answers for this conversation, the state can still be the
+      // one opened before.
+      const conversationId = await conversationIdFor(myAddress, peerAddress);
+      // Closed, locked or another conversation meanwhile: not asked for.
+      if (cancelled || conversationId !== e2eConversationId) return;
+      const result = await getReticulumDmKey({
+        account: myAddress,
+        peerAddress,
+        peerPublicKey: e2ePeerPublicKey,
+      });
+      // Only main needs it; a failure shows nothing (sending handles its own).
+      if (result.ok === true) result.key.fill(0);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    locked,
+    enabled,
+    valid,
+    myAddress,
+    peerAddress,
+    e2eEncrypted,
+    e2eConversationId,
+    e2ePeerPublicKey,
+  ]);
+  /** The next event here is sealed (shown as "End-to-end encrypted"). */
+  const e2eSealsNext = e2eState
+    ? shouldSealReticulumDirectEvent(
+        qchatE2eDmSend as QchatE2eDmSendMode,
+        e2eState,
+        Date.now()
+      )
+    : false;
+  const messages = useMemo(
+    () =>
+      projection.messages.map(
+        (message) =>
+          ({
+            ...message,
+            // A plain message in a conversation that encrypts gets the
+            // "Not encrypted" mark; set here, after the payload's own fields.
+            reticulumNotEncrypted:
+              e2eSealsNext && message.reticulumPayloadState === 'plain',
+          }) as typeof message & { reticulumNotEncrypted: boolean }
+      ),
+    [projection.messages, e2eSealsNext]
+  );
+  // An edit that is shown in place of its message carries its own mark: a
+  // plain edit of a sealed message is marked, a sealed edit of a plain one
+  // isn't.
+  const chatReferences = useMemo(() => {
+    const references: typeof projection.chatReferences = {};
+    for (const [id, reference] of Object.entries(projection.chatReferences)) {
+      references[id] = reference.edit
+        ? {
+            ...reference,
+            edit: {
+              ...reference.edit,
+              reticulumNotEncrypted:
+                e2eSealsNext &&
+                reference.edit.reticulumPayloadState === 'plain',
+            } as typeof reference.edit & { reticulumNotEncrypted: boolean },
+          }
+        : reference;
+    }
+    return references;
+  }, [projection.chatReferences, e2eSealsNext]);
 
   const flushPending = useCallback(() => {
     const pending = pendingRef.current;
@@ -537,20 +865,32 @@ export function useReticulumDirectChat(
     };
   }, [enabled, enqueue, myAddress, peerAddress, valid]);
 
-  const publish = useCallback(
+  const publishOnce = useCallback(
     async ({
       chatReference,
       messageText,
       otherData,
       peerAddressOverride,
       expiryDurationMs,
+      peerPublicKey,
+      resolvePeerPublicKey,
+      stillWanted,
     }: {
       chatReference?: string;
       messageText: string;
       otherData?: Record<string, unknown>;
       peerAddressOverride?: string;
       expiryDurationMs?: number | null;
-    }) => {
+      /** The peer's public key (base58), for sealing; checked against the address. */
+      peerPublicKey?: string;
+      /** Asked for the peer's key only when sealing and no known key fits. */
+      resolvePeerPublicKey?: () => Promise<string | null | undefined>;
+      /**
+       * Asked after the waits, before signing and again before sending: false
+       * drops the event (a waiting DM cancelled, or its panel closed, meanwhile).
+       */
+      stillWanted?: () => boolean;
+    }): Promise<ReticulumDirectPublishResult> => {
       const actualPeerAddress = String(
         peerAddressOverride || peerAddress || ''
       ).trim();
@@ -574,31 +914,85 @@ export function useReticulumDirectChat(
               : type === 'delete'
                 ? 'delete'
                 : 'message';
-      const hasOtherData = hasPayloadData(otherData);
       const effectiveExpiryDurationMs =
         eventType === 'message'
           ? expiryDurationMs === null
             ? null
             : (expiryDurationMs ?? TIME_MONTHS_1_IN_MILLISECONDS)
           : undefined;
-      const hasExpiry = eventType === 'message';
-      const payload =
-        !chatReference && !hasOtherData && !hasExpiry
-          ? messageText
-          : JSON.stringify({
-              ...(chatReference ? { chatReference } : {}),
-              messageText,
-              ...(hasOtherData ? { otherData } : {}),
-              ...(hasExpiry
-                ? { expiryDurationMs: effectiveExpiryDurationMs ?? 0 }
-                : {}),
-            });
+      // Whether this conversation encrypts. A failed read is never "plain":
+      // a conversation that already encrypts must never get a plain event.
+      const e2eState = await readReticulumDirectE2eState(
+        myAddress,
+        actualPeerAddress
+      );
+      if (!e2eState || e2eState.conversationId !== conversationId) {
+        return publishFailure('e2e_state_unavailable');
+      }
+      const seal = shouldSealReticulumDirectEvent(
+        qchatE2eDmSend as QchatE2eDmSendMode,
+        e2eState,
+        timestamp
+      );
+      const plainPayload = buildReticulumDirectPayload({
+        chatReference,
+        messageText,
+        otherData,
+        eventType,
+        expiryDurationMs: effectiveExpiryDurationMs,
+        e2eReady: !seal,
+      });
+      let payload = plainPayload;
+      if (seal) {
+        const peerPublicKeys = Array.from(
+          new Set(
+            [peerPublicKey, e2eState.peerPublicKey]
+              .map((key) => String(key || '').trim())
+              .filter(Boolean)
+          )
+        );
+        const conversationKey = await conversationKeyForSealing(
+          myAddress,
+          actualPeerAddress,
+          conversationId,
+          peerPublicKeys,
+          resolvePeerPublicKey
+        );
+        if (conversationKey.ok === false) {
+          return publishFailure(conversationKey.code, conversationKey.reason);
+        }
+        try {
+          payload = sealPayload({
+            plaintext: plainPayload,
+            scope: 'd',
+            key: conversationKey.key,
+            info: {
+              conversationId,
+              eventId,
+              senderAddress: myAddress,
+              eventType,
+            },
+            // The DM's expiry stays readable, exactly as in a plain payload.
+            ...(eventType === 'message'
+              ? { expiryDurationMs: effectiveExpiryDurationMs ?? 0 }
+              : {}),
+          });
+        } catch {
+          return publishFailure('e2e_key_failed', 'seal');
+        } finally {
+          conversationKey.key.fill(0);
+        }
+      }
+      if (utf8ByteLength(payload) > RETICULUM_DM_PAYLOAD_MAX_BYTES) {
+        return publishFailure('too_large');
+      }
       const payloadHash = await sha256Hex(payload);
       const senderStreamId =
         await window.reticulumChat?.getDirectAuthorStreamId?.(myAddress);
       if (!senderStreamId) {
         throw new Error('DM author stream is unavailable');
       }
+      if (stillWanted && !stillWanted()) return publishFailure('withdrawn');
       const existingSeqs = events
         .filter((event) => event.senderAddress === myAddress)
         .map((event) => Number(event.senderSeq || 0));
@@ -621,6 +1015,7 @@ export function useReticulumDirectChat(
         targetEventId: chatReference || null,
         timestamp,
       };
+      // Both signatures cover the payload as sent: the envelope when sealed.
       const signed = await window.sendMessage(
         'signReticulumChatEvent',
         baseFields
@@ -657,6 +1052,7 @@ export function useReticulumDirectChat(
           actualPeerAddress === myAddress ? 'sent' : 'pending',
         localDeliveryUpdatedAt: Date.now(),
       };
+      if (stillWanted && !stillWanted()) return publishFailure('withdrawn');
       const result = await window.reticulumChat?.publishDirectEvent?.(event);
       if (result?.success) {
         const optimisticEvent: ReticulumDmEvent = {
@@ -665,16 +1061,48 @@ export function useReticulumDirectChat(
             eventType === 'message' && effectiveExpiryDurationMs != null
               ? timestamp + effectiveExpiryDurationMs
               : null,
+          // Only this window's own copy carries the text it sealed.
+          ...(seal
+            ? { openedPayload: plainPayload, payloadState: 'opened' as const }
+            : { payloadState: 'plain' as const }),
         };
         const enriched = await addPrimaryNamesToDirectEvents(
           [optimisticEvent],
           primaryNameCacheRef.current
         );
         setEvents((prev) => mergeEvents(prev, enriched));
+        if (seal) {
+          setE2eState((current) =>
+            current && current.conversationId === conversationId
+              ? { ...current, encrypted: true }
+              : current
+          );
+        }
       }
-      return result?.success ? { ...result, eventId } : result;
+      if (result?.success) return { success: true, eventId, sealed: seal };
+      // Main refused a plain event: the conversation turned encrypted after
+      // the state was read. Nothing went out.
+      if (!seal && result?.error === RETICULUM_DM_E2E_REQUIRED_ERROR) {
+        return publishFailure('e2e_required');
+      }
+      return { success: false, error: result?.error };
     },
     [enabled, events, myAddress, peerAddress]
+  );
+
+  const publish = useCallback(
+    async (
+      args: Parameters<typeof publishOnce>[0]
+    ): Promise<ReticulumDirectPublishResult> => {
+      const first = await publishOnce(args);
+      if (first.code !== 'e2e_required') return first;
+      // Once more, now sealed; never plain.
+      const second = await publishOnce(args);
+      return second.code === 'e2e_required'
+        ? publishFailure('e2e_state_unavailable')
+        : second;
+    },
+    [publishOnce]
   );
 
   const markRead = useCallback(
@@ -712,8 +1140,13 @@ export function useReticulumDirectChat(
     initialHistoryReady:
       activeHistoryKey !== '' && loadedInitialHistoryKey === activeHistoryKey,
     messages,
-    chatReferences: projection.chatReferences,
+    chatReferences,
     typingUsers,
+    /** Whether this conversation encrypts, once main has answered. */
+    e2e: {
+      known: e2eState !== null,
+      sealsNext: e2eSealsNext,
+    },
     publish,
     markRead,
     sendTyping,
