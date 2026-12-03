@@ -117,6 +117,7 @@
       "recipient_invisible_characters": "the recipient name contains invisible characters",
       "recipient_lookup_failed": "Hub couldn't look up the name {{ name }} on the node, so this payment wasn't signed.",
       "recipient_no_public_key": "this account has no public key on chain yet, so an encrypted message can't be sent to it",
+      "reencrypt_cooldown": "a key was added for this group a moment ago. Wait {{seconds}} seconds before adding another.",
       "registered_name": "a registered name is needed to publish",
       "resources_publish": "some resources have failed to publish",
       "retrieve_file": "failed to retrieve file",

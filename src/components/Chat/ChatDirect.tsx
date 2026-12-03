@@ -42,6 +42,7 @@ import PersonAddRoundedIcon from '@mui/icons-material/PersonAddRounded';
 import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import SendIcon from '@mui/icons-material/Send';
 import { LoadingSnackbar } from '../Snackbar/LoadingSnackbar';
 import { getNameInfo } from '../Group/Group';
@@ -79,7 +80,11 @@ import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
 import { buildDirectVoiceCallChatId } from '../../lib/call/directVoiceCallChatId';
 import { useIsOnline } from '../../hooks/usePresence';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
-import { useReticulumDirectChat } from '../../hooks/useReticulumDirectChat';
+import {
+  reticulumDirectWireBytes,
+  useReticulumDirectChat,
+} from '../../hooks/useReticulumDirectChat';
+import { RETICULUM_DM_PAYLOAD_MAX_BYTES } from '../../lib/reticulum/dmE2eSend';
 import { fileToBase64 } from '../../utils/fileReading';
 import { ReticulumGifCompressionStatus } from './ReticulumGifCompressionStatus';
 import { MessageSizeLimitLip } from './MessageSizeLimitLip';
@@ -144,6 +149,23 @@ const isReticulumChatInternalTransferEvent = (payload: any): boolean => {
   }
   return String(payload?.reason || '') === 'channel_read_forbidden';
 };
+
+// A Reticulum DM that waits for its peer's key before it can be sealed.
+type ReticulumDmOutboxItem = {
+  id: string;
+  account: string;
+  peerAddress: string;
+  args: {
+    chatReference?: string;
+    messageText: string;
+    otherData?: Record<string, unknown>;
+    expiryDurationMs?: number | null;
+  };
+  queuedAt: number;
+};
+
+// How often waiting DMs look for their peer's key again.
+const RETICULUM_DM_OUTBOX_RETRY_MS = 15_000;
 
 type PendingReticulumDirectFile = {
   filePath?: string;
@@ -453,6 +475,33 @@ export const ChatDirect = ({
   const [openSnack, setOpenSnack] = useState(false);
   const [infoSnack, setInfoSnack] = useState(null);
   const [publicKeyOfRecipient, setPublicKeyOfRecipient] = useState('');
+  // Peers' public keys by address, for sealing Reticulum DMs (a key is only
+  // ever used for the address it was fetched for; failures aren't kept).
+  const reticulumPeerPublicKeysRef = useRef<Map<string, string>>(new Map());
+  // Reticulum DMs waiting for their peer's key (never sent plain instead).
+  const [reticulumDmOutbox, setReticulumDmOutbox] = useState<
+    ReticulumDmOutboxItem[]
+  >([]);
+  // The outbox as of now (state lags a render): every change goes through
+  // updateReticulumDmOutbox, which keeps both.
+  const reticulumDmOutboxRef = useRef<ReticulumDmOutboxItem[]>([]);
+  const updateReticulumDmOutbox = (
+    change: (current: ReticulumDmOutboxItem[]) => ReticulumDmOutboxItem[]
+  ) => {
+    const next = change(reticulumDmOutboxRef.current);
+    if (next === reticulumDmOutboxRef.current) return;
+    reticulumDmOutboxRef.current = next;
+    setReticulumDmOutbox(next);
+  };
+  const reticulumDmOutboxReleasingRef = useRef(false);
+  // Whether this panel is open: its waiting messages go only while it is.
+  const reticulumDmOutboxOpenRef = useRef(false);
+  useEffect(() => {
+    reticulumDmOutboxOpenRef.current = true;
+    return () => {
+      reticulumDmOutboxOpenRef.current = false;
+    };
+  }, []);
   const hasInitializedWebsocket = useRef(false);
   const [chatReferences, setChatReferences] = useState({});
   const editorRef = useRef(null);
@@ -497,6 +546,7 @@ export const ChatDirect = ({
     publish: publishReticulumDirectEvent,
     markRead: markReticulumDirectRead,
     sendTyping: sendReticulumDirectTyping,
+    e2e: reticulumDirectE2e,
   } = useReticulumDirectChat(myAddress, selectedDirect?.address);
   const reticulumDirectUiEnabled = Boolean(
     reticulumChatEnabled || (reticulumDirectEnabled && !isNewChat)
@@ -954,6 +1004,9 @@ export const ChatDirect = ({
   const getPublicKeyFunc = async (address) => {
     try {
       const publicKey = await getPublicKey(address);
+      if (typeof publicKey === 'string' && publicKey) {
+        reticulumPeerPublicKeysRef.current.set(address, publicKey);
+      }
       if (publicKeyOfRecipientRef.current !== selectedDirect?.address) return;
       setPublicKeyOfRecipient(publicKey);
     } catch (error) {
@@ -1494,7 +1547,13 @@ export const ChatDirect = ({
                 type: 'delete',
               },
               peerAddressOverride: address,
+              resolvePeerPublicKey: () => reticulumPeerPublicKeyFor(address),
             });
+            if (result?.success === false && result?.code) {
+              throw new Error(
+                reticulumDirectPublishErrorText(result, displayName || address)
+              );
+            }
             if (result?.error || result?.success === false) {
               throw new Error(result?.error || 'Could not remove friend');
             }
@@ -1568,7 +1627,12 @@ export const ChatDirect = ({
           },
           peerAddressOverride: address,
           expiryDurationMs: null,
+          peerPublicKey: pk,
+          resolvePeerPublicKey: () => reticulumPeerPublicKeyFor(address),
         });
+        if (result?.success === false && result?.code) {
+          throw new Error(reticulumDirectPublishErrorText(result, targetLabel));
+        }
         if (result?.error || result?.success === false) {
           throw new Error(result?.error || t('group:dm.friend_event_failed'));
         }
@@ -1683,6 +1747,53 @@ export const ChatDirect = ({
     reticulumDirectEnabled,
   ]);
 
+  // The key to seal a Reticulum DM to `address`: your own for Saved
+  // Messages, else the one fetched for that address (asked from Core when
+  // missing). Main checks it belongs to the address before using it.
+  const reticulumPeerPublicKeyFor = async (address: string) => {
+    if (!address) return '';
+    if (
+      address === myAddress &&
+      userInfo?.address === myAddress &&
+      typeof userInfo?.publicKey === 'string' &&
+      userInfo.publicKey
+    ) {
+      return userInfo.publicKey;
+    }
+    const known = reticulumPeerPublicKeysRef.current.get(address);
+    if (known) return known;
+    try {
+      const fetched = await getPublicKey(address);
+      if (typeof fetched === 'string' && fetched) {
+        reticulumPeerPublicKeysRef.current.set(address, fetched);
+        return fetched;
+      }
+    } catch {
+      // Not known yet (an account that never made a transaction).
+    }
+    return '';
+  };
+
+  const reticulumDirectPublishErrorText = (result, peerLabel = '') => {
+    switch (result?.code) {
+      case 'too_large':
+        return t('core:message.error.dm_too_large');
+      case 'e2e_state_unavailable':
+      case 'e2e_required':
+        return t('core:message.error.dm_encryption_unknown');
+      case 'peer_key_unknown':
+        return t('core:message.error.dm_peer_key_unknown', {
+          name: peerLabel,
+        });
+      case 'e2e_key_failed':
+        return result?.keyFailure === 'locked'
+          ? t('core:message.error.dm_encrypt_locked')
+          : t('core:message.error.dm_encrypt_failed');
+      default:
+        return result?.error || t('group:dm.message_failed');
+    }
+  };
+
   const sendChatDirect = async (
     {
       chatReference = undefined,
@@ -1702,15 +1813,57 @@ export const ChatDirect = ({
         throw new Error(t('group:dm.select_valid_name'));
       }
       if (reticulumDirectEnabled) {
-        const result = await publishReticulumDirectEvent({
+        const publishArgs = {
           chatReference,
           messageText,
           otherData,
-          peerAddressOverride: directTo,
           expiryDurationMs,
-        });
-        if (!result?.success) {
-          throw new Error(result?.error || t('group:dm.message_failed'));
+        };
+        // Messages already waiting here go first: a new one waits behind
+        // them, so nothing overtakes them.
+        const queuedAhead = reticulumDmOutboxRef.current.some(
+          (item) => item.account === myAddress && item.peerAddress === directTo
+        );
+        const result = queuedAhead
+          ? null
+          : await publishReticulumDirectEvent({
+              ...publishArgs,
+              peerAddressOverride: directTo,
+              resolvePeerPublicKey: () => reticulumPeerPublicKeyFor(directTo),
+            });
+        if (
+          result?.success === false &&
+          result?.code === 'e2e_key_failed' &&
+          result?.keyFailure === 'bad_peer_key'
+        ) {
+          // A key fetched for this address that isn't theirs: ask again next
+          // time.
+          reticulumPeerPublicKeysRef.current.delete(directTo);
+        }
+        const waitsForKey =
+          queuedAhead ||
+          (result?.success === false && result?.code === 'peer_key_unknown');
+        if (waitsForKey) {
+          // It would be sealed, but the peer's key isn't known yet: it waits
+          // here and goes out sealed once the key is known.
+          updateReticulumDmOutbox((current) => [
+            ...current,
+            {
+              id: uid.rnd(),
+              account: myAddress,
+              peerAddress: directTo,
+              args: publishArgs,
+              queuedAt: Date.now(),
+            },
+          ]);
+          if (queuedAhead) void releaseReticulumDmOutboxRef.current();
+        } else if (!result?.success) {
+          throw new Error(
+            reticulumDirectPublishErrorText(
+              result,
+              newChatTarget?.name || selectedDirect?.name || directTo
+            )
+          );
         }
         if (isNewChatVar) {
           let getRecipientName = null;
@@ -2706,6 +2859,140 @@ export const ChatDirect = ({
     editorRef?.current,
   ]);
 
+  const reticulumDmOutboxHere = useMemo(
+    () =>
+      reticulumDmOutbox.filter(
+        (item) =>
+          item.account === myAddress &&
+          item.peerAddress === selectedDirect?.address
+      ),
+    [reticulumDmOutbox, myAddress, selectedDirect?.address]
+  );
+
+  // Messages written by one account never go out for another.
+  useEffect(() => {
+    updateReticulumDmOutbox((current) =>
+      current.some((item) => item.account !== myAddress)
+        ? current.filter((item) => item.account === myAddress)
+        : current
+    );
+  }, [myAddress]);
+
+  const cancelReticulumDmOutbox = () => {
+    const peer = selectedDirect?.address;
+    updateReticulumDmOutbox((current) =>
+      current.filter(
+        (item) => !(item.account === myAddress && item.peerAddress === peer)
+      )
+    );
+  };
+
+  // Sends this conversation's waiting messages, in order, once the peer's key
+  // is known. One run at a time; it stops at the first that still waits.
+  const releaseReticulumDmOutbox = async () => {
+    const account = myAddress;
+    const peer = selectedDirect?.address;
+    if (
+      reticulumDmOutboxReleasingRef.current ||
+      !reticulumDirectEnabled ||
+      !account ||
+      !peer
+    ) {
+      return;
+    }
+    const nextWaiting = () =>
+      reticulumDmOutboxRef.current.find(
+        (item) => item.account === account && item.peerAddress === peer
+      );
+    if (!nextWaiting()) return;
+    reticulumDmOutboxReleasingRef.current = true;
+    try {
+      // Always the oldest still waiting (also ones added during this run;
+      // cancelled ones are gone from the outbox).
+      for (let item = nextWaiting(); item; item = nextWaiting()) {
+        const sentId = item.id;
+        const result = await publishReticulumDirectEvent({
+          ...item.args,
+          peerAddressOverride: peer,
+          resolvePeerPublicKey: () => reticulumPeerPublicKeyFor(peer),
+          // Cancelled, or the panel closed, while this run waited: not sent.
+          stillWanted: () =>
+            reticulumDmOutboxOpenRef.current &&
+            reticulumDmOutboxRef.current.some((c) => c.id === sentId),
+        });
+        if (result?.code === 'withdrawn') break;
+        // Still no key, main can't answer, or Hub is locked: keep waiting.
+        if (
+          result?.success === false &&
+          (result.code === 'peer_key_unknown' ||
+            result.code === 'e2e_state_unavailable' ||
+            (result.code === 'e2e_key_failed' &&
+              result.keyFailure === 'locked'))
+        ) {
+          break;
+        }
+        if (
+          result?.success === false &&
+          result.code === 'e2e_key_failed' &&
+          result.keyFailure === 'bad_peer_key'
+        ) {
+          reticulumPeerPublicKeysRef.current.delete(peer);
+        }
+        updateReticulumDmOutbox((current) =>
+          current.filter((c) => c.id !== sentId)
+        );
+        if (!result?.success) {
+          setInfoSnack({
+            type: 'error',
+            message: reticulumDirectPublishErrorText(
+              result,
+              selectedDirect?.name || peer
+            ),
+          });
+          setOpenSnack(true);
+        }
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      reticulumDmOutboxReleasingRef.current = false;
+    }
+  };
+  const releaseReticulumDmOutboxRef = useRef(releaseReticulumDmOutbox);
+  releaseReticulumDmOutboxRef.current = releaseReticulumDmOutbox;
+  // The waiting messages' notice takes the expiry notice's place.
+  const showDmExpiryNoticeNow =
+    showDmExpiryNotice && reticulumDmOutboxHere.length === 0;
+  const reticulumDmOutboxHereCount = reticulumDmOutboxHere.length;
+  const reticulumDirectMessageCount = reticulumDirectMessages.length;
+  const reticulumDmOutboxTriggerRef = useRef('');
+  useEffect(() => {
+    if (reticulumDmOutboxHereCount === 0) {
+      reticulumDmOutboxTriggerRef.current = '';
+      return;
+    }
+    // At once when the conversation changed (a DM from the peer may have
+    // brought their key), not when a message just started waiting; then now
+    // and then while anything waits.
+    const trigger = `${myAddress}:${selectedDirect?.address}:${reticulumDirectMessageCount}`;
+    if (
+      reticulumDmOutboxTriggerRef.current &&
+      reticulumDmOutboxTriggerRef.current !== trigger
+    ) {
+      void releaseReticulumDmOutboxRef.current();
+    }
+    reticulumDmOutboxTriggerRef.current = trigger;
+    const timer = setInterval(() => {
+      void releaseReticulumDmOutboxRef.current();
+    }, RETICULUM_DM_OUTBOX_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [
+    reticulumDmOutboxHereCount,
+    reticulumDirectMessageCount,
+    myAddress,
+    selectedDirect?.address,
+  ]);
+
   const sendMessage = async () => {
     try {
       if (messageSize > MAX_SIZE_MESSAGE) {
@@ -2769,6 +3056,30 @@ export const ChatDirect = ({
           repliedTo = replyMessage?.chatReference;
         }
         const chatReference = onEditMessage?.signature;
+        if (reticulumDirectEnabled) {
+          // Main takes at most 32 KiB per DM, envelope and data included;
+          // check before anything is imported or signed (files are counted
+          // again, exactly, when the message is built).
+          const wireBytes = reticulumDirectWireBytes({
+            chatReference,
+            messageText: htmlContent,
+            otherData: {
+              ...(onEditMessage?.decryptedData || {}),
+              specialId: uid.rnd(),
+              repliedTo: onEditMessage ? onEditMessage?.repliedTo : repliedTo,
+              type: chatReference ? 'edit' : '',
+            },
+            eventType: chatReference ? 'edit' : 'message',
+            expiryDurationMs: chatReference
+              ? undefined
+              : reticulumDirectExpiryDurationMs,
+            sealed: reticulumDirectE2e.sealsNext,
+          });
+          if (wireBytes > RETICULUM_DM_PAYLOAD_MAX_BYTES) {
+            setMessageSizeLimitShakeKey((key) => key + 1);
+            throw new Error(t('core:message.error.dm_too_large'));
+          }
+        }
 
         const reticulumResources = hasPendingReticulumResources
           ? await buildReticulumDirectResourcePayload()
@@ -2869,6 +3180,8 @@ export const ChatDirect = ({
   );
 
   const onEdit = useCallback((message) => {
+    // A message still sealed for its key can't be edited: its text isn't here.
+    if (message?.reticulumPayloadPending) return;
     setOnEditMessage(message);
     setReplyMessage(null);
     editorRef.current
@@ -2974,6 +3287,25 @@ export const ChatDirect = ({
                   {selectedDirect.address}
                 </Typography>
               )}
+            {reticulumDirectUiEnabled && reticulumDirectE2e.sealsNext && (
+              <Tooltip title={t('core:message.generic.dm_e2e_tooltip')}>
+                <Typography
+                  data-testid="reticulum-dm-e2e-label"
+                  sx={{
+                    alignItems: 'center',
+                    color: theme.palette.success.main,
+                    display: 'inline-flex',
+                    fontSize: 11,
+                    gap: 0.5,
+                    lineHeight: 1.3,
+                    mt: 0.25,
+                  }}
+                >
+                  <LockRoundedIcon aria-hidden sx={{ fontSize: 13 }} />
+                  {t('core:message.generic.dm_e2e_label')}
+                </Typography>
+              </Tooltip>
+            )}
           </Box>
         )}
         {!isNewChat && selectedDirect?.address && !isSelfDirect && (
@@ -3658,7 +3990,48 @@ export const ChatDirect = ({
           zIndex: isFocusedParent ? 5 : 'unset',
         }}
       >
-        {reticulumDirectUiEnabled && showDmExpiryNotice && (
+        {reticulumDirectUiEnabled && reticulumDmOutboxHere.length > 0 && (
+          <Box
+            data-testid="reticulum-dm-outbox"
+            role="status"
+            sx={{
+              alignItems: 'center',
+              backgroundColor: alpha(theme.palette.warning.main, 0.12),
+              border: `1px solid ${alpha(theme.palette.warning.main, 0.42)}`,
+              borderRadius: '8px 8px 0 0',
+              bottom: '100%',
+              color: theme.palette.text.primary,
+              display: 'flex',
+              gap: '10px',
+              left: '12px',
+              minHeight: 38,
+              padding: '7px 8px 7px 12px',
+              position: 'absolute',
+              right: '12px',
+              zIndex: 4,
+            }}
+          >
+            <Typography sx={{ color: 'inherit', flex: 1, fontSize: 12.5 }}>
+              <strong>
+                {t('core:message.generic.dm_outbox_waiting', {
+                  name: selectedDirect?.name || selectedDirect?.address,
+                })}
+              </strong>{' '}
+              {t('core:message.generic.dm_outbox_explained', {
+                count: reticulumDmOutboxHere.length,
+              })}
+            </Typography>
+            <Button
+              aria-label={t('core:message.generic.dm_outbox_cancel')}
+              onClick={cancelReticulumDmOutbox}
+              size="small"
+              sx={{ color: 'inherit', flexShrink: 0 }}
+            >
+              {t('core:action.cancel', { postProcess: 'capitalizeFirstChar' })}
+            </Button>
+          </Box>
+        )}
+        {reticulumDirectUiEnabled && showDmExpiryNoticeNow && (
           <Box
             role="status"
             sx={{

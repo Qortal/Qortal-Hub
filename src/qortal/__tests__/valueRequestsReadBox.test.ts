@@ -326,4 +326,38 @@ describe('SIGN_TRANSACTION', () => {
       `${NODE}/transactions/decode?ignoreValidityChecks=false`,
     ]);
   });
+
+  it.each(['symmetric-qchat-group-7', ' Admins-Symmetric-Qchat-Group-7'])(
+    'refuses to sign a publish under a group key file identifier (%j), before asking',
+    async (identifier) => {
+      // The publish would go out under the signed-in account's name, as a new
+      // version of its group key file.
+      const fetchMock = stubNode({
+        '/transactions/decode': {
+          type: 'ARBITRARY',
+          name: 'Publisher',
+          service: 'DOCUMENT_PRIVATE',
+          identifier,
+          fee: '0.01000000',
+        },
+        '/transactions/convert': 'BYTES_TO_SIGN',
+      });
+      const payloads = simulatePermission(true);
+
+      await expect(
+        signTransaction(
+          { unsignedBytes: 'UNSIGNED_BYTES', process: true },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow('group:message.generic.invalid_data');
+
+      expect(payloads).toHaveLength(0);
+      expect(getKeyPair).not.toHaveBeenCalled();
+      expect(processTransactionVersion2).not.toHaveBeenCalled();
+      expect(requestedUrls(fetchMock)).toEqual([
+        `${NODE}/transactions/decode?ignoreValidityChecks=false`,
+      ]);
+    }
+  );
 });

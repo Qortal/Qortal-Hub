@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { getBaseApiReact } from '../App';
 import { base64ToUint8Array } from '../qdn/encryption/group-encryption';
 import {
+  adminSearchNames,
+  keepAdminKeyFiles,
+} from '../components/Group/adminKeyFiles';
+import {
   buildSubscriptionIdentifiers,
   getSubscriptionIdForGroup,
   type SubscriptionGroupItem,
@@ -52,6 +56,49 @@ export async function getGroupAdmins(groupNumber: number) {
   }
 
   return { names };
+}
+
+/**
+ * Whether the group's newest key file from one of its admins was made for
+ * another member count than the group has now, or there is none. Only files
+ * published under an admin's exact name count; with no admin name there is
+ * nothing to check.
+ */
+export async function groupKeyNeedsReEncryption(
+  groupId: number
+): Promise<boolean> {
+  const memberData = await getGroupMembers(groupId);
+  const { names } = await getGroupAdmins(groupId);
+  const adminNames = adminSearchNames(names);
+  if (adminNames.length === 0) return false;
+
+  const identifier = `symmetric-qchat-group-${groupId}`;
+  const queryString = adminNames
+    .map((adminName) => `name=${encodeURIComponent(adminName)}`)
+    .join('&');
+  const resourcesResponse = await fetch(
+    `${getBaseApiReact()}/arbitrary/resources/searchsimple?mode=ALL&service=DOCUMENT_PRIVATE&identifier=${identifier}&exactmatchnames=true&limit=0&reverse=true&${queryString}`
+  );
+  if (!resourcesResponse.ok) return true;
+
+  const resources = await resourcesResponse.json();
+  const latestResource = keepAdminKeyFiles(
+    resources,
+    adminNames,
+    identifier
+  )[0];
+  if (!latestResource) return true;
+
+  const encryptedResponse = await fetch(
+    `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(latestResource.name as string)}/${encodeURIComponent(identifier)}?encoding=base64`
+  );
+  const encryptedData = await encryptedResponse.text();
+  const combined = base64ToUint8Array(encryptedData);
+  const countStart = combined.length - 4;
+  const countArray = combined.slice(countStart, countStart + 4);
+  const count = new Uint32Array(countArray.buffer)[0];
+
+  return count !== memberData?.memberCount;
 }
 
 export function useManagedSubscriptionsFromGroups(
@@ -157,64 +204,9 @@ export function useManagedSubscriptionsFromGroups(
 
                   let needsReEncryption = false;
                   try {
-                    const memberData = await getGroupMembers(group.groupId);
-                    const { names: adminNames } = await getGroupAdmins(
+                    needsReEncryption = await groupKeyNeedsReEncryption(
                       group.groupId
                     );
-
-                    if (adminNames.length > 0) {
-                      const queryString = adminNames
-                        .map(
-                          (adminName) => `name=${encodeURIComponent(adminName)}`
-                        )
-                        .join('&');
-                      const resourcesResponse = await fetch(
-                        `${getBaseApiReact()}/arbitrary/resources/searchsimple?mode=ALL&service=DOCUMENT_PRIVATE&identifier=symmetric-qchat-group-${group.groupId}&exactmatchnames=true&limit=0&reverse=true&${queryString}&prefix=true`
-                      );
-
-                      if (!resourcesResponse.ok) {
-                        needsReEncryption = true;
-                      } else {
-                        const resources = await resourcesResponse.json();
-                        const matchingResources = resources.filter(
-                          (resource: any) =>
-                            resource.identifier ===
-                            `symmetric-qchat-group-${group.groupId}`
-                        );
-
-                        if (!matchingResources.length) {
-                          needsReEncryption = true;
-                        } else {
-                          const latestResource = matchingResources.sort(
-                            (left: any, right: any) => {
-                              const leftDate = left.updated
-                                ? new Date(left.updated)
-                                : new Date(left.created);
-                              const rightDate = right.updated
-                                ? new Date(right.updated)
-                                : new Date(right.created);
-                              return rightDate.getTime() - leftDate.getTime();
-                            }
-                          )[0];
-
-                          const encryptedResponse = await fetch(
-                            `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${latestResource.name}/${latestResource.identifier}?encoding=base64`
-                          );
-                          const encryptedData = await encryptedResponse.text();
-                          const combined = base64ToUint8Array(encryptedData);
-                          const countStart = combined.length - 4;
-                          const countArray = combined.slice(
-                            countStart,
-                            countStart + 4
-                          );
-                          const count = new Uint32Array(countArray.buffer)[0];
-
-                          if (count !== memberData?.memberCount) {
-                            needsReEncryption = true;
-                          }
-                        }
-                      }
-                    }
                   } catch {
                     // Network failures should not create false positive actions.
                   }

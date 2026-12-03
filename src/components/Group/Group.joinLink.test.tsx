@@ -8,9 +8,13 @@ import { I18nextProvider } from 'react-i18next';
 
 // Group draws the whole signed-in window. Everything it only draws is left
 // out here; its own handlers, its member list and the event bus are real.
-const { none, wrap } = vi.hoisted(() => ({
+const { none, wrap, manageMembers, addGroup } = vi.hoisted(() => ({
   none: () => null,
   wrap: ({ children }: { children?: ReactNode }) => children ?? null,
+  // Draws nothing; its props show what Group asks of the members panel.
+  manageMembers: vi.fn((_props: Record<string, unknown>) => null),
+  // Draws nothing; its props show which tab of the groups window opens.
+  addGroup: vi.fn((_props: Record<string, unknown>) => null),
 }));
 
 vi.mock('../../App', () => ({
@@ -68,7 +72,23 @@ vi.mock('../../messaging/MessageQueueContext', () => ({
 }));
 vi.mock('./HomeDesktop', () => ({ HomeDesktop: none }));
 vi.mock('../Desktop/DesktopHeader', () => ({ DesktopHeader: none }));
-vi.mock('../Apps/AppsDesktop', () => ({ AppsDesktop: none }));
+// Draws only the Q-Chat tab, where the group and its members panel show.
+vi.mock('../Apps/AppsDesktop', () => ({
+  AppsDesktop: ({
+    renderInternalTab,
+  }: {
+    renderInternalTab?: (input: {
+      hide: boolean;
+      isSelected: boolean;
+      tab: { internal: string };
+    }) => ReactNode;
+  }) =>
+    renderInternalTab?.({
+      hide: false,
+      isSelected: true,
+      tab: { internal: 'q-chat' },
+    }) ?? null,
+}));
 vi.mock('../Desktop/DesktopLeftSideBar', () => ({ DesktopSideBar: none }));
 vi.mock('../Save/LayoutRestoreOffer', () => ({ LayoutRestoreOffer: none }));
 vi.mock('../Save/LayoutSavePrompt', () => ({ LayoutSavePrompt: none }));
@@ -110,7 +130,6 @@ vi.mock('../Onboarding/OnboardingQChatPreview', () => ({
   OnboardingQChatPreview: none,
 }));
 vi.mock('./Group.styles', () => ({
-  AdminRowBox: wrap,
   CenterBox: wrap,
   ChatContentBox: wrap,
   EncryptionKeyMessageDiv: wrap,
@@ -118,24 +137,32 @@ vi.mock('./Group.styles', () => ({
   MainContentBox: wrap,
   NewChatOverlay: wrap,
   NoSelectionTypography: wrap,
-  NotPartAdminListBox: wrap,
   NotPartGroupDiv: wrap,
   RootBox: wrap,
   SelectedDirectOverlay: wrap,
   SelectedGroupWrapper: wrap,
 }));
-vi.mock('./AddGroup', () => ({ AddGroup: none }));
+vi.mock('./AddGroup', () => ({ AddGroup: addGroup }));
 vi.mock('./FindGroupModal', () => ({
   FindGroupModal: none,
   FindGroupOverviewModal: none,
 }));
-vi.mock('./ManageMembers', () => ({ ManageMembers: none }));
+vi.mock('./ManageMembers', () => ({ ManageMembers: manageMembers }));
 vi.mock('./BlockedUsersModal', () => ({ BlockedUsersModal: none }));
 vi.mock('../QortalLand/QortalLand', () => ({ QortalLand: none }));
 
-import { memberGroupsAtom, selectedGroupIdAtom } from '../../atoms/global';
+import {
+  joinRequestsOpenGroupIdAtom,
+  memberGroupsAtom,
+  selectedGroupIdAtom,
+} from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { JoinGroup } from '../GlobalActions/JoinGroup';
 import { Group } from './Group';
 
@@ -223,5 +250,190 @@ describe("a group's join link, for a member", () => {
     await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(7), {
       timeout: 3_000,
     });
+  });
+});
+
+describe("a join-request notification, for the group's admin", () => {
+  beforeEach(() => {
+    manageMembers.mockClear();
+    (window as unknown as { sendMessage: unknown }).sendMessage = vi.fn(
+      async () => ({})
+    );
+    global.fetch = vi.fn(
+      async () => new Response(JSON.stringify([]))
+    ) as unknown as typeof fetch;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    delete (window as unknown as { reticulumChat?: unknown }).reticulumChat;
+  });
+
+  const lastProps = (sidebar: boolean) =>
+    [...manageMembers.mock.calls]
+      .map((call) => call[0])
+      .reverse()
+      .find((props) => (props?.reticulumSidebar === true) === sidebar);
+
+  const openFromNotification = async (detail: Record<string, unknown>) => {
+    const store = renderHub();
+    await receiveGroups([
+      { groupId: 5, groupName: 'Five', timestamp: 1 },
+      { groupId: 6, groupName: 'Six', timestamp: 1 },
+    ]);
+    await act(async () => {
+      executeEvent('openGroupMessage', detail);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(6), {
+      timeout: 3_000,
+    });
+    return store;
+  };
+
+  it('opens the group with its members panel asked for the join requests', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+  });
+
+  it('asks for nothing when a group is opened from a message notification', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({ from: 6, channelId: 'general' });
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('keeps the request while it moves from another open group', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = renderHub();
+    await receiveGroups([
+      { groupId: 5, groupName: 'Five', timestamp: 1 },
+      { groupId: 6, groupName: 'Six', timestamp: 1 },
+    ]);
+    await act(async () => {
+      executeEvent('openGroupMessage', { from: 5, channelId: 'general' });
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(5), {
+      timeout: 3_000,
+    });
+    await act(async () => {
+      executeEvent('openGroupMessage', { from: 6, openJoinRequests: true });
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(6), {
+      timeout: 3_000,
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+  });
+
+  it('drops the request when another group is opened first', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    await act(async () => {
+      executeEvent('openGroupMessage', { from: 5, channelId: 'general' });
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(5), {
+      timeout: 3_000,
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('opens the members window with Reticulum chat off', async () => {
+    await openFromNotification({ from: 6, openJoinRequests: true });
+    await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+  });
+});
+
+describe('a group invite notification, for the account invited', () => {
+  beforeEach(() => {
+    addGroup.mockClear();
+    (window as unknown as { sendMessage: unknown }).sendMessage = vi.fn(
+      async () => ({})
+    );
+    global.fetch = vi.fn(
+      async () => new Response(JSON.stringify([]))
+    ) as unknown as typeof fetch;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const lastAddGroupProps = () =>
+    addGroup.mock.calls[addGroup.mock.calls.length - 1]?.[0];
+
+  it('opens the groups window on its invites, where the invite is taken up', async () => {
+    const store = renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    expect(addGroup).not.toHaveBeenCalled();
+    const selectedBefore = store.get(selectedGroupIdAtom);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // No group is opened for it: the account isn't in the group yet.
+    expect(store.get(selectedGroupIdAtom)).toBe(selectedBefore);
+  });
+
+  it('switches a groups window already open on another tab to its invites', async () => {
+    renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // The window listens for this while it is open (AddGroup.tsx).
+    const switched = vi.fn();
+    subscribeToEvent('openGroupInvitesRequest', switched);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    unsubscribeFromEvent('openGroupInvitesRequest', switched);
+    expect(switched).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens it on its invites when the window is already open elsewhere', async () => {
+    renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // Closed from inside the window: the next opening starts on Create.
+    await act(async () => {
+      (lastAddGroupProps()?.setOpen as (open: boolean) => void)(false);
+    });
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
   });
 });

@@ -15,8 +15,81 @@ import {
   resolveScopedNotificationSettings,
   setScopeNotificationSettings,
   DEFAULT_NOTIFICATION_SETTINGS,
+  NOTIFICATION_SETTINGS_UPDATED_EVENT,
+  getNotifyOnAccessRequests,
+  setNotifyOnAccessRequests,
 } from '../utils/qChatNotificationSettings';
-import { globalNotificationFormAtom } from '../atoms/global';
+import {
+  globalNotificationFormAtom,
+  myGroupsWhereIAmAdminAtom,
+} from '../atoms/global';
+import { subscribeToEvent, unsubscribeFromEvent } from '../utils/events';
+
+/**
+ * "Join and group key requests", for a group the account administers.
+ *
+ * Read from the group's own store and written straight back, so a failed write
+ * puts the box back as it was.
+ */
+function AccessRequestNotificationsItem({
+  groupId,
+}: {
+  groupId: string | number;
+}) {
+  const { t } = useTranslation(['group']);
+  // Null until read: the box shows no state it doesn't know.
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      void getNotifyOnAccessRequests(groupId)
+        .then((value) => {
+          if (!cancelled) setEnabled(value);
+        })
+        .catch(() => undefined);
+    };
+    read();
+    const onUpdated = (event: CustomEvent) => {
+      if (String(event.detail?.groupId) === String(groupId)) read();
+    };
+    subscribeToEvent(NOTIFICATION_SETTINGS_UPDATED_EVENT, onUpdated);
+    return () => {
+      cancelled = true;
+      unsubscribeFromEvent(NOTIFICATION_SETTINGS_UPDATED_EVENT, onUpdated);
+    };
+  }, [groupId]);
+
+  return (
+    <Item
+      closeOnClick={false}
+      disabled={enabled == null}
+      onClick={() => {
+        if (enabled == null) return;
+        const next = !enabled;
+        setEnabled(next);
+        void setNotifyOnAccessRequests(groupId, next).catch(() => {
+          setEnabled(enabled);
+        });
+      }}
+    >
+      <Checkbox
+        size="small"
+        checked={enabled === true}
+        indeterminate={enabled == null}
+        sx={{
+          mr: 1.5,
+          pointerEvents: 'none',
+          padding: 0,
+          '& .MuiSvgIcon-root': { fontSize: 18 },
+        }}
+      />
+      <Typography component="span" sx={{ fontSize: '14px', fontWeight: 600 }}>
+        {t('group:notification_settings.notify_on_access_requests')}
+      </Typography>
+    </Item>
+  );
+}
 
 export interface NotificationSettingsSubmenuProps {
   scope: ScopeDescriptor;
@@ -43,7 +116,15 @@ export function NotificationSettingsSubmenu({
     Array<keyof EffectiveNotificationSettings>
   >([]);
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
+  const adminGroups = useAtomValue(myGroupsWhereIAmAdminAtom);
   const { t } = useTranslation(['group']);
+  const isGroupScope = scope.sectionId == null && scope.channelId == null;
+  const administersGroup =
+    isGroupScope &&
+    (adminGroups || []).some(
+      (group: { groupId?: unknown }) =>
+        String(group?.groupId) === String(scope.groupId)
+    );
 
   useEffect(() => {
     let cancelled = false;
@@ -304,6 +385,9 @@ export function NotificationSettingsSubmenu({
             {t('group:notification_settings.notify_on_welcome_posts')}
           </Typography>
         </Item>
+      )}
+      {administersGroup && (
+        <AccessRequestNotificationsItem groupId={scope.groupId} />
       )}
     </Submenu>
   );

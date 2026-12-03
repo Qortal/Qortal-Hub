@@ -11,12 +11,13 @@ import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ELECTRON_DIR, loadBuild, resolveBuild } from './builds.mjs';
 
-const ELECTRON_DIR = new URL('..', import.meta.url).pathname;
 const req = createRequire(join(ELECTRON_DIR, 'package.json'));
+const defaultBuild = loadBuild();
 
-export const chat = req('./build/src/reticulum-chat.js');
-export const dbModule = req('./build/src/reticulum-chat-db.js');
+export const chat = defaultBuild.chat;
+export const dbModule = defaultBuild.db;
 export const Database = req('better-sqlite3');
 
 export const { ReticulumChatManager } = chat;
@@ -35,8 +36,25 @@ export function makeWorkDir(label = 'qchat-scenario') {
  * @param {string} options.dbPath
  * @param {boolean} [options.canSign]
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupMember]
+ * @param {(groupId: number, addresses: string[]) => Promise<Map<string, boolean> | null>} [options.validateGroupMembers]
+ *   Core asked about many accounts at once, as Hub's setup gives it (key
+ *   notices pick members' Hubs with it). Builds without it ignore it.
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupAdmin]
  * @param {() => number} [options.now]
+ * @param {string | object} [options.build] the Hub code to run: a build folder
+ *   laid out like `electron/build`, or what `loadBuild` returned (such as
+ *   `ctx.legacyBuild`). Default: this checkout's `electron/build`.
+ * @param {object} [options.e2eKeys] keys to hand the manager, as
+ *   `setE2eKeys` takes them (`{ dm, group }`), for the identity's account. The
+ *   identity's address becomes the signed-in account first. Only builds that
+ *   open envelopes take keys.
+ * @param {object} [options.resourceStore] a file store for the manager (none
+ *   by default: such a Hub neither looks up nor serves files)
+ * @param {Array<{ address: string, presence: string }> | (() => Array<{ address: string, presence: string }>)} [options.leases]
+ *   the account endpoint leases the manager knows (other accounts' Hubs it
+ *   can reach by address, as presence gives them): identities or
+ *   `{ address, presence }`, or a function returning them. Without it the
+ *   manager knows none, as before.
  */
 export function makeManager(options) {
   const {
@@ -45,21 +63,30 @@ export function makeManager(options) {
     dbPath,
     canSign = false,
     validateGroupMember = async () => true,
+    validateGroupMembers,
     validateGroupAdmin = async () => false,
     now = () => Date.now(),
+    build,
+    e2eKeys,
+    leases,
+    resourceStore,
   } = options;
 
-  const manager = new ReticulumChatManager({
+  const managerBuild = resolveBuild(build);
+  const manager = new managerBuild.ReticulumChatManager({
     dbPath,
     bridge,
     now,
     validateGroupMember,
+    ...(validateGroupMembers ? { validateGroupMembers } : {}),
     validateGroupAdmin,
     hasGoodOverlayHealth: () => true,
     getVerifiedReticulumPeers: () => [
       { destinationHash: identity.presence, lastSeen: now() },
     ],
     ...(canSign ? { signLocalFields: identity.signLocalFields } : {}),
+    ...(leases ? { getAccountEndpointLeases: leasesFrom(leases, now) } : {}),
+    ...(resourceStore ? { resourceStore } : {}),
   });
 
   // The manager does not expose its identity, and scenarios constantly need to
@@ -74,8 +101,54 @@ export function makeManager(options) {
     enumerable: false,
     configurable: true,
   });
+  if (!(manager instanceof managerBuild.ReticulumChatManager)) {
+    throw new Error(
+      `manager was not made from the build in ${managerBuild.dir}`
+    );
+  }
+  Object.defineProperty(manager, 'scenarioBuild', {
+    value: managerBuild,
+    enumerable: false,
+    configurable: true,
+  });
+  if (e2eKeys) giveE2eKeys(manager, e2eKeys);
 
   return manager;
+}
+
+/**
+ * Account endpoint leases as presence hands them to the manager: fresh,
+ * bound to a session, for each `{ address, presence }`.
+ */
+function leasesFrom(leases, now) {
+  return () =>
+    (typeof leases === 'function' ? leases() : leases).map((lease) => ({
+      address: lease.address,
+      destinationHash: lease.presence,
+      sessionId: `scenario-${lease.presence}`,
+      lastSeen: now(),
+      expiresAt: now() + 60_000,
+      verification: 'direct-bound',
+    }));
+}
+
+/**
+ * Sign the manager's identity in (its DM address) and hand it keys, as Hub's
+ * window does through `reticulumChat:setE2eKeys`. Throws when refused.
+ */
+export function giveE2eKeys(manager, keys) {
+  if (typeof manager.setE2eKeys !== 'function') {
+    throw new Error("this build doesn't open envelopes (no setE2eKeys)");
+  }
+  const address = manager.scenarioIdentity.address;
+  if (!manager.localDmAddresses?.has?.(address)) {
+    manager.setLocalDmAddresses([address]);
+  }
+  const result = manager.setE2eKeys({ account: address, ...keys });
+  if (!result?.ok) {
+    throw new Error(`setE2eKeys refused: ${result?.reason ?? 'unknown'}`);
+  }
+  return result;
 }
 
 /**
