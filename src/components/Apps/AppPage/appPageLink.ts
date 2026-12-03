@@ -43,15 +43,21 @@ export const buildAppPageLink = (
 /**
  * The link of the page on screen, for the top bar: '' for a widget whose
  * identifier a link can't carry, rather than a link that opens something
- * else.
+ * else. That includes 'null': Core keeps it as an identifier of its own, but
+ * a link reads it as the app.
  */
 export const appPageLinkFor = (page: AppPageRef): string => {
-  const widget =
+  const identifier =
     normalizeAppService(page.service) === 'APP'
-      ? widgetIdentifierOf(page.identifier)
+      ? normalizeAppIdentifier(page.identifier)
       : null;
-  if (widget && !isLinkableWidgetIdentifier(widget)) return '';
-  return buildAppPageLink(page.service, page.name, widget);
+  if (
+    identifier &&
+    (identifier === 'null' || !isLinkableWidgetIdentifier(identifier))
+  ) {
+    return '';
+  }
+  return buildAppPageLink(page.service, page.name, identifier);
 };
 
 export const buildAppOpenLink = (service: string, name: string) =>

@@ -157,6 +157,11 @@ describe('widget page links', () => {
         appPageLinkFor({ service: 'APP', name: 'Publisher', identifier })
       ).toBe('');
     }
+    // Core keeps 'null' as an identifier of its own, but a link reads it as
+    // the app: a widget under it has no link either.
+    expect(
+      appPageLinkFor({ service: 'APP', name: 'Publisher', identifier: 'null' })
+    ).toBe('');
     // Every link the bar shows opens the same page again.
     const shown = appPageLinkFor({
       service: 'APP',

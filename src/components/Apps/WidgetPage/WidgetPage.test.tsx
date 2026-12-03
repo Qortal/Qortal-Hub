@@ -73,6 +73,8 @@ import { appReviewKey, replyPrefixOf } from '../AppPage/appPageIds';
 import { clearReviewRecordCache } from '../AppPage/useAppReviews';
 import { toLibraryWidget } from '../AppsLibrary/widgetLibrary';
 import { LauncherTabShownContext } from '../launcherTabs';
+import { appPageLinkFor } from '../AppPage/appPageLink';
+import { toWidgetListing } from '../../HomeWidgets/homeWidgets';
 
 const WIDGET = toLibraryWidget({
   name: 'Q-Weather',
@@ -212,6 +214,33 @@ describe('a widget’s page', () => {
     });
     rerender(page(false));
     expect(store.get(shownAppPageAtom)).toBeNull();
+  });
+
+  it('gives the top bar no link for a widget under the identifier "null"', async () => {
+    const poll = 'app-library-APP-rating-Q-Weather-id-null';
+    routes({
+      [`/polls/votes/${poll}`]: { votes: [], voteCounts: [] },
+      [`/polls/${poll}`]: {
+        pollName: poll,
+        owner: 'QOwner',
+        creatorPublicKey: 'CREATOR',
+        pollOptions: options,
+      },
+    });
+    // Core keeps 'null' as an identifier of its own, and the library lists
+    // the widget under it; a link reads it as the app.
+    const listing = toWidgetListing({
+      name: 'Q-Weather',
+      service: 'APP',
+      identifier: 'null',
+      metadata: { title: 'Weather Null', tags: ['go-widget'] },
+      updated: 1,
+    });
+    const { store } = renderPage(toLibraryWidget(listing!));
+    // Its own rating, not the app's.
+    expect(await screen.findByText('4.0')).toBeInTheDocument();
+    const shown = store.get(shownAppPageAtom);
+    expect(shown ? appPageLinkFor(shown) : '').toBe('');
   });
 
   it('shows the widget, its own rating and its own reviews', async () => {
