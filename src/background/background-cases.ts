@@ -55,7 +55,6 @@ import {
   saveTempPublish,
   sendChatDirect,
   sendChatGroup,
-  sendChatNotification,
   sendCoin,
   setGroupData,
   updateGroup,
@@ -66,12 +65,14 @@ import {
   decryptGroupEncryption,
   encryptAndPublishSymmetricKeyGroupChat,
   encryptAndPublishSymmetricKeyGroupChatForAdmins,
+  type PublishedGroupKey,
   publishGroupEncryptedResource,
   publishOnQDN,
 } from '../encryption/encryption.ts';
-import { PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY } from '../constants/constants';
+import { sendLegacyGroupKeyNotices } from './groupKeyLegacyNotices';
 import Base58 from '../encryption/Base58.ts';
 import { encryptSingle } from '../qdn/encryption/group-encryption';
+import { errorCode } from '../qdn/encryption/groupKeyFileErrors';
 import { _createPoll, _voteOnPoll } from '../qortal/get.ts';
 import { listNamePathSegment } from '../qortal/qappNodePaths';
 import { paymentNotSentError } from '../transactions/paymentAnswer';
@@ -79,10 +80,20 @@ import { createTransaction } from '../transactions/transactions';
 import { getData, storeData } from '../utils/chromeStorage';
 import publicKeyToAddress from '../utils/generateWallet/publicKeyToAddress';
 import { getWalletErrorMessage } from '../utils/walletErrorMessages.ts';
+import { fetchGroupJoinRequestValidationRows } from './groupJoinRequestValidation';
 import {
   assertAllowedPresenceSigningPayload,
   assertAllowedReticulumSigningPayload,
 } from './reticulum-signing-policy';
+import {
+  bytesToBase64,
+  conversationKey,
+} from '../../electron/src/reticulum-e2e';
+import {
+  isValidQortalAddress,
+  publicKeyBelongsToAddress,
+} from '../encryption/addressKeyCheck';
+import { reticulumDmConversationIdFor } from '../lib/reticulum/dmConversationId';
 
 const QORTAL_PUBLIC_VALIDATION_NODE = 'https://ext-node.qortal.link';
 const QORTAL_GROUP_VALIDATION_TIMEOUT_MS = 4_000;
@@ -306,6 +317,46 @@ export async function validateGroupMembersCase(request, event) {
       {
         requestId: request.requestId,
         action: 'validateGroupMembers',
+        error: error?.message,
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  }
+}
+
+export async function validateGroupJoinRequestsCase(request, event) {
+  try {
+    const groupId = Number(request?.payload?.groupId);
+    const addresses = Array.isArray(request?.payload?.addresses)
+      ? request.payload.addresses
+          .map((address) => (typeof address === 'string' ? address.trim() : ''))
+          .filter(Boolean)
+      : [];
+    if (!Number.isInteger(groupId) || groupId <= 0 || addresses.length === 0) {
+      throw new Error('Invalid groupId or addresses');
+    }
+    // Like admin checks, this stays on the user's selected Core: an admin is
+    // shown someone's note only when their own Core lists the request.
+    const rows = await fetchGroupJoinRequestValidationRows(
+      await getBaseApi(),
+      groupId,
+      addresses
+    );
+    event.source.postMessage(
+      {
+        requestId: request.requestId,
+        action: 'validateGroupJoinRequests',
+        payload: rows,
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  } catch (error) {
+    event.source.postMessage(
+      {
+        requestId: request.requestId,
+        action: 'validateGroupJoinRequests',
         error: error?.message,
         type: 'backgroundMessageResponse',
       },
@@ -1712,48 +1763,53 @@ export async function getGroupNotificationTimestampCase(request, event) {
   }
 }
 
+/**
+ * What a key publish answers the window: the publish's own answer, plus the
+ * new key's number, fingerprint and recipient count (for the key notice), and
+ * the addresses it was sealed for (an admin key update that leaves out a
+ * removed admin keeps the group key asked for).
+ */
+const groupKeyPublishPayload = (published: PublishedGroupKey) => ({
+  ...(published.data && typeof published.data === 'object'
+    ? published.data
+    : {}),
+  groupKey: {
+    keyNumber: published.keyNumber,
+    fingerprint: published.fingerprint,
+    memberCount: published.memberCount,
+    recipients: published.recipients,
+    first: published.first,
+  },
+});
+
+/**
+ * Publishes the group key file with a new key on `previousData` (the merged
+ * key list, null for a first key). The window's word isn't trusted for who
+ * may: the publish checks with Core that the signed-in account is an admin,
+ * and that it is still the account that asked (`account`).
+ */
 export async function encryptAndPublishSymmetricKeyGroupChatCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, isOwner, addKey } = request.payload;
-    let addKeyVar = false;
-    if (isOwner && addKey) {
-      addKeyVar = true;
-    }
-    const { data, numberOfMembers } =
-      await encryptAndPublishSymmetricKeyGroupChat({
-        groupId,
-        previousData,
-        addKey: addKeyVar,
-      });
+    const { groupId, previousData, legacyNoticeKeys, account } =
+      request.payload;
+    const published = await encryptAndPublishSymmetricKeyGroupChat({
+      groupId,
+      previousData: previousData ?? null,
+      account,
+    });
     event.source.postMessage(
       {
         requestId: request.requestId,
         action: 'encryptAndPublishSymmetricKeyGroupChat',
-        payload: data,
+        payload: groupKeyPublishPayload(published),
         type: 'backgroundMessageResponse',
       },
       event.origin
     );
-    if (!previousData) {
-      try {
-        sendChatGroup({
-          groupId,
-          typeMessage: undefined,
-          chatReference: undefined,
-          messageText: PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
-        });
-      } catch (error) {
-        // error in sending chat message
-      }
-    }
-    try {
-      sendChatNotification(data, groupId, previousData, numberOfMembers);
-    } catch (error) {
-      // error in sending notification
-    }
+    sendLegacyGroupKeyNotices(groupId, published, legacyNoticeKeys);
   } catch (error) {
     event.source.postMessage(
       {
@@ -1767,24 +1823,24 @@ export async function encryptAndPublishSymmetricKeyGroupChatCase(
   }
 }
 
+/** Publishes the admin key file, sealed for every admin Core lists. */
 export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
   request,
   event
 ) {
   try {
-    const { groupId, previousData, admins } = request.payload;
-    const { data, numberOfMembers } =
-      await encryptAndPublishSymmetricKeyGroupChatForAdmins({
-        groupId,
-        previousData,
-        admins,
-      });
+    const { groupId, previousData, account } = request.payload;
+    const published = await encryptAndPublishSymmetricKeyGroupChatForAdmins({
+      groupId,
+      previousData: previousData ?? null,
+      account,
+    });
 
     event.source.postMessage(
       {
         requestId: request.requestId,
         action: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-        payload: data,
+        payload: groupKeyPublishPayload(published),
         type: 'backgroundMessageResponse',
       },
       event.origin
@@ -1793,7 +1849,7 @@ export async function encryptAndPublishSymmetricKeyGroupChatForAdminsCase(
     event.source.postMessage(
       {
         requestId: request.requestId,
-        action: 'encryptAndPublishSymmetricKeyGroupChat',
+        action: 'encryptAndPublishSymmetricKeyGroupChatForAdmins',
         error: error?.message,
         type: 'backgroundMessageResponse',
       },
@@ -1987,11 +2043,14 @@ export async function decryptGroupEncryptionCase(request, event) {
       event.origin
     );
   } catch (error) {
+    // The code tells "not in the key file" apart from other failures.
+    const code = errorCode(error);
     event.source.postMessage(
       {
         requestId: request.requestId,
         action: 'decryptGroupEncryption',
         error: error?.message,
+        ...(code ? { code } : {}),
         type: 'backgroundMessageResponse',
       },
       event.origin
@@ -2614,6 +2673,135 @@ export async function signReticulumChatEventCase(request, event) {
     );
   } finally {
     messageBytes?.fill(0);
+    privateKeyBytes?.fill(0);
+    wipeTemporaryKeyPairSecrets(resKeyPair);
+  }
+}
+
+type ReticulumDmKeyErrorCode =
+  | 'bad_peer_key'
+  | 'zero_shared'
+  | 'no_account'
+  | 'error';
+
+class ReticulumDmKeyError extends Error {
+  readonly code: ReticulumDmKeyErrorCode;
+
+  constructor(code: ReticulumDmKeyErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/**
+ * The key of a Reticulum DM conversation between the signed-in account and a
+ * peer (docs/qchat-encryption.md, "Keys"): X25519 of the two accounts' keys
+ * (both converted from Ed25519, as Core DMs do), then `conversationKey`.
+ * Hub's own window only. A peer key that doesn't belong to the peer's address
+ * and an all-zero X25519 result are refused. A self-DM uses the account's own
+ * public key as the peer's.
+ *
+ * Answers `{ conversationId, key }` (key: base64 of 32 bytes), or an error
+ * with a `code`: bad_peer_key, zero_shared, no_account or error.
+ */
+export async function deriveReticulumDmKeyCase(request, event) {
+  let resKeyPair;
+  let privateKeyBytes: Uint8Array | null = null;
+  let curveSecretKey: Uint8Array | null = null;
+  let sharedSecret: Uint8Array | null = null;
+  let convKey: Uint8Array | null = null;
+  // nacl-fast and Base58 are untyped modules.
+  const naclApi = nacl as unknown as {
+    scalarMult(n: Uint8Array, p: Uint8Array): Uint8Array;
+  };
+  const base58 = Base58 as unknown as { decode(value: string): Uint8Array };
+  try {
+    // Q-App and widget requests reach this listener from the window itself,
+    // forwarded by Hub with isExtension and appInfo: never theirs.
+    if (
+      event.source !== window ||
+      request?.isExtension === true ||
+      (request?.appInfo !== undefined && request?.appInfo !== null)
+    ) {
+      throw new ReticulumDmKeyError(
+        'error',
+        'DM keys are restricted to the Hub window'
+      );
+    }
+    const peerAddress =
+      typeof request.payload?.peerAddress === 'string'
+        ? request.payload.peerAddress.trim()
+        : '';
+    const peerPublicKey =
+      typeof request.payload?.peerPublicKey === 'string'
+        ? request.payload.peerPublicKey.trim()
+        : '';
+    if (
+      !isValidQortalAddress(peerAddress) ||
+      !publicKeyBelongsToAddress(peerPublicKey, peerAddress)
+    ) {
+      throw new ReticulumDmKeyError(
+        'bad_peer_key',
+        "The peer's public key doesn't belong to its address"
+      );
+    }
+    try {
+      resKeyPair = await getKeyPair();
+    } catch {
+      throw new ReticulumDmKeyError('no_account', 'No account is signed in');
+    }
+    privateKeyBytes = base58.decode(resKeyPair.privateKey);
+    const ownAddress = String(
+      publicKeyToAddress(base58.decode(resKeyPair.publicKey))
+    );
+    curveSecretKey = ed2curve.convertSecretKey(privateKeyBytes);
+    const peerCurveKey = ed2curve.convertPublicKey(
+      base58.decode(peerPublicKey)
+    );
+    if (!curveSecretKey || !peerCurveKey) {
+      throw new ReticulumDmKeyError(
+        'bad_peer_key',
+        "The peer's public key can't be used"
+      );
+    }
+    sharedSecret = naclApi.scalarMult(curveSecretKey, peerCurveKey);
+    let bits = 0;
+    for (const byte of sharedSecret) bits |= byte;
+    if (bits === 0) {
+      throw new ReticulumDmKeyError(
+        'zero_shared',
+        "The peer's public key gives no shared secret"
+      );
+    }
+    const conversationId = await reticulumDmConversationIdFor(
+      ownAddress,
+      peerAddress
+    );
+    convKey = conversationKey(sharedSecret, conversationId);
+    event.source.postMessage(
+      {
+        requestId: request.requestId,
+        action: 'deriveReticulumDmKey',
+        payload: { conversationId, key: bytesToBase64(convKey) },
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  } catch (error) {
+    event.source?.postMessage?.(
+      {
+        requestId: request.requestId,
+        action: 'deriveReticulumDmKey',
+        error: error instanceof Error ? error.message : 'DM key failed',
+        code: error instanceof ReticulumDmKeyError ? error.code : 'error',
+        type: 'backgroundMessageResponse',
+      },
+      event.origin
+    );
+  } finally {
+    convKey?.fill(0);
+    sharedSecret?.fill(0);
+    curveSecretKey?.fill(0);
     privateKeyBytes?.fill(0);
     wipeTemporaryKeyPairSecrets(resKeyPair);
   }

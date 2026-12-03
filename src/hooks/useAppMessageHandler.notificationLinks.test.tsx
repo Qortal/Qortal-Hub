@@ -72,3 +72,51 @@ describe("a clicked notification's link", () => {
     expect(openQortalUseGroupLink).not.toHaveBeenCalled();
   });
 });
+
+describe('a clicked notification about someone waiting in a group', () => {
+  let unmount: () => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    unmount = renderHook(() =>
+      useAppMessageHandler({ current: true }, { current: null })
+    ).unmount;
+  });
+
+  afterEach(() => {
+    unmount();
+  });
+
+  const click = (payload: Record<string, unknown>) =>
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { action: 'NOTIFICATION_OPEN_APP', payload },
+        origin: window.location.origin,
+      })
+    );
+
+  it("opens a join request's group with its join requests", () => {
+    click({ from: 7, qChatJoinRequest: true });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', {
+      from: 7,
+      openJoinRequests: true,
+    });
+  });
+
+  it('opens the group of a member waiting for the key', () => {
+    click({ from: 7, qChatKeyRequest: true });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', { from: 7 });
+  });
+
+  it("opens Hub's invites for a group invite", () => {
+    click({ openInvites: true, qChatGroupInvite: true });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', {
+      openInvites: true,
+    });
+  });
+
+  it('opens the group for an accepted request to join', () => {
+    click({ from: 7, qChatJoinAccepted: true });
+    expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', { from: 7 });
+  });
+});

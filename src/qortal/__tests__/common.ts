@@ -79,6 +79,7 @@ export const backgroundFactory = () => ({
 });
 
 export const encryptionFactory = () => ({
+  assertSignedInGroupAdmin: vi.fn(),
   encryptAndPublishSymmetricKeyGroupChat: vi.fn(),
   getAllUserNames: vi.fn(),
   getNameInfo: vi.fn(),
@@ -107,6 +108,8 @@ export const groupEncryptionFactory = () => ({
   decryptGroupDataQortalRequest: vi.fn(),
   decryptGroupEncryptionWithSharingKey: vi.fn(),
   decryptSingle: vi.fn(),
+  decryptSingleWithEntries: vi.fn(),
+  decryptSingleWithEntriesAsync: vi.fn(),
   encryptDataGroup: vi.fn(),
   encryptSingle: vi.fn(),
   hasPrivateString: vi.fn(),

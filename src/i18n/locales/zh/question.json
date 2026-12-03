@@ -117,6 +117,7 @@
       "recipient_invisible_characters": "收件人名称包含不可见字符",
       "recipient_lookup_failed": "Hub 无法在节点上查询名称 {{ name }}，因此此笔付款未签名。",
       "recipient_no_public_key": "此账户在链上还没有公钥，因此无法向其发送加密消息",
+      "reencrypt_cooldown": "刚刚为此群组添加了密钥。请等待 {{seconds}} 秒后再添加。",
       "registered_name": "发布需要注册的名称",
       "resources_publish": "某些资源发布失败",
       "retrieve_file": "获取文件失败",

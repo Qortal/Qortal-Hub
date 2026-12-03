@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  admins: vi.fn(),
   latest: vi.fn(),
   all: vi.fn(),
   decrypt: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   pause: vi.fn(),
   resume: vi.fn(),
   send: vi.fn(),
+  publish: vi.fn(),
   fetch: vi.fn(),
   t: (key: string) => key,
 }));
@@ -35,8 +37,13 @@ vi.mock('../../App', async () => ({
   resumeAllQueues: mocks.resume,
 }));
 vi.mock('../Group/groupApi', () => ({
+  getGroupAdmins: mocks.admins,
   getPublishesFromAdmins: mocks.latest,
   getAllPublishesFromAdmins: mocks.all,
+}));
+vi.mock('../Group/groupKeyPublish', () => ({
+  publishGroupKeyUpdate: mocks.publish,
+  groupKeyPublishFailureKey: (code: string) => `failure:${code}`,
 }));
 vi.mock('../Group/groupDataPublishes', () => ({
   decryptResource: mocks.decrypt,
@@ -52,7 +59,11 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.t }) }));
 
 import { QORTAL_APP_CONTEXT } from '../../App';
 import { infoSnackGlobalAtom, txListAtom } from '../../atoms/global';
-import { AdminSpaceInner } from './AdminSpaceInner';
+import {
+  AdminSpaceInner,
+  getPublishesFromAdminsAdminSpace,
+} from './AdminSpaceInner';
+import { noAdminNames } from '../Group/adminKeyFiles';
 import { useAdminPopoverDismiss } from './useAdminPopoverDismiss';
 import { useModal } from '../../hooks/useModal';
 
@@ -145,24 +156,16 @@ async function createGroupKey() {
     })
   );
 }
-async function selectExisting() {
+async function publishExisting() {
   const button = await screen.findByRole('button', {
     name: 'group:admin_space.publish_gsk',
   });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
-  fireEvent.click(
-    await screen.findByText('auth:message.generic.last_encryption_date', {
-      selector: '.MuiListItemText-primary',
-    })
-  );
-  fireEvent.click(
-    within(screen.getByRole('dialog')).getByRole('button', {
-      name: 'core:action.publish',
-    })
-  );
-}
-async function confirmExisting() {
+  // No list of publishes to pick from: the merged list is the base.
+  expect(
+    screen.queryByText('auth:message.generic.select_publish_to_update_from')
+  ).not.toBeInTheDocument();
   fireEvent.click(
     within(screen.getByRole('dialog')).getByRole('button', {
       name: 'core:action.confirm',
@@ -170,9 +173,24 @@ async function confirmExisting() {
   );
   await waitFor(() => expect(mocks.resume).toHaveBeenCalledOnce());
 }
+const published = (scope: 'g' | 'a') => ({
+  ok: true,
+  account: 'QselfAddress',
+  groupId: 42,
+  scope,
+  keyNumber: 2,
+  fingerprint: '0011223344556677',
+  memberCount: 3,
+  first: false,
+  response: { signature: 'key-publication' },
+  notice: { ok: true },
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.admins
+    .mockReset()
+    .mockResolvedValue({ names: [], addresses: [], both: [] });
   mocks.latest.mockReset().mockResolvedValue(false);
   mocks.all.mockReset().mockResolvedValue([]);
   mocks.decrypt.mockReset().mockResolvedValue({ data: 'encrypted-history' });
@@ -180,6 +198,9 @@ beforeEach(() => {
   mocks.fee.mockReset().mockResolvedValue({ fee: 0.01 });
   mocks.show.mockReset().mockResolvedValue(undefined);
   mocks.send.mockReset().mockResolvedValue({ signature: 'key-publication' });
+  mocks.publish
+    .mockReset()
+    .mockImplementation(async ({ scope }) => published(scope));
   mocks.fetch.mockReset().mockImplementation(async () => ({
     ok: true,
     json: async () => [],
@@ -198,10 +219,7 @@ describe('Security panel key publishing', () => {
     'keeps the security panel mounted through %s key confirmation and fee approval',
     async (keyType) => {
       const user = userEvent.setup();
-      if (keyType === 'republish') {
-        mocks.latest.mockResolvedValue(publish);
-        mocks.all.mockResolvedValue([publish]);
-      }
+      if (keyType === 'republish') mocks.latest.mockResolvedValue(publish);
       const { store } = setup({ popover: true });
       const create = await screen.findByRole('button', {
         name:
@@ -211,16 +229,6 @@ describe('Security panel key publishing', () => {
       });
       await waitFor(() => expect(create).toBeEnabled());
       await user.click(create);
-      if (keyType === 'republish') {
-        await user.click(
-          await screen.findByText('auth:message.generic.last_encryption_date', {
-            selector: '.MuiListItemText-primary',
-          })
-        );
-        await user.click(
-          screen.getByRole('button', { name: 'core:action.publish' })
-        );
-      }
       if (keyType !== 'admin') {
         await user.click(
           screen.getByRole('button', { name: 'core:action.confirm' })
@@ -229,11 +237,16 @@ describe('Security panel key publishing', () => {
       await user.click(
         await screen.findByRole('button', { name: 'Accept fee' })
       );
-      await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      await waitFor(() => expect(mocks.publish).toHaveBeenCalledOnce());
+      expect(mocks.publish).toHaveBeenCalledWith({
+        groupId: 42,
+        scope: keyType === 'admin' ? 'a' : 'g',
+      });
       expect(store.get(txListAtom)).toEqual([
         expect.objectContaining({
           keyType: keyType === 'admin' ? 'admin' : 'group',
           groupId: 42,
+          signature: 'key-publication',
         }),
       ]);
       expect(store.get(infoSnackGlobalAtom)?.type).toBe('success');
@@ -258,7 +271,7 @@ describe('Security panel key publishing', () => {
     );
     await waitFor(() => expect(create).toBeEnabled());
     expect(create).toBeInTheDocument();
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
     expect(mocks.pause).not.toHaveBeenCalled();
     expect(store.get(infoSnackGlobalAtom)).toBeNull();
   });
@@ -281,55 +294,46 @@ describe('Security panel key publishing', () => {
         screen.getByRole('button', { name: 'group:admin_space.create_gsk' })
       ).toBeEnabled()
     );
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
     expect(mocks.pause).not.toHaveBeenCalled();
   });
 
-  it('does not add a key if ownership changes during confirmation', async () => {
-    let approve: () => void;
-    mocks.show.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          approve = resolve;
-        })
-    );
-    mocks.latest.mockResolvedValue(publish);
-    mocks.all.mockResolvedValue([publish]);
-    const { switchOwner } = setup({ owner: true });
-    await selectExisting();
-    fireEvent.click(
-      screen.getByRole('checkbox', {
-        name: 'group:message.generic.add_new_key_option',
-      })
-    );
-    fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'core:action.confirm',
-      })
-    );
-    await waitFor(() => expect(mocks.show).toHaveBeenCalledOnce());
-    switchOwner(false);
-    await act(async () => approve());
-    await waitFor(() =>
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChat',
-        expect.objectContaining({
-          previousData: history,
-          isOwner: false,
-          addKey: false,
-        })
-      )
-    );
-  });
+  it.each([false, true])(
+    'lets any admin publish a new key, whoever owns the group (owner=%s)',
+    async (owner) => {
+      mocks.latest.mockResolvedValue(publish);
+      const { switchOwner } = setup({ owner });
+      await screen.findByRole('button', {
+        name: 'group:admin_space.publish_gsk',
+      });
+      // Ownership changing meanwhile changes nothing.
+      switchOwner(!owner);
+      await publishExisting();
+      expect(
+        screen.queryByText('group:admin_space.publish_gsk_confirm')
+      ).toBeInTheDocument();
+      // Every publish adds a key: there is no choice to leave it out.
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(mocks.publish).toHaveBeenCalledWith({ groupId: 42, scope: 'g' });
+      // The window's word about ownership goes nowhere.
+      expect(JSON.stringify(mocks.publish.mock.calls)).not.toContain('isOwner');
+      expect(mocks.send).not.toHaveBeenCalled();
+    }
+  );
+
   it('does not search all publishers or allow creation while admin identity is unavailable', async () => {
-    setup({ adminList: [] });
+    const { store } = setup({ adminList: [] });
     await waitFor(() =>
       expect(
         screen.getAllByRole('button', { name: 'core:retry' })
       ).toHaveLength(2)
     );
+    expect(mocks.admins).toHaveBeenCalledWith(42);
     expect(mocks.latest).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)?.message).toBe(
+      'core:message.error.network_generic'
+    );
     expect(
       screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
     ).toBeDisabled();
@@ -338,7 +342,83 @@ describe('Security panel key publishing', () => {
     ).toBeDisabled();
   });
 
-  it('preserves the existing admin key history when updating its publication', async () => {
+  it('says no admin has a registered name, without searching, when Core lists admins without names', async () => {
+    mocks.admins.mockResolvedValue({
+      names: [],
+      addresses: ['admin-address'],
+      both: [],
+    });
+    mocks.latest.mockImplementation(async (names: string[]) =>
+      names.length ? false : noAdminNames()
+    );
+    const { store } = setup({ adminList: [] });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'core:retry' })
+      ).toHaveLength(2)
+    );
+    expect(mocks.latest).toHaveBeenCalledWith([], 42);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)).toMatchObject({
+      type: 'error',
+      message: 'group:message.error.no_admin_names',
+    });
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+    ).toBeDisabled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('waits for the admin list passed in when Core lists admins with names, and searches once it arrives', async () => {
+    mocks.admins.mockResolvedValue({
+      names: ['Alice+'],
+      addresses: ['admin-address'],
+      both: admins,
+    });
+    mocks.latest.mockResolvedValue(publish);
+    const { store, switchAdmins } = setup({ adminList: [] });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'core:retry' })
+      ).toHaveLength(2)
+    );
+    expect(mocks.latest).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(store.get(infoSnackGlobalAtom)?.message).toBe(
+      'core:message.error.network_generic'
+    );
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.publish_gsk' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+    ).toBeDisabled();
+
+    switchAdmins(admins);
+    const button = await screen.findByRole('button', {
+      name: 'group:admin_space.publish_gsk',
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(mocks.latest).toHaveBeenCalledWith(['Alice+'], 42);
+    const search = mocks.fetch.mock.calls
+      .map(([url]) => new URL(url))
+      .find((url) => url.searchParams.has('identifier'));
+    expect(search.searchParams.getAll('name')).toEqual(['Alice+']);
+    expect(search.searchParams.get('identifier')).toBe(
+      'admins-symmetric-qchat-group-42'
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'group:admin_space.create_ask' })
+      ).toBeEnabled()
+    );
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  it("publishes a new admin key through the shared action, sealed by it for Core's admins", async () => {
     const adminPublish = {
       ...publish,
       identifier: 'admins-symmetric-qchat-group-42',
@@ -355,11 +435,10 @@ describe('Security panel key publishing', () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() =>
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-        { groupId: 42, previousData: history, admins }
-      )
+      expect(mocks.publish).toHaveBeenCalledWith({ groupId: 42, scope: 'a' })
     );
+    // No admin list of the window's own goes with it.
+    expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.resume).toHaveBeenCalledOnce();
   });
 
@@ -379,23 +458,18 @@ describe('Security panel key publishing', () => {
     expect(
       screen.getByRole('button', { name: 'group:admin_space.create_ask' })
     ).toBeDisabled();
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
   });
-  it('creates the first group key after confirmation, without an empty publication selector', async () => {
+
+  it('creates the first group key after confirmation through the shared action', async () => {
     const { store } = setup();
     await createGroupKey();
     await waitFor(() =>
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChat',
-        {
-          groupId: 42,
-          previousData: null,
-          isOwner: false,
-          addKey: false,
-        }
-      )
+      expect(mocks.publish).toHaveBeenCalledWith({ groupId: 42, scope: 'g' })
     );
-    expect(mocks.latest).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText('group:admin_space.create_gsk_confirm')
+    ).toBeInTheDocument();
     expect(mocks.show).toHaveBeenCalledWith(
       expect.objectContaining({ publishFee: '0.01 QORT' })
     );
@@ -413,71 +487,6 @@ describe('Security panel key publishing', () => {
     );
   });
 
-  it('preserves history if another admin publishes while the creation dialog is open', async () => {
-    mocks.latest.mockResolvedValueOnce(false).mockResolvedValue(publish);
-    setup();
-    await createGroupKey();
-    await waitFor(() =>
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChat',
-        expect.objectContaining({ previousData: history, addKey: false })
-      )
-    );
-    expect(mocks.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/Alice%2B/symmetric-qchat-group-42?')
-    );
-  });
-
-  it.each([false, true])(
-    'republishes existing history without adding a key by default (owner=%s)',
-    async (owner) => {
-      mocks.latest.mockResolvedValue(publish);
-      mocks.all.mockResolvedValue([publish]);
-      setup({ owner });
-      await selectExisting();
-      if (!owner)
-        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-      await confirmExisting();
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChat',
-        { groupId: 42, previousData: history, isOwner: owner, addKey: false }
-      );
-    }
-  );
-
-  it('lets the owner explicitly add a new key while preserving existing history', async () => {
-    mocks.latest.mockResolvedValue(publish);
-    mocks.all.mockResolvedValue([publish]);
-    setup({ owner: true });
-    await selectExisting();
-    fireEvent.click(
-      screen.getByRole('checkbox', {
-        name: 'group:message.generic.add_new_key_option',
-      })
-    );
-    await confirmExisting();
-    expect(mocks.send).toHaveBeenCalledWith(
-      'encryptAndPublishSymmetricKeyGroupChat',
-      { groupId: 42, previousData: history, isOwner: true, addKey: true }
-    );
-  });
-
-  it('offers creation if the previously existing publication list becomes empty', async () => {
-    mocks.latest.mockResolvedValueOnce(publish).mockResolvedValue(false);
-    setup();
-    const button = await screen.findByRole('button', {
-      name: 'group:admin_space.publish_gsk',
-    });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    await screen.findByText('group:admin_space.create_gsk_confirm');
-    await waitFor(() =>
-      expect(
-        screen.queryByText('auth:message.generic.select_publish_to_update_from')
-      ).not.toBeInTheDocument()
-    );
-  });
-
   it('blocks creation when the key lookup fails, and allows retrying it', async () => {
     mocks.latest
       .mockRejectedValueOnce(new Error('lookup failed'))
@@ -489,52 +498,43 @@ describe('Security panel key publishing', () => {
         screen.getByRole('button', { name: 'group:admin_space.create_gsk' })
       ).toBeEnabled()
     );
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
     expect(store.get(infoSnackGlobalAtom)).toMatchObject({
       type: 'error',
       message: 'lookup failed',
     });
   });
 
-  it('does not treat a failed publication-list request as permission to create a new key', async () => {
-    mocks.latest.mockResolvedValue(publish);
-    mocks.all.mockRejectedValue(new Error('list failed'));
-    setup();
-    const button = await screen.findByRole('button', {
-      name: 'group:admin_space.publish_gsk',
-    });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    await screen.findByText('core:message.error.network_generic');
-    expect(
-      screen.queryByText('group:admin_space.create_gsk_confirm')
-    ).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'core:action.publish',
-      })
-    ).toBeDisabled();
-    expect(mocks.send).not.toHaveBeenCalled();
-  });
-
-  it.each(['decrypt', 'empty-history', 'publish'])(
-    'reports %s failure, restores queues and never records a successful key',
-    async (failure) => {
+  it.each(['check_failed', 'not_covered', 'publish_failed'])(
+    'says why a %s publish did not happen, restores queues and records no key',
+    async (code) => {
       mocks.latest.mockResolvedValue(publish);
-      mocks.all.mockResolvedValue([publish]);
-      if (failure === 'decrypt')
-        mocks.decrypt.mockRejectedValue(new Error('decryption failed'));
-      if (failure === 'empty-history') mocks.decode.mockReturnValue({});
-      if (failure === 'publish')
-        mocks.send.mockResolvedValue({ error: 'publish failed' });
+      mocks.publish.mockResolvedValue({ ok: false, code });
       const { store } = setup();
-      await selectExisting();
-      await confirmExisting();
+      await publishExisting();
       expect(store.get(txListAtom)).toHaveLength(0);
-      expect(store.get(infoSnackGlobalAtom)).toMatchObject({ type: 'error' });
-      if (failure !== 'publish') expect(mocks.send).not.toHaveBeenCalled();
+      expect(store.get(infoSnackGlobalAtom)).toMatchObject({
+        type: 'error',
+        message: `failure:${code}`,
+      });
     }
   );
+
+  it("shows the node's own reason when the publish itself failed", async () => {
+    mocks.latest.mockResolvedValue(publish);
+    mocks.publish.mockResolvedValue({
+      ok: false,
+      code: 'publish_failed',
+      message: 'publish failed',
+    });
+    const { store } = setup();
+    await publishExisting();
+    expect(store.get(txListAtom)).toHaveLength(0);
+    expect(store.get(infoSnackGlobalAtom)).toMatchObject({
+      type: 'error',
+      message: 'publish failed',
+    });
+  });
 
   it('prevents duplicate confirmation while the fee dialog is pending', async () => {
     let approve: () => void;
@@ -553,7 +553,7 @@ describe('Security panel key publishing', () => {
       })
     );
     await act(async () => approve());
-    await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledOnce());
     expect(mocks.fee).toHaveBeenCalledOnce();
   });
 
@@ -562,7 +562,7 @@ describe('Security panel key publishing', () => {
     const { store } = setup();
     await createGroupKey();
     await waitFor(() => expect(mocks.show).toHaveBeenCalledOnce());
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
     expect(mocks.pause).not.toHaveBeenCalled();
     expect(mocks.resume).not.toHaveBeenCalled();
     expect(store.get(txListAtom)).toHaveLength(0);
@@ -586,10 +586,10 @@ describe('Security panel key publishing', () => {
         screen.getByRole('button', { name: 'group:admin_space.create_gsk' })
       ).toBeEnabled()
     );
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
   });
 
-  it('creates the first admin key with the existing encrypted publishing API', async () => {
+  it('creates the first admin key through the shared action', async () => {
     const { store } = setup();
     const button = await screen.findByRole('button', {
       name: 'group:admin_space.create_ask',
@@ -597,10 +597,7 @@ describe('Security panel key publishing', () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() =>
-      expect(mocks.send).toHaveBeenCalledWith(
-        'encryptAndPublishSymmetricKeyGroupChatForAdmins',
-        { groupId: 42, previousData: null, admins }
-      )
+      expect(mocks.publish).toHaveBeenCalledWith({ groupId: 42, scope: 'a' })
     );
     expect(mocks.fetch).toHaveBeenCalledWith(
       expect.stringContaining('name=Alice%2B')
@@ -610,5 +607,101 @@ describe('Security panel key publishing', () => {
       groupId: 42,
     });
     expect(mocks.resume).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the full-size panel', () => {
+  it('names the keys in plain words, never as the only key chat uses', async () => {
+    mocks.latest.mockResolvedValue(publish);
+    render(
+      <Provider store={createStore()}>
+        <QORTAL_APP_CONTEXT.Provider value={{ show: mocks.show } as any}>
+          <AdminSpaceInner
+            selectedGroup={42}
+            adminsWithNames={admins}
+            isOwner={false}
+          />
+        </QORTAL_APP_CONTEXT.Provider>
+      </Provider>
+    );
+    expect(
+      await screen.findByText('group:admin_space.gsk_description')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('group:admin_space.ask_description')
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: 'group:admin_space.publish_gsk',
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('auth:tips.key_encrypt_group')).toBeNull();
+    expect(screen.queryByText('auth:tips.key_encrypt_admin')).toBeNull();
+  });
+});
+
+describe('admin key file search', () => {
+  const adminFile = (name: string, created: number) => ({
+    name,
+    identifier: 'admins-symmetric-qchat-group-42',
+    created,
+  });
+
+  it.each([[[]], [['']], [undefined]])(
+    'makes no request and answers no_admin_names for %j',
+    async (names) => {
+      await expect(
+        getPublishesFromAdminsAdminSpace(names, 42)
+      ).resolves.toEqual(noAdminNames());
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it('drops a newer file from a name outside the admin list', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [adminFile('Publisher', 30), adminFile('Alice+', 10)],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toEqual(adminFile('Alice+', 10));
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [adminFile('Publisher', 30)],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toBe(false);
+  });
+
+  it('searches the admin names exactly, and drops a name that only starts with one', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => [
+        adminFile('Alice+ Smith', 40),
+        adminFile('Alice+2', 30),
+        adminFile('Alice+', 10),
+      ],
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).resolves.toEqual(adminFile('Alice+', 10));
+    const search = new URL(mocks.fetch.mock.calls[0][0]);
+    expect(search.searchParams.getAll('name')).toEqual(['Alice+']);
+    expect(search.searchParams.get('identifier')).toBe(
+      'admins-symmetric-qchat-group-42'
+    );
+    // With prefix=true QDN matches names and identifiers by their start.
+    expect(search.searchParams.has('prefix')).toBe(false);
+  });
+
+  it('rejects an answer that is not a list', async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ error: 1101 }),
+    });
+    await expect(
+      getPublishesFromAdminsAdminSpace(['Alice+'], 42)
+    ).rejects.toThrow();
   });
 });

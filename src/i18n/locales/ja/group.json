@@ -3,6 +3,30 @@
   "2_overview": "2. 概要",
   "3_groups": "3. Qortal グループ",
   "4_obtain_qort": "4. QORT の入手方法",
+  "access_requests": {
+    "accepted_your_request": "{{name}}さんが{{group}}への参加申請を承認しました",
+    "asked_while_away": "不在中に{{name}}さんが{{group}}への参加を申請しました",
+    "asks_to_join": "{{name}}さんが{{group}}への参加を申請しています",
+    "invite_title": "グループへの招待",
+    "invited_you": "{{name}}さんから{{group}}への招待が届きました",
+    "join_request_title": "参加申請",
+    "key_request_title": "グループ鍵のリクエスト",
+    "key_waiting_name_and_others_one": "{{name}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_name_and_others_other": "{{name}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_one_name": "{{name}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_three_names": "{{first}}さん、{{second}}さん、{{third}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names": "{{first}}さんと{{second}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names_and_others_one": "{{first}}さん、{{second}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names_and_others_other": "{{first}}さん、{{second}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_unnamed_one": "{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_unnamed_other": "{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "many_ask_to_join_one": "{{count}}人が{{group}}への参加を申請しています",
+    "many_ask_to_join_other": "{{count}}人が{{group}}への参加を申請しています",
+    "many_asked_while_away_one": "不在中に{{count}}人が{{group}}への参加を申請しました",
+    "many_asked_while_away_other": "不在中に{{count}}人が{{group}}への参加を申請しました",
+    "request_accepted_title": "参加申請が承認されました",
+    "waiting_for_key": "{{name}}さんが{{group}}のグループ鍵を待っています。グループの管理パネルで新しい鍵を作成できます。"
+  },
   "action": {
     "add_promotion": "プロモーションを追加",
     "ban": "グループからメンバーを禁止する",
@@ -77,16 +101,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "管理者秘密鍵（ASK）",
-    "create_ask": "管理者秘密鍵を作成",
-    "create_gsk": "グループ秘密鍵を作成",
-    "create_gsk_confirm": "グループの最初の秘密鍵を作成して公開しますか？鍵はグループメンバー向けに暗号化されます。QDNの公開手数料がかかります。",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "グループ秘密鍵（GSK）",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "ask_description": "この鍵は、管理者専用チャンネルなど、管理者だけが読める内容を暗号化します。",
+    "ask_title": "管理者の鍵",
+    "create_ask": "管理者の鍵を作成",
+    "create_gsk": "グループの鍵を作成",
+    "create_gsk_confirm": "最初のグループの鍵を作成して公開しますか？鍵はグループのメンバー向けに暗号化されます。QDNの公開手数料がかかります。",
+    "gsk_description": "この鍵は、グループチャットや共有データなど、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_description_compact": "この鍵は、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_title": "グループの鍵",
+    "publish_ask": "管理者の鍵を公開",
+    "publish_gsk": "グループの鍵を公開",
+    "publish_gsk_confirm": "現在のメンバー向けに新しいグループの鍵を公開しますか？以前の鍵はファイルに残るため、以前のメッセージも読めます。QDNの公開手数料がかかります。",
     "published": "秘密鍵を公開しました。表示されるまで数分かかる場合があります。"
   },
   "advanced_options": "高度なオプション",
@@ -98,6 +123,64 @@
   "block_delay": {
     "maximum": "最大ブロック遅延",
     "minimum": "最小ブロック遅延"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "管理者だけが読めるチャンネルには、先に管理者鍵が必要です。",
+    "admins_only_off": "このメッセージをグループの管理者だけに送る",
+    "admins_only_on": "管理者のみ：このメッセージはグループの管理者だけに表示されます。クリックすると全員に送ります。",
+    "admins_only_toggle": "管理者のみ",
+    "composer_admins_only": "管理者へのメッセージ（管理者だけに表示されます）",
+    "seal_failed": "暗号化できなかったため、送信されませんでした。",
+    "send_wait": {
+      "awaiting_admin_key": "新しい管理者鍵が間に合わなかったため、何も送信されませんでした。",
+      "awaiting_key": "新しいグループ鍵が間に合わなかったため、何も送信されませんでした。",
+      "check_failed": "グループ鍵を確認できなかったため、何も送信されませんでした。",
+      "checking": "Hub はまだグループ鍵を取得中のため、何も送信されませんでした。少ししてからもう一度お試しください。",
+      "locked": "Hub はロックされています。送信するにはロックを解除してください。",
+      "newest_key_not_current": "最新の鍵は現在の管理者によって公開されなくなったため、何も送信されませんでした。現在の管理者がグループの管理パネルで新しい鍵を作成する必要があります。",
+      "no_admin_key": "まだ管理者鍵を持っていないため、何も送信されませんでした。",
+      "no_file": "グループ鍵が見つからなかったため、何も送信されませんでした。",
+      "not_covered": "管理者があなたをグループ鍵に追加すると、ここで送信できるようになります。何も送信されませんでした。",
+      "privacy_unknown": "Hub はこのグループが非公開かどうかをまだ確認中のため、何も送信されませんでした。"
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "管理者のみ",
+    "admins_only_tooltip": "グループの管理者だけが読めます",
+    "find_groups_encrypted": "非公開グループ、エンドツーエンド暗号化",
+    "header": {
+      "encrypted": "エンドツーエンド暗号化",
+      "encrypted_tooltip": "このグループのメッセージはあなたのデバイスで暗号化されます。読めるのはメンバーだけです。写真とファイルはまだ暗号化されません。",
+      "no_file": "グループ鍵はまだありません",
+      "no_file_tooltip": "このグループの鍵が見つからないため、管理者が作成するまでここではメッセージを送信できません。",
+      "not_covered": "グループ鍵を待っています",
+      "not_covered_tooltip": "最新のグループ鍵にはまだあなたが含まれていないため、管理者があなたを追加するまで、ここでメッセージを送信できません。",
+      "not_encrypted_yet": "まだ暗号化されていません",
+      "not_encrypted_yet_tooltip": "このグループのメッセージはまだ暗号化されていません。管理者が暗号化をオンにできます。"
+    },
+    "message": {
+      "not_encrypted_tooltip": "このメッセージは暗号化されずに送信されました。"
+    },
+    "not_covered": "管理者があなたをグループ鍵に追加すると、ここで読み書きできるようになります。",
+    "notice": {
+      "awaiting_admin_key": "新しい管理者鍵を取得しています…",
+      "awaiting_key": "新しいグループ鍵を取得しています…",
+      "check_failed": "グループ鍵を確認できなかったため、ここではまだメッセージを送信できません。",
+      "checking": "グループ鍵を確認しています…",
+      "locked": "Hub はロックされています。ここでメッセージを送るにはロックを解除してください。",
+      "newest_key_not_current_admin": "最新のグループ鍵は現在の管理者によって公開されなくなりました。ここでメッセージを送信するには、新しいグループ鍵を作成してください。",
+      "newest_key_not_current_admin_key": "最新の管理者鍵は現在の管理者によって公開されなくなりました。管理者のみのメッセージを送信するには、新しい管理者鍵を作成してください。",
+      "newest_key_not_current_member": "最新のグループ鍵は現在の管理者によって公開されなくなったため、現在の管理者がグループの管理パネルで新しい鍵を作成するまで、ここではメッセージを送信できません。",
+      "no_admin_key_ask": "管理者のみのメッセージには管理者鍵が必要です。ほかの管理者があなたを追加できます。",
+      "no_admin_key_create": "管理者のみのメッセージには管理者鍵が必要ですが、このグループにはまだありません。",
+      "no_admin_key_member": "管理者のみのメッセージを送れるのはグループの管理者だけです。",
+      "no_file": "このグループの鍵が見つからないため、ここではまだメッセージを送信できません。グループ鍵を作成するか、もう一度探すことができます。",
+      "no_file_member": "このグループの鍵が見つからないため、ここではまだメッセージを送信できません。管理者が鍵を作成する必要があります。",
+      "not_covered": "管理者があなたをグループ鍵に追加すると、ここで書き込めるようになります。",
+      "not_encrypted_admins_only": "このグループは暗号化されていないため、ここでは管理者のみのメッセージを送信できません。",
+      "not_encrypted_target": "このグループは現在暗号化されていないため、ここでは暗号化されたメッセージへの返信や編集を送信できません。",
+      "privacy_unknown": "このグループが非公開かどうかを確認しています…"
+    }
   },
   "chat_group": {
     "admins_area_only": "この領域はグループ管理者が利用できます。",
@@ -177,6 +260,7 @@
     "leave_call": "通話から退出",
     "load_channels_failed": "Reticulum チャットチャンネルの読み込みを完了できませんでした",
     "message_placeholder": "チャンネルにメッセージ...",
+    "no_longer_member": "このグループのメンバーではなくなったため、ここではメッセージを送信できません。",
     "no_results": "結果がありません",
     "no_users_hidden": "非表示のユーザーはいません",
     "not_specified": "未指定",
@@ -206,6 +290,11 @@
     "unread_messages": "未読メッセージ",
     "unread_reply": "未読の返信",
     "write_not_allowed": "このチャンネルには書き込めません"
+  },
+  "chat_keys": {
+    "check_failed": "グループの鍵を確認できませんでした。",
+    "getting_new_admin_key": "新しい管理者鍵を取得しています…",
+    "getting_new_key": "新しいグループの鍵を取得しています…"
   },
   "context_menu": {
     "about_group": "グループについて",
@@ -531,7 +620,6 @@
     "close_preview": "グループのプレビューを閉じる",
     "copied": "コピーしました",
     "copy_owner_address": "オーナーのアドレスをコピー",
-    "encrypted_group": "Reticulum暗号化グループ",
     "filter_open": "オープン",
     "filter_private": "プライベート",
     "join_error": "このグループに参加できませんでした。もう一度お試しください。",
@@ -762,6 +850,59 @@
   "invitees_list": "招待者リスト",
   "join_link": "グループ参加リンク",
   "join_requests": "参加リクエスト",
+  "key_prompt": {
+    "admin_removed_admin": "管理者が外されました。新しい管理者の鍵を作成してください。",
+    "admin_removed_group": "管理者が外されました。新しいグループの鍵を作成してください。",
+    "admins_waiting": "新しい管理者が管理者の鍵を待っています。",
+    "ask_admin_with_name": "新しい鍵を作成するには登録済みの名前が必要です。名前を持つ管理者に依頼してください。",
+    "ask_another_admin_admin_key": "あなたはまだ最新の管理者の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "ask_another_admin_group_key": "あなたはまだ最新のグループの鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "members_waiting": "新しいメンバーがグループの鍵を待っています。",
+    "newest_key_not_current_admin": "最新の管理者の鍵は、現在の管理者によって公開されなくなりました。新しい管理者の鍵を作成してください。",
+    "newest_key_not_current_group": "最新のグループの鍵は、現在の管理者によって公開されなくなりました。新しいグループの鍵を作成してください。",
+    "no_key_yet": "このグループは暗号化するように設定されていますが、まだグループの鍵がありません。グループの鍵を作成してください。",
+    "someone_left": "誰かがグループを退出しました。新しいグループの鍵を作成してください。",
+    "title": "グループの暗号化",
+    "waiting_members": "グループ鍵を待っているメンバー",
+    "waiting_more": "ほか{{count}}人"
+  },
+  "key_publish": {
+    "create_admin_key": "管理者の鍵を作成",
+    "create_admin_key_fee": "管理者の鍵を作成（{{fee}} QORT）",
+    "turn_on": "暗号化をオンにする",
+    "turn_on_fee": "暗号化をオンにする（{{fee}} QORT）",
+    "update_admin_key": "管理者の鍵を更新",
+    "update_admin_key_fee": "管理者の鍵を更新（{{fee}} QORT）",
+    "update_group_key": "グループの鍵を更新",
+    "update_group_key_fee": "グループの鍵を更新（{{fee}} QORT）"
+  },
+  "key_update": {
+    "added_admins": "新しい管理者",
+    "added_members": "追加",
+    "key_number": "鍵 {{number}}",
+    "reason": {
+      "admins_added": "新しい管理者が管理者限定のメッセージを読めるようになりました。",
+      "admins_removed": "元管理者は新しい管理者限定のメッセージを読めません。",
+      "first_key_admin": "管理者限定のメッセージを送れるようになりました。",
+      "first_key_group": "このグループのメッセージはエンドツーエンドで暗号化されるようになりました。",
+      "members_joined": "新しいメンバーがチャットを読めるようになりました。",
+      "members_left": "グループを離れた人は新しいメッセージを読めません。",
+      "not_current": "最新の鍵は、もう管理者ではない人が作成したものでした。",
+      "refresh": "新しいメッセージ用の新しい鍵です。"
+    },
+    "removed_admins": "管理者鍵から外れた人",
+    "removed_members": "削除",
+    "title_first_admin": "{{name}}さんが管理者鍵を作成しました",
+    "title_first_group": "{{name}}さんがグループ鍵を作成しました",
+    "title_updated_admin": "{{name}}さんが管理者鍵を更新しました",
+    "title_updated_group": "{{name}}さんがグループ鍵を更新しました",
+    "why": {
+      "banned": "追放",
+      "demoted": "管理者ではなくなりました",
+      "kicked": "管理者により削除",
+      "left": "グループを退出"
+    }
+  },
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -776,6 +917,12 @@
     "offline": "オフライン",
     "park": "パーク"
   },
+  "members_panel": {
+    "hide": "メンバーを隠す",
+    "show": "メンバー",
+    "with_join_requests_one": "メンバー、保留中の参加申請 {{count}}件",
+    "with_join_requests_other": "メンバー、保留中の参加申請 {{count}}件"
+  },
   "message": {
     "error": {
       "access_name": "名前にアクセスできないため、メッセージを送信できません",
@@ -785,8 +932,12 @@
       "group_join": "グループへの参加に失敗しました",
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
+      "key_not_covered": "あなたはまだ最新の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+      "key_number_limit": "新しい鍵を追加できません。このグループの鍵は最大の鍵番号に達しています。",
+      "key_publish_busy": "この鍵はすでに更新中です。終わるまでお待ちください。",
       "name_required": "名前を入力してください",
-      "notify_admins": "以下の管理者に通知してみてください：",
+      "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
+      "not_group_admin": "この操作はこのグループの管理者だけが行えます。",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",
       "timeout_reward": "報酬共有の確認待ちのタイムアウト",
@@ -795,8 +946,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "このリクエストを受け入れてグループに追加します。",
-      "add_new_key_option": "新しい鍵を追加",
-      "add_new_key_sparingly": "グループ鍵が大きくなりすぎないよう、新しい鍵は必要なときに限って追加してください。",
       "admin_only": "あなたが管理者のグループのみ表示されます",
       "already_in_group": "すでにこのグループに参加しています！",
       "avatar_publish_fee": "アバターの公開には {{ fee }} が必要です",
@@ -813,7 +962,6 @@
       "group_key_created": "最初のグループ鍵が作成されました。",
       "group_member_list_changed": "メンバーリストが変更されました。秘密鍵を再暗号化してください。",
       "group_no_secret_key": "グループの秘密鍵が存在しません。最初の管理者として公開してください！",
-      "group_secret_key_no_owner": "最後の鍵は所有者以外により公開されました。安全のため再暗号化してください。",
       "invalid_content": "リアクションデータ内の内容、送信者、またはタイムスタンプが無効です",
       "invalid_data": "無効なデータ：コンテンツの読み込みエラー",
       "invited_you": "があなたを招待しました",
@@ -886,6 +1034,7 @@
   },
   "message_item": {
     "attachment_disk_full": "この添付ファイルを保存するためのディスク空き容量が不足しています",
+    "cannot_open": "このメッセージは開けません",
     "delete_shortcut": "削除 (Shift+Del)",
     "download_failed": "ダウンロードに失敗しました",
     "file_attachment": "ファイル添付",
@@ -905,7 +1054,8 @@
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",
     "unencrypted": "暗号化されていません",
-    "verification_failed": "検証に失敗しました"
+    "verification_failed": "検証に失敗しました",
+    "waiting_for_key": "このメッセージを表示するための鍵を待っています"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",
@@ -921,11 +1071,22 @@
     "all_messages_title": "New message in {{groupName}}",
     "hide_muted_channels": "Hide Muted Channels",
     "none": "none",
+    "notify_on_access_requests": "参加申請とグループ鍵のリクエストを通知",
     "notify_on_reactions": "Notify on Reactions",
     "notify_on_replies": "notify on replies",
     "notify_on_welcome_posts": "notify on welcome posts",
     "only_mentions": "only @mentions",
     "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "管理者に通知",
+    "cooldown": "数分前に管理者に通知しました。少し後でもう一度通知できます。",
+    "failed": "管理者に通知できませんでした。もう一度お試しください。",
+    "join_waiting": "参加申請は管理者の承認を待っています。",
+    "key_hint": "管理者があなたをグループ鍵に追加できます。",
+    "offline": "現在オンラインの管理者はいません。管理者がHubを開いたときに申請が表示されます。",
+    "sent_one": "{{count}}人の管理者に送信しました",
+    "sent_other": "{{count}}人の管理者に送信しました"
   },
   "onboarding": {
     "action": {
@@ -1028,6 +1189,26 @@
     "welcome": {
       "copy": "ホームダッシュボードはQortal Hubの出発点です。\n\n基本を簡単に見てみましょう！",
       "title": "Qortal Hubへようこそ"
+    }
+  },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "このメッセージを暗号化できなかったため、送信されませんでした。",
+      "send_failed": "このメッセージを送信できませんでした。もう一度お試しください。",
+      "too_large": "このメッセージは長すぎます。"
+    },
+    "waiting": {
+      "awaiting_key": "新しいグループの鍵を取得しています…",
+      "check_failed": "グループの鍵を確認できなかったため、まだ送信できません。",
+      "checking": "グループの鍵を取得しています…",
+      "locked": "Hubはロックされています。メッセージを送信するにはロックを解除してください。",
+      "newest_key_not_current": "最新のグループの鍵は現在の管理者によって公開されなくなったため、現在の管理者がグループの管理パネルで新しい鍵を作成するまで送信できません。",
+      "newest_key_not_current_admin": "最新のグループの鍵は現在の管理者によって公開されなくなりました。ここで送信するには、新しいグループの鍵を作成してください。",
+      "no_admin_key": "管理者の鍵がまだ利用できないため、送信できません。",
+      "no_file": "グループの鍵が見つからないため、まだ送信できません。グループの鍵を作成できます。",
+      "no_file_member": "グループの鍵が見つからないため、まだ送信できません。管理者が鍵を作成する必要があります。",
+      "not_covered": "管理者があなたをグループの鍵に追加すると、ここでチャットできるようになります。",
+      "privacy_unknown": "このグループが非公開かどうかを確認しています…"
     }
   },
   "subscription": {
@@ -1165,6 +1346,14 @@
       "discovery": {
         "description": "新しいGroup Scoreは、保有量、活動、履歴、コミュニティの規模を0〜100の分かりやすいスコアにまとめ、活発な公開グループがグループ検索や招待で目立つようにします。",
         "title": "背景の分かるコミュニティ探し"
+      },
+      "encryption": {
+        "description": "DMとプライベートグループをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。DMは相手のHubが暗号化されたメッセージを読めるようになった時点で、プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_dm_always": "DMはエンドツーエンドで暗号化して送信されるようになり、プライベートグループも暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_dm_always_only": "DMはエンドツーエンドで暗号化して送信されるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。写真とファイルはまだ暗号化されません。",
+        "description_dm_only": "DMをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。DMは相手のHubが暗号化されたメッセージを読めるようになった時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_group_only": "プライベートグループをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "title": "プライベートな会話を暗号化"
       },
       "expiry": {
         "description": "メッセージを残す期間を24時間から1週間まで選ぶか、有効期限なしで保持できます。返信、メンション、添付、編集、より充実したメッセージ機能で毎日のチャットが快適になります。",

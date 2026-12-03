@@ -3,6 +3,30 @@
   "2_overview": "2. 总览",
   "3_groups": "3. Qortal 群组",
   "4_obtain_qort": "4. 获取 QORT",
+  "access_requests": {
+    "accepted_your_request": "{{name}}已接受你加入{{group}}的申请",
+    "asked_while_away": "你不在时，{{name}}申请加入{{group}}",
+    "asks_to_join": "{{name}}申请加入{{group}}",
+    "invite_title": "群组邀请",
+    "invited_you": "{{name}}邀请你加入{{group}}",
+    "join_request_title": "加入申请",
+    "key_request_title": "群组密钥请求",
+    "key_waiting_name_and_others_one": "{{name}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_name_and_others_other": "{{name}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_one_name": "{{name}}正在等待{{group}}的群组密钥",
+    "key_waiting_three_names": "{{first}}、{{second}}和{{third}}正在等待{{group}}的群组密钥",
+    "key_waiting_two_names": "{{first}}和{{second}}正在等待{{group}}的群组密钥",
+    "key_waiting_two_names_and_others_one": "{{first}}、{{second}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_two_names_and_others_other": "{{first}}、{{second}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_unnamed_one": "{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_unnamed_other": "{{count}}名成员正在等待{{group}}的群组密钥",
+    "many_ask_to_join_one": "{{count}}人申请加入{{group}}",
+    "many_ask_to_join_other": "{{count}}人申请加入{{group}}",
+    "many_asked_while_away_one": "你不在时，{{count}}人申请加入{{group}}",
+    "many_asked_while_away_other": "你不在时，{{count}}人申请加入{{group}}",
+    "request_accepted_title": "加入申请已通过",
+    "waiting_for_key": "{{name}}正在等待{{group}}的群组密钥。你可以在群组的管理面板中创建新的密钥。"
+  },
   "action": {
     "add_promotion": "添加推广",
     "ban": "将成员移出群组",
@@ -77,16 +101,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "管理员密钥 (ASK)",
+    "ask_description": "此密钥加密只有管理员能读取的内容，例如仅限管理员的频道。",
+    "ask_title": "管理员密钥",
     "create_ask": "创建管理员密钥",
     "create_gsk": "创建群组密钥",
-    "create_gsk_confirm": "创建并发布群组的第一个密钥？密钥将为群组成员加密。需要支付 QDN 发布费用。",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "群组密钥 (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "create_gsk_confirm": "创建并发布第一个群组密钥？它将为群组成员加密。需支付 QDN 发布费用。",
+    "gsk_description": "此密钥加密所有群组成员都能读取的内容，例如群聊和共享数据。",
+    "gsk_description_compact": "此密钥加密所有群组成员都能读取的内容。",
+    "gsk_title": "群组密钥",
+    "publish_ask": "发布管理员密钥",
+    "publish_gsk": "发布群组密钥",
+    "publish_gsk_confirm": "为当前成员发布新的群组密钥？之前的密钥会保留在文件中，因此之前的消息仍可读取。需支付 QDN 发布费用。",
     "published": "密钥已发布，可能需要几分钟才能显示。"
   },
   "advanced_options": "高级选项",
@@ -98,6 +123,64 @@
   "block_delay": {
     "maximum": "最大区块延迟",
     "minimum": "最小区块延迟"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "只有管理员能阅读的频道需要先有管理员密钥。",
+    "admins_only_off": "仅将此消息发送给群组管理员",
+    "admins_only_on": "仅管理员：只有群组管理员能看到此消息。点击可发送给所有人。",
+    "admins_only_toggle": "仅管理员",
+    "composer_admins_only": "发给管理员的消息（只有管理员能看到）",
+    "seal_failed": "无法加密，因此未发送。",
+    "send_wait": {
+      "awaiting_admin_key": "新的管理员密钥未及时到达，因此未发送任何内容。",
+      "awaiting_key": "新的群组密钥未及时到达，因此未发送任何内容。",
+      "check_failed": "无法检查群组密钥，因此未发送任何内容。",
+      "checking": "Hub 仍在获取群组密钥，因此未发送任何内容。请稍后再试。",
+      "locked": "Hub 已锁定。请解锁后再发送。",
+      "newest_key_not_current": "最新的密钥已不再由现任管理员发布，因此未发送任何内容。需要由现任管理员在群组的管理面板中创建新的密钥。",
+      "no_admin_key": "你还没有管理员密钥，因此未发送任何内容。",
+      "no_file": "未找到群组密钥，因此未发送任何内容。",
+      "not_covered": "管理员将你加入群组密钥后，你就可以在这里发送。未发送任何内容。",
+      "privacy_unknown": "Hub 仍在检查此群组是否为私密群组，因此未发送任何内容。"
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "仅管理员",
+    "admins_only_tooltip": "只有群组管理员可以阅读",
+    "find_groups_encrypted": "私人群组，端到端加密",
+    "header": {
+      "encrypted": "端到端加密",
+      "encrypted_tooltip": "此群组中的消息在你的设备上加密。只有群组成员才能阅读。照片和文件尚未加密。",
+      "no_file": "尚无群组密钥",
+      "no_file_tooltip": "未找到此群组的密钥，因此在管理员创建之前无法在这里发送消息。",
+      "not_covered": "正在等待群组密钥",
+      "not_covered_tooltip": "最新的群组密钥尚未包含你，因此在管理员把你加入之前，你无法在这里发送消息。",
+      "not_encrypted_yet": "尚未加密",
+      "not_encrypted_yet_tooltip": "此群组中的消息尚未加密。管理员可以开启加密。"
+    },
+    "message": {
+      "not_encrypted_tooltip": "此消息未加密发送。"
+    },
+    "not_covered": "管理员把你加入群组密钥后，你就可以在这里阅读和发送消息。",
+    "notice": {
+      "awaiting_admin_key": "正在获取新的管理员密钥…",
+      "awaiting_key": "正在获取新的群组密钥…",
+      "check_failed": "无法检查群组密钥，因此暂时无法在这里发送消息。",
+      "checking": "正在检查群组密钥…",
+      "locked": "Hub 已锁定。请解锁后在这里发送消息。",
+      "newest_key_not_current_admin": "最新的群组密钥已不再由现任管理员发布。请创建新的群组密钥，以便在这里发送消息。",
+      "newest_key_not_current_admin_key": "最新的管理员密钥已不再由现任管理员发布。请创建新的管理员密钥，以便发送仅管理员可见的消息。",
+      "newest_key_not_current_member": "最新的群组密钥已不再由现任管理员发布，因此在现任管理员于群组的管理面板中创建新的密钥之前，无法在这里发送消息。",
+      "no_admin_key_ask": "仅管理员可见的消息需要管理员密钥。其他管理员可以把你加入。",
+      "no_admin_key_create": "仅管理员可见的消息需要管理员密钥，而此群组还没有。",
+      "no_admin_key_member": "只有群组管理员可以发送仅管理员可见的消息。",
+      "no_file": "未找到此群组的密钥，因此暂时无法在这里发送消息。你可以创建群组密钥，或重新查找。",
+      "no_file_member": "未找到此群组的密钥，因此暂时无法在这里发送消息。需要由管理员创建。",
+      "not_covered": "管理员把你加入群组密钥后，你就可以在这里发送消息。",
+      "not_encrypted_admins_only": "此群组未加密，因此无法在这里发送仅管理员可见的消息。",
+      "not_encrypted_target": "此群组目前未加密，因此无法在这里发送对加密消息的回复或编辑。",
+      "privacy_unknown": "正在检查此群组是否为私人群组…"
+    }
   },
   "chat_group": {
     "admins_area_only": "此区域供群组管理员使用。",
@@ -177,6 +260,7 @@
     "leave_call": "离开通话",
     "load_channels_failed": "无法完成加载 Reticulum 聊天频道",
     "message_placeholder": "向频道发送消息...",
+    "no_longer_member": "你已不再是该群组的成员，因此无法在这里发送消息。",
     "no_results": "没有结果",
     "no_users_hidden": "没有隐藏的用户",
     "not_specified": "未指定",
@@ -206,6 +290,11 @@
     "unread_messages": "未读消息",
     "unread_reply": "未读回复",
     "write_not_allowed": "你无法在此频道发言"
+  },
+  "chat_keys": {
+    "check_failed": "无法检查群组密钥。",
+    "getting_new_admin_key": "正在获取新的管理员密钥…",
+    "getting_new_key": "正在获取新的群组密钥…"
   },
   "context_menu": {
     "about_group": "关于群组",
@@ -531,7 +620,6 @@
     "close_preview": "关闭群组预览",
     "copied": "已复制",
     "copy_owner_address": "复制所有者地址",
-    "encrypted_group": "Reticulum 加密群组",
     "filter_open": "开放",
     "filter_private": "私密",
     "join_error": "无法加入此群组。请重试。",
@@ -762,6 +850,59 @@
   "invitees_list": "被邀请者列表",
   "join_link": "加入群组链接",
   "join_requests": "加入请求",
+  "key_prompt": {
+    "admin_removed_admin": "有管理员被移除：请创建新的管理员密钥。",
+    "admin_removed_group": "有管理员被移除：请创建新的群组密钥。",
+    "admins_waiting": "新管理员正在等待管理员密钥。",
+    "ask_admin_with_name": "创建新密钥需要已注册的名称。请让有名称的管理员来创建。",
+    "ask_another_admin_admin_key": "你还不在最新的管理员密钥中。请让其他管理员创建一个新的。",
+    "ask_another_admin_group_key": "你还不在最新的群组密钥中。请让其他管理员创建一个新的。",
+    "members_waiting": "新成员正在等待群组密钥。",
+    "newest_key_not_current_admin": "最新的管理员密钥已不再由现任管理员发布：请创建新的管理员密钥。",
+    "newest_key_not_current_group": "最新的群组密钥已不再由现任管理员发布：请创建新的群组密钥。",
+    "no_key_yet": "此群组已设置为加密，但还没有群组密钥：请创建群组密钥。",
+    "someone_left": "有人离开了群组：请创建新的群组密钥。",
+    "title": "群组加密",
+    "waiting_members": "正在等待群组密钥的成员",
+    "waiting_more": "还有{{count}}人"
+  },
+  "key_publish": {
+    "create_admin_key": "创建管理员密钥",
+    "create_admin_key_fee": "创建管理员密钥（{{fee}} QORT）",
+    "turn_on": "开启加密",
+    "turn_on_fee": "开启加密（{{fee}} QORT）",
+    "update_admin_key": "更新管理员密钥",
+    "update_admin_key_fee": "更新管理员密钥（{{fee}} QORT）",
+    "update_group_key": "更新群组密钥",
+    "update_group_key_fee": "更新群组密钥（{{fee}} QORT）"
+  },
+  "key_update": {
+    "added_admins": "新管理员",
+    "added_members": "已添加",
+    "key_number": "密钥 {{number}}",
+    "reason": {
+      "admins_added": "新管理员现在可以阅读仅限管理员的消息。",
+      "admins_removed": "前管理员无法阅读新的仅限管理员消息。",
+      "first_key_admin": "现在可以发送仅限管理员的消息。",
+      "first_key_group": "此群组中的消息现已端到端加密。",
+      "members_joined": "新成员现在可以阅读聊天。",
+      "members_left": "已离开的人无法阅读新消息。",
+      "not_current": "最新的密钥由一位已不再是管理员的人创建。",
+      "refresh": "为新消息准备的新密钥。"
+    },
+    "removed_admins": "不再在管理员密钥中",
+    "removed_members": "已移除",
+    "title_first_admin": "{{name}}创建了管理员密钥",
+    "title_first_group": "{{name}}创建了群组密钥",
+    "title_updated_admin": "{{name}}更新了管理员密钥",
+    "title_updated_group": "{{name}}更新了群组密钥",
+    "why": {
+      "banned": "已封禁",
+      "demoted": "不再是管理员",
+      "kicked": "被管理员移除",
+      "left": "已离开群组"
+    }
+  },
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -776,6 +917,12 @@
     "offline": "离线",
     "park": "公园"
   },
+  "members_panel": {
+    "hide": "隐藏成员",
+    "show": "成员",
+    "with_join_requests_one": "成员，{{count}}个待处理的加入申请",
+    "with_join_requests_other": "成员，{{count}}个待处理的加入申请"
+  },
   "message": {
     "error": {
       "access_name": "无法发送消息：缺少姓名访问权限",
@@ -785,8 +932,12 @@
       "group_join": "加入群组失败",
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
+      "key_not_covered": "你还不在最新的密钥中。请让其他管理员创建一个新的。",
+      "key_number_limit": "无法添加新密钥：此群组的密钥已达到最大密钥编号。",
+      "key_publish_busy": "此密钥正在更新中。请等待其完成。",
       "name_required": "请提供名称",
-      "notify_admins": "请尝试联系以下管理员：",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
+      "not_group_admin": "只有此群组的管理员才能执行此操作。",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
       "timeout_reward": "奖励分享确认超时",
@@ -795,8 +946,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "接受此请求以将其加入群组。",
-      "add_new_key_option": "添加新密钥",
-      "add_new_key_sparingly": "请谨慎添加新密钥，以免增大群组密钥规模。",
       "admin_only": "仅显示你为管理员的群组",
       "already_in_group": "你已经在这个群组中！",
       "avatar_publish_fee": "发布头像需支付 {{ fee }}",
@@ -813,7 +962,6 @@
       "group_key_created": "群组初始密钥已创建",
       "group_member_list_changed": "成员列表已变更，请重新加密密钥",
       "group_no_secret_key": "尚无群组密钥，你可以作为管理员发布第一个！",
-      "group_secret_key_no_owner": "最新密钥由非拥有者发布，请作为拥有者重新加密",
       "invalid_content": "反应数据中的内容、发送者或时间戳无效",
       "invalid_data": "加载内容出错：数据无效",
       "invited_you": "邀请了你",
@@ -886,6 +1034,7 @@
   },
   "message_item": {
     "attachment_disk_full": "磁盘空间不足，无法保存此附件",
+    "cannot_open": "无法打开此消息",
     "delete_shortcut": "删除 (Shift+Del)",
     "download_failed": "下载失败",
     "file_attachment": "文件附件",
@@ -905,7 +1054,8 @@
     "replying_to_you": "正在回复你",
     "try_again": "重试",
     "unencrypted": "未加密",
-    "verification_failed": "验证失败"
+    "verification_failed": "验证失败",
+    "waiting_for_key": "正在等待密钥以显示此消息"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",
@@ -921,11 +1071,22 @@
     "all_messages_title": "New message in {{groupName}}",
     "hide_muted_channels": "Hide Muted Channels",
     "none": "none",
+    "notify_on_access_requests": "通知加入申请和群组密钥请求",
     "notify_on_reactions": "Notify on Reactions",
     "notify_on_replies": "notify on replies",
     "notify_on_welcome_posts": "notify on welcome posts",
     "only_mentions": "only @mentions",
     "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "通知管理员",
+    "cooldown": "你几分钟前已通知过管理员，请稍后再试。",
+    "failed": "无法通知管理员，请重试。",
+    "join_waiting": "你的加入申请正在等待管理员处理。",
+    "key_hint": "管理员可以把你加入群组密钥。",
+    "offline": "目前没有管理员在线。他们打开Hub时会看到你的请求。",
+    "sent_one": "已发送给{{count}}位管理员",
+    "sent_other": "已发送给{{count}}位管理员"
   },
   "onboarding": {
     "action": {
@@ -1028,6 +1189,26 @@
     "welcome": {
       "copy": "主页仪表板是你使用Qortal Hub的起点。\n\n让我们快速了解一下基础功能！",
       "title": "欢迎使用Qortal Hub"
+    }
+  },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "无法加密此消息，因此未发送。",
+      "send_failed": "无法发送此消息。请重试。",
+      "too_large": "此消息太长。"
+    },
+    "waiting": {
+      "awaiting_key": "正在获取新的群组密钥…",
+      "check_failed": "无法检查群组密钥，因此暂时无法发送任何内容。",
+      "checking": "正在获取群组密钥…",
+      "locked": "Hub已锁定。请解锁后再发送消息。",
+      "newest_key_not_current": "最新的群组密钥已不再由现任管理员发布，因此在现任管理员于群组的管理面板中创建新的密钥之前无法发送任何内容。",
+      "newest_key_not_current_admin": "最新的群组密钥已不再由现任管理员发布。请创建新的群组密钥，以便在这里发送。",
+      "no_admin_key": "管理员密钥尚不可用，因此无法发送任何内容。",
+      "no_file": "未找到群组密钥，因此暂时无法发送任何内容。你可以创建群组密钥。",
+      "no_file_member": "未找到群组密钥，因此暂时无法发送任何内容。需要由管理员创建。",
+      "not_covered": "管理员将你加入群组密钥后，你就可以在这里聊天了。",
+      "privacy_unknown": "正在检查此群组是否为私密群组…"
     }
   },
   "subscription": {
@@ -1165,6 +1346,14 @@
       "discovery": {
         "description": "全新的 Group Score 把持有量、活跃度、历史和社区规模汇总为一个清晰的 0–100 分数，帮助活跃的公开群组在群组查找和邀请中脱颖而出。",
         "title": "带着背景发现社区"
+      },
+      "encryption": {
+        "description": "私信和私密群组现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当对方的 Hub 能够读取加密消息时，私信会切换为加密；当管理员开启加密后，私密群组也会切换。照片和文件尚未加密。",
+        "description_dm_always": "私信现在以端到端加密方式发送，私密群组也可以加密：消息在你的设备上加密，只有对话中的人才能阅读。当管理员开启加密后，私密群组会切换为加密。照片和文件尚未加密。",
+        "description_dm_always_only": "私信现在以端到端加密方式发送：消息在你的设备上加密，只有对话中的人才能阅读。照片和文件尚未加密。",
+        "description_dm_only": "私信现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当对方的 Hub 能够读取加密消息时，私信会切换为加密。照片和文件尚未加密。",
+        "description_group_only": "私密群组现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当管理员开启加密后，私密群组会切换为加密。照片和文件尚未加密。",
+        "title": "私密对话，已加密"
       },
       "expiry": {
         "description": "选择消息保留的时长，从 24 小时到一周，或让它们永不过期。回复、提及、附件、编辑以及更丰富的消息工具让日常聊天更轻松。",

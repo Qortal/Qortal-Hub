@@ -48,6 +48,9 @@ import ReplyIcon from '@mui/icons-material/Reply';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import { ReactionPicker } from '../ReactionPicker';
 import KeyOffIcon from '@mui/icons-material/KeyOff';
+import { AdminsOnlyBadge } from './AdminsOnlyBadge';
+import { GroupKeyUpdateNotice } from '../Group/GroupKeyUpdateNotice';
+import { parseGroupKeyUpdateSystem } from '../Group/groupKeyUpdateNotice';
 import EditIcon from '@mui/icons-material/Edit';
 import { canEditOwnReticulumMessage } from './reticulumMessagePermissions';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -72,6 +75,8 @@ import level9Img from '../../assets/badges/level-9.png';
 import level10Img from '../../assets/badges/level-10.png';
 import { Embed } from '../Embeds/Embed';
 import CommentsDisabledIcon from '@mui/icons-material/CommentsDisabled';
+import LockClockRoundedIcon from '@mui/icons-material/LockClockRounded';
+import NoEncryptionGmailerrorredRoundedIcon from '@mui/icons-material/NoEncryptionGmailerrorredRounded';
 import {
   buildImageEmbedLink,
   isHtmlString,
@@ -327,6 +332,12 @@ type MessageItemProps = {
   isLast: boolean;
   isGroupedWithPrevious?: boolean;
   isPrivate: boolean;
+  /** Reticulum group items: a plain message in a group that encrypts. */
+  isNotEncrypted?: boolean;
+  /** Reticulum items: the scope of the envelope it came in (none: plain). */
+  e2eScope?: 'g' | 'a' | null;
+  /** Reticulum items: plain, opened envelope, or one not opened (yet). */
+  payloadState?: 'plain' | 'opened' | 'waiting_key' | 'unreadable';
   isScrollTarget?: boolean;
   isShowingAsReply?: boolean;
   isTemp: boolean;
@@ -370,6 +381,9 @@ export const MessageItemComponent = ({
   isLast,
   isGroupedWithPrevious = false,
   isPrivate,
+  isNotEncrypted: isNotEncryptedProp,
+  e2eScope,
+  payloadState,
   isScrollTarget,
   isShowingAsReply,
   isTemp,
@@ -457,9 +471,34 @@ export const MessageItemComponent = ({
     Number(message.qchatSystem.groupId) === Number(message?.groupId)
       ? message.qchatSystem
       : null;
-  const officialGroupSystem = groupWelcomeSystem || calendarSystem;
+  // A group key or admin key update note (groupKeyUpdateNotice.ts): drawn as
+  // the group's, in orange, only when its sender is an admin of the group;
+  // otherwise its text shows as the sender's message.
+  const keyUpdateMessage = message as any;
+  const signedKeyUpdate =
+    keyUpdateMessage?.qchatSystem?.type === 'group-key-update'
+      ? keyUpdateMessage.qchatSystem
+      : keyUpdateMessage?.decryptedData?.qchatSystem?.type ===
+          'group-key-update'
+        ? keyUpdateMessage.decryptedData.qchatSystem
+        : null;
+  const keyUpdateSenderRole =
+    reticulumMemberRolesByAddress?.[keyUpdateMessage?.sender];
+  const keyUpdateSystem =
+    reticulumChatEnabled &&
+    reticulumMemberRolesReady &&
+    signedKeyUpdate &&
+    (keyUpdateSenderRole === 'admin' || keyUpdateSenderRole === 'owner')
+      ? parseGroupKeyUpdateSystem(
+          signedKeyUpdate,
+          keyUpdateMessage?.sender,
+          keyUpdateMessage?.groupId
+        )
+      : null;
+  const officialGroupSystem =
+    groupWelcomeSystem || keyUpdateSystem || calendarSystem;
   const isOfficialGroupSystem = Boolean(
-    isOfficialGroupWelcome || calendarSystem
+    isOfficialGroupWelcome || keyUpdateSystem || calendarSystem
   );
   const displaySenderName = isOfficialGroupSystem
     ? reticulumGroupDisplayName || officialGroupSystem?.groupName || 'Group'
@@ -649,6 +688,9 @@ export const MessageItemComponent = ({
   }, [message?.id]);
 
   const theme = useTheme();
+  const officialGroupTone = keyUpdateSystem
+    ? theme.palette.warning.main
+    : theme.palette.primary.main;
   const reticulumMemberRole = reticulumChatEnabled
     ? reticulumMemberRolesByAddress?.[message?.sender]
     : undefined;
@@ -679,6 +721,54 @@ export const MessageItemComponent = ({
     'question',
     'reticulum',
   ]);
+  // A plain DM in a conversation that encrypts (set by useReticulumDirectChat
+  // after the payload's own fields), a plain Reticulum group message in a
+  // group that encrypts (never a local calendar reminder), or the legacy
+  // group mark.
+  const markFields = message as unknown as Record<string, unknown> | null;
+  const isNotEncryptedDirect =
+    markFields?.reticulumDirect === true &&
+    markFields?.reticulumNotEncrypted === true;
+  const isSyntheticReticulumItem =
+    markFields?.syntheticReticulumCalendarSystem === true ||
+    markFields?.eventType === 'calendar_system';
+  const messagePayloadState =
+    payloadState === 'plain' ||
+    payloadState === 'opened' ||
+    payloadState === 'waiting_key' ||
+    payloadState === 'unreadable'
+      ? payloadState
+      : null;
+  const isReticulumGroupItem =
+    reticulumChatEnabled &&
+    markFields?.reticulumChat === true &&
+    markFields?.reticulumDirect !== true &&
+    !isSyntheticReticulumItem;
+  const isNotEncryptedGroup =
+    isReticulumGroupItem &&
+    isNotEncryptedProp === true &&
+    (messagePayloadState === null || messagePayloadState === 'plain');
+  const showNotEncryptedMark =
+    isNotEncryptedDirect ||
+    isNotEncryptedGroup ||
+    Boolean(markFields?.isNotEncrypted && isPrivate && !reticulumChatEnabled);
+  const notEncryptedMarkLabel =
+    isNotEncryptedDirect || isNotEncryptedGroup
+      ? t('core:message.generic.encrypted_not', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      : t('group:message_item.unencrypted');
+  const notEncryptedMarkText = isNotEncryptedDirect
+    ? t('core:message.generic.dm_not_encrypted_tooltip')
+    : isNotEncryptedGroup
+      ? t('group:chat_e2e_ui.message.not_encrypted_tooltip')
+      : notEncryptedMarkLabel;
+  // Sealed with the admin key: only an envelope can be admins only.
+  const showAdminsOnlyBadge =
+    isReticulumGroupItem &&
+    e2eScope === 'a' &&
+    messagePayloadState !== null &&
+    messagePayloadState !== 'plain';
   const hasUnsafeSenderName = Boolean(
     message?.senderName && hasInvisibleCharacters(message.senderName)
   );
@@ -1956,7 +2046,20 @@ export const MessageItemComponent = ({
   const fileResourceActionAriaLabel = `${fileResourceActionLabel} ${reticulumFileName}, ${formatQchatFileSize(
     reticulumFileSize
   )}`;
+  // An end-to-end encrypted message main hasn't opened (yet): from the
+  // payloadState prop, else from the item's own field.
+  const payloadPendingField =
+    messagePayloadState !== null
+      ? messagePayloadState
+      : (message as unknown as { reticulumPayloadPending?: unknown } | null)
+          ?.reticulumPayloadPending;
+  const reticulumPayloadPending =
+    payloadPendingField === 'waiting_key' ||
+    payloadPendingField === 'unreadable'
+      ? payloadPendingField
+      : null;
   const hasNoMessage =
+    !reticulumPayloadPending &&
     !qchatFileTransfer &&
     !reticulumDownloadAttachment &&
     (!message.decryptedData?.data?.message ||
@@ -2257,11 +2360,8 @@ export const MessageItemComponent = ({
             transition: 'background-color 0.1s ease',
             width: '100%',
             ...(isOfficialGroupSystem && {
-              backgroundColor: alpha(theme.palette.primary.main, 0.085),
-              boxShadow: `inset 3px 0 0 ${alpha(
-                theme.palette.primary.main,
-                0.9
-              )}`,
+              backgroundColor: alpha(officialGroupTone, 0.085),
+              boxShadow: `inset 3px 0 0 ${alpha(officialGroupTone, 0.9)}`,
             }),
             ...(isCurrentUserMentioned && {
               backgroundColor: alpha(theme.palette.warning.main, 0.06),
@@ -3220,7 +3320,9 @@ export const MessageItemComponent = ({
                 }
                 reticulumChannelLinkAccess={reticulumChannelLinkAccess}
               />
-            ) : hasNoMessage ? null : htmlText ? (
+            ) : keyUpdateSystem ? (
+              <GroupKeyUpdateNotice system={keyUpdateSystem} />
+            ) : hasNoMessage || reticulumPayloadPending ? null : htmlText ? (
               <MessageDisplay
                 htmlContent={htmlText}
                 trailingContent={
@@ -3264,6 +3366,38 @@ export const MessageItemComponent = ({
                     : undefined
                 }
               />
+            )}
+
+            {showAdminsOnlyBadge && (
+              <Box sx={{ display: 'flex', mb: '2px' }}>
+                <AdminsOnlyBadge variant="message" />
+              </Box>
+            )}
+
+            {reticulumPayloadPending && (
+              <Box
+                data-testid="reticulum-payload-pending"
+                sx={{
+                  alignItems: 'center',
+                  color: theme.palette.text.secondary,
+                  display: 'flex',
+                  gap: '8px',
+                }}
+              >
+                {reticulumPayloadPending === 'unreadable' ? (
+                  <NoEncryptionGmailerrorredRoundedIcon
+                    aria-hidden
+                    sx={{ fontSize: '18px' }}
+                  />
+                ) : (
+                  <LockClockRoundedIcon aria-hidden sx={{ fontSize: '18px' }} />
+                )}
+                <Typography sx={{ fontSize: '14px', fontStyle: 'italic' }}>
+                  {reticulumPayloadPending === 'unreadable'
+                    ? t('group:message_item.cannot_open')
+                    : t('group:message_item.waiting_for_key')}
+                </Typography>
+              </Box>
             )}
 
             {hasNoMessage && (
@@ -3943,22 +4077,18 @@ export const MessageItemComponent = ({
                     marginTop: '4px',
                   }}
                 >
-                  {message?.isNotEncrypted &&
-                    isPrivate &&
-                    !reticulumChatEnabled && (
-                      <Tooltip
-                        title={t('group:message_item.unencrypted')}
-                        disableFocusListener
-                      >
-                        <KeyOffIcon
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '16px',
-                            mr: '4px',
-                          }}
-                        />
-                      </Tooltip>
-                    )}
+                  {showNotEncryptedMark && (
+                    <Tooltip title={notEncryptedMarkText} disableFocusListener>
+                      <KeyOffIcon
+                        titleAccess={notEncryptedMarkLabel}
+                        sx={{
+                          color: theme.palette.text.secondary,
+                          fontSize: '16px',
+                          mr: '4px',
+                        }}
+                      />
+                    </Tooltip>
+                  )}
 
                   {Object.keys(reactions).map((reaction) => {
                     const numberOfReactions = reactions[reaction]?.length;
@@ -4023,20 +4153,16 @@ export const MessageItemComponent = ({
               )}
 
             {/* KeyOff when no reactions to show it beside */}
-            {message?.isNotEncrypted &&
-              isPrivate &&
-              !reticulumChatEnabled &&
+            {showNotEncryptedMark &&
               !(
                 reactions &&
                 Object.keys(reactions).some(
                   (r) => (reactions[r]?.length ?? 0) > 0
                 )
               ) && (
-                <Tooltip
-                  title={t('group:message_item.unencrypted')}
-                  disableFocusListener
-                >
+                <Tooltip title={notEncryptedMarkText} disableFocusListener>
                   <KeyOffIcon
+                    titleAccess={notEncryptedMarkLabel}
                     sx={{
                       color: theme.palette.text.secondary,
                       fontSize: '16px',

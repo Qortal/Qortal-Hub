@@ -191,8 +191,14 @@ import {
   replaceReticulumChatMentionsInDb,
   deleteReticulumChatMentionsInDb,
   type ReticulumChatEvent,
+  type ReticulumChatGroupAccessPingResult,
   type ReticulumChatHistoryReadOptions,
 } from './reticulum-chat';
+import {
+  registerReticulumChatE2eIpc,
+  reticulumChatGroupKeyNoticeForRenderer,
+  reticulumChatKeysNeededForRenderer,
+} from './reticulum-chat-e2e-ipc';
 import { startCallManager, stopCallManager, getCallManager } from './call';
 import type { DmCallLinkControlPayload } from './call';
 import {
@@ -2944,7 +2950,9 @@ async function startReticulumManagers(): Promise<void> {
     {
       signLocalFields: signReticulumChatControlFields,
       validateGroupMember: validateQortalGroupMember,
+      validateGroupMembers: validateQortalGroupMembers,
       validateGroupAdmin: validateQortalGroupAdmin,
+      validateGroupJoinRequest: validateQortalGroupJoinRequest,
       getVerifiedReticulumPeers: () =>
         getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
       getAccountEndpointLeases: () =>
@@ -4096,6 +4104,114 @@ async function validateQortalGroupMember(
   }
 }
 
+/**
+ * Core's membership answer for many accounts in one question (the same one
+ * `validateQortalGroupMember` asks for one): true for a member, false for
+ * anyone else it was asked about; null when Core couldn't be asked.
+ */
+async function validateQortalGroupMembers(
+  groupId: number,
+  addresses: string[]
+): Promise<Map<string, boolean> | null> {
+  if (!Number.isInteger(groupId) || groupId <= 0) return null;
+  const normalizedAddresses = [
+    ...new Set(
+      (Array.isArray(addresses) ? addresses : [])
+        .map((address) => (typeof address === 'string' ? address.trim() : ''))
+        .filter(Boolean)
+    ),
+  ];
+  if (normalizedAddresses.length === 0) return new Map();
+  const main = myCapacitorApp.getMainWindow();
+  if (!main || main.isDestroyed()) return null;
+  const payloadJson = JSON.stringify({
+    groupId,
+    addresses: normalizedAddresses,
+  });
+  try {
+    const rows = await main.webContents.executeJavaScript(
+      `(async () => {
+        const payload = ${payloadJson};
+        const rows = await window.sendMessage(
+          'validateGroupMembers',
+          { groupId: payload.groupId, addresses: payload.addresses },
+          10000
+        ).catch(() => '__RETICULUM_VALIDATION_UNAVAILABLE__');
+        if (rows === '__RETICULUM_VALIDATION_UNAVAILABLE__' || !Array.isArray(rows)) {
+          return null;
+        }
+        return rows
+          .filter((item) => item && typeof item === 'object' && item.isMember === true)
+          .map((item) => item.address)
+          .filter((address) => typeof address === 'string');
+      })()`,
+      true
+    );
+    if (!Array.isArray(rows)) return null;
+    const members = new Set(rows);
+    return new Map(
+      normalizedAddresses.map((address) => [address, members.has(address)])
+    );
+  } catch (err) {
+    loggerWarn(
+      '[ReticulumChat] Selected-node group membership validation (batch) failed:',
+      err
+    );
+    return null;
+  }
+}
+
+/**
+ * Whether the selected Core lists an open join request from `address`.
+ *
+ * Asked through the wallet window, like membership, but with no public-node
+ * fallback: the answer decides whether an admin is shown someone's note, so it
+ * comes from the user's own Core or not at all (null).
+ */
+async function validateQortalGroupJoinRequest(
+  groupId: number,
+  address: string
+): Promise<boolean | null> {
+  const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+  if (!Number.isInteger(groupId) || groupId <= 0 || !normalizedAddress) {
+    return false;
+  }
+  const main = myCapacitorApp.getMainWindow();
+  if (!main || main.isDestroyed()) return null;
+  const payloadJson = JSON.stringify({
+    groupId,
+    address: normalizedAddress,
+  });
+  try {
+    const result = await main.webContents.executeJavaScript(
+      `(async () => {
+        const payload = ${payloadJson};
+        const rows = await window.sendMessage(
+          'validateGroupJoinRequests',
+          { groupId: payload.groupId, addresses: [payload.address] },
+          10000
+        ).catch(() => '__RETICULUM_VALIDATION_UNAVAILABLE__');
+        if (rows === '__RETICULUM_VALIDATION_UNAVAILABLE__' || !Array.isArray(rows)) {
+          return null;
+        }
+        return rows.some((item) =>
+          item &&
+          typeof item === 'object' &&
+          item.address === payload.address &&
+          item.isJoiner === true
+        );
+      })()`,
+      true
+    );
+    if (result === true) return true;
+    if (result === false) return false;
+    return null;
+  } catch (err) {
+    loggerWarn('[ReticulumChat] Join request validation failed:', err);
+    return null;
+  }
+}
+
 type PendingGroupAdminValidation = {
   address: string;
   resolve: (isAdmin: boolean) => void;
@@ -4608,8 +4724,13 @@ const reticulumDirectTypingSubscribers = new Set<Electron.WebContents>();
 const reticulumDirectSummarySubscribers = new Set<Electron.WebContents>();
 const reticulumChatResourceSubscribers = new Set<Electron.WebContents>();
 const reticulumChatSilenceSubscribers = new Set<Electron.WebContents>();
+const reticulumChatKeysNeededSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
+const reticulumChatGroupKeyNoticeSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumCalendarSubscribers = new Set<Electron.WebContents>();
 const reticulumCalendarReminderSubscribers = new Set<Electron.WebContents>();
+const reticulumGroupAccessRequestSubscribers = new Set<Electron.WebContents>();
 const pendingReticulumCalendarReminders: Array<{
   payload: unknown;
   queuedAt: number;
@@ -4794,6 +4915,35 @@ export function attachReticulumChatListeners(
     )
   );
 
+  // Main asks Hub's window for keys it lacks; never for the admin key list of
+  // a group the account doesn't admin.
+  manager.on('keysNeeded', (payload: unknown) => {
+    const need = reticulumChatKeysNeededForRenderer(payload, manager);
+    if (!need) return;
+    for (const wc of reticulumChatKeysNeededSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:keysNeeded', need) === 'destroyed'
+      ) {
+        reticulumChatKeysNeededSubscription.drop(wc);
+      }
+    }
+  });
+
+  // Key notices main checked go to Hub's window only; an admin-key notice
+  // only while the account admins that group.
+  manager.on('groupKeyNotice', (payload: unknown) => {
+    const notice = reticulumChatGroupKeyNoticeForRenderer(payload, manager);
+    if (!notice) return;
+    for (const wc of reticulumChatGroupKeyNoticeSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:groupKeyNotice', notice) ===
+        'destroyed'
+      ) {
+        reticulumChatGroupKeyNoticeSubscription.drop(wc);
+      }
+    }
+  });
+
   manager.on('calendarChanged', (payload: unknown) =>
     broadcastToSet(
       reticulumCalendarSubscribers,
@@ -4803,6 +4953,14 @@ export function attachReticulumChatListeners(
   );
 
   manager.on('calendarReminderDue', deliverReticulumCalendarReminder);
+
+  manager.on('groupAccessRequest', (payload: unknown) =>
+    broadcastToSet(
+      reticulumGroupAccessRequestSubscribers,
+      'reticulumChat:groupAccessRequest',
+      payload
+    )
+  );
 }
 
 ipcMain.handle('reticulumChat:isEnabled', async () => {
@@ -4815,6 +4973,9 @@ ipcMain.handle('reticulumChat:getReadinessStatus', () =>
 );
 
 let reticulumLocalAccountLifecycleGeneration = 0;
+// The generation an account was last registered in (setLocalDmAddresses);
+// Q-Chat keys are taken only while it is the current one.
+let reticulumE2eKeysAccountGeneration: number | null = null;
 
 ipcMain.handle(
   'reticulumChat:setLocalGroupMemberships',
@@ -4919,11 +5080,16 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     if (!isReticulumChatEffectivelyEnabled(settings)) {
+      reticulumE2eKeysAccountGeneration = null;
       manager.setLocalDmAddresses([]);
       if (normalizedAddresses.length === 0) return { success: true };
       return { success: false, error: 'Reticulum chat is disabled' };
     }
     manager.setLocalDmAddresses(normalizedAddresses);
+    reticulumE2eKeysAccountGeneration =
+      normalizedAddresses.length > 0
+        ? reticulumLocalAccountLifecycleGeneration
+        : null;
     return { success: true };
   }
 );
@@ -4947,6 +5113,81 @@ ipcMain.handle('reticulumChat:clearLocalAccountState', async (event) => {
   const manager = getReticulumChatManager();
   if (manager) await manager.clearLocalAccountState();
   return { success: true };
+});
+
+// Whether a DM conversation encrypts, and the peer's streams' readiness
+// (docs/qchat-encryption.md, "Encrypted DMs"). Hub's own window only.
+ipcMain.handle(
+  'reticulumChat:getDirectE2eState',
+  async (event, localAddress: unknown, peerAddress: unknown) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    const manager = getReticulumChatManager();
+    if (!manager) {
+      return { success: false, error: 'Reticulum chat manager is not running' };
+    }
+    const state = manager.getDirectE2eState(
+      String(localAddress ?? ''),
+      String(peerAddress ?? '')
+    );
+    if (!state) return { success: false, error: 'not_local_account' };
+    return { success: true, ...state };
+  }
+);
+
+// Hub's lock state, from its own window. While locked, main holds no Q-Chat
+// keys or opened text and takes none (docs/qchat-encryption.md).
+ipcMain.handle('reticulumChat:setLocked', async (event, locked: unknown) => {
+  validateQAppReticulumIpcSender(event);
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+  if (typeof locked !== 'boolean') {
+    return { success: false, error: 'locked must be a boolean' };
+  }
+  getReticulumChatManager()?.setLocked(locked);
+  return { success: true };
+});
+
+// Q-Chat keys and the group marker, from Hub's own window, main frame only
+// (docs/qchat-encryption.md, "How a Hub gets its keys").
+function assertHubMainFrameReticulumIpc(event: unknown): void {
+  const ipcEvent = event as Electron.IpcMainInvokeEvent;
+  validateQAppReticulumIpcSender(ipcEvent);
+  if (ipcEvent.senderFrame !== ipcEvent.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+}
+
+registerReticulumChatE2eIpc(ipcMain, {
+  assertHubMainFrame: assertHubMainFrameReticulumIpc,
+  getManager: () => getReticulumChatManager(),
+  accountGeneration: () => reticulumLocalAccountLifecycleGeneration,
+  registeredAccountGeneration: () => reticulumE2eKeysAccountGeneration,
+  isChatEnabled: async () =>
+    isReticulumChatEffectivelyEnabled(await readAppSettings()),
+});
+
+ipcMain.on('reticulumChat:keysNeeded:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatKeysNeededSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:keysNeeded:unsubscribe', (event) => {
+  reticulumChatKeysNeededSubscription.unsubscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatGroupKeyNoticeSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:unsubscribe', (event) => {
+  reticulumChatGroupKeyNoticeSubscription.unsubscribe(event.sender);
 });
 
 ipcMain.handle(
@@ -5556,6 +5797,42 @@ ipcMain.handle(
       authorStreamId,
       authorSeq
     );
+  }
+);
+
+ipcMain.handle(
+  'reticulumChat:sendGroupAccessPing',
+  async (
+    _event,
+    groupId: unknown,
+    reason: unknown,
+    targetAddresses: unknown
+  ): Promise<ReticulumChatGroupAccessPingResult> => {
+    const settings = await readAppSettings();
+    if (!isReticulumChatEffectivelyEnabled(settings)) {
+      return { ok: false, reason: 'not-ready' };
+    }
+    const manager = getReticulumChatManager();
+    if (!manager) return { ok: false, reason: 'not-ready' };
+    if (
+      typeof groupId !== 'number' ||
+      (reason !== 'j' && reason !== 'r') ||
+      !Array.isArray(targetAddresses)
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
+    try {
+      return await manager.sendGroupAccessPing(
+        groupId,
+        reason,
+        targetAddresses.filter(
+          (address): address is string => typeof address === 'string'
+        )
+      );
+    } catch (err) {
+      loggerWarn('[ReticulumChat] Group access note failed:', err);
+      return { ok: false, reason: 'unsent' };
+    }
   }
 );
 
@@ -7265,6 +7542,12 @@ ipcMain.on('reticulumChat:calendarReminderDue:subscribe', (event) => {
 });
 ipcMain.on('reticulumChat:calendarReminderDue:unsubscribe', (event) => {
   reticulumCalendarReminderSubscribers.delete(event.sender);
+});
+ipcMain.on('reticulumChat:groupAccessRequest:subscribe', (event) => {
+  reticulumGroupAccessRequestSubscribers.add(event.sender);
+});
+ipcMain.on('reticulumChat:groupAccessRequest:unsubscribe', (event) => {
+  reticulumGroupAccessRequestSubscribers.delete(event.sender);
 });
 
 /**

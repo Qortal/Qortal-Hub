@@ -45,19 +45,54 @@ export const REQUIRED_BRIDGE_SURFACE = [
 ];
 
 /**
+ * Resource requests the reader starts: it opens the link with the signed
+ * request in `authMessage`, and the provider registers the bytes under the
+ * reader's transfer id only then (the real bridge calls the provider
+ * manager's `authorizeResource`). Every one of these is matched by that id.
+ * Only history pages were modelled at first, so a second event from one
+ * author (fetched by a linked event request after its notice) and an
+ * author's manifest never arrived over this transport.
+ */
+const REQUESTER_INITIATED_AUTH_TYPES = new Set([
+  'RETICULUM_CHAT_HISTORY_PAGE_REQUEST',
+  'RETICULUM_CHAT_LINKED_EVENT_REQUEST',
+  'RETICULUM_CHAT_AUTHOR_MANIFEST_REQUEST',
+  'RETICULUM_CHAT_LINKED_AUTHOR_RANGE_REQUEST',
+  'RETICULUM_CHAT_DM_PAGE_REQUEST',
+  'RETICULUM_QORTAL_LAND_CHAT_REQUEST',
+]);
+
+/**
+ * By default every Hub is every other Hub's overlay neighbour. A scenario
+ * that needs a path through relays declares links with `link(a, b)`: from
+ * then on a fanout reaches only a Hub's linked neighbours. A send to one
+ * destination still reaches any Hub, as Reticulum routes it whatever the
+ * overlay looks like (that is how account leases reach a Hub behind an older
+ * relay).
+ *
+ * `register(identity, { dropsKinds })` makes a Hub that drops wire kinds it
+ * doesn't know before its manager sees them, as Hubs on 3.0.x do with kinds
+ * added later: they neither handle nor forward them.
+ *
  * @returns {{
- *   register(identity: object): object,
+ *   register(identity: object, options?: { dropsKinds?: string[] }): object,
+ *   link(a: object, b: object): void,
  *   bridgeFor(identity: object): object,
  *   route(peerHash: string, wire: unknown): void,
  *   deliverTo(identity: object, wire: unknown): void,
  *   resources: Map<string, object>,
- *   stats: { sent: number, delivered: number, unknownPeer: number },
+ *   stats: { sent: number, delivered: number, unknownPeer: number, dropped: number },
+ *   received: Array<{ to: string, from: string, kind: string, dropped: boolean }>,
  * }}
  */
 export function createRouter() {
-  /** @type {Map<string, { identity: object, bus: EventEmitter }>} */
+  /** @type {Map<string, { identity: object, bus: EventEmitter, dropsKinds: Set<string> }>} */
   const peers = new Map();
   const resources = new Map();
+  /** Overlay links, presence hash -> linked presence hashes; none = all. */
+  const links = new Map();
+  /** Every wire handed to a Hub, in order (kind only). */
+  const received = [];
   const stats = {
     sent: 0,
     delivered: 0,
@@ -65,7 +100,15 @@ export function createRouter() {
     resourceOffers: 0,
     resourceReceived: 0,
     historyPageRequests: 0,
+    requesterInitiated: 0,
+    dropped: 0,
   };
+
+  /** Whether `a` reaches `b` by fanout (overlay neighbours). */
+  function isNeighbour(a, b) {
+    if (links.size === 0) return true;
+    return links.get(a)?.has(b) === true;
+  }
 
   /**
    * Deliver a wire to `target`, attributed to `sender`.
@@ -78,6 +121,18 @@ export function createRouter() {
   function emitTo(target, wire, sender = target) {
     const entry = peers.get(target.presence);
     if (!entry) return;
+    const kind = String(wire?.k ?? '');
+    const dropped = entry.dropsKinds.has(kind);
+    received.push({
+      to: target.presence,
+      from: sender.presence,
+      kind,
+      dropped,
+    });
+    if (dropped) {
+      stats.dropped += 1;
+      return;
+    }
     setImmediate(() => {
       entry.bus.emit(
         'reticulum-chat-message',
@@ -149,6 +204,7 @@ export function createRouter() {
       let delivered = 0;
       for (const [hash, target] of peers) {
         if (hash === identity.presence || excluded.has(hash)) continue;
+        if (!isNeighbour(identity.presence, hash)) continue;
         for (const wire of wires ?? []) {
           stats.delivered += 1;
           emitTo(target.identity, wire, identity);
@@ -187,11 +243,12 @@ export function createRouter() {
      * `savePath`. Copy the bytes there and report `received`, which is what the
      * real bridge emits once the transfer completes.
      *
-     * Both sides choose their own random `transferId`, so ids do NOT match
-     * across peers. What does match is the content identity: the reader sends
-     * `authMessage` describing the event it wants, and the provider registered
-     * `metadata.eventId`. Correlate on that, and fall back to the id only when
-     * the message carries no identity at all (provider-side authorization).
+     * The resource is looked up by `transferId` first. A reader may open an
+     * offered resource under an id of its own, so the fallback is the content
+     * identity: the reader sends `authMessage` describing the event it wants,
+     * and the provider registered `metadata.eventId`. A history page is the
+     * exception: the provider registers it under the reader's id
+     * (`authorizeResource` below), so it is matched by that id only.
      */
     bus.acceptReticulumChatResourceDetailed = async (payload) => {
       const transferId = String(payload?.transferId || '');
@@ -212,8 +269,12 @@ export function createRouter() {
       // wire kind here was silently ignored, so the provider never registered
       // anything and every page request failed `unknown-resource`.
       const authType = String(payload?.authMessage?.type || '');
-      if (authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST') {
-        stats.historyPageRequests += 1;
+      const pageRequest = REQUESTER_INITIATED_AUTH_TYPES.has(authType);
+      if (pageRequest) {
+        stats.requesterInitiated += 1;
+        if (authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST') {
+          stats.historyPageRequests += 1;
+        }
         const providerManager = managersByPresence.get(
           String(payload?.peerPresenceHash || '').toLowerCase()
         );
@@ -238,10 +299,22 @@ export function createRouter() {
       // can land after `authorizeResource` resolves. Poll rather than sampling
       // once — a single check reported `unknown-resource` even though the
       // provider had already logged the page as authorized.
+      //
+      // A page is registered under the reader's own transfer id, so it is
+      // matched by that id only. Matching it by type and group instead handed
+      // the reader an earlier page whose file the provider had already
+      // released, whenever the new page wasn't registered yet.
       const findResource = () => {
         const direct = resources.get(transferId);
         if (direct) return direct;
+        if (pageRequest) return null;
         for (const candidate of resources.values()) {
+          if (
+            candidate.from !== provider.identity.presence ||
+            candidate.status !== 'offered'
+          ) {
+            continue;
+          }
           if (
             wantedLogicalType &&
             candidate.metadata?.logicalResourceType !== wantedLogicalType
@@ -283,6 +356,7 @@ export function createRouter() {
         const size = existsSync(savePath)
           ? readFileSync(savePath).byteLength
           : 0;
+        resource.status = 'transferred';
         const received = {
           transferId,
           status: 'received',
@@ -336,12 +410,29 @@ export function createRouter() {
   return {
     resources,
     stats,
+    received,
 
-    register(identity) {
+    register(identity, options = {}) {
       const bus = makeBridge(identity);
       bridges.set(identity.presence, bus);
-      peers.set(identity.presence, { identity, bus });
+      peers.set(identity.presence, {
+        identity,
+        bus,
+        dropsKinds: new Set(options.dropsKinds ?? []),
+      });
       return bus;
+    },
+
+    /** Make `a` and `b` overlay neighbours (see createRouter). */
+    link(a, b) {
+      for (const [from, to] of [
+        [a.presence, b.presence],
+        [b.presence, a.presence],
+      ]) {
+        const set = links.get(from) ?? new Set();
+        set.add(to);
+        links.set(from, set);
+      }
     },
 
     /**

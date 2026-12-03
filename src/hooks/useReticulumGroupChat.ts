@@ -6,6 +6,8 @@ import {
   useState,
 } from 'react';
 import { getPrimaryNamesForAddresses } from '../components/Group/groupApi';
+import { reticulumPayloadFieldsChanged } from '../utils/reticulumOpenedPayload';
+import { isE2eEnvelope } from '../../electron/src/reticulum-e2e';
 
 const RETICULUM_CHAT_EVENT_BATCH_MS = 400;
 const RETICULUM_CHAT_INITIAL_HISTORY_LIMIT = 200;
@@ -21,6 +23,8 @@ type ReticulumChatHookEvent = {
   senderName?: unknown;
   authorPrimaryName?: unknown;
   expiresAt?: number | null;
+  openedPayload?: string;
+  payloadState?: string;
   [key: string]: unknown;
 };
 
@@ -158,8 +162,16 @@ const mergeReticulumEvents = (
       const authorizationChanged =
         existing.privilegedMentionAuthorized !==
         event.privilegedMentionAuthorized;
-      if (authorizationChanged) {
-        next[existingIndex] = { ...existing, ...event };
+      // A message opened after its key arrived (or no longer readable after
+      // the keys were dropped) comes again with its new payload fields.
+      const payloadChanged = reticulumPayloadFieldsChanged(existing, event);
+      if (authorizationChanged || payloadChanged) {
+        next[existingIndex] = {
+          ...existing,
+          ...event,
+          openedPayload: event.openedPayload,
+          payloadState: event.payloadState,
+        };
         changed = true;
       }
       continue;
@@ -366,7 +378,13 @@ export function useReticulumGroupChat(
           return item;
         }
         changed = true;
-        return replacement;
+        // The list may hold a newer copy of the event than the one enriched
+        // (opened since its key arrived): keep that copy's payload fields.
+        return {
+          ...replacement,
+          openedPayload: current.openedPayload,
+          payloadState: current.payloadState,
+        };
       });
       if (!changed || activeChatKeyRef.current !== expectedChatKey) return;
       eventsRef.current = next;
@@ -771,7 +789,12 @@ export function useReticulumGroupChat(
   ]);
 
   const publishEvent = useCallback(
-    async (event: unknown) => {
+    /**
+     * Publishes a signed event. `local.openedPayload`, the payload before
+     * sealing, goes only onto the sender's own copy in the chat (as main's
+     * copies carry it), never to main: main opens its stored copy itself.
+     */
+    async (event: unknown, local?: { openedPayload?: string }) => {
       if (!enabled || validGroupId == null) {
         return { success: false, error: 'Reticulum chat is disabled' };
       }
@@ -782,7 +805,16 @@ export function useReticulumGroupChat(
       };
       if (activeChatKeyRef.current !== expectedChatKey) return result;
       if (result?.success) {
-        const chatEvent = event as ReticulumChatHookEvent;
+        const signedEvent = event as ReticulumChatHookEvent;
+        const chatEvent: ReticulumChatHookEvent =
+          typeof local?.openedPayload === 'string' &&
+          isE2eEnvelope(signedEvent?.encryptedPayload)
+            ? {
+                ...signedEvent,
+                openedPayload: local.openedPayload,
+                payloadState: 'opened',
+              }
+            : signedEvent;
         if (
           Number(chatEvent?.groupId) === validGroupId &&
           ((typeof chatEvent?.channelId === 'string' &&

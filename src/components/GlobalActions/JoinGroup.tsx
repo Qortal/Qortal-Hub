@@ -29,6 +29,7 @@ import {
 } from '../../atoms/global';
 import { appLockedAtom } from '../../atoms/presence';
 import { useTranslation } from 'react-i18next';
+import { JoinRequestNotifyAdmins } from '../Group/NotifyAdminsButton';
 
 /** Hub's task records of a join: being sent, or sent (done once confirmed). */
 const JOIN_RECORDS = ['joining-group', 'joined-group', 'joined-group-request'];
@@ -503,6 +504,14 @@ export const JoinGroup = () => {
                 })}
               </Typography>
             )}
+            {!isInGroup &&
+              groupInfo?.isOpen === false &&
+              Number(groupInfo?.groupId) > 0 && (
+                <JoinRequestNotifyAdmins
+                  groupId={Number(groupInfo.groupId)}
+                  groupName={groupInfo?.groupName ?? ''}
+                />
+              )}
           </Box>
         </DialogContent>
 

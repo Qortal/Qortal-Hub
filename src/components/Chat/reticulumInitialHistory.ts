@@ -21,6 +21,13 @@ type BuildReticulumInitialHistoryOptions = {
 export const reticulumHistoryItemSpecialId = (item: ReticulumHistoryChatItem) =>
   item?.specialId || item?.decryptedData?.specialId;
 
+const RETICULUM_EDIT_PAYLOAD_STATES = new Set([
+  'plain',
+  'opened',
+  'waiting_key',
+  'unreadable',
+]);
+
 export const buildReticulumEditReference = (
   item: ReticulumHistoryChatItem
 ): ReticulumHistoryChatItem =>
@@ -41,6 +48,16 @@ export const buildReticulumEditReference = (
     eventType: item.eventType,
     repliedTo: item.repliedTo,
     reticulumChat: item.reticulumChat,
+    // The edit's own payload state and "Not encrypted" mark, as the chat set
+    // them from the verified event (a payload can't set either): the mark
+    // shown with an edit follows that edit, and the chat keeps it in step
+    // with the group's state (docs/qchat-encryption.md).
+    ...(RETICULUM_EDIT_PAYLOAD_STATES.has(item.reticulumPayloadState)
+      ? { reticulumPayloadState: item.reticulumPayloadState }
+      : {}),
+    ...(typeof item.isNotEncrypted === 'boolean'
+      ? { isNotEncrypted: item.isNotEncrypted }
+      : {}),
     directMentionAuthorized: item.directMentionAuthorized === true,
     privilegedMentionAuthorized: item.privilegedMentionAuthorized === true,
   });
@@ -71,6 +88,17 @@ export const reticulumHistoryEnvelopeNeedsRefresh = (
     ((senderName && current.senderName !== senderName) ||
       current.privilegedMentionAuthorized !== privilegedMentionAuthorized)
   );
+
+/**
+ * Whether an event already applied must be converted again because what can
+ * be read from its payload changed: an envelope that opened once its key
+ * arrived, or one that can't be read any more. `appliedState` is the payload
+ * state the event had when it was applied (undefined: not recorded).
+ */
+export const reticulumPayloadStateNeedsRefresh = (
+  appliedState: string | undefined,
+  currentState: string
+) => appliedState !== undefined && appliedState !== currentState;
 
 /**
  * Applies an ordered, already-converted Reticulum history batch in memory.
@@ -204,6 +232,15 @@ export const buildReticulumInitialHistoryState = (
     if (existingIndex !== undefined) {
       const existingMessage = messages[existingIndex];
       if (!existingMessage) continue;
+      // A message shown as waiting for its key takes its content once it
+      // opens (and the other way round), in the same place.
+      if (
+        (existingMessage.reticulumPayloadState ?? 'plain') !==
+        (nextItem.reticulumPayloadState ?? 'plain')
+      ) {
+        messages[existingIndex] = nextItem;
+        continue;
+      }
       let updatedMessage = existingMessage;
       if (
         existingMessage.privilegedMentionAuthorized !==

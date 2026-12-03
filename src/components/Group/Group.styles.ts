@@ -49,19 +49,6 @@ export const InnerChatBox = styled(Box)({
   position: 'relative',
 });
 
-export const AdminRowBox = styled(Box)(({ theme }) => ({
-  alignItems: 'center',
-  borderRadius: theme.shape.borderRadius,
-  display: 'flex',
-  gap: theme.spacing(2),
-  justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  transition: 'background-color 0.2s ease',
-  '&:hover': {
-    backgroundColor: theme.palette.action.hover,
-  },
-}));
-
 export const ChatContentBox = styled(Box)({
   display: 'flex',
   flexDirection: 'column',
@@ -155,18 +142,4 @@ export const GroupRightSidebar = styled(AuthenticatedContainerInnerRight, {
   width: '31px',
   padding: '5px',
   display: hide ? 'none' : 'flex',
-}));
-
-export const NotPartAdminListBox = styled(Box)(({ theme }) => ({
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: theme.shape.borderRadius * 2,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: theme.spacing(0.5),
-  maxHeight: 'min(420px, calc(100vh - 340px))',
-  maxWidth: 420,
-  minHeight: 0,
-  overflowX: 'hidden',
-  overflowY: 'auto',
-  width: '100%',
 }));

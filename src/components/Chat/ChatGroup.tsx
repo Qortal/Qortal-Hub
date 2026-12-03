@@ -20,6 +20,7 @@ import {
   userInfoAtom,
   balanceAtom,
   blockedAddressesAtom,
+  groupsPropertiesAtom,
   groupQManagerPopupSizeAtom,
   reticulumChatTextScaleAtom,
   reticulumLegacyThreadsEnabledAtom,
@@ -205,9 +206,14 @@ import {
   isSameReticulumEditReference,
   reticulumHistoryEnvelopeNeedsRefresh,
   reticulumHistoryItemSpecialId,
+  reticulumPayloadStateNeedsRefresh,
 } from './reticulumInitialHistory';
 import { normalizeReticulumChatHtmlContent } from './reticulumMessageHtml';
 import { mergeReticulumPayloadWithVerifiedEnvelope } from '../../utils/reticulumEventEnvelope';
+import {
+  reticulumGroupPayloadText,
+  reticulumPayloadState,
+} from '../../utils/reticulumOpenedPayload';
 import {
   buildReticulumMessageExpiryPayload,
   formatReticulumExpiryDuration,
@@ -217,6 +223,48 @@ import {
   saveReticulumMessageExpiryPreference,
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
+import { appLockedAtom, isHubLocked } from '../../atoms/presence';
+import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
+import { qchatE2eGroupSend } from '../../constants/featureFlags';
+import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
+import { subscribeGroupSendingKeys } from '../../lib/reticulum/e2eGroupKeys';
+import {
+  decideGroupSend,
+  groupEncrypts,
+  type GroupSendScope,
+} from './groupE2eSendPolicy';
+import {
+  groupEnvelopeScopeOf,
+  groupEventScope,
+  isGroupSystemChannel,
+} from './groupE2eScope';
+import {
+  buildGroupEventPayload,
+  type GroupEventPayloadSource,
+  groupComposerE2eState,
+  groupEnvelopeExpiry,
+  groupPayloadSentBytes,
+  groupWelcomeMayGo,
+  isGroupSendWaitError,
+  payloadExpiryDurationMs,
+  previewGroupSend,
+  resolveGroupSendPlan,
+  zeroGroupSendPlan,
+} from './groupE2eSend';
+import { useGroupKeyUpdateNoticeSender } from './useGroupKeyUpdateNoticeSender';
+import { AdminsOnlyBadge } from './AdminsOnlyBadge';
+import { GroupE2eComposerNotice } from './GroupE2eComposerNotice';
+import { GroupE2eHeaderStatus } from './GroupE2eHeaderStatus';
+import { GroupE2eNotCoveredPanel } from './GroupE2eNotCoveredPanel';
+import { GroupNoLongerMemberNotice } from './GroupNoLongerMemberNotice';
+import {
+  canCreateAdminKey,
+  threadReplyE2eState,
+  useHasRegisteredName,
+} from './groupE2eUi';
+import { useNoLongerGroupMember } from './groupMembership';
+import { qortalLandGroupIsPrivate } from '../QortalLand/useQortalLandGroupSend';
+import { GroupKeyPublishButton } from '../Group/GroupKeyPublishButton';
 
 type PendingReticulumResourceFile = {
   filePath?: string;
@@ -269,6 +317,8 @@ type ReticulumSearchResult = {
     timestamp?: number;
     eventType?: string;
     encryptedPayload?: string;
+    openedPayload?: string;
+    payloadState?: string;
   };
   snippet?: string;
   cursor?: ReticulumSearchCursor;
@@ -409,7 +459,9 @@ function reticulumAttachmentNamesFromRecord(record: unknown): string[] {
   ];
 }
 
-function reticulumAttachmentNamesFromPayload(payload?: string): string[] {
+function reticulumAttachmentNamesFromPayload(
+  payload?: string | null
+): string[] {
   if (!payload) return [];
   try {
     return reticulumAttachmentNamesFromRecord(JSON.parse(payload));
@@ -474,6 +526,12 @@ const uid = new ShortUniqueId({ length: 5 });
 const uidImages = new ShortUniqueId({ length: 12 });
 const RETICULUM_ACTIVE_BLUE = '#2563eb';
 const RETICULUM_ACTIVE_BLUE_HOVER = '#1e40af';
+/**
+ * The message editor's narrowest width in the composer row: anything wider
+ * beside it (the send controls, "Admins only", a key button) wraps onto a
+ * line of its own. Never wider than the row itself.
+ */
+const RETICULUM_COMPOSER_EDITOR_MIN_WIDTH = 'min(100%, 240px)';
 const Q_MANAGER_DEFAULT_WIDTH = 600;
 const Q_MANAGER_DEFAULT_HEIGHT = 720;
 const Q_MANAGER_MIN_WIDTH = 540;
@@ -824,19 +882,11 @@ const sha256Hex = async (value: string) => {
     .join('');
 };
 
+// The plain mention hash. Sealed events key theirs per event
+// (groupE2eSend.buildGroupEventPayload), so a hash names nobody without the
+// group key.
 const mentionAddressHash = (address: string) =>
   sha256Hex(`reticulum-chat-mention:${address.trim()}`);
-
-const buildMentionAddressHashes = async (addresses: string[]) => [
-  ...new Set(
-    await Promise.all(
-      addresses
-        .map((address) => address.trim())
-        .filter(Boolean)
-        .map((address) => mentionAddressHash(address))
-    )
-  ),
-];
 
 type ReticulumSortableChannelButtonProps = {
   channel: ReticulumGroupChannel;
@@ -1016,6 +1066,10 @@ function ReticulumSortableChannelButton({
           ml: 1,
         }}
       >
+        {channel.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS &&
+          !isReticulumSystemChannelId(channel.channelId) && (
+            <AdminsOnlyBadge variant="channel" />
+          )}
         {hasUnreadMention && !hideMuted && (
           <Tooltip
             title={
@@ -1414,6 +1468,11 @@ export const ChatGroup = ({
   reticulumCalendarTarget = null,
   onReticulumCalendarOpenChange,
   isGroupOwner = false,
+  // The private group's key state from Group's key loader (null for a
+  // public group): read by the encrypted-chat states.
+  groupKeyState = null,
+  // Loads the selected group's key lists again (the composer's Retry).
+  onRetryGroupKeys = undefined,
 }) => {
   const userInfo = useAtomValue(userInfoAtom);
   const balance = useAtomValue(balanceAtom);
@@ -1865,6 +1924,11 @@ export const ChatGroup = ({
   const handleUpdateRef = useRef(null);
   const iframeRef = useRef(null);
   const appliedReticulumEventIdsRef = useRef<Set<string>>(new Set());
+  // The payload state each applied event had, so one that opens later (or
+  // can't be read any more) is converted again.
+  const appliedReticulumPayloadStatesRef = useRef<Map<string, string>>(
+    new Map()
+  );
   const reticulumInitialHistoryBatchSequenceRef = useRef(0);
   const appliedReticulumChannelMetadataEventIdsRef = useRef<Set<string>>(
     new Set()
@@ -2504,6 +2568,327 @@ export const ChatGroup = ({
       : selectedReticulumChannelId === QORTAL_LAND_RETICULUM_CHANNEL_ID
         ? TIME_DAYS_1_IN_MILLISECONDS
         : undefined);
+
+  // --- End-to-end encrypted sending (docs/qchat-encryption.md) ---
+  // The group key state comes from Group's key loader; the keys new events
+  // are sealed with come from the sending-key registry, which changes outside
+  // React, so its changes bump a revision.
+  const hubLocked = useAtomValue(appLockedAtom);
+  const [groupSendingKeysRevision, setGroupSendingKeysRevision] = useState(0);
+  useEffect(
+    () =>
+      subscribeGroupSendingKeys(() => {
+        setGroupSendingKeysRevision((revision) => revision + 1);
+      }),
+    []
+  );
+  // The composer's "Admins only" mark: offered to admins, in a group that
+  // encrypts, for new messages. It stays on until turned off: while the admin
+  // key can't seal (a newer key on its way, Hub locked, keys reloading, no
+  // admin key) the message waits, never sent to everyone instead. It belongs
+  // to the draft, which is kept when the channel or group changes, so it is
+  // cleared there only when the composer holds no draft (in a group that
+  // doesn't encrypt, Send is refused while it is on); and a reply to an
+  // admins-only message, whose target belongs to the channel left, carries
+  // its scope over as the mark.
+  const [reticulumAdminsOnlyMessage, setReticulumAdminsOnlyMessage] =
+    useState(false);
+  useEffect(() => {
+    const editor = editorRef.current;
+    const hasDraft =
+      (!!editor &&
+        (editor.isEmpty === false || !!editor.getText?.()?.trim())) ||
+      chatImagesToSave.length > 0 ||
+      pendingReticulumFiles.length > 0;
+    if (!hasDraft) {
+      setReticulumAdminsOnlyMessage(false);
+    } else if (groupEnvelopeScopeOf(replyMessage?.e2eScope) === 'a') {
+      setReticulumAdminsOnlyMessage(true);
+    }
+  }, [selectedGroup, selectedReticulumChannelId]);
+  // The latest send inputs, for sends that wait for a newer key and decide
+  // again (a publish callback holds the values of its own render).
+  const groupSendInputsRef = useRef({
+    account: myAddress,
+    groupId: Number(selectedGroup),
+    isPrivate: isPrivate as boolean | null,
+    keyState: groupKeyState,
+  });
+  useEffect(() => {
+    groupSendInputsRef.current = {
+      account: myAddress,
+      groupId: Number(selectedGroup),
+      isPrivate,
+      keyState: groupKeyState,
+    };
+  }, [groupKeyState, isPrivate, myAddress, selectedGroup]);
+  const decideGroupSendNow = useCallback(
+    (groupId: number, wantScope: GroupSendScope) => {
+      const inputs = groupSendInputsRef.current;
+      // The state on hand belongs to another account (switched while this
+      // send waited): nothing to decide with, so it waits.
+      if (inputs.account !== myAddress) {
+        return { mode: 'wait' as const, reason: 'checking' as const };
+      }
+      // A send queued or waiting in a group the chat has left since decides
+      // with that group's own state, read where Group reads the selected
+      // group's: it goes to its group as before, or waits there, never
+      // refused because another group is open now.
+      let { isPrivate, keyState } = inputs;
+      if (inputs.groupId !== groupId) {
+        isPrivate = qortalLandGroupIsPrivate(
+          groupId,
+          jotaiStore.get(groupsPropertiesAtom)
+        );
+        const keyStates = jotaiStore.get(groupE2eKeyStatesAtom);
+        keyState =
+          isPrivate !== false && keyStates?.account === myAddress
+            ? (keyStates.states?.[String(groupId)] ?? null)
+            : null;
+      }
+      return decideGroupSend({
+        sendSwitchOn: qchatE2eGroupSend,
+        isPrivate,
+        keyState,
+        wantScope,
+        account: myAddress,
+        groupId,
+        locked: isHubLocked(),
+        now: Date.now(),
+      });
+    },
+    [jotaiStore, myAddress]
+  );
+  // When a newer key's wait ends, the previews change by the clock alone.
+  const [groupSendClock, setGroupSendClock] = useState(0);
+  const groupAwaitingKeyUntil = Math.max(
+    Number(groupKeyState?.g?.awaitingKey?.until) || 0,
+    Number(groupKeyState?.a?.awaitingKey?.until) || 0
+  );
+  useEffect(() => {
+    const delay = groupAwaitingKeyUntil - Date.now();
+    if (!(delay > 0)) return;
+    const timer = setTimeout(
+      () => setGroupSendClock((tick) => tick + 1),
+      Math.min(delay + 50, 2 ** 31 - 1)
+    );
+    return () => clearTimeout(timer);
+  }, [groupAwaitingKeyUntil]);
+  const groupE2eEncrypts = useMemo(
+    () =>
+      groupEncrypts({
+        sendSwitchOn: qchatE2eGroupSend,
+        isPrivate,
+        keyState: groupKeyState,
+      }),
+    [groupKeyState, isPrivate]
+  );
+  // Chat items mark plain messages in a group that encrypts. Conversion reads
+  // the group's state from this ref; when the state changes (or items were
+  // converted while it did), the items already held are brought in step.
+  const groupE2eEncryptsRef = useRef<boolean | null>(groupE2eEncrypts);
+  useEffect(() => {
+    groupE2eEncryptsRef.current = groupE2eEncrypts;
+  }, [groupE2eEncrypts]);
+  useEffect(() => {
+    if (!reticulumChatEnabled) return;
+    const encrypts = groupE2eEncrypts === true;
+    const inStep = (item) => {
+      if (
+        !item ||
+        item.reticulumChat !== true ||
+        item.syntheticReticulumCalendarSystem === true
+      ) {
+        return item;
+      }
+      const notEncrypted = encrypts && item.reticulumPayloadState === 'plain';
+      return item.isNotEncrypted === notEncrypted
+        ? item
+        : { ...item, isNotEncrypted: notEncrypted };
+    };
+    if (messages.some((item) => inStep(item) !== item)) {
+      setMessages((current) => current.map(inStep));
+    }
+    if (
+      Object.values(chatReferences || {}).some(
+        (reference: any) =>
+          reference?.edit && inStep(reference.edit) !== reference.edit
+      )
+    ) {
+      setChatReferences((current) => {
+        const next = { ...current };
+        for (const [key, reference] of Object.entries(current || {})) {
+          const edit = (reference as any)?.edit;
+          if (edit && inStep(edit) !== edit) {
+            next[key] = { ...(reference as any), edit: inStep(edit) };
+          }
+        }
+        return next;
+      });
+    }
+  }, [chatReferences, groupE2eEncrypts, messages, reticulumChatEnabled]);
+  const reticulumComposerScope: GroupSendScope = groupEventScope({
+    eventType: onEditMessage ? 'edit' : 'message',
+    channelId: selectedReticulumChannelId,
+    channelReadMode: selectedReticulumChannel?.readMode,
+    // The mark alone: an account that stopped being an admin meanwhile
+    // waits or is refused (main takes admins-only events from admins only).
+    adminsOnly: !onEditMessage && reticulumAdminsOnlyMessage,
+    targetScope: groupEnvelopeScopeOf(
+      onEditMessage ? onEditMessage?.e2eScope : replyMessage?.e2eScope
+    ),
+  });
+  // What a send from the composer would do now, and whether an admins-only
+  // message could be sealed (no key copy is kept: previews zero theirs).
+  const groupSendPreviewFor = useCallback(
+    (wantScope: GroupSendScope) =>
+      previewGroupSend(
+        decideGroupSend({
+          sendSwitchOn: qchatE2eGroupSend,
+          isPrivate,
+          keyState: groupKeyState,
+          wantScope,
+          account: myAddress,
+          groupId: Number(selectedGroup),
+          locked: hubLocked,
+          now: Date.now(),
+        })
+      ),
+    // groupSendingKeysRevision and groupSendClock stand for the registry and
+    // the clock, which the callback reads without naming them.
+    [
+      groupKeyState,
+      groupSendClock,
+      groupSendingKeysRevision,
+      hubLocked,
+      isPrivate,
+      myAddress,
+      selectedGroup,
+    ]
+  );
+  // The selected channel's read mode isn't known while this group's channel
+  // list reloads (a group switch keeps the selection): the seal point waits
+  // there rather than seal with the group key, and so does the composer.
+  const reticulumSelectedChannelReadModeUnknown =
+    !isGroupSystemChannel(selectedReticulumChannelId) &&
+    !reticulumAllChannelsForSelectedGroup.some(
+      (channel) => channel.channelId === selectedReticulumChannelId
+    );
+  const reticulumComposerSendPreview = useMemo(() => {
+    if (!reticulumChatEnabled) return { mode: 'plain' } as const;
+    const preview = groupSendPreviewFor(reticulumComposerScope);
+    return reticulumComposerScope === 'g' &&
+      reticulumSelectedChannelReadModeUnknown &&
+      preview.mode !== 'plain'
+      ? ({ mode: 'wait', reason: 'checking' } as const)
+      : preview;
+  }, [
+    groupSendPreviewFor,
+    reticulumChatEnabled,
+    reticulumComposerScope,
+    reticulumSelectedChannelReadModeUnknown,
+  ]);
+  const reticulumAdminScopePreview = useMemo(
+    () =>
+      reticulumChatEnabled && isReticulumChannelAdmin
+        ? groupSendPreviewFor('a')
+        : ({ mode: 'plain' } as const),
+    [groupSendPreviewFor, isReticulumChannelAdmin, reticulumChatEnabled]
+  );
+  // What a send with the group key would do now: the header says when the
+  // group key list itself waits (not in the newest key, no key file found).
+  const reticulumGroupKeyPreview = useMemo(
+    () =>
+      reticulumChatEnabled
+        ? groupSendPreviewFor('g')
+        : ({ mode: 'plain' } as const),
+    [groupSendPreviewFor, reticulumChatEnabled]
+  );
+  // A key is published under a registered name: an admin without one is
+  // never offered to make the admin key (the composer notice says why).
+  const reticulumHasRegisteredName = useHasRegisteredName();
+  // The account left this group's list while its chat is open (a kick): main
+  // refuses sends and read marks there, so neither is offered.
+  const noLongerGroupMember = useNoLongerGroupMember(
+    Number(selectedGroup),
+    myAddress
+  );
+  const reticulumNoLongerMember = reticulumChatEnabled && noLongerGroupMember;
+  const reticulumComposerE2e = groupComposerE2eState({
+    sendSwitchOn: qchatE2eGroupSend,
+    reticulumChatEnabled,
+    isAdmin: isReticulumChannelAdmin,
+    isPrivate,
+    encrypts: groupE2eEncrypts,
+    groupKeyState: groupKeyState?.g?.state,
+    adminKeyCreatable:
+      canCreateAdminKey(groupKeyState) && reticulumHasRegisteredName !== false,
+    channelAdminsOnly:
+      selectedReticulumChannel?.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS,
+    composer: reticulumComposerSendPreview,
+    // As the seal point refuses plain: the mark (kept with a draft taken
+    // into a group that doesn't encrypt), or an encrypted edit or reply
+    // target.
+    sealRequired:
+      (!onEditMessage && reticulumAdminsOnlyMessage) ||
+      groupEnvelopeScopeOf(
+        onEditMessage ? onEditMessage?.e2eScope : replyMessage?.e2eScope
+      ) !== null,
+    admin: reticulumAdminScopePreview,
+    group: reticulumGroupKeyPreview,
+  });
+  const reticulumCanCreateAdminKey = reticulumComposerE2e.canCreateAdminKey;
+  const reticulumAdminsOnlyAvailable = reticulumComposerE2e.adminsOnlyAvailable;
+  const reticulumAdminChannelNeedsAdminKey =
+    reticulumComposerE2e.adminChannelNeedsAdminKey;
+  const reticulumComposerWaitReason = reticulumComposerE2e.waitReason;
+  const reticulumComposerShowsNotCoveredPanel =
+    reticulumComposerE2e.showsNotCoveredPanel;
+  const reticulumComposerSendBlocked =
+    reticulumComposerE2e.sendBlocked || reticulumNoLongerMember;
+  const groupHeaderE2eStatus = reticulumComposerE2e.headerStatus;
+  /** The channel's expiry when an event is sent (none: undefined). */
+  const reticulumChannelExpiryFor = useCallback(
+    (channelId: string) => {
+      const channel = reticulumAllChannelsForSelectedGroup.find(
+        (candidate) => candidate.channelId === channelId
+      );
+      return (
+        channel?.expiryDurationMs ??
+        (channelId === DEFAULT_RETICULUM_CHANNEL_ID
+          ? TIME_MONTHS_1_IN_MILLISECONDS
+          : channelId === QORTAL_LAND_RETICULUM_CHANNEL_ID
+            ? TIME_DAYS_1_IN_MILLISECONDS
+            : undefined)
+      );
+    },
+    [reticulumAllChannelsForSelectedGroup]
+  );
+  // The size meter counts what is sent: the envelope when the composer's
+  // message would be sealed, with the expiry fields it would carry.
+  const reticulumComposerSizingRef = useRef<{
+    preview: ReturnType<typeof previewGroupSend>;
+    expiry: { expiryDurationMs?: number; expiresInMs?: number };
+  }>({ preview: { mode: 'plain' }, expiry: {} });
+  useEffect(() => {
+    reticulumComposerSizingRef.current = {
+      preview: reticulumComposerSendPreview,
+      expiry: groupEnvelopeExpiry({
+        eventType: onEditMessage ? 'edit' : 'message',
+        payloadExpiryDurationMs: buildReticulumMessageExpiryPayload(
+          reticulumMessageExpiryDurationMs,
+          selectedReticulumChannelExpiryDurationMs
+        ).expiryDurationMs,
+        channelExpiryDurationMs: selectedReticulumChannelExpiryDurationMs,
+      }),
+    };
+    handleUpdateRef.current?.();
+  }, [
+    onEditMessage,
+    reticulumComposerSendPreview,
+    reticulumMessageExpiryDurationMs,
+    selectedReticulumChannelExpiryDurationMs,
+  ]);
 
   useEffect(() => {
     if (onEditMessage) {
@@ -3735,6 +4120,7 @@ export const ChatGroup = ({
 
   useEffect(() => {
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
     appliedReticulumChannelMetadataEventIdsRef.current.clear();
   }, [selectedGroup]);
 
@@ -3785,6 +4171,7 @@ export const ChatGroup = ({
     }
     lastReticulumNotificationScrollTargetRef.current = '';
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
   }, [reticulumChatEnabled, selectedGroup, selectedReticulumChannelId]);
 
   useEffect(() => {
@@ -3796,6 +4183,7 @@ export const ChatGroup = ({
       return;
     }
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
     setChatReferences({});
     if (!reticulumVisibilityChange.active) return;
     setMessages((previous) =>
@@ -4448,17 +4836,28 @@ export const ChatGroup = ({
     }
   };
 
+  // The one publish path of ChatGroup, and its seal point
+  // (docs/qchat-encryption.md, "Encrypted group messages"). Callers hand the
+  // plaintext payload, the mentioned addresses and what decides the scope;
+  // here the event's channel ID is worked out as main signs it, the send
+  // policy decides (waiting while a newer key is on its way, never plain in
+  // a group that encrypts), the payload is sealed for this event, mention
+  // hashes are keyed, and the signed author is checked against the account
+  // the payload was sealed for.
   const publishReticulumGroupChatEvent = useCallback(
     async ({
-      encryptedPayload,
+      payload,
       eventType,
       channelId,
       targetEventId,
       replyToEventId,
-      mentionAddressHashes = [],
+      mentionedAddresses = [],
       mentionTargets = [],
+      targetScope = null,
+      adminsOnly = false,
+      nextReadMode,
     }: {
-      encryptedPayload: string;
+      payload: GroupEventPayloadSource;
       eventType:
         | 'message'
         | 'edit'
@@ -4477,106 +4876,230 @@ export const ChatGroup = ({
       channelId?: string;
       targetEventId?: string;
       replyToEventId?: string;
-      mentionAddressHashes?: string[];
+      /** The addresses the payload mentions; hashed here (keyed when sealed). */
+      mentionedAddresses?: string[];
+      /** `here` / `everyone` targets, and `{ type: 'user', address }`. */
       mentionTargets?: Array<Record<string, unknown>>;
+      /** The scope of the event this one targets or replies to. */
+      targetScope?: string | null;
+      /** The composer's "Admins only" mark. */
+      adminsOnly?: boolean;
+      /** `channel_create` / `channel_update`: the channel's new read mode. */
+      nextReadMode?: string;
     }) => {
       const groupId = Number(selectedGroup);
       if (!reticulumChatEnabled || !Number.isInteger(groupId) || groupId <= 0) {
         return {
           success: false,
           error: t('reticulum:chat_group.disabled'),
+          event: null,
+          localEvent: null,
+          scope: null,
         };
       }
-      const timestamp = Date.now();
-      const eventId = crypto.randomUUID?.() || `${timestamp}-${uid.rnd()}`;
-      const payloadHash = await sha256Hex(encryptedPayload);
+      // The channel ID as main signs and opens it, worked out before sealing:
+      // callers pass none for the selected channel.
       const eventChannelId =
         normalizeReticulumChannelName(
           channelId || selectedReticulumChannelId
         ) || DEFAULT_RETICULUM_CHANNEL_ID;
-      const normalizedMentionTargets = Array.isArray(mentionTargets)
-        ? mentionTargets.map((target) =>
-            target?.type === 'here'
-              ? { ...target, createdAt: timestamp }
-              : target
-          )
-        : [];
-      const authorSequence =
-        await window.reticulumChat?.reserveAuthorSequence?.(groupId, myAddress);
-      if (
-        !authorSequence ||
-        !/^[0-9a-f]{32}$/.test(authorSequence.authorStreamId) ||
-        !Number.isInteger(authorSequence.authorSeq) ||
-        authorSequence.authorSeq <= 0
-      ) {
-        throw new Error(t('reticulum:chat_group.reserve_seq_failed'));
-      }
-      let sequenceCommitted = false;
+      const eventChannel = reticulumAllChannelsForSelectedGroup.find(
+        (channel) => channel.channelId === eventChannelId
+      );
+      const wantScope = groupEventScope({
+        eventType,
+        channelId: eventChannelId,
+        channelReadMode: eventChannel?.readMode,
+        nextReadMode,
+        adminsOnly: adminsOnly === true,
+        targetScope,
+      });
+      // A channel this group's list doesn't hold yet (it is reloading after a
+      // group switch) has no known read mode: in a group that encrypts the
+      // event waits rather than take the group key, which an admins-only
+      // channel's events must never have. Settings that name the new read
+      // mode, and categories, don't depend on it.
+      const readModeUnknown =
+        wantScope === 'g' &&
+        !eventChannel &&
+        !isGroupSystemChannel(eventChannelId) &&
+        eventType !== 'channel_create' &&
+        eventType !== 'channel_update' &&
+        !eventType.startsWith('category_');
+      let plan;
       try {
-        const baseFields = {
-          eventId,
-          groupId,
-          channelId: eventChannelId,
-          authorStreamId: authorSequence.authorStreamId,
-          authorSeq: authorSequence.authorSeq,
-          timestamp,
-          eventType,
-          targetEventId: targetEventId ?? null,
-          replyToEventId: replyToEventId ?? null,
-          encryptedPayload,
-          payloadHash,
-          mentionAddressHashes,
-          ...(normalizedMentionTargets.length > 0
-            ? { mentionTargets: normalizedMentionTargets }
-            : {}),
-        };
-        const signed = await window.sendMessage(
-          'signReticulumChatEvent',
-          baseFields
-        );
-        if (!signed || signed.error) {
+        plan = await resolveGroupSendPlan({
+          decide: () => {
+            const decision = decideGroupSendNow(groupId, wantScope);
+            if (!readModeUnknown || decision.mode === 'plain') return decision;
+            previewGroupSend(decision); // zeroes a key copy
+            return { mode: 'wait' as const, reason: 'checking' as const };
+          },
+          subscribe: subscribeGroupSendingKeys,
+        });
+      } catch (error) {
+        if (isGroupSendWaitError(error)) {
+          // An admins-only event waited for a newer admin key, not the
+          // group key.
           throw new Error(
-            signed?.error || t('reticulum:chat_group.sign_failed')
+            t(
+              wantScope === 'a' && error.reason === 'awaiting_key'
+                ? 'group:chat_e2e.send_wait.awaiting_admin_key'
+                : `group:chat_e2e.send_wait.${error.reason}`
+            )
           );
         }
-        if (signed.authorAddress !== myAddress) {
-          throw new Error(t('reticulum:chat_group.author_mismatch'));
+        throw error;
+      }
+      try {
+        // Never plain in place of an encrypted message: an admins-only
+        // message, or a change to an encrypted one, isn't sent plain.
+        if (
+          plan.mode === 'plain' &&
+          (adminsOnly === true || groupEnvelopeScopeOf(targetScope) !== null)
+        ) {
+          throw new Error(t('group:chat_e2e.seal_failed'));
         }
-        const event = {
-          ...baseFields,
-          authorAddress: signed.authorAddress,
-          authorPublicKey: signed.authorPublicKey,
-          signature: signed.signature,
-        };
-        const result = await publishReticulumChatEvent(event);
-        if (!result?.success) {
-          throw new Error(
-            result?.error || t('reticulum:chat_group.publish_failed')
-          );
-        }
-        sequenceCommitted = true;
-        return { ...result, event };
-      } finally {
-        if (!sequenceCommitted) {
-          try {
-            await window.reticulumChat?.releaseAuthorSequence?.(
+        const timestamp = Date.now();
+        const eventId = crypto.randomUUID?.() || `${timestamp}-${uid.rnd()}`;
+        let built;
+        try {
+          built = await buildGroupEventPayload({
+            plan,
+            payload,
+            info: {
               groupId,
-              myAddress,
-              authorSequence.authorStreamId,
-              authorSequence.authorSeq
-            );
-          } catch (releaseError) {
-            console.warn(
-              t('reticulum:chat_group.release_seq_failed'),
-              releaseError
+              channelId: eventChannelId,
+              eventId,
+              authorAddress: myAddress,
+              eventType,
+            },
+            mentionedAddresses,
+            mentionTargets,
+            expiry:
+              plan.mode === 'seal'
+                ? groupEnvelopeExpiry({
+                    eventType,
+                    payloadExpiryDurationMs: payloadExpiryDurationMs(
+                      typeof payload === 'string' ? payload : ''
+                    ),
+                    channelExpiryDurationMs:
+                      reticulumChannelExpiryFor(eventChannelId),
+                  })
+                : {},
+            plainMentionHash: mentionAddressHash,
+          });
+        } catch (error) {
+          if (plan.mode !== 'seal') throw error;
+          console.error('Unable to seal a group event:', error);
+          throw new Error(t('group:chat_e2e.seal_failed'));
+        }
+        const encryptedPayload = built.encryptedPayload;
+        const payloadHash = await sha256Hex(encryptedPayload);
+        const normalizedMentionTargets = built.mentionTargets.map((target) =>
+          target?.type === 'here' ? { ...target, createdAt: timestamp } : target
+        );
+        const authorSequence =
+          await window.reticulumChat?.reserveAuthorSequence?.(
+            groupId,
+            myAddress
+          );
+        if (
+          !authorSequence ||
+          !/^[0-9a-f]{32}$/.test(authorSequence.authorStreamId) ||
+          !Number.isInteger(authorSequence.authorSeq) ||
+          authorSequence.authorSeq <= 0
+        ) {
+          throw new Error(t('reticulum:chat_group.reserve_seq_failed'));
+        }
+        let sequenceCommitted = false;
+        try {
+          const baseFields = {
+            eventId,
+            groupId,
+            channelId: eventChannelId,
+            authorStreamId: authorSequence.authorStreamId,
+            authorSeq: authorSequence.authorSeq,
+            timestamp,
+            eventType,
+            targetEventId: targetEventId ?? null,
+            replyToEventId: replyToEventId ?? null,
+            encryptedPayload,
+            payloadHash,
+            mentionAddressHashes: built.mentionAddressHashes,
+            ...(normalizedMentionTargets.length > 0
+              ? { mentionTargets: normalizedMentionTargets }
+              : {}),
+          };
+          const signed = await window.sendMessage(
+            'signReticulumChatEvent',
+            baseFields
+          );
+          if (!signed || signed.error) {
+            throw new Error(
+              signed?.error || t('reticulum:chat_group.sign_failed')
             );
           }
+          // The payload was sealed for this author: any other signer stops it.
+          if (signed.authorAddress !== myAddress) {
+            throw new Error(t('reticulum:chat_group.author_mismatch'));
+          }
+          const event = {
+            ...baseFields,
+            authorAddress: signed.authorAddress,
+            authorPublicKey: signed.authorPublicKey,
+            signature: signed.signature,
+          };
+          // The opened text rides only on the sender's own copy, never on what
+          // is handed to main for signing checks, storing and sending.
+          const localEvent =
+            built.openedPayload === null
+              ? event
+              : {
+                  ...event,
+                  openedPayload: built.openedPayload,
+                  payloadState: 'opened',
+                };
+          const result = await publishReticulumChatEvent(
+            event,
+            built.openedPayload === null
+              ? undefined
+              : { openedPayload: built.openedPayload }
+          );
+          if (!result?.success) {
+            throw new Error(
+              result?.error || t('reticulum:chat_group.publish_failed')
+            );
+          }
+          sequenceCommitted = true;
+          return { ...result, event, localEvent, scope: built.scope };
+        } finally {
+          if (!sequenceCommitted) {
+            try {
+              await window.reticulumChat?.releaseAuthorSequence?.(
+                groupId,
+                myAddress,
+                authorSequence.authorStreamId,
+                authorSequence.authorSeq
+              );
+            } catch (releaseError) {
+              console.warn(
+                t('reticulum:chat_group.release_seq_failed'),
+                releaseError
+              );
+            }
+          }
         }
+      } finally {
+        zeroGroupSendPlan(plan);
       }
     },
     [
+      decideGroupSendNow,
       myAddress,
       publishReticulumChatEvent,
+      reticulumAllChannelsForSelectedGroup,
+      reticulumChannelExpiryFor,
       reticulumChatEnabled,
       selectedGroup,
       selectedReticulumChannelId,
@@ -4620,6 +5143,22 @@ export const ChatGroup = ({
       return;
     }
     if (reticulumWelcomePublishInFlightRef.current.has(welcomeKey)) return;
+    // In a group that encrypts, the welcome waits until this account holds
+    // the group key (it is never sent plain there), and so does it where the
+    // newest key file leaves the joiner out (groupWelcomeMayGo); this runs
+    // again when the key state or the sending keys change.
+    const welcomeDecision = previewGroupSend(decideGroupSendNow(groupId, 'g'));
+    const welcomeInputs = groupSendInputsRef.current;
+    if (
+      !groupWelcomeMayGo({
+        sendSwitchOn: qchatE2eGroupSend,
+        isPrivate: welcomeInputs.isPrivate,
+        groupKeyState: welcomeInputs.keyState?.g?.state,
+        decision: welcomeDecision,
+      })
+    ) {
+      return;
+    }
 
     void (async () => {
       reticulumWelcomePublishInFlightRef.current.add(welcomeKey);
@@ -4645,7 +5184,7 @@ export const ChatGroup = ({
             history.some((event: any) => {
               try {
                 const payload = JSON.parse(
-                  String(event?.encryptedPayload || '')
+                  reticulumGroupPayloadText(event) || ''
                 );
                 return (
                   payload?.qchatSystem?.type === 'group-welcome' &&
@@ -4671,34 +5210,30 @@ export const ChatGroup = ({
         const mentionHtml = `<span class="mention" data-type="mention" data-id="${safeDisplayName}" data-label="${safeDisplayName}">@${safeDisplayName}</span>`;
         const templateIndex = deterministicWelcomeTemplateIndex(welcomeKey);
         const messageText = `<p>${RETICULUM_GROUP_WELCOME_TEMPLATES[templateIndex](mentionHtml)}</p>`;
-        const mentionAddressHashes = await buildMentionAddressHashes([
-          myAddress,
-        ]);
-        const objectMessage = {
-          messageText,
-          mentionedAddresses: [myAddress],
-          mentionTargets: mentionAddressHashes.map((addressHash) => ({
-            type: 'user',
-            addressHash,
-          })),
-          qchatSystem: {
-            type: 'group-welcome',
-            welcomeKey,
-            groupId,
-            groupName: selectedGroupName || 'Group',
-            groupAvatarOwnerName: reticulumGroupOwnerName,
-            joinedAddress: myAddress,
-            joinedAt,
-            joinedName: displayName,
-          },
-          version: 3,
-        };
+        // The mention target names the joiner by hash: keyed per event when
+        // the welcome is sealed, so only members can tell who it names.
         const result = await publishReticulumGroupChatEvent({
           channelId: DEFAULT_RETICULUM_CHANNEL_ID,
-          encryptedPayload: JSON.stringify(objectMessage),
+          payload: ({ mentionTargets }) =>
+            JSON.stringify({
+              messageText,
+              mentionedAddresses: [myAddress],
+              mentionTargets,
+              qchatSystem: {
+                type: 'group-welcome',
+                welcomeKey,
+                groupId,
+                groupName: selectedGroupName || 'Group',
+                groupAvatarOwnerName: reticulumGroupOwnerName,
+                joinedAddress: myAddress,
+                joinedAt,
+                joinedName: displayName,
+              },
+              version: 3,
+            }),
           eventType: 'message',
-          mentionAddressHashes,
-          mentionTargets: objectMessage.mentionTargets,
+          mentionedAddresses: [myAddress],
+          mentionTargets: [{ type: 'user', address: myAddress }],
         });
         if (!result?.success) {
           throw new Error(
@@ -4717,7 +5252,12 @@ export const ChatGroup = ({
       }
     })();
   }, [
+    decideGroupSendNow,
+    groupKeyState,
+    groupSendClock,
+    groupSendingKeysRevision,
     groupMentionMembers,
+    hubLocked,
     messages,
     myAddress,
     myName,
@@ -4728,6 +5268,25 @@ export const ChatGroup = ({
     selectedGroup,
     selectedGroupName,
   ]);
+
+  // Notes about the keys this account published for the open group (who
+  // the new key added and who is out), posted in general once they can go.
+  useGroupKeyUpdateNoticeSender({
+    enabled:
+      reticulumChatEnabled &&
+      reticulumMemberRolesReadyForSelectedGroup &&
+      !hubLocked,
+    groupId: Number(selectedGroup),
+    myAddress,
+    generalChannelId: DEFAULT_RETICULUM_CHANNEL_ID,
+    messages,
+    preview: () =>
+      previewGroupSend(decideGroupSendNow(Number(selectedGroup), 'g')),
+    publish: publishReticulumGroupChatEvent,
+    wake: `${groupSendClock}:${groupSendingKeysRevision}:${
+      groupKeyState?.g?.state ?? ''
+    }:${groupKeyState?.g?.currentKeyNumber ?? ''}`,
+  });
 
   const sendChatGroup = async ({
     groupId,
@@ -4986,11 +5545,37 @@ export const ChatGroup = ({
         syntheticReticulumCalendarSystem: false,
       };
       let decryptedData = null;
+      const payloadState = reticulumPayloadState(event, event.encryptedPayload);
+      // The key list the event was sealed for (null when plain): replies,
+      // edits, reactions and deletes of an admins-only message stay admins
+      // only, and the message shows its badge.
+      const e2eScope = groupEnvelopeScopeOf(
+        parseE2eEnvelope(event.encryptedPayload)?.s
+      );
+      // Admins-only events never reach a non-admin's view (main doesn't
+      // serve or show them either): a guard should one arrive anyway. Only
+      // once the admin status is known, so an admin's own are never dropped
+      // (a converted event isn't converted again).
+      if (
+        !isChannelMetadataEvent &&
+        e2eScope === 'a' &&
+        reticulumChannelAccessReady &&
+        !isReticulumChannelAdmin
+      ) {
+        return null;
+      }
       if (reticulumChatEnabled || isPrivate === false) {
-        try {
-          decryptedData = JSON.parse(event.encryptedPayload);
-        } catch {
-          decryptedData = { messageText: event.encryptedPayload };
+        // Main opens end-to-end envelopes; their text comes as openedPayload.
+        // An envelope that isn't open is never shown as text.
+        const payloadText = reticulumGroupPayloadText(event);
+        if (payloadText === null) {
+          decryptedData = {};
+        } else {
+          try {
+            decryptedData = JSON.parse(payloadText);
+          } catch {
+            decryptedData = { messageText: payloadText };
+          }
         }
       } else {
         if (!secretKeyRef.current) return null;
@@ -5001,17 +5586,22 @@ export const ChatGroup = ({
         decryptedData = decrypted?.[0]?.decryptedData;
       }
       if (!decryptedData) return null;
+      const payloadPending =
+        payloadState === 'waiting_key' || payloadState === 'unreadable'
+          ? payloadState
+          : null;
       if (isChannelMetadataEvent) {
         const eventId = typeof event.eventId === 'string' ? event.eventId : '';
         if (
-          eventId &&
-          appliedReticulumChannelMetadataEventIdsRef.current.has(eventId)
+          payloadPending ||
+          (eventId &&
+            appliedReticulumChannelMetadataEventIdsRef.current.has(eventId))
         ) {
           return null;
         }
+        // Main reads the settings from its own stored copy of the event.
         const result = await window.reticulumChat?.applyChannelMetadata?.(
-          event.eventId,
-          decryptedData
+          event.eventId
         );
         if (result?.success) {
           if (eventId)
@@ -5019,6 +5609,32 @@ export const ChatGroup = ({
           await refreshReticulumChannels();
         }
         return null;
+      }
+      if (payloadPending) {
+        // A delete needs only its signed target. Other changes wait until
+        // they can be read; a message shows that it is waiting.
+        if (
+          event.eventType !== 'message' &&
+          event.eventType !== 'attachment_manifest' &&
+          event.eventType !== 'delete'
+        ) {
+          return null;
+        }
+        if (event.eventType !== 'delete') {
+          return {
+            ...baseItem,
+            decryptedData: {},
+            message: '',
+            messageText: '',
+            text: '',
+            reticulumPayloadPending: payloadPending,
+            reticulumPayloadState: payloadState,
+            payloadState,
+            e2eScope,
+            isNotEncrypted: false,
+            unread: event.authorAddress === myAddress ? false : true,
+          };
+        }
       }
       const normalizedText = normalizeReticulumChatHtmlContent(
         decryptedData.message || decryptedData.messageText
@@ -5092,13 +5708,22 @@ export const ChatGroup = ({
         message: normalizedText,
         messageText: normalizedText,
         text: normalizedText,
-        isNotEncrypted: reticulumChatEnabled || isPrivate === false,
+        reticulumPayloadState: payloadState,
+        payloadState,
+        e2eScope,
+        // Reticulum: a plain message in a group that encrypts (MessageItem
+        // marks it "Not encrypted"); kept in step with the group's state
+        // below. Legacy chat: a public group's message, as before.
+        isNotEncrypted: reticulumChatEnabled
+          ? payloadState === 'plain' && groupE2eEncryptsRef.current === true
+          : isPrivate === false && payloadState === 'plain',
         unread: event.authorAddress === myAddress ? false : true,
       };
     },
     [
       isPrivate,
       isReticulumChannelAdmin,
+      reticulumChannelAccessReady,
       myAddress,
       myName,
       refreshReticulumChannels,
@@ -5147,6 +5772,13 @@ export const ChatGroup = ({
     ]
   );
 
+  // The scope the thread's replies inherit, kept once known: the root can
+  // leave both lists while the thread is open (deleted, or expired), and its
+  // replies must still be sealed for its readers. Until the root is found it
+  // is the clicked item's: the root's own, or a reply's, which main keeps
+  // admins only under an admins-only message.
+  const [reticulumDiscussionKnownScope, setReticulumDiscussionKnownScope] =
+    useState<{ rootId: string; scope: GroupSendScope | null } | null>(null);
   const openReticulumDiscussion = useCallback(
     (message: any) => {
       const eventId = String(message?.signature || '');
@@ -5154,6 +5786,10 @@ export const ChatGroup = ({
       const rootEventId =
         reticulumDiscussionIndex.rootByEventId[eventId] || eventId;
       setReticulumDiscussionRootId(rootEventId);
+      setReticulumDiscussionKnownScope({
+        rootId: rootEventId,
+        scope: groupEnvelopeScopeOf(message?.e2eScope),
+      });
       setReticulumDiscussionMessages([]);
       setIsReticulumDiscussionLoading(true);
     },
@@ -5164,6 +5800,7 @@ export const ChatGroup = ({
     reticulumDiscussionLoadSequenceRef.current += 1;
     reticulumDiscussionFileSequenceRef.current += 1;
     setReticulumDiscussionRootId('');
+    setReticulumDiscussionKnownScope(null);
     setReticulumDiscussionMessages([]);
     setIsReticulumDiscussionLoading(false);
     setIsPreparingReticulumDiscussionFile(false);
@@ -5192,6 +5829,104 @@ export const ChatGroup = ({
   const activeReticulumDiscussionReplyCount = reticulumDiscussionRootId
     ? reticulumDiscussionIndex.replyCounts[reticulumDiscussionRootId] || 0
     : 0;
+  // The thread's root message, for the scope its replies inherit.
+  const reticulumDiscussionRootMessage = useMemo(() => {
+    if (!reticulumDiscussionRootId) return null;
+    const isRoot = (message) =>
+      message?.signature === reticulumDiscussionRootId;
+    return (
+      reticulumDiscussionMessages.find(isRoot) || messages.find(isRoot) || null
+    );
+  }, [messages, reticulumDiscussionMessages, reticulumDiscussionRootId]);
+  // The root's own scope once it is found, kept for when it leaves the lists.
+  useEffect(() => {
+    if (!reticulumDiscussionRootId || !reticulumDiscussionRootMessage) return;
+    const scope = groupEnvelopeScopeOf(reticulumDiscussionRootMessage.e2eScope);
+    setReticulumDiscussionKnownScope((current) =>
+      current?.rootId === reticulumDiscussionRootId && current.scope === scope
+        ? current
+        : { rootId: reticulumDiscussionRootId, scope }
+    );
+  }, [reticulumDiscussionRootId, reticulumDiscussionRootMessage]);
+  /** The scope this thread's replies inherit (null: the channel's). */
+  const reticulumDiscussionRootScope: GroupSendScope | null =
+    reticulumDiscussionRootMessage
+      ? groupEnvelopeScopeOf(reticulumDiscussionRootMessage.e2eScope)
+      : reticulumDiscussionKnownScope?.rootId === reticulumDiscussionRootId
+        ? reticulumDiscussionKnownScope.scope
+        : null;
+
+  // What a thread reply of `plainBytes` takes once sent: the envelope when it
+  // would be sealed now, in the root's scope, with the expiry fields it
+  // would carry (the thread dialog's size meter and its send check).
+  const reticulumDiscussionReplySentBytes = useCallback(
+    (plainBytes: number, expiryDurationMs: number | null | undefined) =>
+      groupPayloadSentBytes(
+        plainBytes,
+        groupSendPreviewFor(
+          groupEventScope({
+            eventType: 'message',
+            channelId: selectedReticulumChannelId,
+            channelReadMode: selectedReticulumChannel?.readMode,
+            targetScope: reticulumDiscussionRootScope,
+          })
+        ),
+        groupEnvelopeExpiry({
+          eventType: 'message',
+          payloadExpiryDurationMs: buildReticulumMessageExpiryPayload(
+            expiryDurationMs,
+            selectedReticulumChannelExpiryDurationMs
+          ).expiryDurationMs,
+          channelExpiryDurationMs: selectedReticulumChannelExpiryDurationMs,
+        })
+      ),
+    [
+      groupSendPreviewFor,
+      reticulumDiscussionRootScope,
+      selectedReticulumChannel?.readMode,
+      selectedReticulumChannelExpiryDurationMs,
+      selectedReticulumChannelId,
+    ]
+  );
+  // What the thread dialog shows for a reply, by the composer's own rules in
+  // the root's scope: the wait and its one action, the not-covered panel, or
+  // that the reply goes to admins only. A channel whose list hasn't loaded
+  // waits, as at the seal point.
+  const reticulumDiscussionReplyE2e = useMemo(() => {
+    if (!reticulumChatEnabled) return null;
+    const scope = groupEventScope({
+      eventType: 'message',
+      channelId: selectedReticulumChannelId,
+      channelReadMode: selectedReticulumChannel?.readMode,
+      targetScope: reticulumDiscussionRootScope,
+    });
+    const preview = groupSendPreviewFor(scope);
+    return threadReplyE2eState({
+      preview:
+        scope === 'g' &&
+        reticulumSelectedChannelReadModeUnknown &&
+        preview.mode !== 'plain'
+          ? ({ mode: 'wait', reason: 'checking' } as const)
+          : preview,
+      sendSwitchOn: qchatE2eGroupSend,
+      encrypts: groupE2eEncrypts,
+      groupId: Number(selectedGroup),
+      isAdmin: isReticulumChannelAdmin,
+      scope,
+      onRetry: onRetryGroupKeys,
+    });
+  }, [
+    groupE2eEncrypts,
+    groupSendPreviewFor,
+    isReticulumChannelAdmin,
+    onRetryGroupKeys,
+    reticulumChatEnabled,
+    reticulumDiscussionRootScope,
+    reticulumSelectedChannelReadModeUnknown,
+    selectedGroup,
+    selectedReticulumChannel?.readMode,
+    selectedReticulumChannelId,
+  ]);
 
   useEffect(() => {
     if (!reticulumDiscussionRootId) return;
@@ -5210,12 +5945,44 @@ export const ChatGroup = ({
       let ownsSendingState = false;
       try {
         if (isSending) return false;
+        // The thread root's scope: a reply to an admins-only message is
+        // admins only too, also once the root has left the lists.
+        const discussionRootScope = reticulumDiscussionRootScope;
+        const replyPreview = groupSendPreviewFor(
+          groupEventScope({
+            eventType: 'message',
+            channelId: selectedReticulumChannelId,
+            channelReadMode: selectedReticulumChannel?.readMode,
+            targetScope: discussionRootScope,
+          })
+        );
         if (
-          new TextEncoder().encode(JSON.stringify(draft.messageText))
-            .byteLength > MAX_SIZE_MESSAGE
+          replyPreview.mode === 'wait' &&
+          replyPreview.reason !== 'awaiting_key'
         ) {
+          throw new Error(t(`group:chat_e2e.send_wait.${replyPreview.reason}`));
+        }
+        // The size counts what is sent: the envelope when the reply is sealed.
+        const replySize = groupPayloadSentBytes(
+          new TextEncoder().encode(JSON.stringify(draft.messageText))
+            .byteLength,
+          replyPreview,
+          groupEnvelopeExpiry({
+            eventType: 'message',
+            payloadExpiryDurationMs: buildReticulumMessageExpiryPayload(
+              draft.expiryDurationMs,
+              selectedReticulumChannelExpiryDurationMs
+            ).expiryDurationMs,
+            channelExpiryDurationMs: selectedReticulumChannelExpiryDurationMs,
+          })
+        );
+        if (replySize > MAX_SIZE_MESSAGE) {
           throw new Error(
-            `Message is too long (maximum ${MAX_SIZE_MESSAGE} bytes)`
+            t('core:message.error.message_size', {
+              maximum: MAX_SIZE_MESSAGE,
+              size: replySize,
+              postProcess: 'capitalizeFirstChar',
+            })
           );
         }
         setIsSending(true);
@@ -5311,13 +6078,11 @@ export const ChatGroup = ({
           draft.htmlContent || ''
         );
         const mentionTargets = resolveMentionTargets(draft.htmlContent || '');
-        const mentionedAddressHashes =
-          await buildMentionAddressHashes(mentionedAddresses);
         const messageExpiryPayload = buildReticulumMessageExpiryPayload(
           draft.expiryDurationMs,
           selectedReticulumChannelExpiryDurationMs
         );
-        const encryptedPayload = JSON.stringify({
+        const payload = JSON.stringify({
           ...(attachments.length > 0 ? { attachments } : {}),
           repliedTo: reticulumDiscussionRootId,
           type: '',
@@ -5331,11 +6096,12 @@ export const ChatGroup = ({
           version: 3,
         });
         const result = await publishReticulumGroupChatEvent({
-          encryptedPayload,
+          payload,
           eventType: 'message',
-          mentionAddressHashes: mentionedAddressHashes,
+          mentionedAddresses,
           mentionTargets,
           replyToEventId: reticulumDiscussionRootId,
+          targetScope: discussionRootScope,
         });
         if (!result?.success) {
           throw new Error(
@@ -5371,6 +6137,7 @@ export const ChatGroup = ({
     },
     [
       canWriteSelectedReticulumChannel,
+      groupSendPreviewFor,
       isSending,
       loadReticulumDiscussion,
       myAddress,
@@ -5379,8 +6146,11 @@ export const ChatGroup = ({
       resolveMentionTargets,
       reticulumDiscussionFiles,
       reticulumDiscussionRootId,
+      reticulumDiscussionRootScope,
       selectedGroup,
+      selectedReticulumChannel?.readMode,
       selectedReticulumChannelExpiryDurationMs,
+      selectedReticulumChannelId,
       setInfoSnack,
       setOpenSnack,
       stopReticulumTyping,
@@ -5756,10 +6526,15 @@ export const ChatGroup = ({
         events.map(async (event) => {
           const eventId =
             typeof event?.eventId === 'string' ? event.eventId : '';
+          const payloadState = reticulumPayloadState(
+            event,
+            event?.encryptedPayload
+          );
           try {
             return {
               eventId,
               item: await convertReticulumEventToChatItem(event),
+              payloadState,
               succeeded: true,
             };
           } catch (error) {
@@ -5767,7 +6542,7 @@ export const ChatGroup = ({
               `[ReticulumChat] Failed to convert event ${eventId || 'unknown'}`,
               error
             );
-            return { eventId, item: null, succeeded: false };
+            return { eventId, item: null, payloadState, succeeded: false };
           }
         })
       );
@@ -5814,12 +6589,17 @@ export const ChatGroup = ({
         }
 
         const appliedEventIds = new Set(nextHistory.appliedEventIds);
+        const appliedPayloadStates = new Map<string, string>();
         for (const result of conversionResults) {
           if (result.succeeded && result.eventId) {
             appliedEventIds.add(result.eventId);
           }
+          if (result.eventId && appliedEventIds.has(result.eventId)) {
+            appliedPayloadStates.set(result.eventId, result.payloadState);
+          }
         }
         appliedReticulumEventIdsRef.current = appliedEventIds;
+        appliedReticulumPayloadStatesRef.current = appliedPayloadStates;
         setMessages(nextHistory.messages);
         setChatReferences(nextHistory.chatReferences);
         setReticulumProcessedHistoryKey(eventContext);
@@ -5843,6 +6623,17 @@ export const ChatGroup = ({
         eventId && appliedReticulumEventIdsRef.current.has(eventId)
       );
       if (!alreadyApplied) return true;
+      if (
+        reticulumPayloadStateNeedsRefresh(
+          appliedReticulumPayloadStatesRef.current.get(eventId),
+          reticulumPayloadState(
+            event,
+            (event as { encryptedPayload?: unknown } | null)?.encryptedPayload
+          )
+        )
+      ) {
+        return true;
+      }
 
       const eventSenderName =
         event?.authorPrimaryName ||
@@ -5921,6 +6712,15 @@ export const ChatGroup = ({
         if (result.succeeded && result.eventId) {
           appliedReticulumEventIdsRef.current.add(result.eventId);
         }
+        if (
+          result.eventId &&
+          appliedReticulumEventIdsRef.current.has(result.eventId)
+        ) {
+          appliedReticulumPayloadStatesRef.current.set(
+            result.eventId,
+            result.payloadState
+          );
+        }
       }
       if (!conversionResults.some((result) => result.item)) return;
       const messagesChanged =
@@ -5993,7 +6793,12 @@ export const ChatGroup = ({
   ]);
 
   useEffect(() => {
-    if (!reticulumChatEnabled || !isActive || !selectedGroup) {
+    if (
+      !reticulumChatEnabled ||
+      !isActive ||
+      !selectedGroup ||
+      reticulumNoLongerMember
+    ) {
       if (!isActive) {
         reticulumReadWasActiveRef.current = false;
       }
@@ -6094,6 +6899,7 @@ export const ChatGroup = ({
   }, [
     isActive,
     myAddress,
+    reticulumNoLongerMember,
     reticulumReadEntryToken,
     reticulumChatEnabled,
     reticulumChatEvents,
@@ -6138,6 +6944,7 @@ export const ChatGroup = ({
   ]);
 
   const acknowledgeReticulumUnreadMessages = useCallback(() => {
+    if (reticulumNoLongerMember) return;
     const groupId = Number(selectedGroup);
     if (!Number.isInteger(groupId) || groupId <= 0) return;
     const latestVisibleTimestamp = reticulumChatEvents.reduce<number>(
@@ -6197,6 +7004,7 @@ export const ChatGroup = ({
     myAddress,
     reticulumChatEvents,
     reticulumChannelSummariesById,
+    reticulumNoLongerMember,
     selectedGroup,
     selectedReticulumChannelId,
   ]);
@@ -6299,6 +7107,12 @@ export const ChatGroup = ({
             postProcess: 'capitalizeFirstChar',
           })
         );
+      // The group encrypts and can't seal yet: the message stays in the
+      // composer (the notice above it says why), never sent plain.
+      if (reticulumChatEnabled && reticulumComposerSendBlocked) {
+        setMessageSizeLimitShakeKey((key) => key + 1);
+        return;
+      }
       if (isSending) return;
       if (
         shouldBlockChatForLowBalance(
@@ -6651,8 +7465,14 @@ export const ChatGroup = ({
 
         const mentionedAddresses = resolveMentionedAddresses(htmlContent || '');
         const mentionTargets = resolveMentionTargets(htmlContent || '');
-        const mentionedAddressHashes =
-          await buildMentionAddressHashes(mentionedAddresses);
+        // Sealed for admins when the message is marked "Admins only", or
+        // edits or replies to an admins-only message (groupE2eScope). The
+        // mark alone decides: while the admin key can't seal the message
+        // waits or is refused, never sealed for every member.
+        const adminsOnly = !chatReference && reticulumAdminsOnlyMessage;
+        const targetScope = groupEnvelopeScopeOf(
+          chatReference ? onEditMessage?.e2eScope : replyMessage?.e2eScope
+        );
         const otherData = {
           repliedTo,
           ...(onEditMessage?.decryptedData || {}),
@@ -6681,12 +7501,14 @@ export const ChatGroup = ({
         const sendMessageFunc = async () => {
           if (reticulumChatEnabled) {
             const result = await publishReticulumGroupChatEvent({
-              encryptedPayload: encryptSingle,
+              payload: encryptSingle as string,
               eventType: chatReference ? 'edit' : 'message',
               targetEventId: chatReference || undefined,
               replyToEventId: repliedTo || undefined,
-              mentionAddressHashes: mentionedAddressHashes,
+              mentionedAddresses,
               mentionTargets,
+              targetScope,
+              adminsOnly,
             });
             return { ...result, clearQueueOnSuccess: true };
           }
@@ -6765,7 +7587,12 @@ export const ChatGroup = ({
           const htmlContent = editorRef.current.getJSON();
           const message = JSON.stringify(htmlContent);
           const size = new Blob([message]).size;
-          setMessageSize(size + 300);
+          const sizing = reticulumComposerSizingRef.current;
+          setMessageSize(
+            reticulumChatEnabled
+              ? groupPayloadSentBytes(size + 300, sizing.preview, sizing.expiry)
+              : size + 300
+          );
         }
       } catch (error) {
         // calc size error
@@ -6812,6 +7639,8 @@ export const ChatGroup = ({
   );
 
   const onEdit = useCallback((message) => {
+    // A message still sealed for its key can't be edited: its text isn't here.
+    if (message?.reticulumPayloadPending) return;
     setOnEditMessage(message);
     setReplyMessage(null);
     try {
@@ -6840,6 +7669,7 @@ export const ChatGroup = ({
       if (message.sender !== myAddress) continue;
       if (message.isTemp) continue;
       if (message.chatReference) continue;
+      if (message.reticulumPayloadPending) continue;
 
       const signature = message.signature || message.id;
       if (!signature) continue;
@@ -6973,11 +7803,13 @@ export const ChatGroup = ({
           specialId: uid.rnd(),
           version: 3,
         };
-        const encryptedPayload = JSON.stringify(objectMessage);
+        // A delete keeps its message's scope: one sealed with the group key
+        // would show members that an admins-only message existed.
         const result = await publishReticulumGroupChatEvent({
-          encryptedPayload,
+          payload: JSON.stringify(objectMessage),
           eventType: 'delete',
           targetEventId,
+          targetScope: groupEnvelopeScopeOf(message?.e2eScope),
         });
         if (!result?.success) {
           throw new Error(
@@ -6989,8 +7821,10 @@ export const ChatGroup = ({
             ? result.event.eventId
             : '';
         if (!eventId || !appliedReticulumEventIdsRef.current.has(eventId)) {
-          const item = result?.event
-            ? await convertReticulumEventToChatItem(result.event)
+          // The sender's own copy, with the payload it sealed.
+          const ownEvent = result?.localEvent || result?.event;
+          const item = ownEvent
+            ? await convertReticulumEventToChatItem(ownEvent)
             : null;
           if (item) {
             // Mark before applying: processWithNewMessages can synchronously
@@ -7040,6 +7874,34 @@ export const ChatGroup = ({
               postProcess: 'capitalizeFirstChar',
             })
           );
+        // A reaction the seal point would refuse now isn't queued: nothing
+        // would be sent, and this says why (the composer's notice does for a
+        // message). A newer key on its way is waited for there, as for a
+        // message. The seal point decides again when it runs.
+        if (reticulumChatEnabled) {
+          const targetScope = groupEnvelopeScopeOf(chatMessage?.e2eScope);
+          const wantScope = groupEventScope({
+            eventType: reactionState ? 'reaction_add' : 'reaction_remove',
+            channelId: selectedReticulumChannelId,
+            channelReadMode: selectedReticulumChannel?.readMode,
+            targetScope,
+          });
+          let preview = previewGroupSend(
+            decideGroupSendNow(Number(selectedGroup), wantScope)
+          );
+          // As at the seal point: while the channel list reloads, the
+          // channel's read mode isn't known, so the group key isn't taken.
+          if (
+            wantScope === 'g' &&
+            reticulumSelectedChannelReadModeUnknown &&
+            preview.mode !== 'plain'
+          )
+            preview = { mode: 'wait', reason: 'checking' };
+          if (preview.mode === 'wait' && preview.reason !== 'awaiting_key')
+            throw new Error(t(`group:chat_e2e.send_wait.${preview.reason}`));
+          if (preview.mode === 'plain' && targetScope !== null)
+            throw new Error(t('group:chat_e2e.seal_failed'));
+        }
 
         pauseAllQueues();
         setIsSending(true);
@@ -7072,9 +7934,10 @@ export const ChatGroup = ({
         const sendMessageFunc = async () => {
           if (reticulumChatEnabled) {
             const result = await publishReticulumGroupChatEvent({
-              encryptedPayload: encryptSingle,
+              payload: encryptSingle as string,
               eventType: reactionState ? 'reaction_add' : 'reaction_remove',
               targetEventId: chatMessage.signature,
+              targetScope: groupEnvelopeScopeOf(chatMessage?.e2eScope),
             });
             return { ...result, clearQueueOnSuccess: true };
           }
@@ -7120,9 +7983,12 @@ export const ChatGroup = ({
       applyReticulumChatItem,
       balance,
       convertReticulumEventToChatItem,
+      decideGroupSendNow,
       isPrivate,
       publishReticulumGroupChatEvent,
       reticulumChatEnabled,
+      reticulumSelectedChannelReadModeUnknown,
+      selectedReticulumChannel,
     ]
   );
 
@@ -7788,19 +8654,36 @@ export const ChatGroup = ({
       options: { refresh?: boolean } = {}
     ) => {
       if (!reticulumChatEnabled || !isReticulumChannelAdmin) return;
-      const payloadText = JSON.stringify(payload);
-      const result = await publishReticulumGroupChatEvent({
-        encryptedPayload: payloadText,
-        eventType,
-        channelId:
-          typeof payload.channelId === 'string'
-            ? payload.channelId
-            : DEFAULT_RETICULUM_CHANNEL_ID,
-      });
+      // Sealed for the channel's readers (groupE2eScope): a channel made
+      // admins only, or changed while it is, with the admin key; categories
+      // and channels members read with the group key. The renderer never
+      // hands main the plaintext settings: main opens its stored copy.
+      let result;
+      try {
+        result = await publishReticulumGroupChatEvent({
+          payload: JSON.stringify(payload),
+          eventType,
+          channelId:
+            typeof payload.channelId === 'string'
+              ? payload.channelId
+              : DEFAULT_RETICULUM_CHANNEL_ID,
+          nextReadMode:
+            typeof payload.readMode === 'string' ? payload.readMode : undefined,
+        });
+      } catch (error) {
+        // Say why (a settings change waits for its key like a message), and
+        // stop the caller: the change wasn't made.
+        setInfoSnack({
+          type: 'error',
+          message: error?.message || t('reticulum:chat_group.publish_failed'),
+        });
+        setOpenSnack(true);
+        throw error;
+      }
       if (result?.event) {
+        // Main reads the settings from its own stored copy of the event.
         const applyResult = window.reticulumChat?.applyChannelMetadata?.(
-          result.event.eventId,
-          payload
+          result.event.eventId
         );
         if (options.refresh === false) {
           await applyResult;
@@ -7816,6 +8699,9 @@ export const ChatGroup = ({
       publishReticulumGroupChatEvent,
       refreshReticulumChannels,
       reticulumChatEnabled,
+      setInfoSnack,
+      setOpenSnack,
+      t,
     ]
   );
 
@@ -7937,6 +8823,17 @@ export const ChatGroup = ({
     const channelModes = reticulumChannelModesFromAccess(
       newReticulumChannelAccessMode
     );
+    // An admins-only channel's settings are sealed with the admin key: in a
+    // group that encrypts, none is made until that key exists.
+    if (
+      channelModes.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS &&
+      reticulumAdminChannelNeedsAdminKey
+    ) {
+      setNewReticulumChannelError(
+        t('group:chat_e2e.admin_channel_needs_admin_key')
+      );
+      return;
+    }
     setIsCreatingReticulumChannel(true);
     try {
       await publishReticulumChannelMetadata('channel_create', {
@@ -7956,6 +8853,7 @@ export const ChatGroup = ({
   }, [
     closeCreateReticulumChannelDialog,
     isCreatingReticulumChannel,
+    reticulumAdminChannelNeedsAdminKey,
     newReticulumChannelCategoryId,
     newReticulumChannelAccessMode,
     newReticulumChannelExpiryDurationMs,
@@ -8021,6 +8919,15 @@ export const ChatGroup = ({
     )
       ? reticulumChannelModesFromAccess(RETICULUM_CHANNEL_ACCESS_REGULAR)
       : reticulumChannelModesFromAccess(reticulumChannelAccessMode);
+    if (
+      channelModes.readMode === RETICULUM_CHANNEL_READ_MODE_ADMINS &&
+      reticulumAdminChannelNeedsAdminKey
+    ) {
+      setReticulumChannelError(
+        t('group:chat_e2e.admin_channel_needs_admin_key')
+      );
+      return;
+    }
     const expiryPayload = isReticulumSystemChannelId(
       editingReticulumChannel.channelId
     )
@@ -8040,6 +8947,7 @@ export const ChatGroup = ({
     closeReticulumChannelSettings,
     editingReticulumChannel,
     publishReticulumChannelMetadata,
+    reticulumAdminChannelNeedsAdminKey,
     reticulumChannelAccessMode,
     reticulumChannelExpiryDurationMs,
     reticulumChannelName,
@@ -8720,6 +9628,7 @@ export const ChatGroup = ({
           setMessages([]);
           setChatReferences({});
           appliedReticulumEventIdsRef.current.clear();
+          appliedReticulumPayloadStatesRef.current.clear();
           // Persist explicit channel selection
           try {
             const storageKey = `qchat_last_channel_per_group_${myAddress}`;
@@ -9097,7 +10006,13 @@ export const ChatGroup = ({
                   >
                     {isPrivate && (
                       <Tooltip
-                        title={t('group:chat_group.private_encrypted_group')}
+                        title={
+                          // Reticulum chat says "encrypted" only when it is
+                          // (the status beside the name); legacy chat is.
+                          reticulumChatEnabled
+                            ? t('group:groups_widget.private_group')
+                            : t('group:chat_group.private_encrypted_group')
+                        }
                       >
                         <LockRoundedIcon
                           sx={{
@@ -9151,6 +10066,25 @@ export const ChatGroup = ({
                 </Tooltip>
               </ContextMenu>
             </Box>
+            {groupHeaderE2eStatus !== 'none' && (
+              <Box
+                data-testid="group-e2e-header-row"
+                sx={{
+                  alignItems: 'center',
+                  borderBottom: `1px solid ${alpha(theme.palette.divider, 0.72)}`,
+                  display: 'flex',
+                  minHeight: 32,
+                  px: '10px',
+                  py: 0.5,
+                }}
+              >
+                <GroupE2eHeaderStatus
+                  groupId={Number(selectedGroup)}
+                  isAdmin={isReticulumChannelAdmin}
+                  status={groupHeaderE2eStatus}
+                />
+              </Box>
+            )}
             {isReticulumChannelMetadataVisible && (
               <DndContext
                 collisionDetection={closestCenter}
@@ -9765,6 +10699,11 @@ export const ChatGroup = ({
                 >
                   {selectedReticulumChannelName}
                 </Box>
+                {selectedReticulumChannel?.readMode ===
+                  RETICULUM_CHANNEL_READ_MODE_ADMINS &&
+                  !isReticulumSystemChannelId(selectedReticulumChannelId) && (
+                    <AdminsOnlyBadge variant="chip" />
+                  )}
                 {selectedReticulumChannel?.description && (
                   <Box
                     component="span"
@@ -10087,7 +11026,35 @@ export const ChatGroup = ({
               </Typography>
             )}
 
+            {!shouldSuppressLegacyGroupChat && reticulumNoLongerMember && (
+              <GroupNoLongerMemberNotice />
+            )}
             {!shouldSuppressLegacyGroupChat &&
+              reticulumChatEnabled &&
+              !reticulumNoLongerMember &&
+              reticulumComposerShowsNotCoveredPanel && (
+                // Not in the group key yet: no key to write with, so the
+                // composer waits here; it comes back when the key arrives.
+                <GroupE2eNotCoveredPanel groupId={Number(selectedGroup)} />
+              )}
+            {!shouldSuppressLegacyGroupChat &&
+              reticulumChatEnabled &&
+              !reticulumNoLongerMember &&
+              reticulumComposerWaitReason !== null &&
+              !reticulumComposerShowsNotCoveredPanel && (
+                <GroupE2eComposerNotice
+                  groupId={Number(selectedGroup)}
+                  isAdmin={isReticulumChannelAdmin}
+                  onRetry={onRetryGroupKeys}
+                  reason={reticulumComposerWaitReason}
+                  scope={reticulumComposerScope}
+                />
+              )}
+            {!shouldSuppressLegacyGroupChat &&
+              !reticulumNoLongerMember &&
+              !(
+                reticulumChatEnabled && reticulumComposerShowsNotCoveredPanel
+              ) &&
               (reticulumChatEnabled || !!secretKey || isPrivate === false) && (
                 <Box
                   sx={{
@@ -10105,6 +11072,10 @@ export const ChatGroup = ({
                     display: 'flex',
                     flexDirection: 'row',
                     flexShrink: 0,
+                    // A narrow chat (the member list open, an admin's key
+                    // button and "Admins only" beside it) puts the actions
+                    // on a line of their own rather than squeeze the editor.
+                    flexWrap: reticulumChatEnabled ? 'wrap' : undefined,
                     gap: reticulumChatEnabled ? '8px' : '12px',
                     minHeight: reticulumChatEnabled ? '58px' : '150px',
                     overflow: reticulumChatEnabled ? 'visible' : 'hidden',
@@ -10134,7 +11105,9 @@ export const ChatGroup = ({
                       justifyContent: reticulumChatEnabled
                         ? 'center'
                         : 'flex-end',
-                      minWidth: 0,
+                      minWidth: reticulumChatEnabled
+                        ? RETICULUM_COMPOSER_EDITOR_MIN_WIDTH
+                        : 0,
                       overflow: reticulumChatEnabled ? 'visible' : 'auto',
                     }}
                   >
@@ -10456,7 +11429,10 @@ export const ChatGroup = ({
                         placeholder={
                           reticulumChatEnabled
                             ? canWriteSelectedReticulumChannel
-                              ? t('group:chat_group.message_placeholder')
+                              ? reticulumComposerScope === 'a' &&
+                                reticulumComposerSendPreview.mode === 'seal'
+                                ? t('group:chat_e2e.composer_admins_only')
+                                : t('group:chat_group.message_placeholder')
                               : t('group:chat_group.admins_only_write')
                             : undefined
                         }
@@ -10491,15 +11467,77 @@ export const ChatGroup = ({
                   </Box>
 
                   <Box
+                    data-testid="composer-actions"
                     sx={{
                       alignItems: 'center',
                       display: 'flex',
                       flexShrink: 0,
+                      // On their own line: at the right, wrapping within it.
+                      flexWrap: reticulumChatEnabled ? 'wrap' : undefined,
                       gap: '8px',
+                      justifyContent: reticulumChatEnabled
+                        ? 'flex-end'
+                        : undefined,
+                      marginLeft: reticulumChatEnabled ? 'auto' : undefined,
+                      maxWidth: '100%',
                       minHeight: reticulumChatEnabled ? '44px' : undefined,
                       paddingBottom: reticulumChatEnabled ? 0 : '2px',
                     }}
                   >
+                    {reticulumChatEnabled &&
+                      (reticulumAdminsOnlyAvailable ||
+                        reticulumAdminsOnlyMessage) &&
+                      !onEditMessage && (
+                        // Stays shown, pressed, while the mark is on and the
+                        // admin key can't seal yet: the message waits (the
+                        // notice says why), and only a click sends to everyone.
+                        <Tooltip
+                          title={
+                            reticulumAdminsOnlyMessage
+                              ? t('group:chat_e2e.admins_only_on')
+                              : t('group:chat_e2e.admins_only_off')
+                          }
+                        >
+                          <IconButton
+                            aria-label={t('group:chat_e2e.admins_only_toggle')}
+                            aria-pressed={reticulumAdminsOnlyMessage}
+                            data-testid="composer-admins-only-toggle"
+                            onClick={() =>
+                              setReticulumAdminsOnlyMessage(
+                                (value) =>
+                                  !value && reticulumAdminsOnlyAvailable
+                              )
+                            }
+                            size="small"
+                            sx={{
+                              color: reticulumAdminsOnlyMessage
+                                ? 'warning.main'
+                                : 'text.secondary',
+                            }}
+                          >
+                            <SecurityRoundedIcon sx={{ fontSize: 20 }} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    {reticulumCanCreateAdminKey &&
+                      !onEditMessage &&
+                      // With the mark on, the composer notice offers it.
+                      !reticulumAdminsOnlyMessage &&
+                      selectedReticulumChannel?.readMode !==
+                        RETICULUM_CHANNEL_READ_MODE_ADMINS && (
+                        // In place of the toggle until the admin key exists.
+                        <GroupKeyPublishButton
+                          groupId={Number(selectedGroup)}
+                          kind="create_admin_key"
+                          scope="a"
+                          size="small"
+                        />
+                      )}
+                    {reticulumChatEnabled &&
+                      reticulumComposerScope === 'a' &&
+                      reticulumComposerSendPreview.mode === 'seal' && (
+                        <AdminsOnlyBadge variant="chip" />
+                      )}
                     {reticulumChatEnabled && (
                       <>
                         <Tooltip
@@ -10569,7 +11607,9 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            (reticulumChatEnabled &&
+                              reticulumComposerSendBlocked)
                           )
                             return;
                           sendMessage();
@@ -10580,7 +11620,9 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            (reticulumChatEnabled &&
+                              reticulumComposerSendBlocked)
                               ? theme.palette.action.disabledBackground
                               : reticulumChatEnabled
                                 ? RETICULUM_ACTIVE_BLUE
@@ -10597,7 +11639,9 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            (reticulumChatEnabled &&
+                              reticulumComposerSendBlocked)
                               ? 'default'
                               : 'pointer',
                           display: 'inline-flex',
@@ -10618,7 +11662,9 @@ export const ChatGroup = ({
                             isSending ||
                             isCompressingReticulumGif ||
                             isCompressingReticulumImage ||
-                            !canWriteSelectedReticulumChannel
+                            !canWriteSelectedReticulumChannel ||
+                            (reticulumChatEnabled &&
+                              reticulumComposerSendBlocked)
                               ? {}
                               : {
                                   backgroundColor: reticulumChatEnabled
@@ -11274,7 +12320,7 @@ export const ChatGroup = ({
               const authorName = reticulumSearchAuthorName(event);
               const timestamp = Number(event.timestamp || 0);
               const attachmentNames = reticulumAttachmentNamesFromPayload(
-                event.encryptedPayload
+                reticulumGroupPayloadText(event)
               );
               return (
                 <ButtonBase
@@ -11866,6 +12912,32 @@ export const ChatGroup = ({
                 );
               })}
             </Box>
+            {reticulumAdminChannelNeedsAdminKey &&
+              newReticulumChannelAccessMode ===
+                RETICULUM_CHANNEL_ACCESS_ADMIN_PRIVATE && (
+                <Box
+                  data-testid="admin-channel-needs-admin-key"
+                  sx={{
+                    alignItems: 'center',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 1,
+                    mt: 1.5,
+                  }}
+                >
+                  <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
+                    {t('group:chat_e2e.admin_channel_needs_admin_key')}
+                  </Typography>
+                  {reticulumCanCreateAdminKey && (
+                    <GroupKeyPublishButton
+                      groupId={Number(selectedGroup)}
+                      kind="create_admin_key"
+                      scope="a"
+                      size="small"
+                    />
+                  )}
+                </Box>
+              )}
           </Box>
 
           <ReticulumChannelExpiryField
@@ -12399,6 +13471,34 @@ export const ChatGroup = ({
                     );
                   })}
                 </Box>
+                {reticulumAdminChannelNeedsAdminKey &&
+                  reticulumChannelAccessMode ===
+                    RETICULUM_CHANNEL_ACCESS_ADMIN_PRIVATE && (
+                    <Box
+                      data-testid="admin-channel-needs-admin-key"
+                      sx={{
+                        alignItems: 'center',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 1,
+                        mt: 1.5,
+                      }}
+                    >
+                      <Typography
+                        sx={{ color: 'text.secondary', fontSize: 13 }}
+                      >
+                        {t('group:chat_e2e.admin_channel_needs_admin_key')}
+                      </Typography>
+                      {reticulumCanCreateAdminKey && (
+                        <GroupKeyPublishButton
+                          groupId={Number(selectedGroup)}
+                          kind="create_admin_key"
+                          scope="a"
+                          size="small"
+                        />
+                      )}
+                    </Box>
+                  )}
               </Box>
 
               {editingReticulumChannel &&
@@ -13472,6 +14572,7 @@ export const ChatGroup = ({
         channelExpiryDurationMs={selectedReticulumChannelExpiryDurationMs}
         channelId={selectedReticulumChannelId}
         compressingGif={isCompressingReticulumDiscussionGif}
+        e2e={reticulumDiscussionReplyE2e}
         files={reticulumDiscussionFiles}
         loading={isReticulumDiscussionLoading}
         membersWithNames={members}
@@ -13494,6 +14595,7 @@ export const ChatGroup = ({
         reticulumMentionUsers={reticulumMentionUsers}
         reticulumChannelLinkAccess={reticulumChannelLinkAccess}
         selectedGroup={selectedGroup}
+        sentBytes={reticulumDiscussionReplySentBytes}
       />
 
       {isUpdateGroupModalOpen && updateGroupId && (
