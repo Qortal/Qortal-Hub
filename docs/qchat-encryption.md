@@ -1043,8 +1043,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
   admin key list: the events it fetches wait sealed and open once the list
   is handed over; the hand-over sends its admin digest again. An admin's
   Hub answers a digest that stands elsewhere at once, also when it sent the
-  new admin's Hub one before that Hub knew its account was an admin (and
-  dropped it). Scenarios: `e2e-admin-sync`, and `e2e-admin-catch-up` (as on
+  new admin's Hub one before that Hub knew its account was an admin (it keeps
+  an admin digest meanwhile, for up to 6 minutes, but acts on it only while
+  it is under 2 minutes old, as for any digest; an older one is dropped, and
+  the promotion's own digest announcements bring the catch-up). Scenarios: `e2e-admin-sync`, and `e2e-admin-catch-up` (as on
   real Hubs: kept answers from Core on both sides, the admins' Hub's digest
   dropped before the new admin's window knew, no confirmed flag from the
   window, a Hub of the account that doesn't answer; the admin key list

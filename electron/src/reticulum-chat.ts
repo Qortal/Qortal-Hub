@@ -3337,7 +3337,10 @@ const RETICULUM_CHAT_ADMIN_DIGEST_PROMOTION_DELAYS_MS = [
 /**
  * What an admin's Hub sent while this Hub didn't yet take its account for an
  * admin of the group is kept this long: past the window's next regular read
- * of the account's admin groups (every 5 minutes).
+ * of the account's admin groups (every 5 minutes). An admin digest is acted
+ * on only within RETICULUM_CHAT_CONTROL_MAX_AGE_MS of being sent, so a kept
+ * one is dropped once it is older than that; the promotion's own digest
+ * announcements bring the catch-up after.
  */
 const RETICULUM_CHAT_PROMOTION_HOLD_MS = 6 * 60_000;
 const RETICULUM_CHAT_PROMOTION_HOLD_GROUPS_MAX = 32;
@@ -12671,6 +12674,16 @@ export class ReticulumChatManager extends EventEmitter {
    * account's admin groups again: the account may just have been made an
    * admin. Acted on once the window says so.
    */
+  /** Whether an admin digest is still young enough to be acted on. */
+  private adminDigestCanBeActedOn(wire: Record<string, unknown>): boolean {
+    const digest = wire.d as { ts?: unknown } | undefined;
+    const timestamp = Number(digest?.ts);
+    return (
+      Number.isFinite(timestamp) &&
+      timestamp >= this.now() - RETICULUM_CHAT_CONTROL_MAX_AGE_MS
+    );
+  }
+
   private holdForPromotion(
     groupId: number,
     account: string,
@@ -12758,8 +12771,11 @@ export class ReticulumChatManager extends EventEmitter {
       !this.localAccountAdminsGroup(groupId)
     )
       return;
+    const digests = hold.adminDigests.filter((digest) =>
+      this.adminDigestCanBeActedOn(digest.wire)
+    );
     this.logAdminSync(
-      `promotion_hold_replayed group=${groupId} key_notices=${hold.keyNotices.length} admin_notices=${hold.adminNotices.length} admin_digests=${hold.adminDigests.length}`
+      `promotion_hold_replayed group=${groupId} key_notices=${hold.keyNotices.length} admin_notices=${hold.adminNotices.length} admin_digests=${digests.length}`
     );
     for (const notice of hold.keyNotices) this.emitGroupKeyNotice(notice);
     for (const notice of hold.adminNotices) {
@@ -12770,7 +12786,7 @@ export class ReticulumChatManager extends EventEmitter {
         notice.authorAddress
       );
     }
-    for (const digest of hold.adminDigests) {
+    for (const digest of digests) {
       void this.handleAdminDigest(
         groupId,
         digest.wire,
@@ -38946,7 +38962,8 @@ export class ReticulumChatManager extends EventEmitter {
       if (account) {
         this.holdForPromotion(groupId, account, (hold) => {
           const others = hold.adminDigests.filter(
-            (held) => held.peerHash !== peer
+            (held) =>
+              held.peerHash !== peer && this.adminDigestCanBeActedOn(held.wire)
           );
           hold.adminDigests.splice(0, hold.adminDigests.length, ...others, {
             peerHash: peer,

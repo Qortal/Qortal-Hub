@@ -1429,6 +1429,30 @@ describe("a new admin's catch-up, as on real Hubs", () => {
     expect(digestsFrom(router, mark, alice, carol)).toHaveLength(2);
   });
 
+  it('keeps an admin digest only while it can still be acted on', async () => {
+    const net = promoted();
+    const { alice, carol, hub, setRole } = net;
+    await earlierAdminsOnly(hub, alice);
+    await sentBeforeCarolsWindowKnew(net);
+    const atCarol = hub(carol).manager as any;
+    const hold = atCarol.promotionHolds.get(GROUP_ID);
+    expect(hold.adminDigests).toHaveLength(1);
+    // The window's read comes after the digest is past the age a digest may
+    // be acted on (2 minutes), well within the hold's 6.
+    hold.adminDigests[0].wire.d.ts -= 3 * 60_000;
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      setRole(carol);
+      await settle(300);
+      const replayed = info.mock.calls
+        .map((call) => String(call[0]))
+        .find((line) => line.includes('promotion_hold_replayed'));
+      expect(replayed ?? '').toContain('admin_digests=0');
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it('sends an answer held back by the minimum interval once it has passed', async () => {
     const net = promoted();
     const { alice, carol, router, hub, setRole } = net;
