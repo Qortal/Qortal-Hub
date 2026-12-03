@@ -1,25 +1,32 @@
+import { useMemo } from 'react';
 import { Avatar, Box, Typography, alpha, useTheme } from '@mui/material';
 import KeyRoundedIcon from '@mui/icons-material/KeyRounded';
 import { useTranslation } from 'react-i18next';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
 import { shortAddress } from './groupAccessCore';
-import { memberAvatarUrl } from './GroupKeyWaitingMembers';
+import { memberAvatarUrl, useMemberNames } from './GroupKeyWaitingMembers';
 import type {
   GroupKeyUpdatePerson,
   GroupKeyUpdateRemovedWhy,
   GroupKeyUpdateSystem,
 } from './groupKeyUpdateNotice';
 
+/** How many people each list of a note names; the rest are counted. */
+export const GROUP_KEY_UPDATE_PEOPLE_SHOWN = 12;
+
 function PersonChip({
   person,
+  name,
   why,
 }: {
   person: GroupKeyUpdatePerson;
+  /** The name Core gives the address ('' for none or not known yet). */
+  name: string;
   why?: GroupKeyUpdateRemovedWhy | null;
 }) {
   const { t } = useTranslation(['group']);
   const theme = useTheme();
-  const label = person.name || shortAddress(person.address);
+  const label = name || shortAddress(person.address);
   return (
     <Box
       component="li"
@@ -39,7 +46,7 @@ function PersonChip({
     >
       <Avatar
         alt={label}
-        src={person.name ? memberAvatarUrl(person.name) : undefined}
+        src={name ? memberAvatarUrl(name) : undefined}
         sx={{
           bgcolor: alpha(theme.palette.warning.main, 0.2),
           color: theme.palette.warning.main,
@@ -57,7 +64,7 @@ function PersonChip({
         sx={{
           fontWeight: 600,
           minWidth: 0,
-          ...(person.name && hasInvisibleCharacters(person.name)
+          ...(name && hasInvisibleCharacters(name)
             ? {
                 textDecorationColor: theme.palette.error.main,
                 textDecorationLine: 'line-through',
@@ -83,11 +90,16 @@ function PersonChip({
 function PeopleSection({
   label,
   people,
+  names,
 }: {
   label: string;
   people: (GroupKeyUpdatePerson & { why?: GroupKeyUpdateRemovedWhy | null })[];
+  names: Record<string, string>;
 }) {
+  const { t } = useTranslation(['group']);
   const theme = useTheme();
+  const shown = people.slice(0, GROUP_KEY_UPDATE_PEOPLE_SHOWN);
+  const more = people.length - shown.length;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
       <Typography
@@ -113,9 +125,23 @@ function PeopleSection({
           p: 0,
         }}
       >
-        {people.map((person) => (
-          <PersonChip key={person.address} person={person} why={person.why} />
+        {shown.map((person) => (
+          <PersonChip
+            key={person.address}
+            person={person}
+            name={names[person.address] || ''}
+            why={person.why}
+          />
         ))}
+        {more > 0 && (
+          <Typography
+            component="li"
+            variant="caption"
+            sx={{ alignSelf: 'center', color: theme.palette.text.secondary }}
+          >
+            {t('group:key_prompt.waiting_more', { count: more })}
+          </Typography>
+        )}
       </Box>
     </Box>
   );
@@ -133,8 +159,21 @@ export function GroupKeyUpdateNotice({
 }) {
   const { t } = useTranslation(['group']);
   const theme = useTheme();
-  const name =
-    system.updatedByName || shortAddress(system.updatedBy || '') || '?';
+  // Names come from Core for each address, never from the note itself.
+  const addresses = useMemo(
+    () => [
+      system.updatedBy,
+      ...system.added
+        .slice(0, GROUP_KEY_UPDATE_PEOPLE_SHOWN)
+        .map((person) => person.address),
+      ...system.removed
+        .slice(0, GROUP_KEY_UPDATE_PEOPLE_SHOWN)
+        .map((person) => person.address),
+    ],
+    [system]
+  );
+  const names = useMemberNames(addresses);
+  const name = names[system.updatedBy] || shortAddress(system.updatedBy);
   const first = system.reasons.includes('first_key');
   const scopeName = system.scope === 'a' ? 'admin' : 'group';
   return (
@@ -203,6 +242,7 @@ export function GroupKeyUpdateNotice({
               : 'group:key_update.added_members'
           )}
           people={system.added}
+          names={names}
         />
       )}
       {system.removed.length > 0 && (
@@ -213,6 +253,7 @@ export function GroupKeyUpdateNotice({
               : 'group:key_update.removed_members'
           )}
           people={system.removed}
+          names={names}
         />
       )}
     </Box>

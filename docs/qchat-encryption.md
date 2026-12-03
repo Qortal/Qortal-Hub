@@ -1061,8 +1061,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
   `useGroupKeyUpdateNoticeSender.ts`, `GroupKeyUpdateNotice.tsx`): after an
   admin's Hub publishes a group key or admin key, it keeps a note (per account
   on this PC, for a day) and the group's chat posts it in general as a
-  message, once this Hub seals with the new group key (an admin key's note
-  goes with the group key held; a send that would wait isn't tried). It says
+  message, sealed, once this Hub seals with the new group key (an admin key's
+  note goes with the group key held; a send that would wait isn't tried, a
+  failed post is tried again a minute later, and in a group whose chat
+  doesn't encrypt here the note is dropped, never sent plain). It says
   who updated which key and its number, why (the first key, members joined
   or left, admins added or removed, the newest key was a former admin's, or
   a new key with the same people), who the new key added and who it left out
@@ -1073,8 +1075,11 @@ How a Hub sends Reticulum Q-Chat events in a private group
   members who joined after it count as added. Everyone in the group sees
   both keys' notes. Updated Hubs draw it as the group's, in orange, in the
   reader's language, only when its sender is an admin of the group and named
-  itself as the updater; elsewhere, and on 3.0.x and GO, its English text
+  itself as the updater, with every name read from Core for its address on
+  the reader's Hub (a note's own names are ignored), twelve people per list
+  and then how many more; elsewhere, and on 3.0.x and GO, its English text
   shows as the sender's message (not translated, as the automatic welcome).
+  A ban that ran out doesn't count as one.
   A note found among the loaded messages isn't posted again.
 - **Find groups** calls a private group "end-to-end encrypted" only when the
   signed-in account is in it and this PC knows it encrypts, and (like the
