@@ -71,6 +71,8 @@ let node = '';
 let list: string[] = [];
 let deleted = new Set<string>();
 let alsoFollowed = false;
+// Holds the read of the whole hosted list until it settles.
+let wholeList: Promise<void> | null = null;
 
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const parsed = new URL(url);
@@ -87,6 +89,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   }
   if (pathname === '/arbitrary/hosted/transactions') {
     const name = searchParams.get('name');
+    if (!name && wholeList) await wholeList;
+    // Core keeps names that start with the filter, as spelled.
     const items = name
       ? HOSTED.filter((entry) => entry.name.startsWith(name))
       : HOSTED;
@@ -192,6 +196,7 @@ beforeEach(() => {
   list = ['Publisher'];
   deleted = new Set();
   alsoFollowed = false;
+  wholeList = null;
   store = createStore();
   store.set(selectedNodeInfoAtom, { apikey: 'test-key', url: node });
   store.set(userInfoAtom, { address: 'QMine' });
@@ -264,6 +269,45 @@ describe('DataSection', () => {
     expect(
       document.querySelector('[data-overview-card="name_files"]')
     ).toBeNull();
+  });
+
+  it('lists the files of a followed name the list spells differently', async () => {
+    // Core follows names ignoring case; an older app left this entry in lower
+    // case, while the node holds the data under the name's own spelling.
+    list = ['publisher'];
+    renderSection();
+    const row = await followedRow('publisher');
+    expect(await row.findByText(/Held here: 3 items/)).toBeInTheDocument();
+    fireEvent.click(row.getByRole('button', { name: 'Show files' }));
+
+    expect(
+      await row.findByRole('row', { name: 'IMAGE pic' })
+    ).toBeInTheDocument();
+    expect(row.queryByText(/holds none/)).toBeNull();
+  });
+
+  it("reads a followed name's files again once the whole list has its spelling", async () => {
+    list = ['publisher'];
+    let settle = () => {};
+    wholeList = new Promise((resolve) => {
+      settle = resolve;
+    });
+    renderSection();
+    const row = await followedRow('publisher');
+    fireEvent.click(row.getByRole('button', { name: 'Show files' }));
+    // Opened before the whole list is read: only the list's spelling is known.
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes('name=publisher')
+        )
+      ).toBe(true)
+    );
+
+    settle();
+    expect(
+      await row.findByRole('row', { name: 'IMAGE pic' })
+    ).toBeInTheDocument();
   });
 
   it('removes a file of a name the node does not follow, after asking', async () => {
