@@ -253,7 +253,12 @@ describe('no key file in a group that encrypts', () => {
     await waitFor(() => expect(backgroundCalls).toHaveLength(1));
     expect(backgroundCalls[0]).toEqual({
       type: 'encryptAndPublishSymmetricKeyGroupChat',
-      payload: { groupId: GROUP, previousData: null, legacyNoticeKeys: null },
+      payload: {
+        account: 'QAdminOne',
+        groupId: GROUP,
+        previousData: null,
+        legacyNoticeKeys: null,
+      },
     });
     expect(published?.keyNumber).toBe(1);
     await waitFor(() => expect(notices).toHaveLength(1));

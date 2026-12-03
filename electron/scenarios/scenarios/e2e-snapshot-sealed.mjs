@@ -11,8 +11,8 @@
  * settings must be in the database, not only in memory) and builds its
  * snapshot without any key:
  *
- * - the snapshot is built and valid (a built-in channel left out with its
- *   revision isn't sent in a changed state, a channel naming a left-out
+ * - the snapshot is built and valid (a sealed built-in channel goes in as
+ *   its default row, without a revision; a channel naming a left-out
  *   category isn't sent);
  * - it holds none of the sealed settings, and no revision of those entities;
  * - a member's Hub that opened the settings keeps them when it applies it;
@@ -239,14 +239,24 @@ export default {
         ...snapshot.categories.map((category) => category.categoryId),
         ...snapshot.revisions.map((revision) => revision.entityId),
       ];
-      const leftOut = [
-        'general',
-        'ch-renamed',
-        'ch-gone',
-        'cat-team',
-        'ch-filed',
-      ].filter((id) => ids.includes(id));
+      const leftOut = ['ch-renamed', 'ch-gone', 'cat-team', 'ch-filed'].filter(
+        (id) => ids.includes(id)
+      );
       if (leftOut.length) throw new Error(`carries ${leftOut}`);
+      // General: its default row only, with no revision.
+      const general = snapshot.channels.find(
+        (channel) => channel.channelId === 'general'
+      );
+      if (
+        !general ||
+        general.name !== 'general' ||
+        general.createdBy !== '' ||
+        general.updatedAt !== 0 ||
+        general.description !== undefined ||
+        snapshot.revisions.some((revision) => revision.entityId === 'general')
+      ) {
+        throw new Error(`general ${JSON.stringify(general)}`);
+      }
       if (/Secret/.test(JSON.stringify(snapshot))) {
         throw new Error('sealed text in the snapshot');
       }
