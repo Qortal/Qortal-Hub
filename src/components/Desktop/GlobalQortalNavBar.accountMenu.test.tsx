@@ -300,15 +300,18 @@ describe('Account panel: names', () => {
   it('offers to reload the open Q-Apps given an earlier name', async () => {
     accountNames = ['Publisher', 'Second'];
     const primaryNameOf = async () => 'Publisher';
+    const nameOwnerOf = async () => ADDRESS;
     // One open app asked for the account's name; a closed one did too.
     await nameForApp(ADDRESS, {
       ownAddress: ADDRESS,
       primaryNameOf,
+      nameOwnerOf,
       tabId: 't1',
     });
     await nameForApp(ADDRESS, {
       ownAddress: ADDRESS,
       primaryNameOf,
+      nameOwnerOf,
       tabId: 'gone',
     });
     const refreshed: unknown[] = [];
@@ -333,17 +336,19 @@ describe('Account panel: names', () => {
 
   it('offers a retry when the names cannot be read', async () => {
     accountNames = 'fail';
+    // Chosen in an earlier run of Hub.
     chooseName(ADDRESS, 'Second', 'Publisher');
     renderMenu();
     openPanel();
     expect(await screen.findByText("Couldn't load your names.")).toBeVisible();
-    // The choice stays until Core says the name is gone.
-    expect(chosenNameFor(ADDRESS)).toBe('Second');
+    // Kept, but not used before Core confirms it in this run.
+    expect(chosenNameFor(ADDRESS)).toBeNull();
 
     accountNames = ['Publisher', 'Second'];
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(
       await screen.findByRole('button', { name: 'Switch name' })
-    ).toBeVisible();
+    ).toHaveTextContent('Second');
+    expect(chosenNameFor(ADDRESS)).toBe('Second');
   });
 });

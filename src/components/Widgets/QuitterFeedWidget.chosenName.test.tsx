@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
-import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import {
   fetchQuitterFeedPage,
   fetchQuitterFollowedNames,
@@ -80,6 +84,7 @@ afterEach(() => {
 
 describe('Home Torq composer and the name chosen in the account panel', () => {
   it('keeps a half-written post when the account switches to another of its names', async () => {
+    rememberAccountNames(ADDRESS, ['Publisher', 'Second Name']);
     const store = createStore();
     store.set(userInfoAtom, { address: ADDRESS, name: 'Publisher' });
     render(

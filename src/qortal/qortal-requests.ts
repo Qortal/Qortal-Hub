@@ -2,6 +2,7 @@ import {
   gateways,
   getApiKeyFromStorage,
   getNameInfoForOthers,
+  getNameOwner,
 } from '../background/background.ts';
 import { listOfAllQortalRequests } from '../hooks/useQortalMessageListener.tsx';
 import { isQAppFileReference } from './qapp-file-reference';
@@ -3123,6 +3124,7 @@ function setupMessageListenerQortalRequest() {
           const res = await nameForApp(request.payload?.address, {
             ownAddress: accountGiven ? getSignedInAddress() : null,
             primaryNameOf: getNameInfoForOthers,
+            nameOwnerOf: getNameOwner,
             tabId: appInfo?.tabId,
           });
           const resData = res ? res : '';

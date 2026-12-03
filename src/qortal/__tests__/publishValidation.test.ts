@@ -90,14 +90,19 @@ import {
   publishQDNResource,
   saveFile,
 } from '../get';
-import { isRunningGateway } from '../qortal-requests';
+import { hasSessionPermission, isRunningGateway } from '../qortal-requests';
 import {
   createEndpoint,
   getFee,
   getBalanceInfo,
+  getNameOwner,
   getSaveWallet,
 } from '../../background/background';
-import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { getNameInfo, getAllUserNames } from '../../encryption/encryption';
 import { publishData } from '../../qdn/publish/publish';
 import { showSaveFilePicker } from '../qapp-save-file';
@@ -240,16 +245,81 @@ describe('multi-resource publish input validation', () => {
 
 describe('the name a Q-App publish goes under when it names none', () => {
   const OWN = 'QOwnAddress0000000000000000000000';
+  const BUYER = 'QBuyerAddress00000000000000000000';
+  const APP = { name: 'Opened-App', service: 'APP', tabId: 'tab-1' };
+  /** Who Core says owns each name. */
+  let owners: Record<string, string>;
 
   beforeEach(() => {
     localStorage.clear();
     resetChosenNameMemory();
+    owners = { Publisher: OWN, Second: OWN };
     vi.mocked(getSaveWallet).mockResolvedValue({ address0: OWN } as any);
     vi.mocked(getNameInfo).mockResolvedValue('Publisher');
     vi.mocked(getAllUserNames).mockResolvedValue(['Publisher', 'Second']);
+    vi.mocked(getNameOwner).mockImplementation(
+      async (name) => owners[name] ?? null
+    );
     vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as any);
     vi.mocked(getBalanceInfo).mockResolvedValue(100);
+    vi.mocked(publishData).mockResolvedValue({ signature: 'sig' } as any);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  });
+
+  /** The name a nameless publish went under, with a session grant (no window). */
+  const nameOfGrantedPublish = async () => {
+    vi.mocked(hasSessionPermission).mockReturnValue(true);
+    await publishQDNResource(
+      { service: 'DOCUMENT', identifier: 'profile', data64: 'aGk=' },
+      null,
+      true,
+      APP
+    );
+    return vi
+      .mocked(publishData)
+      .mock.calls.map(
+        ([args]) => (args as { registeredName: string }).registeredName
+      );
+  };
+
+  it('is the primary name once the chosen one was sold while Hub runs (no window)', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    owners.Second = BUYER;
+    expect(await nameOfGrantedPublish()).toEqual(['Publisher']);
+  });
+
+  it('is the primary name for a choice stored before this run that Core gives to another account', async () => {
+    localStorage.setItem(
+      `chosen-name-v1:${OWN}`,
+      JSON.stringify({ chosen: 'Second', uses: {} })
+    );
+    owners.Second = BUYER;
+    expect(await nameOfGrantedPublish()).toEqual(['Publisher']);
+  });
+
+  it('is the primary name for the nameless resources of a multi-publish once the chosen one was sold', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    owners.Second = BUYER;
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+          ],
+        },
+        null,
+        true,
+        {}
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Publisher']);
   });
 
   const publishOne = () =>

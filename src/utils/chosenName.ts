@@ -6,7 +6,10 @@
  * someone uses come first in the panel.
  *
  * Q-Apps that ask Hub for the account's name (GET_PRIMARY_NAME) get the
- * chosen one, and publish under it when they give no name themselves.
+ * chosen one, and publish under it when they give no name themselves. Before
+ * that, Core is asked whether the account still owns it: a name sold, given
+ * away or renamed while Hub runs is no longer used, and a choice stored by an
+ * earlier run is used only once Core confirms it in this one.
  */
 
 export const CHOSEN_NAME_CHANGE_EVENT = 'chosen-name-change';
@@ -72,21 +75,20 @@ const announce = (address: string) => {
 };
 
 /**
- * The account's names as Core last listed them on this device. A chosen
- * name missing from them is no longer the account's (sold, given away or
- * renamed), so it is no longer used.
+ * The names Core said each account owns in this run of Hub: its list of the
+ * account's names, plus names it confirmed one by one since. A stored choice
+ * is used only while it is among them.
  */
-const accountNames = new Map<string, Set<string>>();
+const knownOwnedNames = new Map<string, Set<string>>();
 
-/** The name `address` chose, while it is still one of its names. */
+/** The name `address` chose, while Core says it is still one of its names. */
 export const chosenNameFor = (
   address: string | null | undefined
 ): string | null => {
   if (!address) return null;
   const { chosen } = readStored(address);
   if (!chosen) return null;
-  const names = accountNames.get(address);
-  return names && !names.has(chosen) ? null : chosen;
+  return knownOwnedNames.get(address)?.has(chosen) ? chosen : null;
 };
 
 export const readNameUses = (address: string | null | undefined): NameUses =>
@@ -131,12 +133,138 @@ export const chooseName = (
 export const rememberAccountNames = (address: string, names: string[]) => {
   if (!address) return;
   const owned = new Set(names.filter(isName));
-  accountNames.set(address, owned);
+  knownOwnedNames.set(address, owned);
+  // Answers that gave the account a name it no longer has are out of date.
+  const ownedKeys = new Set([...owned].map(nameKey));
+  nameOwners.forEach((answer, key) => {
+    if (answer.owner === address && !ownedKeys.has(key)) nameOwners.delete(key);
+  });
   const stored = readStored(address);
   if (stored.chosen && !owned.has(stored.chosen)) {
     writeStored(address, { ...stored, chosen: null });
+  }
+  // Also when it confirms the choice: it is used from now on.
+  announce(address);
+};
+
+/** Core's answers on who owns a name are trusted this long. */
+export const NAME_OWNER_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Who owns `name`, as the node says: the owner's address, null when there is
+ * no such name, undefined when the node couldn't say.
+ */
+export type NameOwnerOf = (name: string) => Promise<string | null | undefined>;
+
+/** The owner in Core's answer to /names/{name} (see NameOwnerOf). */
+export const ownerFromNameAnswer = async (
+  response: Pick<Response, 'ok' | 'status' | 'json'>
+): Promise<string | null | undefined> => {
+  if (response.status === 404) return null;
+  if (!response.ok) return undefined;
+  try {
+    const data = (await response.json()) as { owner?: unknown } | null;
+    return typeof data?.owner === 'string' && data.owner
+      ? data.owner
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const nameKey = (name: string) => name.toLocaleLowerCase();
+
+// Core's answers by name (in any case): who owns it, and when that was read.
+// A read that failed is not kept, so the next use asks again.
+const nameOwners = new Map<string, { at: number; owner: string | null }>();
+const ownerReads = new Map<string, Promise<string | null | undefined>>();
+
+/**
+ * Takes an answer Core gave elsewhere: `owner` holds `name` now. Kept only
+ * for a name already asked about, so answers for any address don't pile up.
+ */
+const noteNameOwner = (name: string, owner: string) => {
+  if (!isName(name) || !nameOwners.has(nameKey(name))) return;
+  nameOwners.set(nameKey(name), { at: Date.now(), owner });
+};
+
+const readNameOwner = (
+  name: string,
+  nameOwnerOf: NameOwnerOf
+): Promise<string | null | undefined> => {
+  const key = nameKey(name);
+  const cached = nameOwners.get(key);
+  if (cached && Date.now() - cached.at <= NAME_OWNER_TTL_MS) {
+    return Promise.resolve(cached.owner);
+  }
+  const pending = ownerReads.get(key);
+  if (pending) return pending;
+  const startedAt = Date.now();
+  const read: Promise<string | null | undefined> = (async () => {
+    let owner: string | null | undefined;
+    try {
+      owner = await nameOwnerOf(name);
+    } catch {
+      owner = undefined;
+    }
+    if (ownerReads.get(key) === read) ownerReads.delete(key);
+    // Core answered about this name meanwhile: that answer is newer.
+    const newer = nameOwners.get(key);
+    if (newer && newer.at > startedAt) return newer.owner;
+    if (owner !== undefined) nameOwners.set(key, { at: Date.now(), owner });
+    return owner;
+  })();
+  ownerReads.set(key, read);
+  return read;
+};
+
+/**
+ * Whether Core says `address` owns `name` now; no when it couldn't say. A
+ * name Core gives to another account or to no one stops being the
+ * account's, and stops being its choice.
+ */
+const ownsName = async (
+  address: string,
+  name: string,
+  nameOwnerOf: NameOwnerOf
+): Promise<boolean> => {
+  const owner = await readNameOwner(name, nameOwnerOf);
+  if (owner === undefined) return false;
+  const known = knownOwnedNames.get(address) ?? new Set<string>();
+  if (owner === address) {
+    if (!known.has(name)) {
+      knownOwnedNames.set(address, known.add(name));
+      announce(address);
+    }
+    return true;
+  }
+  known.delete(name);
+  const stored = readStored(address);
+  if (stored.chosen === name) {
+    writeStored(address, { ...stored, chosen: null });
     announce(address);
   }
+  return false;
+};
+
+/**
+ * The name `address` chose, once Core confirms the account still owns it.
+ * Null without a choice, and also while Core can't say (the primary name is
+ * used then, and the choice kept for later).
+ */
+export const confirmedChosenName = async (
+  address: string | null | undefined,
+  nameOwnerOf: NameOwnerOf
+): Promise<string | null> => {
+  if (!address) return null;
+  // Another name may be chosen while Core is asked: that one is checked then.
+  for (let tries = 0; tries < 3; tries += 1) {
+    const { chosen } = readStored(address);
+    if (!chosen) return null;
+    const owned = await ownsName(address, chosen, nameOwnerOf);
+    if (readStored(address).chosen === chosen) return owned ? chosen : null;
+  }
+  return null;
 };
 
 /**
@@ -210,30 +338,43 @@ export const forgetNamesGivenToTabs = (
 
 /**
  * The name a Q-App gets when it asks Hub for `address`'s name: for the
- * signed-in account the chosen name, otherwise the primary name.
+ * signed-in account the chosen name Core confirms, otherwise the primary name.
  */
 export const nameForApp = async (
   address: unknown,
   {
     ownAddress,
     primaryNameOf,
+    nameOwnerOf,
     tabId,
   }: {
     ownAddress: string | null | undefined;
     primaryNameOf: (address: string) => Promise<string>;
+    nameOwnerOf: NameOwnerOf;
     tabId?: string | number | null;
   }
 ): Promise<string> => {
   if (typeof address !== 'string' || !address)
     return primaryNameOf(address as string);
-  if (!ownAddress || address !== ownAddress) return primaryNameOf(address);
-  const name = chosenNameFor(address) || (await primaryNameOf(address)) || '';
+  const primaryName = async () => {
+    const name = await primaryNameOf(address);
+    // Core gives that name to this address, so it is no one else's.
+    if (typeof name === 'string') noteNameOwner(name, address);
+    return name;
+  };
+  if (!ownAddress || address !== ownAddress) return primaryName();
+  const name =
+    (await confirmedChosenName(address, nameOwnerOf)) ||
+    (await primaryName()) ||
+    '';
   noteNameGivenToTab(address, tabId, name);
   return name;
 };
 
 /** For tests: forgets the names and tabs this module keeps in memory. */
 export const resetChosenNameMemory = () => {
-  accountNames.clear();
+  knownOwnedNames.clear();
+  nameOwners.clear();
+  ownerReads.clear();
   namesGivenToTabs.clear();
 };

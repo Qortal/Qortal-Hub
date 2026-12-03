@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
-import { chooseName } from '../../utils/chosenName';
+import { chooseName, rememberAccountNames } from '../../utils/chosenName';
 import { fetchTorqHiddenUsers } from './quitter/torqFeed';
 import { QuitterFeedWidget } from './QuitterFeedWidget';
 
@@ -196,6 +196,7 @@ describe('Torq Following feed for the name chosen in the account panel', () => {
   });
 
   it("reads the chosen name's follows and hidden users", async () => {
+    rememberAccountNames('QReader', ['Reader Four', 'Reader Chosen']);
     chooseName('QReader', 'Reader Chosen', 'Reader Four');
     const { node } = mockNode('Reader Chosen');
     node.down = false;

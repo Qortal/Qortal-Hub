@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   chooseName,
   chosenNameFor,
+  rememberAccountNames,
   resetChosenNameMemory,
 } from '../utils/chosenName';
 import { useAccountNames, useChosenName } from './useAccountNames';
@@ -121,6 +122,7 @@ describe('useChosenName', () => {
   });
 
   it('follows the choice made for the account', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
     const { result } = renderHook(() => useChosenName(OWN));
     expect(result.current).toBeNull();
     act(() => chooseName(OWN, 'Second', 'Publisher'));
