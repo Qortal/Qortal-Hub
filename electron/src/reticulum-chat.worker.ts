@@ -255,6 +255,8 @@ type DigestEventRow = {
   feed_timestamp: number;
   event_type: string;
   expires_at: number | null;
+  /** The envelope's scope ('a' = admins only); NULL for plain payloads. */
+  e2e_scope?: string | null;
 };
 
 function normalizeChannelId(value: unknown): string {
@@ -322,6 +324,20 @@ export function buildGroupDigestState(
           .filter((channel) => channel.read_mode === 'admins')
           .map((channel) => normalizeChannelId(channel.channel_id))
       );
+      // Channels admins-only by an envelope's scope (no settings readable).
+      for (const row of db
+        .prepare(
+          `
+      SELECT channel_id FROM rchat_e2e_channel_flags
+      WHERE group_id = ? AND admin_only = 1
+    `
+        )
+        .all(groupId) as Array<{ channel_id: string }>) {
+        const channelId = normalizeChannelId(row.channel_id);
+        if (channelId !== 'general' && channelId !== 'qortal-land') {
+          adminPrivateChannels.add(channelId);
+        }
+      }
       const candidates = new Map<
         string,
         ReturnType<typeof digestEventFromRow>
@@ -332,7 +348,7 @@ export function buildGroupDigestState(
           !METADATA_EVENT_TYPES.includes(
             event.eventType as (typeof METADATA_EVENT_TYPES)[number]
           ) &&
-          adminPrivateChannels.has(event.channelId)
+          (adminPrivateChannels.has(event.channelId) || row.e2e_scope === 'a')
         ) {
           return;
         }
@@ -341,7 +357,7 @@ export function buildGroupDigestState(
       const recentRows = db
         .prepare(
           `
-      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at
+      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
       WHERE group_id = ? AND ${visibleSql}
       ORDER BY timestamp DESC, event_id DESC
@@ -356,7 +372,7 @@ export function buildGroupDigestState(
       const metadataRows = db
         .prepare(
           `
-      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at
+      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
       WHERE group_id = ? AND event_type IN (${metadataPlaceholders}) AND ${visibleSql}
       ORDER BY timestamp DESC, event_id DESC
@@ -372,7 +388,7 @@ export function buildGroupDigestState(
       metadataRows.forEach(addCandidate);
       if (candidates.size < DIGEST_WINDOW_EVENTS) {
         const recentByChannel = db.prepare(`
-        SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at
+        SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
         FROM reticulum_chat_events
         WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
         ORDER BY timestamp DESC, event_id DESC
@@ -413,7 +429,7 @@ export function buildGroupDigestState(
         null
       );
       const recentChannelEvents = db.prepare(`
-      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at
+      SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
       WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
       ORDER BY timestamp DESC, event_id DESC

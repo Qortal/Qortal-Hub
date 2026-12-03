@@ -1658,6 +1658,15 @@ export const ChatList = ({
                 isEdit: true,
                 editTimestamp:
                   chatReferences[message.signature]?.edit?.timestamp,
+                // A Reticulum DM's "Not encrypted" mark follows the edit shown.
+                ...(typeof chatReferences[message.signature]?.edit
+                  ?.reticulumNotEncrypted === 'boolean'
+                  ? {
+                      reticulumNotEncrypted:
+                        chatReferences[message.signature].edit
+                          .reticulumNotEncrypted,
+                    }
+                  : {}),
               };
             }
           }

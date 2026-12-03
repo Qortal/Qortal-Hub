@@ -4,6 +4,7 @@ import Base58 from '../../encryption/Base58';
 import ed2curve from '../../encryption/ed2curve';
 import nacl from '../../encryption/nacl-fast';
 import i18n from '../../i18n/i18n';
+import { notInKeyFileError } from './groupKeyFileErrors';
 
 export function base64ToUint8Array(base64: string) {
   const binaryString = atob(base64);
@@ -413,6 +414,144 @@ export const decryptSingle = async ({
   return;
 };
 
+/**
+ * Reads data that names one key number for trying several key entries: each
+ * entry is read exactly as `decryptSingle` reads `{ [keyNumber]: entry }`
+ * with `skipDecodeBase64`, but the data is decoded once. Answers a function
+ * that opens it with one entry (one secretbox open; null when that entry
+ * doesn't open it), or null when the data isn't base64.
+ */
+const entryOpener = (
+  data64: string
+):
+  | ((entry: { messageKey: string; nonce?: string }) => {
+      opened: string | null;
+      bytes: number;
+    })
+  | null => {
+  let decoded: string;
+  try {
+    decoded = atob(data64);
+  } catch {
+    return null;
+  }
+  const decode = (base64: string): Uint8Array | null => {
+    try {
+      return base64ToUint8Array(base64);
+    } catch {
+      return null;
+    }
+  };
+  // The nonce and box when the entry has no nonce of its own (the nonce is
+  // in the data), and the box when it has one: each read once, when needed.
+  let embedded: { nonce: Uint8Array | null; box: Uint8Array | null } | null =
+    null;
+  const embeddedBox = () => {
+    if (embedded) return embedded;
+    const typeNumber = decoded.slice(10, 13);
+    if (/^\d{3}$/.test(typeNumber) && typeNumber !== '001') {
+      const bytes = decode(data64);
+      embedded = bytes
+        ? { nonce: bytes.slice(13, 13 + 24), box: bytes.slice(13 + 24) }
+        : { nonce: null, box: null };
+    } else if (typeNumber === '001') {
+      embedded = {
+        nonce: decode(decoded.slice(13, 45)),
+        box: decode(decoded.slice(45)),
+      };
+    } else {
+      embedded = {
+        nonce: decode(decoded.slice(10, 42)),
+        box: decode(decoded.slice(42)),
+      };
+    }
+    return embedded;
+  };
+  let entryNonceBox: Uint8Array | null | undefined;
+  return (entry) => {
+    try {
+      const messageKey = base64ToUint8Array(entry.messageKey);
+      let nonce: Uint8Array | null;
+      let box: Uint8Array | null;
+      if (entry.nonce) {
+        // Old format: the entry's nonce, the data after the key number.
+        nonce = decode(entry.nonce);
+        if (entryNonceBox === undefined)
+          entryNonceBox = decode(decoded.slice(10));
+        box = entryNonceBox;
+      } else {
+        ({ nonce, box } = embeddedBox());
+      }
+      if (!nonce || !box) return { opened: null, bytes: 0 };
+      const opened = nacl.secretbox.open(box, nonce, messageKey);
+      return {
+        opened: opened ? uint8ArrayToBase64(opened) : null,
+        bytes: box.length,
+      };
+    } catch {
+      // Not this entry (a key or nonce of the wrong size).
+      return { opened: null, bytes: 0 };
+    }
+  };
+};
+
+/**
+ * `decryptSingle` for data that names one key number, tried with several key
+ * entries in turn (a Q-App's group data and the merged key list): the data is
+ * decoded once, so each entry costs one secretbox open. Answers the opened
+ * data (base64) of the first entry that opens it, or null when none does.
+ */
+export const decryptSingleWithEntries = ({
+  data64,
+  entries,
+}: {
+  data64: string;
+  entries: { messageKey: string; nonce?: string }[];
+}): string | null => {
+  const open = entryOpener(data64);
+  if (!open) return null;
+  for (const entry of entries) {
+    const { opened } = open(entry);
+    if (opened) return opened;
+  }
+  return null;
+};
+
+/** Bytes of data opened between two pauses of `decryptSingleWithEntriesAsync`. */
+export const ENTRY_TRIES_YIELD_BYTES = 4 * 1024 * 1024;
+
+/**
+ * `decryptSingleWithEntries` that gives the window time between tries: after
+ * every few MB of data tried, it waits a turn, so many keys tried on large
+ * data never freeze Hub.
+ */
+export const decryptSingleWithEntriesAsync = async ({
+  data64,
+  entries,
+  yieldEveryBytes = ENTRY_TRIES_YIELD_BYTES,
+  pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+}: {
+  data64: string;
+  entries: { messageKey: string; nonce?: string }[];
+  yieldEveryBytes?: number;
+  pause?: () => Promise<void>;
+}): Promise<string | null> => {
+  const open = entryOpener(data64);
+  if (!open) return null;
+  let sincePause = 0;
+  for (const entry of entries) {
+    if (sincePause >= yieldEveryBytes) {
+      sincePause = 0;
+      await pause();
+    }
+    const { opened, bytes } = open(entry);
+    if (opened) return opened;
+    // At least one byte per try, so many tiny tries pause too.
+    sincePause += Math.max(1, bytes);
+  }
+  return null;
+};
+
 export const decryptGroupEncryptionWithSharingKey = async ({
   data64EncryptedData,
   key,
@@ -492,6 +631,19 @@ export function decryptGroupDataQortalRequest(data64EncryptedData, privateKey) {
     countStartPosition + 4
   );
   const count = new Uint32Array(countArray.buffer)[0];
+  // A count the data can't hold (a damaged file, or another format) is
+  // refused before the loop, which would otherwise run up to 2^32 times.
+  const fixedBytes = strUint8Array.length + 24 + 24 + 32 + 16 + 4;
+  if (
+    allCombined.length < fixedBytes ||
+    count > Math.floor((allCombined.length - fixedBytes) / 48)
+  ) {
+    throw new Error(
+      i18n.t('question:message.error.decrypt', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   // Then use count to calculate encryptedData
   const encryptedDataStartPosition = senderPublicKeyEndPosition; // start position of encryptedData
   const encryptedDataEndPosition = allCombined.length - (count * (32 + 16) + 4);
@@ -617,6 +769,19 @@ export function decryptGroupData(
     countStartPosition + 4
   );
   const count = new Uint32Array(countArray.buffer)[0];
+  // A count the data can't hold (a damaged file, or another format) is
+  // refused before the loop, which would otherwise run up to 2^32 times.
+  const fixedBytes = strUint8Array.length + 24 + 24 + 32 + 16 + 4;
+  if (
+    allCombined.length < fixedBytes ||
+    count > Math.floor((allCombined.length - fixedBytes) / 48)
+  ) {
+    throw new Error(
+      i18n.t('question:message.error.decrypt', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   // Then use count to calculate encryptedData
   const encryptedDataStartPosition = senderPublicKeyEndPosition; // start position of encryptedData
   const encryptedDataEndPosition = allCombined.length - (count * (32 + 16) + 4);
@@ -669,7 +834,9 @@ export function decryptGroupData(
       }
     }
   }
-  throw new Error(
+  // No copy of the key opened: the account isn't in this key file. Callers
+  // tell it by the error's code, not by its text.
+  throw notInKeyFileError(
     i18n.t('question:message.error.decrypt', {
       postProcess: 'capitalizeFirstChar',
     })

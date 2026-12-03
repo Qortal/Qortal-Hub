@@ -489,6 +489,18 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
     'requestId',
     'timestamp',
   ]),
+  // A key notice: an admin published a group's (`g`) or admin (`a`) key
+  // file. The signer adds authorAddress and authorPublicKey after this check.
+  RCHAT_GROUP_KEY_NOTICE_V1: schema([
+    'type',
+    'groupId',
+    'scope',
+    'keyNumber',
+    'fingerprint',
+    'memberCount',
+    'kind',
+    'timestamp',
+  ]),
   RCHAT_RESOURCE_REQ: schema([
     'type',
     'eventId',
@@ -869,6 +881,36 @@ function assertSafeGroupRtcSignal(payload: Record<string, unknown>): void {
   }
 }
 
+/** How far a key notice's timestamp may be from this PC's clock at signing. */
+const GROUP_KEY_NOTICE_SIGNING_WINDOW_MS = 60_000;
+const GROUP_KEY_NOTICE_MAX_MEMBER_COUNT = 10_000_000;
+
+function assertSafeGroupKeyNotice(payload: Record<string, unknown>): void {
+  if (
+    typeof payload.groupId !== 'number' ||
+    !Number.isSafeInteger(payload.groupId) ||
+    payload.groupId <= 0 ||
+    (payload.scope !== 'g' && payload.scope !== 'a') ||
+    typeof payload.keyNumber !== 'number' ||
+    !Number.isSafeInteger(payload.keyNumber) ||
+    payload.keyNumber < 1 ||
+    payload.keyNumber > 999_999_999 ||
+    typeof payload.fingerprint !== 'string' ||
+    !/^[0-9a-f]{16}$/.test(payload.fingerprint) ||
+    typeof payload.memberCount !== 'number' ||
+    !Number.isSafeInteger(payload.memberCount) ||
+    payload.memberCount < 0 ||
+    payload.memberCount > GROUP_KEY_NOTICE_MAX_MEMBER_COUNT ||
+    (payload.kind !== 'f' && payload.kind !== 'n') ||
+    typeof payload.timestamp !== 'number' ||
+    !Number.isSafeInteger(payload.timestamp) ||
+    Math.abs(Date.now() - payload.timestamp) >
+      GROUP_KEY_NOTICE_SIGNING_WINDOW_MS
+  ) {
+    throw new Error('Group key notice signing payload is invalid');
+  }
+}
+
 function assertSafeRchatRangeRequest(payload: Record<string, unknown>): void {
   const ranges = payload.ranges;
   if (
@@ -1025,6 +1067,9 @@ export function assertAllowedReticulumSigningPayload(
     [groupEventSchema, directEventSchema, directEventStreamSchema],
     RCHAT_SIGNING_MAX_BYTES
   );
+  if (payload.type === 'RCHAT_GROUP_KEY_NOTICE_V1') {
+    assertSafeGroupKeyNotice(payload);
+  }
   if (payload.type === 'RCHAT_RANGE_REQ') {
     assertSafeRchatRangeRequest(payload);
   }

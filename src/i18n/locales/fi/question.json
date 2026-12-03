@@ -117,6 +117,7 @@
       "recipient_invisible_characters": "vastaanottajan nimessä on näkymättömiä merkkejä",
       "recipient_lookup_failed": "Hub ei voinut hakea nimeä {{ name }} solmulta, joten tätä maksua ei allekirjoitettu.",
       "recipient_no_public_key": "tällä tilillä ei ole vielä julkista avainta lohkoketjussa, joten sille ei voi lähettää salattua viestiä",
+      "reencrypt_cooldown": "tälle ryhmälle lisättiin juuri avain. Odota {{seconds}} s ennen kuin lisäät toisen.",
       "registered_name": "julkaisemiseen tarvitaan rekisteröity nimi",
       "resources_publish": "joidenkin resurssien julkaiseminen epäonnistui",
       "retrieve_file": "tiedoston nouto epäonnistui",

@@ -117,6 +117,7 @@
       "recipient_invisible_characters": "vastuvõtja nimi sisaldab nähtamatuid märke",
       "recipient_lookup_failed": "Hub ei saanud nime {{ name }} sõlmest järele vaadata, seega seda makset ei allkirjastatud.",
       "recipient_no_public_key": "sellel kontol pole veel plokiahelas avalikku võtit, seega ei saa sellele krüpteeritud sõnumit saata",
+      "reencrypt_cooldown": "sellele grupile lisati just võti. Oota {{seconds}} sekundit, enne kui lisad uue.",
       "registered_name": "avaldamiseks on vajalik registreeritud nimi",
       "resources_publish": "mõnede ressursside avaldamine ebaõnnestus",
       "retrieve_file": "faili kättesaamine ebaõnnestus",

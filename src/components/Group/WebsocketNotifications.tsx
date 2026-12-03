@@ -70,6 +70,7 @@ import {
 } from '../../utils/qChatViewContextSuppression';
 import { MAX_NOTIFICATION_PREVIEW_CHARS } from '../../constants/notificationConstants';
 import qortPng from '../../assets/qort.png';
+import { reticulumDirectPayloadText } from '../../utils/reticulumOpenedPayload';
 
 /**
  * Ask the shared gate whether this handler may present this kind for this event.
@@ -324,6 +325,8 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
         recipientAddress?: string;
         authorPrimaryName?: string;
         payload?: string;
+        openedPayload?: string;
+        payloadState?: string;
         timestamp?: number;
         readByOwner?: boolean;
         targetEventId?: string;
@@ -383,22 +386,31 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
       }
 
       const friend = dmFriendsByAddressRef.current[directEvent.senderAddress!];
-      const senderName = friend?.name?.trim() || 'a friend';
+      const senderName =
+        friend?.name?.trim() || i18n.t('core:message.generic.dm_from_friend');
+      // An end-to-end envelope main hasn't opened shows a generic text.
+      const dmPayloadText = reticulumDirectPayloadText(directEvent);
       let dmMessageText = '';
-      try {
-        const payloadObj = JSON.parse(String(directEvent.payload || '{}'));
-        if (payloadObj && typeof payloadObj === 'object') {
-          dmMessageText = String(payloadObj.messageText || '').trim();
+      if (dmPayloadText !== null) {
+        try {
+          const payloadObj = JSON.parse(dmPayloadText || '{}');
+          if (payloadObj && typeof payloadObj === 'object') {
+            dmMessageText = String(payloadObj.messageText || '').trim();
+          }
+        } catch {
+          dmMessageText = dmPayloadText.trim();
         }
-      } catch {
-        dmMessageText = String(directEvent.payload || '').trim();
       }
       dmMessageText = dmMessageText
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       const dmPreviewText = truncatePreview(
-        dmMessageText,
+        dmPayloadText === null
+          ? i18n.t('core:message.generic.new_encrypted_dm', {
+              postProcess: 'capitalizeFirstChar',
+            })
+          : dmMessageText,
         MAX_NOTIFICATION_PREVIEW_CHARS
       );
       getNotificationDeliveryMethod().then((dmDeliveryMethod) => {
@@ -408,7 +420,7 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
             appService: 'INTERNAL',
             event: 'RETICULUM_DM_MESSAGE',
           },
-          `${senderName} sent you a DM`,
+          i18n.t('core:message.generic.dm_sent_you', { senderName }),
           dmPreviewText,
           qortPng,
           undefined,

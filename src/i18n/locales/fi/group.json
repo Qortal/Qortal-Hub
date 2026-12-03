@@ -77,16 +77,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Ylläpitäjien salainen avain (ASK)",
-    "create_ask": "Luo ylläpitäjien salainen avain",
-    "create_gsk": "Luo ryhmän salainen avain",
-    "create_gsk_confirm": "Luodaanko ja julkaistaanko ryhmän ensimmäinen salainen avain? Avain salataan ryhmän jäsenille. Julkaisusta peritään QDN-julkaisumaksu.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Ryhmän salainen avain (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "ask_description": "Tämä avain salaa sen, mitä vain ylläpitäjät voivat lukea, kuten vain ylläpitäjille tarkoitetut kanavat.",
+    "ask_title": "Ylläpitäjien avain",
+    "create_ask": "Luo ylläpitäjien avain",
+    "create_gsk": "Luo ryhmän avain",
+    "create_gsk_confirm": "Luodaanko ja julkaistaanko ryhmän ensimmäinen avain? Se salataan ryhmän jäsenille. QDN-julkaisumaksu peritään.",
+    "gsk_description": "Tämä avain salaa sen, mitä kaikki ryhmän jäsenet voivat lukea, kuten ryhmächatin ja jaetut tiedot.",
+    "gsk_description_compact": "Tämä avain salaa sen, mitä kaikki ryhmän jäsenet voivat lukea.",
+    "gsk_title": "Ryhmän avain",
+    "publish_ask": "Julkaise ylläpitäjien avain",
+    "publish_gsk": "Julkaise ryhmän avain",
+    "publish_gsk_confirm": "Julkaistaanko uusi ryhmän avain nykyisille jäsenille? Aiemmat avaimet jäävät tiedostoon, joten aiemmat viestit pysyvät luettavina. QDN-julkaisumaksu peritään.",
     "published": "Salainen avain on julkaistu. Sen ilmestymiseen voi kulua muutama minuutti."
   },
   "advanced_options": "lisäasetukset",
@@ -206,6 +207,10 @@
     "unread_messages": "Lukemattomat viestit",
     "unread_reply": "Lukematon vastaus",
     "write_not_allowed": "Et voi kirjoittaa tähän kanavaan"
+  },
+  "chat_keys": {
+    "check_failed": "ryhmän avainta ei voitu tarkistaa.",
+    "getting_new_key": "haetaan ryhmän uutta avainta…"
   },
   "context_menu": {
     "about_group": "Tietoja ryhmästä",
@@ -762,6 +767,29 @@
   "invitees_list": "kutsuttujen lista",
   "join_link": "liity ryhmään -linkki",
   "join_requests": "liittymispyynnöt",
+  "key_prompt": {
+    "admin_removed_admin": "ylläpitäjä poistettiin: luo uusi ylläpitäjien avain.",
+    "admin_removed_group": "ylläpitäjä poistettiin: luo uusi ryhmän avain.",
+    "admins_waiting": "uudet ylläpitäjät odottavat ylläpitäjien avainta.",
+    "ask_admin_with_name": "tarvitset rekisteröidyn nimen uuden avaimen luomiseen. Pyydä ylläpitäjää, jolla on nimi.",
+    "ask_another_admin_admin_key": "et ole vielä uusimmassa ylläpitäjien avaimessa. Pyydä toista ylläpitäjää luomaan uusi.",
+    "ask_another_admin_group_key": "et ole vielä uusimmassa ryhmän avaimessa. Pyydä toista ylläpitäjää luomaan uusi.",
+    "members_waiting": "uudet jäsenet odottavat ryhmän avainta.",
+    "newest_key_not_current_admin": "mikään nykyinen ylläpitäjä ei enää julkaise uusinta ylläpitäjien avainta: luo uusi ylläpitäjien avain.",
+    "newest_key_not_current_group": "mikään nykyinen ylläpitäjä ei enää julkaise uusinta ryhmän avainta: luo uusi ryhmän avain.",
+    "no_key_yet": "tämä ryhmä on asetettu salaamaan, mutta sillä ei ole vielä ryhmän avainta: luo ryhmän avain.",
+    "someone_left": "joku poistui ryhmästä: luo uusi ryhmän avain."
+  },
+  "key_publish": {
+    "create_admin_key": "luo ylläpitäjien avain",
+    "create_admin_key_fee": "luo ylläpitäjien avain ({{fee}} QORT)",
+    "turn_on": "ota salaus käyttöön",
+    "turn_on_fee": "ota salaus käyttöön ({{fee}} QORT)",
+    "update_admin_key": "päivitä ylläpitäjien avain",
+    "update_admin_key_fee": "päivitä ylläpitäjien avain ({{fee}} QORT)",
+    "update_group_key": "päivitä ryhmän avain",
+    "update_group_key_fee": "päivitä ryhmän avain ({{fee}} QORT)"
+  },
   "last_message": "viimeinen viesti",
   "last_message_date": "viimeinen viesti: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -785,7 +813,12 @@
       "group_join": "ryhmään liittyminen epäonnistui",
       "group_promotion": "virhe julkaistaessa mainosta. Yritä uudelleen",
       "group_secret_key": "ryhmän salaista avainta ei voitu hakea",
+      "key_not_covered": "et ole vielä uusimmassa avaimessa. Pyydä toista ylläpitäjää luomaan uusi.",
+      "key_number_limit": "uutta avainta ei voi lisätä: tämän ryhmän avaimet ovat saavuttaneet suurimman avainnumeron.",
+      "key_publish_busy": "tätä avainta päivitetään jo. Odota, että se valmistuu.",
       "name_required": "kirjoita nimi",
+      "no_admin_names": "yhdelläkään tämän ryhmän ylläpitäjällä ei ole rekisteröityä nimeä, joten ryhmällä ei ole avaintiedostoa",
+      "not_group_admin": "vain tämän ryhmän ylläpitäjä voi tehdä tämän.",
       "notify_admins": "kokeile ilmoittaa jollekin alla olevista ylläpitäjistä:",
       "qortals_required": "sinulla on oltava vähintään {{ quantity }} QORT viestin lähettämiseen",
       "thread_id": "ketjun tunnusta ei löytynyt",
@@ -795,8 +828,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Hyväksy tämä pyyntö lisätäksesi heidät ryhmään.",
-      "add_new_key_option": "Lisää uusi avain",
-      "add_new_key_sparingly": "Uusia avaimia kannattaa lisätä vain harvoin, jotta ryhmän avainten koko ei kasva.",
       "admin_only": "vain ryhmät, joissa olet ylläpitäjä, näytetään",
       "already_in_group": "olet jo tässä ryhmässä!",
       "avatar_publish_fee": "profiilikuvan julkaisu vaatii {{ fee }}",
@@ -813,7 +844,6 @@
       "group_key_created": "ensimmäinen ryhmäavain luotu.",
       "group_member_list_changed": "ryhmän jäsenlista on muuttunut. Salaa salainen avain uudelleen.",
       "group_no_secret_key": "ryhmällä ei ole salaista avainta. Julkaise sellainen ensimmäisenä ylläpitäjänä!",
-      "group_secret_key_no_owner": "viimeisin ryhmän salainen avain on julkaistu jonkun muun kuin omistajan toimesta. Julkaise se uudelleen turvatoimena.",
       "invalid_content": "virheellinen sisältö, lähettäjä tai aikaleima reaktiotiedoissa",
       "invalid_data": "sisällön latausvirhe: virheellinen data",
       "invited_you": "on kutsunut sinut",
@@ -886,6 +916,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Levytilaa ei ole riittävästi tämän liitteen tallentamiseen",
+    "cannot_open": "Tätä viestiä ei voi avata",
     "delete_shortcut": "Poista (Vaihto+Del)",
     "download_failed": "Lataus epäonnistui",
     "file_attachment": "Tiedostoliite",
@@ -905,7 +936,8 @@
     "replying_to_you": "Vastaa sinulle",
     "try_again": "Yritä uudelleen",
     "unencrypted": "Salaamaton",
-    "verification_failed": "Vahvistus epäonnistui"
+    "verification_failed": "Vahvistus epäonnistui",
+    "waiting_for_key": "Odotetaan avainta tämän viestin näyttämiseksi"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

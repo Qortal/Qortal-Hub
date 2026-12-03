@@ -77,16 +77,17 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Clave secreta de administradores (ASK)",
-    "create_ask": "Crear clave secreta de administradores",
-    "create_gsk": "Crear clave secreta del grupo",
-    "create_gsk_confirm": "¿Crear y publicar la primera clave secreta del grupo? La clave se cifrará para los miembros del grupo. Se aplicará una tarifa de publicación en QDN.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Clave secreta del grupo (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "ask_description": "Esta clave cifra lo que solo pueden leer los administradores, como los canales solo para administradores.",
+    "ask_title": "Clave de administradores",
+    "create_ask": "Crear la clave de administradores",
+    "create_gsk": "Crear la clave del grupo",
+    "create_gsk_confirm": "¿Crear y publicar la primera clave del grupo? Se cifra para los miembros del grupo. Se aplica una tarifa de publicación en QDN.",
+    "gsk_description": "Esta clave cifra lo que pueden leer todos los miembros del grupo, como el chat del grupo y los datos compartidos.",
+    "gsk_description_compact": "Esta clave cifra lo que pueden leer todos los miembros del grupo.",
+    "gsk_title": "Clave del grupo",
+    "publish_ask": "Publicar la clave de administradores",
+    "publish_gsk": "Publicar la clave del grupo",
+    "publish_gsk_confirm": "¿Publicar una nueva clave del grupo para los miembros actuales? Las claves anteriores se quedan en el archivo, así que los mensajes anteriores siguen siendo legibles. Se aplica una tarifa de publicación en QDN.",
     "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer."
   },
   "advanced_options": "opciones avanzadas",
@@ -206,6 +207,10 @@
     "unread_messages": "Mensajes no leídos",
     "unread_reply": "Respuesta no leída",
     "write_not_allowed": "No puedes escribir en este canal"
+  },
+  "chat_keys": {
+    "check_failed": "no se pudo comprobar la clave del grupo.",
+    "getting_new_key": "obteniendo la nueva clave del grupo…"
   },
   "context_menu": {
     "about_group": "Acerca del grupo",
@@ -762,6 +767,29 @@
   "invitees_list": "lista de invitados",
   "join_link": "enlace para unirse al grupo",
   "join_requests": "solicitudes de unión",
+  "key_prompt": {
+    "admin_removed_admin": "se quitó a un administrador: crea una nueva clave de administradores.",
+    "admin_removed_group": "se quitó a un administrador: crea una nueva clave del grupo.",
+    "admins_waiting": "hay nuevos administradores esperando la clave de administradores.",
+    "ask_admin_with_name": "necesitas un nombre registrado para crear una clave nueva. Pídeselo a un administrador que tenga uno.",
+    "ask_another_admin_admin_key": "todavía no estás en la clave de administradores más reciente. Pide a otro administrador que cree una nueva.",
+    "ask_another_admin_group_key": "todavía no estás en la clave del grupo más reciente. Pide a otro administrador que cree una nueva.",
+    "members_waiting": "hay nuevos miembros esperando la clave del grupo.",
+    "newest_key_not_current_admin": "ningún administrador actual publica ya la clave de administradores más reciente: crea una nueva clave de administradores.",
+    "newest_key_not_current_group": "ningún administrador actual publica ya la clave del grupo más reciente: crea una nueva clave del grupo.",
+    "no_key_yet": "este grupo está configurado para cifrar, pero todavía no tiene clave del grupo: crea la clave del grupo.",
+    "someone_left": "alguien salió del grupo: crea una nueva clave del grupo."
+  },
+  "key_publish": {
+    "create_admin_key": "crear la clave de administradores",
+    "create_admin_key_fee": "crear la clave de administradores ({{fee}} QORT)",
+    "turn_on": "activar el cifrado",
+    "turn_on_fee": "activar el cifrado ({{fee}} QORT)",
+    "update_admin_key": "actualizar la clave de administradores",
+    "update_admin_key_fee": "actualizar la clave de administradores ({{fee}} QORT)",
+    "update_group_key": "actualizar la clave del grupo",
+    "update_group_key_fee": "actualizar la clave del grupo ({{fee}} QORT)"
+  },
   "last_message": "último mensaje",
   "last_message_date": "último mensaje: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
@@ -785,7 +813,12 @@
       "group_join": "no se pudo unir al grupo",
       "group_promotion": "error al publicar la promoción. Inténtalo de nuevo",
       "group_secret_key": "no se puede obtener la clave secreta del grupo",
+      "key_not_covered": "todavía no estás en la clave más reciente. Pide a otro administrador que cree una nueva.",
+      "key_number_limit": "no se puede añadir una clave nueva: las claves de este grupo han llegado al número de clave más alto.",
+      "key_publish_busy": "esta clave ya se está actualizando. Espera a que termine.",
       "name_required": "por favor proporciona un nombre",
+      "no_admin_names": "ningún administrador de este grupo tiene un nombre registrado, así que no tiene archivo de claves",
+      "not_group_admin": "solo un administrador de este grupo puede hacer esto.",
       "notify_admins": "intenta notificar a un administrador de la lista a continuación:",
       "qortals_required": "necesitas al menos {{ quantity }} QORT para enviar un mensaje",
       "thread_id": "no se pudo encontrar el ID del hilo",
@@ -795,8 +828,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Acepta esta solicitud para añadirlos al grupo.",
-      "add_new_key_option": "Añadir una clave nueva",
-      "add_new_key_sparingly": "Añadir una nueva clave debe hacerse con moderación para evitar aumentar el tamaño de las claves del grupo.",
       "admin_only": "solo se mostrarán los grupos donde eres administrador",
       "already_in_group": "¡ya estás en este grupo!",
       "avatar_publish_fee": "publicar un avatar requiere {{ fee }}",
@@ -813,7 +844,6 @@
       "group_key_created": "primera clave de grupo creada.",
       "group_member_list_changed": "la lista de miembros ha cambiado. Vuelve a cifrar la clave secreta.",
       "group_no_secret_key": "no hay clave secreta del grupo. ¡Sé el primer administrador en publicarla!",
-      "group_secret_key_no_owner": "la última clave secreta fue publicada por alguien que no es el dueño. Como propietario, vuelve a cifrarla como medida de seguridad.",
       "invalid_content": "contenido, remitente o marca de tiempo inválido en los datos de reacción",
       "invalid_data": "error al cargar contenido: datos inválidos",
       "invited_you": "te ha invitado",
@@ -886,6 +916,7 @@
   },
   "message_item": {
     "attachment_disk_full": "No hay suficiente espacio en disco para guardar este archivo adjunto",
+    "cannot_open": "Este mensaje no se puede abrir",
     "delete_shortcut": "Eliminar (Mayús+Supr)",
     "download_failed": "Error de descarga",
     "file_attachment": "Archivo adjunto",
@@ -905,7 +936,8 @@
     "replying_to_you": "Te está respondiendo",
     "try_again": "Inténtalo de nuevo",
     "unencrypted": "Sin cifrar",
-    "verification_failed": "La verificación ha fallado"
+    "verification_failed": "La verificación ha fallado",
+    "waiting_for_key": "Esperando la clave para mostrar este mensaje"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

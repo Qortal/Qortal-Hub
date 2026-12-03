@@ -65,8 +65,19 @@ import {
   getNameInfo,
   getPublishesFromAdmins,
 } from './groupApi';
+import { isAdminKeyFile, isNoAdminNames } from './adminKeyFiles';
 import { timeDifferenceForNotificationChats } from './groupConstants';
 import { decryptResource } from './groupDataPublishes';
+import { isNotInKeyFileError } from '../../qdn/encryption/groupKeyFileErrors';
+import { appLockedAtom } from '../../atoms/presence';
+import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
+import {
+  privateGroupIdsFromProperties,
+  type GroupKeyStates,
+} from './groupE2eKeyLoader';
+import { useGroupE2eKeyLoader } from './useGroupE2eKeyLoader';
+import { GroupKeyCheckFailedBar } from './GroupKeyCheckFailedBar';
+import { GroupKeyPrompt } from './GroupKeyPrompt';
 import { requestQueueMemberNames } from './groupQueues';
 import {
   groupSectionUsesSecretKey,
@@ -145,6 +156,10 @@ import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard
 import { ReturningUserCaughtUpState } from './ReturningUserCaughtUpState';
 import { startReticulumGroupScoreScheduler } from './reticulumGroupScore';
 import { reticulumVisibleSearchTextFromPayload } from './reticulumSearchText';
+import {
+  reticulumGroupPayloadText,
+  reticulumPayloadState,
+} from '../../utils/reticulumOpenedPayload';
 import { useAtom, useSetAtom, useAtomValue } from 'jotai';
 import { useGroupCallContext } from '../../contexts/GroupCallContext';
 import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
@@ -181,6 +196,7 @@ import {
   CenterBox,
   ChatContentBox,
   EncryptionKeyMessageDiv,
+  FloatingButtonContainerBox,
   InnerChatBox,
   MainContentBox,
   NewChatOverlay,
@@ -254,6 +270,8 @@ type ReticulumBackgroundEvent = {
   eventType?: string;
   groupId?: number;
   mentionTargets?: Array<Record<string, unknown>>;
+  openedPayload?: string;
+  payloadState?: string;
   privilegedMentionAuthorized?: boolean;
   targetEventId?: string;
   timestamp?: number;
@@ -1353,7 +1371,57 @@ export const Group = ({
     if (groupsProperties[selectedGroup?.groupId]?.isOpen === true) return false;
     if (groupsProperties[selectedGroup?.groupId]?.isOpen === false) return true;
     return null;
-  }, [selectedGroup]);
+    // The properties may arrive after the group was selected.
+  }, [groupsProperties, selectedGroup]);
+
+  // Group keys for Reticulum chat: every private group this account is in,
+  // the admin key where it is an admin. The admin list counts once it was
+  // loaded for this account; until a reload succeeds the last one stays.
+  const hubLocked = useAtomValue(appLockedAtom);
+  const groupKeyAdminIdsRef = useRef<{ account: string; ids: Set<number> }>({
+    account: '',
+    ids: new Set(),
+  });
+  if (reticulumAdminGroupsLoadedAddress === myAddress && myAddress) {
+    groupKeyAdminIdsRef.current = {
+      account: myAddress,
+      ids: reticulumAdminGroupIds,
+    };
+  }
+  const groupKeyAdminIds =
+    groupKeyAdminIdsRef.current.account === myAddress
+      ? groupKeyAdminIdsRef.current.ids
+      : new Set<number>();
+  const groupKeyLoaderGroups = useMemo(
+    () =>
+      privateGroupIdsFromProperties(groupsProperties).map((groupId) => ({
+        groupId,
+        isAdmin: groupKeyAdminIds.has(groupId),
+      })),
+    [groupsProperties, groupKeyAdminIds]
+  );
+  const { reload: reloadGroupKeys } = useGroupE2eKeyLoader({
+    account: reticulumChatEnabled && myAddress ? myAddress : '',
+    groups: groupKeyLoaderGroups,
+    locked: hubLocked,
+  });
+  const groupE2eKeyStates = useAtomValue(groupE2eKeyStatesAtom);
+  // One object while the selected group's state stays the same (the loader
+  // publishes every group's states at once): the chat isn't drawn again.
+  const selectedGroupKeyStateRef = useRef<{
+    text: string;
+    value: GroupKeyStates[string] | null;
+  }>({ text: 'null', value: null });
+  const selectedGroupKeyState = useMemo(() => {
+    const value =
+      groupE2eKeyStates.account === myAddress && selectedGroup?.groupId
+        ? (groupE2eKeyStates.states[String(selectedGroup.groupId)] ?? null)
+        : null;
+    const text = JSON.stringify(value);
+    if (text !== selectedGroupKeyStateRef.current.text)
+      selectedGroupKeyStateRef.current = { text, value };
+    return selectedGroupKeyStateRef.current.value;
+  }, [groupE2eKeyStates, myAddress, selectedGroup?.groupId]);
 
   const setSelectedGroupId = useSetAtom(selectedGroupIdAtom);
 
@@ -2610,7 +2678,7 @@ export const Group = ({
             );
           }
           const res = await fetch(
-            `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${publish.identifier}?encoding=base64&rebuild=true`
+            `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(String(publish.name))}/${encodeURIComponent(String(publish.identifier))}?encoding=base64&rebuild=true`
           );
           data = await res.text();
         }
@@ -2649,10 +2717,9 @@ export const Group = ({
           setTriedToFetchSecretKey(true);
         }
       } catch (error) {
-        if (
-          error === 'Unable to decrypt data' ||
-          error === 'Unable to decrypt'
-        ) {
+        // The account isn't in the key file: try again in two minutes, in
+        // every language (the code says so, not the text).
+        if (isNotInKeyFileError(error)) {
           setTriedToFetchSecretKey(true);
           if (
             groupSectionUsesSecretKey(
@@ -2693,11 +2760,16 @@ export const Group = ({
       if (!group?.groupId) return null;
       const groupIdStr = String(group.groupId);
       try {
-        // 1. Try cached key (same as full chat when it would use storage)
+        // 1. Try cached key (same as full chat when it would use storage),
+        // if an admin it was searched with published it
         const cached: any = await window
           .sendMessage('getGroupDataSingle', { groupId: groupIdStr })
           .catch(() => null);
-        if (cached?.secretKeyData && !cached?.error) {
+        if (
+          cached?.secretKeyData &&
+          !cached?.error &&
+          isAdminKeyFile(cached.secretKeyResource, cached.admins?.names)
+        ) {
           try {
             const decryptedKey: any = await decryptResource(
               cached.secretKeyData,
@@ -2717,6 +2789,7 @@ export const Group = ({
         const { names, addresses, both } = await getGroupAdmins(groupIdNum);
         if (!names?.length) return null;
         const publish = await getPublishesFromAdmins(names, groupIdStr);
+        if (isNoAdminNames(publish)) return null;
         if (publish === false) {
           return new Promise((resolve) => {
             setTimeout(
@@ -2726,7 +2799,7 @@ export const Group = ({
           });
         }
         const res = await fetch(
-          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${publish.identifier}?encoding=base64&rebuild=true`
+          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(String(publish.name))}/${encodeURIComponent(String(publish.identifier))}?encoding=base64&rebuild=true`
         );
         const data = await res.text();
         const decryptedKey: any = await decryptResource(data, null);
@@ -2746,14 +2819,9 @@ export const Group = ({
 
         return decryptedKeyToObject;
       } catch (e) {
-        if (e === 'Unable to decrypt data') {
-          return new Promise((resolve) => {
-            setTimeout(
-              () => resolve(getSecretKeyForGroup(group)),
-              TIME_MINUTES_2_IN_MILLISECONDS
-            );
-          });
-        }
+        // Not in the key file, or any other failure: no key. (This compared
+        // the error with English text that never matched, so it always came
+        // here; a retry would outlive the widget that asked.)
         console.error(e);
         return null;
       }
@@ -2929,6 +2997,10 @@ export const Group = ({
         }
         const channelId = String(event.channelId || 'general');
         const targetEventId = event.targetEventId;
+        // A reaction still sealed for its key is handled once main has
+        // opened it (it comes again then).
+        const reactionPayloadText = reticulumGroupPayloadText(event);
+        if (reactionPayloadText === null) return;
         if (targetEventId) {
           try {
             const parentEvents =
@@ -2953,7 +3025,7 @@ export const Group = ({
               ).catch(() => null);
               let reactionEmoji = '';
               try {
-                const parsed = JSON.parse(String(event.encryptedPayload || ''));
+                const parsed = JSON.parse(reactionPayloadText);
                 reactionEmoji = String(
                   parsed?.message ||
                     parsed?.content ||
@@ -2961,7 +3033,7 @@ export const Group = ({
                     ''
                 );
               } catch {
-                reactionEmoji = String(event.encryptedPayload || '');
+                reactionEmoji = reactionPayloadText;
               }
               let rxnGroupName = '';
               const cachedGroup = memberGroupsRef.current?.find(
@@ -3009,16 +3081,15 @@ export const Group = ({
                   }
                   if (!senderName) senderName = 'Someone';
                   let parentMessageText = '';
+                  // A parent message still sealed for its key shows no text.
+                  const parentPayloadText =
+                    reticulumGroupPayloadText(parentEvent);
                   try {
-                    const parentPayload = JSON.parse(
-                      String(parentEvent.encryptedPayload || '')
-                    );
+                    const parentPayload = JSON.parse(parentPayloadText ?? '');
                     parentMessageText =
                       reticulumVisibleSearchTextFromPayload(parentPayload);
                   } catch {
-                    parentMessageText = String(
-                      parentEvent.encryptedPayload || ''
-                    );
+                    parentMessageText = parentPayloadText ?? '';
                   }
                   executeEvent('q-chat-reaction-notification', {
                     channelId,
@@ -3070,11 +3141,15 @@ export const Group = ({
         return;
       }
 
+      // A message still sealed for its key is processed once main has
+      // opened it (it comes again then): nothing is noted for it yet.
+      const payloadText = reticulumGroupPayloadText(event);
+      if (payloadText === null) return;
       let payload: unknown = null;
       try {
-        payload = JSON.parse(String(event.encryptedPayload || ''));
+        payload = JSON.parse(payloadText);
       } catch {
-        payload = event.encryptedPayload || '';
+        payload = payloadText;
       }
 
       const isWelcomePost =
@@ -3128,7 +3203,12 @@ export const Group = ({
       // The engine already indexes search text and mentions on insert, so skip
       // the re-index round trips for a duplicate (already-processed) event. The
       // mention/reply notification recording below still runs for duplicates.
-      if (!alreadyProcessed) {
+      // Main indexes the search text and mentions of an envelope itself when
+      // it opens it, checked against the event's keyed mention hashes.
+      if (
+        !alreadyProcessed &&
+        reticulumPayloadState(event, event.encryptedPayload) === 'plain'
+      ) {
         await window.reticulumChat?.indexSearchText?.(targetEventId, text);
         const mentionMap = await getReticulumMentionNameMap(groupId);
         const mentionedAddresses = [
@@ -4833,6 +4913,22 @@ export const Group = ({
     setNewChat(false);
   }, []);
   const getNoReticulumGroupSecretKey = useCallback(async () => null, []);
+  // A group that encrypts and whose key couldn't be checked says so above its
+  // chat, with Retry. In a group that doesn't encrypt nothing waits on the
+  // key, so nothing is shown. No key file (`no_file`) comes only from a
+  // search that succeeded: it isn't a failed check (its admins' key prompt
+  // asks for the first key).
+  const showGroupKeyCheckFailed =
+    isPrivate === true &&
+    groupSection === 'chat' &&
+    selectedGroupKeyState?.g?.state === 'error' &&
+    selectedGroupKeyState.g.errorReason !== 'no_file' &&
+    selectedGroupKeyState.g.marked === true;
+  const [groupKeyBarHeight, setGroupKeyBarHeight] = useState(48);
+  const retrySelectedGroupKeys = useCallback(() => {
+    const groupId = Number(selectedGroup?.groupId);
+    if (Number.isSafeInteger(groupId) && groupId > 0) reloadGroupKeys(groupId);
+  }, [reloadGroupKeys, selectedGroup?.groupId]);
 
   const isReticulumDirectOverlayOpen =
     reticulumChatEnabled && desktopSideView === 'directs';
@@ -5296,8 +5392,19 @@ export const Group = ({
                 mr: 0,
               }}
             >
+              {reticulumChatEnabled &&
+                !!selectedGroup &&
+                showGroupKeyCheckFailed && (
+                  <GroupKeyCheckFailedBar
+                    onRetry={retrySelectedGroupKeys}
+                    onHeight={setGroupKeyBarHeight}
+                  />
+                )}
               {reticulumChatEnabled && !!selectedGroup && (
-                <PersistentSectionLayer active={groupSection === 'chat'}>
+                <PersistentSectionLayer
+                  active={groupSection === 'chat'}
+                  topOffset={showGroupKeyCheckFailed ? groupKeyBarHeight : 0}
+                >
                   <ReticulumChatGroup
                     myAddress={myAddress}
                     adminsWithNames={adminsWithNames}
@@ -5365,9 +5472,28 @@ export const Group = ({
                     reticulumCalendarTarget={reticulumCalendarTarget}
                     onReticulumCalendarOpenChange={setReticulumCalendarOpen}
                     isGroupOwner={groupOwner?.owner === myAddress}
+                    groupKeyState={isPrivate ? selectedGroupKeyState : null}
                   />
                 </PersistentSectionLayer>
               )}
+              {reticulumChatEnabled &&
+                !!selectedGroup &&
+                isPrivate === true &&
+                groupSection === 'chat' &&
+                canManageReticulumGroup && (
+                  <FloatingButtonContainerBox>
+                    <GroupKeyPrompt
+                      groupId={Number(selectedGroup.groupId)}
+                      myAddress={myAddress}
+                      keyState={selectedGroupKeyState}
+                      hasRegisteredName={
+                        userInfo?.address === myAddress
+                          ? !!userInfo?.name
+                          : null
+                      }
+                    />
+                  </FloatingButtonContainerBox>
+                )}
               {!reticulumChatEnabled && triedToFetchSecretKey && (
                 <PersistentSectionLayer
                   active={
