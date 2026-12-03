@@ -125,6 +125,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -211,6 +212,40 @@ describe('a widget’s page opened from a link', () => {
     expect(
       await screen.findByText('widget page: News (widget)')
     ).toBeInTheDocument();
+    expect(fetchWidgetListing).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers Retry when the node takes the lookup and doesn’t answer', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    fetchWidgetListing.mockImplementationOnce(
+      (_base, _name, _identifier, options) => {
+        signal = options?.signal;
+        return new Promise(() => {});
+      }
+    );
+    renderLink();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(19_000);
+    });
+    expect(screen.getByText('Looking up this widget…')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(screen.getByText("Your node didn't answer")).toBeInTheDocument();
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByText(/app page/)).toBeNull();
+
+    fetchWidgetListing.mockResolvedValueOnce(LISTING);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+    expect(screen.getByText('widget page: News (widget)')).toBeInTheDocument();
+    // An answer in time keeps its page.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.getByText('widget page: News (widget)')).toBeInTheDocument();
     expect(fetchWidgetListing).toHaveBeenCalledTimes(2);
   });
 

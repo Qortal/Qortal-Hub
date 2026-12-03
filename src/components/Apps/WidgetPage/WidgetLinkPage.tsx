@@ -17,13 +17,17 @@ type Found =
   | { state: 'not-widget' }
   | { state: 'failed' };
 
+/** How long the node has to answer before the page offers Retry. */
+const LOOKUP_TIMEOUT_MS = 20_000;
+
 /**
  * A widget's page opened from a link (qortal://use-app-page/APP/<name>
  * ?identifier=<id>). It asks the node for that APP and shows the widget's
  * page if it is tagged go-widget, or the name's app page if it is not (any
- * more). A node that doesn't answer shows Retry: a failure is never taken
- * for "not a widget". The lookup belongs to this page: its answer only fills
- * this page, so nothing opens later on its own, and closing it aborts it.
+ * more). A node that fails, or doesn't answer within 20 seconds, shows Retry:
+ * a failure is never taken for "not a widget". The lookup belongs to this
+ * page: its answer only fills this page, so nothing opens later on its own,
+ * and closing it aborts it.
  */
 export const WidgetLinkPage = ({
   link,
@@ -42,11 +46,18 @@ export const WidgetLinkPage = ({
   useEffect(() => {
     const controller = new AbortController();
     setFound({ state: 'loading' });
+    // A node can take the request and never answer it: the page gives up
+    // after a while and offers Retry rather than looking for ever.
+    const timer = setTimeout(() => {
+      controller.abort();
+      setFound({ state: 'failed' });
+    }, LOOKUP_TIMEOUT_MS);
     fetchWidgetListing(getBaseApiReact(), link.name, link.identifier, {
       signal: controller.signal,
     })
       .then((listing) => {
         if (controller.signal.aborted) return;
+        clearTimeout(timer);
         setFound(
           listing
             ? { state: 'widget', widget: toLibraryWidget(listing) }
@@ -54,9 +65,14 @@ export const WidgetLinkPage = ({
         );
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFound({ state: 'failed' });
+        if (controller.signal.aborted) return;
+        clearTimeout(timer);
+        setFound({ state: 'failed' });
       });
-    return () => controller.abort();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [attempt, link.identifier, link.name]);
 
   if (found.state === 'widget') {

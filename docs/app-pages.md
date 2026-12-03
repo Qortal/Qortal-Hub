@@ -227,11 +227,11 @@ that widget, where it can be added to Home. A link only shows the page, as any
 link does: nothing is added until the user presses Add to Home. The page opens
 at once (`WidgetLinkPage`) and asks the node for the name's APP under exactly
 that identifier (`fetchWidgetListing`): tagged `go-widget`, the widget's page
-shows; not (any more), the name's app page. If the node doesn't answer, it
-says so and offers Retry, so a failure is never taken for "not a widget". The
-lookup belongs to that page: its answer only fills that page, also in a tab
-behind another one, so nothing opens or moves on its own later; closing the
-page drops it.
+shows; not (any more), the name's app page. If the node fails, or doesn't
+answer within 20 seconds, it says so and offers Retry, so a failure is never
+taken for "not a widget". The lookup belongs to that page: its answer only
+fills that page, also in a tab behind another one, so nothing opens or moves
+on its own later; closing the page drops it.
 
 The identifier must be one QDN identifier of at most 64 characters, without
 `/`, `\`, `;`, `?`, `#`, control characters, spaces at either end, or dots
