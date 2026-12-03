@@ -14,7 +14,7 @@ const {
   notificationsAtomHolder,
 } = vi.hoisted(() => ({
   adminGroupsAtomHolder: { atom: null as any },
-  fireOsNotificationPayment: vi.fn(),
+  fireOsNotificationPayment: vi.fn<(...args: unknown[]) => void>(),
   getNotifyOnAccessRequests: vi.fn(async (_groupId: unknown) => true),
   notificationsAtomHolder: { atom: null as any },
 }));
