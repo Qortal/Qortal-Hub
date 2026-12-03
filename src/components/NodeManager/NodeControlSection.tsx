@@ -26,6 +26,7 @@ import {
   useLastShown,
   useNodeActions,
 } from './NodeActionParts';
+import { NodeInUseCard } from './NodeSwitch';
 import { CardText, OverviewCard } from './OverviewParts';
 import { quietButtonSx, textButtonSx } from './nodeManagerLook';
 import {
@@ -481,6 +482,8 @@ export const NodeControlSection = ({
         nodeBase={nodeBase}
         status={statusFromNode(status, nodeBase)}
       />
+
+      <NodeInUseCard />
 
       <LogCard nodeBase={nodeBase} />
 

@@ -380,6 +380,10 @@
       "peers": "Pairs : {{peers}}",
       "unavailable": "Statut indisponible"
     },
+    "switch": {
+      "body": "Hub lit depuis ce nœud et envoie par lui. En changer n'arrête pas ce nœud : il continue de tourner, et le minage sur lui continue.",
+      "title": "nœud utilisé"
+    },
     "sync": {
       "agreement": "même dernier bloc",
       "agreement_value": "{{agreeing}} sur {{total}} à cette hauteur",

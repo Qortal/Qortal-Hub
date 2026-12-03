@@ -380,6 +380,10 @@
       "peers": "Peers: {{peers}}",
       "unavailable": "Estado indisponível"
     },
+    "switch": {
+      "body": "O Hub lê deste nó e envia através dele. Mudá-lo não para este nó: continua a funcionar, e a cunhagem nele continua.",
+      "title": "nó em uso"
+    },
     "sync": {
       "agreement": "mesmo último bloco",
       "agreement_value": "{{agreeing}} de {{total}} nesta altura",

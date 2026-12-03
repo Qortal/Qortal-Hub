@@ -216,6 +216,13 @@ beforeEach(() => {
   stuck = new Set();
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
+  // Node in use reads the saved custom nodes: none here.
+  vi.stubGlobal(
+    'sendMessage',
+    vi.fn(async (type: string) =>
+      type === 'getCustomNodesFromStorage' ? [] : null
+    )
+  );
   clipboard.writeText.mockReset();
   clipboard.writeText.mockImplementation(async () => undefined);
   Object.defineProperty(navigator, 'clipboard', {

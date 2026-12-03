@@ -380,6 +380,10 @@
       "peers": "Partnersõlmi: {{peers}}",
       "unavailable": "Olek pole saadaval"
     },
+    "switch": {
+      "body": "Hub loeb sellest sõlmest ja saadab selle kaudu. Vahetamine seda sõlme ei peata: see töötab edasi ja mintimine sellel jätkub.",
+      "title": "kasutusel olev sõlm"
+    },
     "sync": {
       "agreement": "sama viimane plokk",
       "agreement_value": "{{agreeing}} / {{total}} sellel kõrgusel",
