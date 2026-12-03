@@ -1,5 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from 'vitest';
 
 vi.mock('../../App', () => ({ getBaseApiReact: () => 'http://node' }));
 
@@ -12,6 +20,7 @@ import type { GroupSendPreview } from './groupE2eSend';
 import {
   GROUP_KEY_UPDATE_NOTICE_RETRY_MS,
   useGroupKeyUpdateNoticeSender,
+  type GroupKeyUpdateNoticePublish,
 } from './useGroupKeyUpdateNoticeSender';
 
 const ADMIN = 'QAdminAccountPlaceholder000000000';
@@ -39,7 +48,7 @@ async function flush() {
   });
 }
 
-let publish: ReturnType<typeof vi.fn>;
+let publish: Mock<GroupKeyUpdateNoticePublish>;
 
 const run = (initial: {
   preview: GroupSendPreview;
@@ -69,7 +78,9 @@ const run = (initial: {
 
 beforeEach(() => {
   window.localStorage.clear();
-  publish = vi.fn(async () => ({ success: true }));
+  publish = vi.fn<GroupKeyUpdateNoticePublish>(async () => ({
+    success: true,
+  }));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => ({
@@ -107,7 +118,11 @@ describe("posting a key's note in the group's general channel", () => {
     expect(publish).toHaveBeenCalledTimes(1);
     const input = publish.mock.calls[0][0];
     expect(input).toMatchObject({ channelId: 'general', eventType: 'message' });
-    const payload = JSON.parse(input.payload({ mentionTargets: [] }));
+    const payload = JSON.parse(
+      typeof input.payload === 'function'
+        ? input.payload({ mentionTargets: [] })
+        : input.payload
+    );
     expect(payload.qchatSystem).toMatchObject({
       type: 'group-key-update',
       groupId: 7,

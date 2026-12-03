@@ -474,13 +474,16 @@ export const MessageItemComponent = ({
   // A group key or admin key update note (groupKeyUpdateNotice.ts): drawn as
   // the group's, in orange, only when its sender is an admin of the group;
   // otherwise its text shows as the sender's message.
+  const keyUpdateMessage = message as any;
   const signedKeyUpdate =
-    message?.qchatSystem?.type === 'group-key-update'
-      ? message.qchatSystem
-      : message?.decryptedData?.qchatSystem?.type === 'group-key-update'
-        ? message.decryptedData.qchatSystem
+    keyUpdateMessage?.qchatSystem?.type === 'group-key-update'
+      ? keyUpdateMessage.qchatSystem
+      : keyUpdateMessage?.decryptedData?.qchatSystem?.type ===
+          'group-key-update'
+        ? keyUpdateMessage.decryptedData.qchatSystem
         : null;
-  const keyUpdateSenderRole = reticulumMemberRolesByAddress?.[message?.sender];
+  const keyUpdateSenderRole =
+    reticulumMemberRolesByAddress?.[keyUpdateMessage?.sender];
   const keyUpdateSystem =
     reticulumChatEnabled &&
     reticulumMemberRolesReady &&
@@ -488,8 +491,8 @@ export const MessageItemComponent = ({
     (keyUpdateSenderRole === 'admin' || keyUpdateSenderRole === 'owner')
       ? parseGroupKeyUpdateSystem(
           signedKeyUpdate,
-          message?.sender,
-          message?.groupId
+          keyUpdateMessage?.sender,
+          keyUpdateMessage?.groupId
         )
       : null;
   const officialGroupSystem =
