@@ -89,67 +89,93 @@ vi.mock('../../Save/LayoutSavePrompt', () => ({
 
 const ADDRESS = 'QOwnAddress0000000000000000000000';
 
+// What Home's grid measures: 0 while Home is hidden (display: none), and
+// where a test doesn't lay it out.
+let homeGridWidth = 0;
+
 beforeEach(() => {
+  homeGridWidth = 0;
   vi.stubGlobal(
     'sendMessage',
     vi.fn(async () => ({}))
   );
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-home-layout') ? homeGridWidth : 0;
+    },
+  });
 });
 afterEach(() => {
+  delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
+const gridMode = () =>
+  document
+    .querySelector('[data-home-layout]')
+    ?.getAttribute('data-home-layout');
+
+// Home, and the real settings window as the top bar's account panel has it:
+// it lives while it's open.
+const homeWithPanelSettings = async () => {
+  const { HomeProfileCard: SettingsWindow } = await vi.importActual<{
+    HomeProfileCard: ComponentType<{
+      settingsOnly?: { onClose: () => void };
+    }>;
+  }>('../HomeProfileCard');
+  const store = createStore();
+  store.set(userInfoAtom, { address: ADDRESS, name: 'Publisher' });
+  const AccountPanelSettings = () => {
+    const [open, setOpen] = useState(true);
+    return open ? (
+      <SettingsWindow settingsOnly={{ onClose: () => setOpen(false) }} />
+    ) : null;
+  };
+  return (desktopViewMode: string, panelSettingsOpen = true) => (
+    <Provider store={store}>
+      <ThemeProvider theme={lightTheme}>
+        <HomeDesktop
+          desktopViewMode={desktopViewMode}
+          myAddress={ADDRESS}
+          onOpenQortalLand={vi.fn()}
+          onOpenSettings={vi.fn()}
+          setDesktopViewMode={vi.fn()}
+          setGroupSection={vi.fn()}
+        />
+        {panelSettingsOpen ? <AccountPanelSettings /> : null}
+      </ThemeProvider>
+    </Provider>
+  );
+};
+
+// The settings window's Modules tab, then Edit Home.
+const chooseEditHome = async () => {
+  fireEvent.click(
+    await screen.findByRole(
+      'button',
+      { name: /^modules$/i },
+      { timeout: 10_000 }
+    )
+  );
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', {
+      name: 'Edit Home',
+    })
+  );
+};
+
 describe("The account panel's settings window, opened outside Home", () => {
   it('Edit Home in its Modules tab puts Home in Edit Home', async () => {
-    const { HomeProfileCard: SettingsWindow } = await vi.importActual<{
-      HomeProfileCard: ComponentType<{
-        settingsOnly?: { onClose: () => void };
-      }>;
-    }>('../HomeProfileCard');
-    const store = createStore();
-    store.set(userInfoAtom, { address: ADDRESS, name: 'Publisher' });
-    // As the top bar's account panel does: the window lives while it's open.
-    const AccountPanelSettings = () => {
-      const [open, setOpen] = useState(true);
-      return open ? (
-        <SettingsWindow settingsOnly={{ onClose: () => setOpen(false) }} />
-      ) : null;
-    };
-    const ui = (desktopViewMode: string) => (
-      <Provider store={store}>
-        <ThemeProvider theme={lightTheme}>
-          <HomeDesktop
-            desktopViewMode={desktopViewMode}
-            myAddress={ADDRESS}
-            onOpenQortalLand={vi.fn()}
-            onOpenSettings={vi.fn()}
-            setDesktopViewMode={vi.fn()}
-            setGroupSection={vi.fn()}
-          />
-          <AccountPanelSettings />
-        </ThemeProvider>
-      </Provider>
-    );
-
+    const ui = await homeWithPanelSettings();
     const askedForHome = vi.fn();
     document.addEventListener('open-home-mode', askedForHome);
     // A Q-App tab is on screen, so Home is hidden; the settings window was
     // opened from the account panel's gear.
     const view = render(ui('apps'));
-    fireEvent.click(
-      await screen.findByRole(
-        'button',
-        { name: /^modules$/i },
-        { timeout: 10_000 }
-      )
-    );
-    fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'Edit Home',
-      })
-    );
+    await chooseEditHome();
     // The window steps aside and asks for Home, which then shows.
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     document.removeEventListener('open-home-mode', askedForHome);
@@ -157,5 +183,27 @@ describe("The account panel's settings window, opened outside Home", () => {
     act(() => view.rerender(ui('home')));
 
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+  }, 30_000);
+
+  it("Edit Home starts when Hub's window was made wider while Home was hidden", async () => {
+    const ui = await homeWithPanelSettings();
+    // Home was last shown too narrow for the grid, in flowing columns.
+    homeGridWidth = 900;
+    const view = render(ui('home', false));
+    expect(gridMode()).toBe('flow');
+    // A Q-App tab shows, and Hub's window is made wider meanwhile.
+    homeGridWidth = 0;
+    act(() => view.rerender(ui('apps', false)));
+    act(() => view.rerender(ui('apps')));
+    await chooseEditHome();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    homeGridWidth = 1400;
+    act(() => view.rerender(ui('home')));
+
+    await waitFor(() => expect(gridMode()).toBe('grid'));
+    expect(
+      await screen.findByRole('button', { name: 'Done' })
+    ).toBeInTheDocument();
   }, 30_000);
 });
