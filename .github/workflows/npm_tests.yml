@@ -8,6 +8,10 @@ on:
   pull_request:
     branches:
       - '**'
+  # A merge queue on develop tests each queued group of pull requests, merged
+  # onto develop, before it lands: the checks must run there too. Nothing
+  # changes until the queue is turned on in the develop ruleset.
+  merge_group:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
