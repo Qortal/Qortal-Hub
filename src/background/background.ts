@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { mergeChatPayloadUnderTransaction } from '../utils/chatPayloadMerge';
 import '../qortal/qortal-requests.ts';
 import { getNotificationOsPushDisabled } from '../qortal/qortal-requests';
 import { NOTIFICATION_DISPLAY_DURATION_MS } from '../constants/notificationConstants';
@@ -1538,8 +1539,6 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     );
     return [];
   }
-  let holdMessages = [];
-
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
   const uint8PrivateKey = Base58.decode(parsedData.privateKey);
@@ -1548,6 +1547,11 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     privateKey: uint8PrivateKey,
     publicKey: uint8PublicKey,
   };
+  return decryptDirectMessages(messages, keyPair, senderPublicKey);
+}
+
+export function decryptDirectMessages(messages, keyPair, senderPublicKey) {
+  const holdMessages = [];
   for (const message of messages) {
     try {
       const decodedMessage = decryptChatMessage(
@@ -1557,7 +1561,10 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
         message.reference
       );
       const parsedMessage = JSON.parse(decodedMessage);
-      holdMessages.push({ ...message, ...parsedMessage });
+      // The transaction's own sender, name, time and signature always win.
+      holdMessages.push(
+        mergeChatPayloadUnderTransaction(message, parsedMessage)
+      );
     } catch (error) {
       console.error(error);
     }
