@@ -601,6 +601,21 @@ describe('after Hub starts again', () => {
     expect(osCalls()).toHaveLength(0);
   });
 
+  it('puts a new invite above the ones brought back', async () => {
+    toldBefore({ [`7:${ADMIN}:10000000000`]: 400_000 });
+    openInvites = [
+      { groupId: 7, inviter: ADMIN },
+      { groupId: 8, inviter: SECOND_ADMIN },
+    ];
+    renderHook(() => useGroupInviteNotifications(ME));
+    await flush();
+    expect(bellTexts()).toEqual([
+      'group:access_requests.invited_you|Second-Admin|Group 8',
+      'group:access_requests.invited_you|Group-Admin|Group 7',
+    ]);
+    expect(osCalls()).toHaveLength(1);
+  });
+
   it('brings back only invites still open, and a new one beside them as news', async () => {
     toldBefore({ [`7:${ADMIN}:10000000000`]: 400_000 });
     openInvites = [{ groupId: 8, inviter: SECOND_ADMIN }];
