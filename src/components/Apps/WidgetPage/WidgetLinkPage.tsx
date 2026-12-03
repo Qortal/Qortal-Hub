@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { getBaseApiReact } from '../../../utils/globalApi';
@@ -35,6 +35,9 @@ export const WidgetLinkPage = ({
   const { t } = useTranslation(['core']);
   const [found, setFound] = useState<Found>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // The name's app page, when the link names no widget, is given the same app
+  // while the name stays: a new one would start its lookup over.
+  const app = useMemo(() => ({ name: link.name, service: 'APP' }), [link.name]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,7 +65,7 @@ export const WidgetLinkPage = ({
   if (found.state === 'not-widget') {
     return (
       <AppPage
-        app={{ name: link.name, service: 'APP' }}
+        app={app}
         key={`APP:${link.name.toLowerCase()}`}
         myName={myName}
       />

@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from 'i18next';
+import { capitalizeFirstChar } from '../../../i18n/processors';
 
-i18n.init({
+i18n.use(capitalizeFirstChar as never).init({
   lng: 'en',
   fallbackLng: 'en',
   interpolation: { escapeValue: false },
@@ -20,8 +21,14 @@ i18n.init({
   },
 });
 
+vi.mock('../../../App', () => ({
+  getBaseApiReact: () => 'http://node.test',
+}));
 vi.mock('../../../utils/globalApi', () => ({
   getBaseApiReact: () => 'http://node.test',
+}));
+vi.mock('../../Group/groupApi', () => ({
+  getPrimaryNamesForAddresses: vi.fn(async () => ({})),
 }));
 vi.mock('../../../utils/events', () => ({ executeEvent: vi.fn() }));
 const fetchWidgetListing =
@@ -46,14 +53,32 @@ vi.mock('./WidgetPage', () => ({
     <p>{`widget page: ${widget.title} (${widget.kind})`}</p>
   ),
 }));
-vi.mock('../AppPage/AppPage', () => ({
-  AppPage: ({ app }: { app: { name: string; service: string } }) => (
-    <p>{`app page: ${app.service} ${app.name}`}</p>
-  ),
-}));
+// The app page, with its real lookup of the app's listing (useAppListing).
+vi.mock('../AppPage/AppPage', async () => {
+  const { useAppListing } = await vi.importActual<
+    typeof import('../AppPage/useAppPage')
+  >('../AppPage/useAppPage');
+  return {
+    AppPage: ({ app }: { app: { name: string; service: string } }) => {
+      const { listing, status } = useAppListing(app);
+      return (
+        <>
+          <p>{`app page: ${app.service} ${app.name}`}</p>
+          <p>{`listing: ${status}, ${listing?.metadata?.title ?? 'no title'}`}</p>
+        </>
+      );
+    },
+  };
+});
+// The launcher tab around the page: only the page is shown.
+vi.mock('../AppsLauncher', () => ({ AppsLauncher: () => null }));
+vi.mock('../AppPublish', () => ({ AppPublish: () => null }));
+vi.mock('../AppsCategoryDesktop', () => ({ AppsCategoryDesktop: () => null }));
 
 import { AppInfo } from '../AppInfo';
+import { LauncherTabView } from '../LauncherTabView';
 import { WIDGET_LINK_KIND } from '../AppPage/appPageLink';
+import { newLauncherTabState, showAppInfo } from '../launcherTabs';
 import { executeEvent } from '../../../utils/events';
 
 const LINK = {
@@ -69,6 +94,18 @@ const LISTING = {
   description: '',
   updated: 1,
 };
+// The node's listing of the name's app.
+const APP_ROWS = [
+  {
+    name: 'Publisher',
+    service: 'APP',
+    identifier: null,
+    metadata: { title: 'Publisher App' },
+  },
+];
+
+const isListingSearch = (input: unknown) =>
+  String(input).startsWith('http://node.test/arbitrary/resources/search?');
 
 const renderLink = () =>
   render(
@@ -80,6 +117,11 @@ const renderLink = () =>
 beforeEach(() => {
   fetchWidgetListing.mockReset();
   vi.mocked(executeEvent).mockClear();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    isListingSearch(input)
+      ? new Response(JSON.stringify(APP_ROWS))
+      : new Response('', { status: 404 })
+  );
 });
 
 afterEach(() => {
@@ -110,6 +152,51 @@ describe('a widget’s page opened from a link', () => {
     expect(
       await screen.findByText('app page: APP Publisher')
     ).toBeInTheDocument();
+  });
+
+  it('keeps what the name’s app page found while its launcher tab is hidden and shown again', async () => {
+    fetchWidgetListing.mockResolvedValue(null);
+    let searches = 0;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      if (!isListingSearch(input)) return new Response('', { status: 404 });
+      searches += 1;
+      // The node answers the first time; a later request takes its time.
+      if (searches > 1) return new Promise<Response>(() => {});
+      return new Response(JSON.stringify(APP_ROWS));
+    });
+    const state = showAppInfo(newLauncherTabState(), LINK);
+    const tab = (isShown: boolean) => (
+      <I18nextProvider i18n={i18n}>
+        <LauncherTabView
+          availableQapps={[]}
+          categories={[]}
+          contentHeight="600px"
+          getQapps={vi.fn()}
+          isShown={isShown}
+          myAddress="QViewer"
+          myApp={null}
+          myName="Viewer"
+          myWebsite={null}
+          onChange={vi.fn()}
+          onUnsavedPublishChange={vi.fn()}
+          state={state}
+          tabId="launcher-1"
+        />
+      </I18nextProvider>
+    );
+    const view = render(tab(true));
+    expect(
+      await screen.findByText('listing: found, Publisher App')
+    ).toBeInTheDocument();
+    expect(searches).toBe(1);
+
+    // Another tab is shown, then this one again.
+    await act(async () => view.rerender(tab(false)));
+    await act(async () => view.rerender(tab(true)));
+    expect(screen.getByText(/^listing:/)).toHaveTextContent(
+      'listing: found, Publisher App'
+    );
+    expect(searches).toBe(1);
   });
 
   it('offers Retry when the node fails, never taking that for no widget', async () => {
