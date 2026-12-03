@@ -333,6 +333,9 @@ export function useGroupCreationWatcher(
     // Read from the store, not from this render: a lock that lands while a
     // step waits on the node holds before this run is cleaned up.
     const isCurrent = () => !cancelled && !store.get(appLockedAtom);
+    // The same after a step: a lock that landed before this run was cleaned
+    // up already counts as the run having ended.
+    const ended = () => !isCurrent();
 
     // Saved at once for the entry's own account, not only by the effect
     // above: a publish that ends after a switch or a logout is still written
@@ -419,11 +422,11 @@ export function useGroupCreationWatcher(
           // A check whose run ended meanwhile (a lock, another account) is
           // asked again next run, so its group still reaches the member list.
           // A publish is recorded all the same: it must not run twice.
-          if (cancelled && !result.avatar) return;
+          if (ended() && !result.avatar) return;
           // A publish that failed after its run ended (a lock, or a sign-out,
           // which also takes the key away) is tried again by the next run of
           // its account, after asking the node; that run tells if it fails.
-          if (cancelled && result.avatar?.ok === false && entry.avatar) {
+          if (ended() && result.avatar?.ok === false && entry.avatar) {
             apply(entry, {
               entry: {
                 ...entry,
@@ -457,7 +460,7 @@ export function useGroupCreationWatcher(
           }
           // The notes belong to the account and the unlocked Hub this step
           // started in.
-          if (cancelled) return;
+          if (ended()) return;
           const translate = tRef.current;
           if (result.outcome === 'confirmed' && result.memberGroup) {
             const memberGroup = result.memberGroup;

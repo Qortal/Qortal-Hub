@@ -1082,6 +1082,33 @@ describe('useGroupCreationWatcher', () => {
     });
   });
 
+  it('a publish failing in the same tick as a lock shows no note, and is tried again after unlock', async () => {
+    const store = createStore();
+    store.set(groupCreationsAtom, [
+      creation({ avatar, groupId: 42, status: 'confirmed' }),
+    ]);
+    let fail: (reason: unknown) => void = () => {};
+    const { deps, publishAvatar } = fakeDeps({}, () => Date.now());
+    deps.avatarPublished = vi.fn(async () => false);
+    publishAvatar.mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (fail = reject))
+    );
+    mount(store, deps);
+    await flush();
+    expect(publishAvatar).toHaveBeenCalledTimes(1);
+
+    // The lock and the failure land before the run is cleaned up.
+    store.set(appLockedAtom, true);
+    await act(async () => fail(new Error('node busy')));
+    expect(snackbars).toEqual([]);
+
+    await flush(GROUP_CREATION_POLL_MS);
+    expect(snackbars).toEqual([]);
+    act(() => store.set(appLockedAtom, false));
+    await flush();
+    expect(publishAvatar).toHaveBeenCalledTimes(2);
+  });
+
   it('a publish failing because the account signed out is tried at the next sign-in, with a note if it fails again', async () => {
     const store = createStore();
     store.set(groupCreationsAtom, [
