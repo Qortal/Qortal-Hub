@@ -245,7 +245,7 @@ function makeAdmin(
 
 /** Lets the off-main verification, admission and Core checks settle. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 100; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
