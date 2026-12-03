@@ -204,6 +204,7 @@ describe('members waiting for the group key, for its admins', () => {
       groupId: 7,
       qChatKeyRequest: true,
       keyWaiting: [ALICE],
+      keyWaitingMembers: [{ address: ALICE, name: 'Alice' }],
     });
     expect(osTexts()).toEqual([]);
   });
@@ -286,6 +287,21 @@ describe('members waiting for the group key, for its admins', () => {
     expect(bellTexts()).toEqual(['key_waiting_one_name|Alice||||Group 7']);
     expect(inApp()[0].data.created).toBe(created);
     expect(osTexts()).toEqual([]);
+  });
+
+  it("gives the entry the first three waiting members' names for their pictures", async () => {
+    members = {
+      7: [ADMIN, ALICE, CAROL, BOB, 'QDave0000000000000000000000000000'],
+    };
+    await setAdminGroups([7]);
+    await setKeys({ 7: covered([ADMIN]) });
+    renderHook(() => useGroupKeyWaitingNotifications(ADMIN));
+    await flush();
+    expect(inApp()[0].data.keyWaitingMembers).toEqual([
+      { address: ALICE, name: 'Alice' },
+      { address: CAROL, name: '' },
+      { address: BOB, name: 'Bob' },
+    ]);
   });
 
   it('counts the rest after two names', async () => {

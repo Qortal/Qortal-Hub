@@ -862,7 +862,10 @@
     "newest_key_not_current_admin": "ningún administrador actual publica ya la clave de administradores más reciente: crea una nueva clave de administradores.",
     "newest_key_not_current_group": "ningún administrador actual publica ya la clave del grupo más reciente: crea una nueva clave del grupo.",
     "no_key_yet": "este grupo está configurado para cifrar, pero todavía no tiene clave del grupo: crea la clave del grupo.",
-    "someone_left": "alguien salió del grupo: crea una nueva clave del grupo."
+    "someone_left": "alguien salió del grupo: crea una nueva clave del grupo.",
+    "title": "cifrado del grupo",
+    "waiting_members": "miembros que esperan la clave del grupo",
+    "waiting_more": "y {{count}} más"
   },
   "key_publish": {
     "admin_key_failed": "el cifrado está activado, pero no se pudo crear la clave de administradores. Inténtalo de nuevo con «Crear la clave de administradores».",

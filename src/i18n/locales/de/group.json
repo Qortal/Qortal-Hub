@@ -862,7 +862,10 @@
     "newest_key_not_current_admin": "der neueste Admin-Schlüssel wird von keinem aktuellen Admin mehr veröffentlicht: erstelle einen neuen Admin-Schlüssel.",
     "newest_key_not_current_group": "der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht: erstelle einen neuen Gruppenschlüssel.",
     "no_key_yet": "diese Gruppe ist auf Verschlüsselung eingestellt, hat aber noch keinen Gruppenschlüssel: erstelle den Gruppenschlüssel.",
-    "someone_left": "jemand hat die Gruppe verlassen: erstelle einen neuen Gruppenschlüssel."
+    "someone_left": "jemand hat die Gruppe verlassen: erstelle einen neuen Gruppenschlüssel.",
+    "title": "Gruppenverschlüsselung",
+    "waiting_members": "Mitglieder, die auf den Gruppenschlüssel warten",
+    "waiting_more": "und noch {{count}}"
   },
   "key_publish": {
     "admin_key_failed": "Die Verschlüsselung ist eingeschaltet, aber der Admin-Schlüssel konnte nicht erstellt werden. Versuche es erneut mit „Admin-Schlüssel erstellen“.",

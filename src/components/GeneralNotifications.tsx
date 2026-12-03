@@ -53,6 +53,7 @@ import { setPendingNotificationNav } from '../utils/notificationClickBuffer';
 import { formatDate } from '../utils/time';
 import { QCHAT_MENTION_NOTIFICATION_APP_NAME } from '../utils/qChatMentionNotifications';
 import { ReticulumUnreadCountBadge } from './common/ReticulumUnreadCountBadge';
+import { GroupKeyWaitingAvatars } from './Group/GroupKeyWaitingMembers';
 
 const RESOURCE_EVENT = 'RESOURCE_PUBLISHED';
 
@@ -527,44 +528,52 @@ export const GeneralNotifications = ({
                     p: 1.35,
                   }}
                 >
-                  <Avatar
-                    alt={
-                      isQChatMention || isGroupAccess
-                        ? notification?.data?.groupName
-                        : notification?.appName || 'App'
-                    }
-                    src={
-                      isQChatMention || isGroupAccess
-                        ? undefined
-                        : `${getBaseApiReact()}${
-                            notification?.image ||
-                            `/arbitrary/THUMBNAIL/${encodeURIComponent(notification?.appName || 'Q-Mail')}/qortal_avatar?async=true`
-                          }`
-                    }
-                    sx={{
-                      bgcolor: isDarkMode
-                        ? alpha('#FFFFFF', 0.06)
-                        : alpha(theme.palette.primary.main, 0.08),
-                      height: 34,
-                      width: 34,
-                      '& img': { objectFit: 'contain' },
-                    }}
-                  >
-                    {isQMail ? (
-                      <MailOutlineIcon
-                        sx={{
-                          color: theme.palette.primary.main,
-                          fontSize: 18,
-                        }}
-                      />
-                    ) : (
-                      <img
-                        alt="app-icon"
-                        src={LogoSelected}
-                        style={{ height: 'auto', width: 20 }}
-                      />
-                    )}
-                  </Avatar>
+                  {Array.isArray(notification?.data?.keyWaitingMembers) &&
+                  notification.data.keyWaitingMembers.length > 0 ? (
+                    // Who waits for the group key: their pictures.
+                    <GroupKeyWaitingAvatars
+                      members={notification.data.keyWaitingMembers}
+                    />
+                  ) : (
+                    <Avatar
+                      alt={
+                        isQChatMention || isGroupAccess
+                          ? notification?.data?.groupName
+                          : notification?.appName || 'App'
+                      }
+                      src={
+                        isQChatMention || isGroupAccess
+                          ? undefined
+                          : `${getBaseApiReact()}${
+                              notification?.image ||
+                              `/arbitrary/THUMBNAIL/${encodeURIComponent(notification?.appName || 'Q-Mail')}/qortal_avatar?async=true`
+                            }`
+                      }
+                      sx={{
+                        bgcolor: isDarkMode
+                          ? alpha('#FFFFFF', 0.06)
+                          : alpha(theme.palette.primary.main, 0.08),
+                        height: 34,
+                        width: 34,
+                        '& img': { objectFit: 'contain' },
+                      }}
+                    >
+                      {isQMail ? (
+                        <MailOutlineIcon
+                          sx={{
+                            color: theme.palette.primary.main,
+                            fontSize: 18,
+                          }}
+                        />
+                      ) : (
+                        <img
+                          alt="app-icon"
+                          src={LogoSelected}
+                          style={{ height: 'auto', width: 20 }}
+                        />
+                      )}
+                    </Avatar>
+                  )}
                   <Box sx={{ minWidth: 0 }}>
                     <Box
                       sx={{

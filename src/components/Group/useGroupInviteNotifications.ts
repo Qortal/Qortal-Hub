@@ -83,7 +83,9 @@ function noticeMessages(notice: InviteNotice): Record<string, string> {
  * compared with what the account was already told about:
  * - its open invites: a new one says "X invited you to join G" (a click opens
  *   Hub's invites, where it is taken up). An invite that needs the group's
- *   approval shows once approved; one that ran out shows nothing.
+ *   approval shows once approved; one that ran out shows nothing. On the
+ *   account's first read on this device its open invites go in the bell
+ *   without a pop-up: they still wait to be taken up.
  * - its groups: where the account had asked to join, an admin's invite makes
  *   it a member at once and leaves no open invite. A group it newly shows in
  *   says "X accepted your request to join G" (a click opens the group) when
@@ -112,7 +114,7 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       addressRef.current === address &&
       isNotificationSessionCurrent(session);
 
-    const present = async (notice: InviteNotice) => {
+    const present = async (notice: InviteNotice, popUp: boolean) => {
       const [deliveryMethod, globalSettings] = await Promise.all([
         getNotificationDeliveryMethod().catch(() => 'native' as const),
         getGlobalNotificationSettings().catch(() => null),
@@ -157,7 +159,7 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
         })
       );
       // Q-Chat's pop-ups set to none: the bell entry only.
-      if (globalSettings?.pushLevel === 'none') return;
+      if (!popUp || globalSettings?.pushLevel === 'none') return;
       if (isHubBeingViewed()) return;
       // Positional, as for join requests: no group context or event id, then
       // the queue key, then the session captured when this account's work
@@ -188,13 +190,18 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       writeSeenGroupInvites(address, next);
     };
 
-    const tell = async (kind: InviteKind, groupId: number, inviter: string) => {
+    const tell = async (
+      kind: InviteKind,
+      groupId: number,
+      inviter: string,
+      popUp = true
+    ) => {
       const [groupName, name] = await Promise.all([
         groupNameFromCore(groupId),
         displayName(inviter),
       ]);
       if (!alive()) return;
-      await present({ kind, groupId, groupName, name });
+      await present({ kind, groupId, groupName, name }, popUp);
     };
 
     /**
@@ -266,9 +273,10 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
 
         if (invites) {
           // Recorded one by one once told about, so a sign-out or switch
-          // midway leaves the rest for the next sign-in.
+          // midway leaves the rest for the next sign-in. The first read on a
+          // device puts the open invites in the bell without a pop-up.
           for (const invite of freshOpenInvites(before, invites)) {
-            await tell('invite', invite.groupId, invite.inviter);
+            await tell('invite', invite.groupId, invite.inviter, !!before);
             if (!alive()) return;
             next = {
               ...next,

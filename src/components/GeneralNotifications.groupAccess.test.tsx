@@ -167,3 +167,37 @@ describe('group invites in the bell list, for the account invited', () => {
     expect(executeEvent).toHaveBeenCalledWith('openGroupMessage', { from: 9 });
   });
 });
+
+describe('members waiting for the group key in the bell list', () => {
+  it("shows the waiting members' pictures in place of the logo", async () => {
+    store.set(atoms.notifications, [
+      {
+        ...entry('key', 8),
+        notificationId: 'group-key-waiting-8',
+        data: {
+          ...entry('key', 8).data,
+          keyWaitingMembers: [
+            {
+              address: 'QWaitingOnePlaceholder00000000000',
+              name: 'Member One',
+            },
+            { address: 'QWaitingTwoPlaceholder00000000000', name: '' },
+          ],
+        },
+      },
+    ]);
+    await openBell();
+    expect(screen.getByRole('img', { name: 'Member One' })).toHaveAttribute(
+      'src',
+      'http://node/arbitrary/THUMBNAIL/Member%20One/qortal_avatar?async=true'
+    );
+    expect(screen.getByText('Q')).toBeInTheDocument();
+    expect(screen.queryByAltText('app-icon')).toBeNull();
+  });
+
+  it('keeps the logo for an entry without them', async () => {
+    store.set(atoms.notifications, [entry('key', 8)]);
+    await openBell();
+    expect(screen.getByAltText('app-icon')).toBeInTheDocument();
+  });
+});

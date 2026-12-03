@@ -22,17 +22,21 @@ export async function readCore(path: string): Promise<unknown> {
   }
 }
 
-/** The account's primary name, else its address shortened. */
-export async function displayName(address: string): Promise<string> {
+/** The account's primary name, '' for none, null when Core couldn't say. */
+export async function primaryName(address: string): Promise<string | null> {
   try {
     const data = (await readCore(
       `/names/primary/${encodeURIComponent(address)}`
     )) as { name?: unknown };
-    if (typeof data?.name === 'string' && data.name) return data.name;
+    return typeof data?.name === 'string' ? data.name : '';
   } catch {
-    // Shown by address instead.
+    return null;
   }
-  return shortAddress(address);
+}
+
+/** The account's primary name, else its address shortened. */
+export async function displayName(address: string): Promise<string> {
+  return (await primaryName(address)) || shortAddress(address);
 }
 
 /** The group's name, else its number. */

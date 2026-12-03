@@ -1038,9 +1038,12 @@ How a Hub sends Reticulum Q-Chat events in a private group
   file (a shortfall in its sealed-for count that no late joiner explains is
   counted without names). The waiting members are named, by name or
   address, in one bell entry per group ("Alice, Bob and 3 other members are
-  waiting for the group key in G"); a click opens the group, where the key
-  prompt is ("Update the group key", or, for an admin without a registered
-  name, to ask an admin who has one). The entry changes as people start or
+  waiting for the group key in G", with the first three's pictures); a click
+  opens the group, where the key prompt is ("Update the group key", or, for
+  an admin without a registered name, to ask an admin who has one). The key
+  prompt lists the same members under its reason, each with their picture
+  and name or address (`GroupKeyWaitingMembers.tsx`; five, then how many
+  more). The entry changes as people start or
   stop waiting, and goes once nobody waits or the account can no longer
   update the key (no longer an admin, or a new key leaves it out); it stays
   while the keys reload (Hub locked). A pop-up comes only when someone

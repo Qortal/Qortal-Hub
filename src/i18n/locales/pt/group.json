@@ -862,7 +862,10 @@
     "newest_key_not_current_admin": "a chave dos administradores mais recente não é mais publicada por um administrador atual: crie uma nova chave dos administradores.",
     "newest_key_not_current_group": "a chave do grupo mais recente não é mais publicada por um administrador atual: crie uma nova chave do grupo.",
     "no_key_yet": "este grupo está configurado para criptografar, mas ainda não tem uma chave do grupo: crie a chave do grupo.",
-    "someone_left": "alguém saiu do grupo: crie uma nova chave do grupo."
+    "someone_left": "alguém saiu do grupo: crie uma nova chave do grupo.",
+    "title": "criptografia do grupo",
+    "waiting_members": "membros esperando a chave do grupo",
+    "waiting_more": "e mais {{count}}"
   },
   "key_publish": {
     "admin_key_failed": "a criptografia está ativada, mas não foi possível criar a chave dos administradores. Tente novamente com \"Criar a chave dos administradores\".",

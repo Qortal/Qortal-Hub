@@ -862,7 +862,10 @@
     "newest_key_not_current_admin": "mikään nykyinen ylläpitäjä ei enää julkaise uusinta ylläpitäjien avainta: luo uusi ylläpitäjien avain.",
     "newest_key_not_current_group": "mikään nykyinen ylläpitäjä ei enää julkaise uusinta ryhmän avainta: luo uusi ryhmän avain.",
     "no_key_yet": "tämä ryhmä on asetettu salaamaan, mutta sillä ei ole vielä ryhmän avainta: luo ryhmän avain.",
-    "someone_left": "joku poistui ryhmästä: luo uusi ryhmän avain."
+    "someone_left": "joku poistui ryhmästä: luo uusi ryhmän avain.",
+    "title": "ryhmän salaus",
+    "waiting_members": "ryhmän avainta odottavat jäsenet",
+    "waiting_more": "ja vielä {{count}}"
   },
   "key_publish": {
     "admin_key_failed": "salaus on käytössä, mutta ylläpitäjien avainta ei voitu luoda. Yritä uudelleen kohdasta ”Luo ylläpitäjien avain”.",
