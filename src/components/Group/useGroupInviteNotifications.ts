@@ -22,6 +22,7 @@ import {
   readSeenGroupInvites,
   toldOpenInvites,
   writeSeenGroupInvites,
+  type OpenGroupInvite,
   type SeenGroupInvites,
 } from '../../utils/groupInviteNotifications';
 import { isHubBeingViewed } from '../../utils/reticulumDmNotifications';
@@ -120,16 +121,17 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       addressRef.current === address &&
       isNotificationSessionCurrent(session);
 
+    /** The time the entry is dated with, or undefined when not shown. */
     const present = async (
       notice: InviteNotice,
       popUp: boolean,
       toldAt?: number
-    ) => {
+    ): Promise<number | undefined> => {
       const [deliveryMethod, globalSettings] = await Promise.all([
         getNotificationDeliveryMethod().catch(() => 'native' as const),
         getGlobalNotificationSettings().catch(() => null),
       ]);
-      if (!alive()) return;
+      if (!alive()) return undefined;
       const notificationId = inviteNotificationId(notice.groupId);
       const now = Date.now();
       // An invite put back after a restart keeps the time it was first told,
@@ -172,8 +174,8 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
         })
       );
       // Q-Chat's pop-ups set to none: the bell entry only.
-      if (!popUp || globalSettings?.pushLevel === 'none') return;
-      if (isHubBeingViewed()) return;
+      if (!popUp || globalSettings?.pushLevel === 'none') return created;
+      if (isHubBeingViewed()) return created;
       // Positional, as for join requests: no group context or event id, then
       // the queue key, then the session captured when this account's work
       // started, so a switch meanwhile drops it.
@@ -196,6 +198,7 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
         notificationId,
         session
       );
+      return created;
     };
 
     const record = (next: SeenGroupInvites) => {
@@ -209,13 +212,13 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       inviter: string,
       popUp = true,
       toldAt?: number
-    ) => {
+    ): Promise<number | undefined> => {
       const [groupName, name] = await Promise.all([
         groupNameFromCore(groupId),
         displayName(inviter),
       ]);
-      if (!alive()) return;
-      await present({ kind, groupId, groupName, name }, popUp, toldAt);
+      if (!alive()) return undefined;
+      return present({ kind, groupId, groupName, name }, popUp, toldAt);
     };
 
     /**
@@ -293,28 +296,25 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
           // midway leaves the rest for the next sign-in. The first read on a
           // device puts the open invites in the bell without a pop-up.
           const fresh = freshOpenInvites(before, invites);
-          for (const invite of fresh) {
-            const key = openInviteKey(invite);
-            const toldAt = Date.now();
-            await tell('invite', invite.groupId, invite.inviter, !!before);
-            if (!alive()) return;
-            next = {
-              ...next,
-              invites: [...next.invites, key],
-              told: { ...next.told, [key]: toldAt },
-            };
-            record(next);
-          }
           // The bell starts empty when Hub starts: the open invites told
-          // about before go back in it, once, without a pop-up. An invite
-          // an older Hub recorded without its time is dated now.
+          // about before go back in it, once, without a pop-up, the oldest
+          // first so the newest is on top, and below the new ones. An
+          // invite an older Hub recorded without its time, or with a time
+          // ahead of the clock, is dated now.
           if (!restored) {
             restored = true;
             const freshGroups = new Set(fresh.map(({ groupId }) => groupId));
-            for (const invite of toldOpenInvites(before, invites)) {
-              if (freshGroups.has(invite.groupId)) continue;
+            const toldTime = (invite: OpenGroupInvite) =>
+              Math.min(
+                next.told?.[openInviteKey(invite)] ?? Infinity,
+                Date.now()
+              );
+            const toRestore = toldOpenInvites(before, invites)
+              .filter(({ groupId }) => !freshGroups.has(groupId))
+              .sort((a, b) => toldTime(a) - toldTime(b));
+            for (const invite of toRestore) {
               const key = openInviteKey(invite);
-              const toldAt = next.told?.[key] ?? Date.now();
+              const toldAt = toldTime(invite);
               await tell(
                 'invite',
                 invite.groupId,
@@ -328,6 +328,23 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
                 record(next);
               }
             }
+          }
+          for (const invite of fresh) {
+            const key = openInviteKey(invite);
+            // The time the bell entry got: unread until the bell is opened.
+            const toldAt = await tell(
+              'invite',
+              invite.groupId,
+              invite.inviter,
+              !!before
+            );
+            if (!alive() || toldAt === undefined) return;
+            next = {
+              ...next,
+              invites: [...next.invites, key],
+              told: { ...next.told, [key]: toldAt },
+            };
+            record(next);
           }
           // Only what is open now is kept: one taken up, cancelled or run
           // out drops out, and a new invite later is news again.

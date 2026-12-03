@@ -52,6 +52,7 @@ import { openQChatTab } from '../utils/openQChatTab';
 import { setPendingNotificationNav } from '../utils/notificationClickBuffer';
 import { formatDate } from '../utils/time';
 import { QCHAT_MENTION_NOTIFICATION_APP_NAME } from '../utils/qChatMentionNotifications';
+import { isGroupAccessNotification } from '../utils/groupAccessNotifications';
 import { ReticulumUnreadCountBadge } from './common/ReticulumUnreadCountBadge';
 import { GroupKeyWaitingAvatars } from './Group/GroupKeyWaitingMembers';
 
@@ -71,12 +72,6 @@ const isReticulumCalendarNotification = (notification) =>
  * Join requests and members waiting for the group key (admins), and group
  * invites and accepted requests to join (the account invited).
  */
-const isGroupAccessNotification = (notification) =>
-  notification?.data?.qChatJoinRequest === true ||
-  notification?.data?.qChatKeyRequest === true ||
-  notification?.data?.qChatGroupInvite === true ||
-  notification?.data?.qChatJoinAccepted === true;
-
 function toTimestampMs(value) {
   if (value == null || typeof value !== 'number') return null;
   return value < 1e12 ? value * 1000 : value;
@@ -460,6 +455,8 @@ export const GeneralNotifications = ({
                     return;
                   }
                   if (isGroupAccess) {
+                    // Opened from the bell: seen, also after a restart.
+                    if (hasNewNotifications) setLastSeenTimestamp(Date.now());
                     setNotifications((current) =>
                       current.filter(
                         (item) =>
