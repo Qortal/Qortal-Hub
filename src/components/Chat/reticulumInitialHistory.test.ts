@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildReticulumInitialHistoryState,
   reticulumHistoryEnvelopeNeedsRefresh,
+  reticulumPayloadStateNeedsRefresh,
 } from './reticulumInitialHistory';
 
 const message = (signature: string, overrides: Record<string, any> = {}) => ({
@@ -14,6 +15,37 @@ const message = (signature: string, overrides: Record<string, any> = {}) => ({
 });
 
 describe('buildReticulumInitialHistoryState', () => {
+  it('shows an encrypted message in its place once it opens', () => {
+    const waiting = message('message-1', {
+      message: '',
+      messageText: '',
+      text: '',
+      reticulumPayloadPending: 'waiting_key',
+      reticulumPayloadState: 'waiting_key',
+    });
+    const opened = message('message-1', {
+      message: '<p>opened text</p>',
+      messageText: '<p>opened text</p>',
+      text: '<p>opened text</p>',
+      reticulumPayloadState: 'opened',
+    });
+    const later = message('message-2');
+
+    const result = buildReticulumInitialHistoryState([opened], {
+      initialMessages: [waiting, later],
+    });
+
+    expect(result.messages).toEqual([opened, later]);
+    expect(result.messages[0]).not.toHaveProperty('reticulumPayloadPending');
+
+    // A copy with the same state leaves the message shown as it is.
+    const again = buildReticulumInitialHistoryState(
+      [{ ...opened, text: 'other' }],
+      { initialMessages: result.messages }
+    );
+    expect(again.messages[0]).toBe(opened);
+  });
+
   it('preserves ordered message content and refreshes duplicate metadata', () => {
     const reply = message('message-2', {
       repliedTo: 'message-1',
@@ -335,5 +367,18 @@ describe('buildReticulumInitialHistoryState', () => {
       'message-older',
       'reaction-new',
     ]);
+  });
+});
+
+describe('reticulumPayloadStateNeedsRefresh', () => {
+  it('converts an applied event again only when its payload state changed', () => {
+    expect(reticulumPayloadStateNeedsRefresh('waiting_key', 'opened')).toBe(
+      true
+    );
+    expect(reticulumPayloadStateNeedsRefresh('opened', 'waiting_key')).toBe(
+      true
+    );
+    expect(reticulumPayloadStateNeedsRefresh('opened', 'opened')).toBe(false);
+    expect(reticulumPayloadStateNeedsRefresh(undefined, 'opened')).toBe(false);
   });
 });

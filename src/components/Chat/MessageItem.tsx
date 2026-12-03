@@ -72,6 +72,8 @@ import level9Img from '../../assets/badges/level-9.png';
 import level10Img from '../../assets/badges/level-10.png';
 import { Embed } from '../Embeds/Embed';
 import CommentsDisabledIcon from '@mui/icons-material/CommentsDisabled';
+import LockClockRoundedIcon from '@mui/icons-material/LockClockRounded';
+import NoEncryptionGmailerrorredRoundedIcon from '@mui/icons-material/NoEncryptionGmailerrorredRounded';
 import {
   buildImageEmbedLink,
   isHtmlString,
@@ -1956,7 +1958,17 @@ export const MessageItemComponent = ({
   const fileResourceActionAriaLabel = `${fileResourceActionLabel} ${reticulumFileName}, ${formatQchatFileSize(
     reticulumFileSize
   )}`;
+  // An end-to-end encrypted message main hasn't opened (yet).
+  const payloadPendingField = (
+    message as unknown as { reticulumPayloadPending?: unknown } | null
+  )?.reticulumPayloadPending;
+  const reticulumPayloadPending =
+    payloadPendingField === 'waiting_key' ||
+    payloadPendingField === 'unreadable'
+      ? payloadPendingField
+      : null;
   const hasNoMessage =
+    !reticulumPayloadPending &&
     !qchatFileTransfer &&
     !reticulumDownloadAttachment &&
     (!message.decryptedData?.data?.message ||
@@ -3220,7 +3232,7 @@ export const MessageItemComponent = ({
                 }
                 reticulumChannelLinkAccess={reticulumChannelLinkAccess}
               />
-            ) : hasNoMessage ? null : htmlText ? (
+            ) : hasNoMessage || reticulumPayloadPending ? null : htmlText ? (
               <MessageDisplay
                 htmlContent={htmlText}
                 trailingContent={
@@ -3264,6 +3276,32 @@ export const MessageItemComponent = ({
                     : undefined
                 }
               />
+            )}
+
+            {reticulumPayloadPending && (
+              <Box
+                data-testid="reticulum-payload-pending"
+                sx={{
+                  alignItems: 'center',
+                  color: theme.palette.text.secondary,
+                  display: 'flex',
+                  gap: '8px',
+                }}
+              >
+                {reticulumPayloadPending === 'unreadable' ? (
+                  <NoEncryptionGmailerrorredRoundedIcon
+                    aria-hidden
+                    sx={{ fontSize: '18px' }}
+                  />
+                ) : (
+                  <LockClockRoundedIcon aria-hidden sx={{ fontSize: '18px' }} />
+                )}
+                <Typography sx={{ fontSize: '14px', fontStyle: 'italic' }}>
+                  {reticulumPayloadPending === 'unreadable'
+                    ? t('group:message_item.cannot_open')
+                    : t('group:message_item.waiting_for_key')}
+                </Typography>
+              </Box>
             )}
 
             {hasNoMessage && (

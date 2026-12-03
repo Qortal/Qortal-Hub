@@ -11,12 +11,13 @@ import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ELECTRON_DIR, loadBuild, resolveBuild } from './builds.mjs';
 
-const ELECTRON_DIR = new URL('..', import.meta.url).pathname;
 const req = createRequire(join(ELECTRON_DIR, 'package.json'));
+const defaultBuild = loadBuild();
 
-export const chat = req('./build/src/reticulum-chat.js');
-export const dbModule = req('./build/src/reticulum-chat-db.js');
+export const chat = defaultBuild.chat;
+export const dbModule = defaultBuild.db;
 export const Database = req('better-sqlite3');
 
 export const { ReticulumChatManager } = chat;
@@ -37,6 +38,13 @@ export function makeWorkDir(label = 'qchat-scenario') {
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupMember]
  * @param {(groupId: number, address: string) => Promise<boolean>} [options.validateGroupAdmin]
  * @param {() => number} [options.now]
+ * @param {string | object} [options.build] the Hub code to run: a build folder
+ *   laid out like `electron/build`, or what `loadBuild` returned (such as
+ *   `ctx.legacyBuild`). Default: this checkout's `electron/build`.
+ * @param {object} [options.e2eKeys] keys to hand the manager, as
+ *   `setE2eKeys` takes them (`{ dm, group }`), for the identity's account. The
+ *   identity's address becomes the signed-in account first. Only builds that
+ *   open envelopes take keys.
  */
 export function makeManager(options) {
   const {
@@ -47,9 +55,12 @@ export function makeManager(options) {
     validateGroupMember = async () => true,
     validateGroupAdmin = async () => false,
     now = () => Date.now(),
+    build,
+    e2eKeys,
   } = options;
 
-  const manager = new ReticulumChatManager({
+  const managerBuild = resolveBuild(build);
+  const manager = new managerBuild.ReticulumChatManager({
     dbPath,
     bridge,
     now,
@@ -74,8 +85,38 @@ export function makeManager(options) {
     enumerable: false,
     configurable: true,
   });
+  if (!(manager instanceof managerBuild.ReticulumChatManager)) {
+    throw new Error(
+      `manager was not made from the build in ${managerBuild.dir}`
+    );
+  }
+  Object.defineProperty(manager, 'scenarioBuild', {
+    value: managerBuild,
+    enumerable: false,
+    configurable: true,
+  });
+  if (e2eKeys) giveE2eKeys(manager, e2eKeys);
 
   return manager;
+}
+
+/**
+ * Sign the manager's identity in (its DM address) and hand it keys, as Hub's
+ * window does through `reticulumChat:setE2eKeys`. Throws when refused.
+ */
+export function giveE2eKeys(manager, keys) {
+  if (typeof manager.setE2eKeys !== 'function') {
+    throw new Error("this build doesn't open envelopes (no setE2eKeys)");
+  }
+  const address = manager.scenarioIdentity.address;
+  if (!manager.localDmAddresses?.has?.(address)) {
+    manager.setLocalDmAddresses([address]);
+  }
+  const result = manager.setE2eKeys({ account: address, ...keys });
+  if (!result?.ok) {
+    throw new Error(`setE2eKeys refused: ${result?.reason ?? 'unknown'}`);
+  }
+  return result;
 }
 
 /**

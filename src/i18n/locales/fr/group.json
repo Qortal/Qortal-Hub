@@ -207,6 +207,9 @@
     "unread_reply": "Réponse non lue",
     "write_not_allowed": "Vous ne pouvez pas écrire dans ce canal"
   },
+  "chat_keys": {
+    "check_failed": "impossible de vérifier la clé du groupe."
+  },
   "context_menu": {
     "about_group": "À propos du groupe",
     "change_group_avatar": "Changer l'avatar du groupe",
@@ -786,6 +789,7 @@
       "group_promotion": "erreur lors de la publication de la promotion. Veuillez réessayer",
       "group_secret_key": "impossible d’obtenir la clé secrète du groupe",
       "name_required": "veuillez fournir un nom",
+      "no_admin_names": "aucun administrateur de ce groupe n’a de nom enregistré, il n’a donc pas de fichier de clés",
       "notify_admins": "essayez de notifier un admin dans la liste ci-dessous :",
       "qortals_required": "vous avez besoin d’au moins {{ quantity }} QORT pour envoyer un message",
       "thread_id": "ID du fil introuvable",
@@ -886,6 +890,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Espace disque insuffisant pour enregistrer cette pièce jointe",
+    "cannot_open": "Ce message ne peut pas être ouvert",
     "delete_shortcut": "Supprimer (Maj+Suppr)",
     "download_failed": "Échec du téléchargement",
     "file_attachment": "Fichier joint",
@@ -905,7 +910,8 @@
     "replying_to_you": "Vous répond",
     "try_again": "Réessayer",
     "unencrypted": "Non chiffré",
-    "verification_failed": "Échec de la vérification"
+    "verification_failed": "Échec de la vérification",
+    "waiting_for_key": "En attente de la clé pour afficher ce message"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

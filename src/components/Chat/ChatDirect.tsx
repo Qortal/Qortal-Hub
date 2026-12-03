@@ -2869,6 +2869,8 @@ export const ChatDirect = ({
   );
 
   const onEdit = useCallback((message) => {
+    // A message still sealed for its key can't be edited: its text isn't here.
+    if (message?.reticulumPayloadPending) return;
     setOnEditMessage(message);
     setReplyMessage(null);
     editorRef.current
