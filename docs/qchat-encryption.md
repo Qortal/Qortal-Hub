@@ -1028,6 +1028,32 @@ How a Hub sends Reticulum Q-Chat events in a private group
   beside the key prompt's "ask another admin" for the admin key alone: its
   `r` note tells the admins that its sender waits for the group key, and
   with no admin's Hub reached it also asks the owner for a new group key.
+- **Admins are told who waits for the group key**
+  (`useGroupKeyWaitingNotifications`, `groupKeyWaiting.ts`): an admin's Hub
+  checks each private group it administers whose newest group key covers it,
+  every 5 minutes and at once when the group's keys, its prompt hold or the
+  account's admin groups change. It compares Core's members with the newest
+  key as the key prompt does (`members_waiting`): the members it wasn't
+  sealed for, or with a key from an older Hub, those who joined after its
+  file (a shortfall in its sealed-for count that no late joiner explains is
+  counted without names). The waiting members are named, by name or
+  address, in one bell entry per group ("Alice, Bob and 3 other members are
+  waiting for the group key in G"); a click opens the group, where the key
+  prompt is ("Update the group key", or, for an admin without a registered
+  name, to ask an admin who has one). The entry changes as people start or
+  stop waiting, and goes once nobody waits or the account can no longer
+  update the key (no longer an admin, or a new key leaves it out); it stays
+  while the keys reload (Hub locked). A pop-up comes only when someone
+  starts waiting whom this account wasn't told about at the group's last
+  check on this device (more members without an address count; fewer
+  don't; a group's first check shows the entry alone), or a waiting
+  member's "Notify the admins" note reaches this Hub: that note then pops
+  the group entry up instead of adding one of its own, also while Hub is
+  locked or a hold runs if the entry already names them (an admin Hub that
+  doesn't find them waiting still shows the member's own entry). The
+  members' Hubs send nothing for this, so members on 3.0.x or GO are named
+  too. It follows the group's "Join and group key requests" setting, and
+  nothing is checked while a key notice holds the prompt back.
 - **Find groups** calls a private group "end-to-end encrypted" only when the
   signed-in account is in it and this PC knows it encrypts, and (like the
   chat header) only with the send switch on; every other private group is

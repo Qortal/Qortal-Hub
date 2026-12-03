@@ -66,10 +66,15 @@ const isReticulumDmMissedCallNotification = (notification) =>
 const isReticulumCalendarNotification = (notification) =>
   notification?.data?.reticulumCalendarReminder === true;
 
-/** Join requests and members waiting for the group key (admins only). */
+/**
+ * Join requests and members waiting for the group key (admins), and group
+ * invites and accepted requests to join (the account invited).
+ */
 const isGroupAccessNotification = (notification) =>
   notification?.data?.qChatJoinRequest === true ||
-  notification?.data?.qChatKeyRequest === true;
+  notification?.data?.qChatKeyRequest === true ||
+  notification?.data?.qChatGroupInvite === true ||
+  notification?.data?.qChatJoinAccepted === true;
 
 function toTimestampMs(value) {
   if (value == null || typeof value !== 'number') return null;
@@ -461,12 +466,16 @@ export const GeneralNotifications = ({
                       )
                     );
                     setAnchorEl(null);
-                    const detail = {
-                      from: notification?.data?.groupId,
-                      ...(notification?.data?.qChatJoinRequest === true
-                        ? { openJoinRequests: true }
-                        : {}),
-                    };
+                    // An invite opens Hub's invites, where it is taken up.
+                    const detail =
+                      notification?.data?.qChatGroupInvite === true
+                        ? { openInvites: true }
+                        : {
+                            from: notification?.data?.groupId,
+                            ...(notification?.data?.qChatJoinRequest === true
+                              ? { openJoinRequests: true }
+                              : {}),
+                          };
                     setPendingNotificationNav({
                       eventName: 'openGroupMessage',
                       detail,

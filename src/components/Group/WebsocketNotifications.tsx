@@ -72,6 +72,8 @@ import { MAX_NOTIFICATION_PREVIEW_CHARS } from '../../constants/notificationCons
 import qortPng from '../../assets/qort.png';
 import { reticulumDirectPayloadText } from '../../utils/reticulumOpenedPayload';
 import { useGroupAccessNotifications } from './useGroupAccessNotifications';
+import { useGroupInviteNotifications } from './useGroupInviteNotifications';
+import { useGroupKeyWaitingNotifications } from './useGroupKeyWaitingNotifications';
 
 /**
  * Ask the shared gate whether this handler may present this kind for this event.
@@ -209,6 +211,10 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
 
   // Join requests and members waiting for the group key, for admins.
   useGroupAccessNotifications(myAddress);
+  // Invites sent to this account (and requests to join that one accepted).
+  useGroupInviteNotifications(myAddress);
+  // Members waiting for the group key, for the admins who can update it.
+  useGroupKeyWaitingNotifications(myAddress);
 
   const [socketOpen, setSocketOpen] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
