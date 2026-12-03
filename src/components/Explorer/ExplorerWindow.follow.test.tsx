@@ -62,6 +62,8 @@ let writes: Array<{ method: string; items: string[] }> = [];
 let stillFollows: string[] = [];
 let published: Record<string, number[]> = {};
 let holdWrite: Promise<void> | null = null;
+/** Holds the node's answer to whether another list still follows a name. */
+let holdStill: Promise<void> | null = null;
 let closeExplorer: () => void = () => undefined;
 let store: ReturnType<typeof createStore>;
 
@@ -118,6 +120,7 @@ beforeEach(() => {
   stillFollows = [];
   published = {};
   holdWrite = null;
+  holdStill = null;
   window.localStorage.clear();
   vi.stubGlobal(
     'fetch',
@@ -146,10 +149,12 @@ beforeEach(() => {
         }
         if (url.pathname === '/arbitrary/resources/search') {
           const name = url.searchParams.get('name') ?? '';
-          if (url.searchParams.get('followedonly') === 'true')
+          if (url.searchParams.get('followedonly') === 'true') {
+            if (holdStill) await holdStill;
             return respond(
               JSON.stringify(stillFollows.includes(name) ? [{ name }] : [])
             );
+          }
           return respond(
             JSON.stringify(
               (published[name] ?? []).map((size) => ({ name, size }))
@@ -299,6 +304,50 @@ describe('Follow in the Explorer', () => {
     expect(snack()).toBe(
       "Your node still follows Publisher through another app's list of names."
     );
+  });
+
+  it('keeps asking "Unfollow …?" while the node checks the other lists, never "Follow …?"', async () => {
+    routes.push(account(PUBLISHER, ['Publisher']));
+    followed = ['Publisher'];
+    published = { Publisher: [2_000, 1_000] };
+    let release: () => void = () => undefined;
+    holdStill = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderExplorer();
+    await openAccount(PUBLISHER, 'Publisher');
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: named('Following Publisher') })
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unfollow' }));
+    const ask = await screen.findByRole('dialog', {
+      name: named('Unfollow Publisher?'),
+    });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Unfollow' }));
+
+    // The name is off the list; the check of other lists is still running.
+    await waitFor(() =>
+      expect(writes).toEqual([{ items: ['Publisher'], method: 'DELETE' }])
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(
+      screen.queryByRole('dialog', { name: named('Follow Publisher?') })
+    ).toBeNull();
+    const still = screen.getByRole('dialog', {
+      name: named('Unfollow Publisher?'),
+    });
+    within(still).getByText('Your node will stop fetching their new files.');
+    expect(within(still).queryByText(/Core sets no limit per name/)).toBeNull();
+    expect(
+      within(still).getByRole('button', { name: 'Unfollow' })
+    ).toBeDisabled();
+
+    release();
+    await screen.findByRole('button', { name: named('Follow Publisher') });
+    expect(
+      screen.queryByRole('dialog', { name: named('Unfollow Publisher?') })
+    ).toBeNull();
   });
 
   it("keeps its question open with the node's reason when the change fails", async () => {

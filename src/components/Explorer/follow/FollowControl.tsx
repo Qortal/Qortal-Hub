@@ -171,7 +171,11 @@ function FollowDialog({
     []
   );
 
-  const following = single && followed.isFollowing(names[0]) === true;
+  // One name: the question asked stays while its change runs, though the
+  // node's list changes before the change is done.
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const following =
+    asked ?? (single && followed.isFollowing(names[0]) === true);
   const wanted = (name: string) =>
     single ? !following : ticked.includes(name);
   const toFollow = names.filter(
@@ -192,6 +196,7 @@ function FollowDialog({
   const save = async () => {
     if (running || changes === 0) return;
     setRunning(true);
+    setAsked(following);
     setError(null);
     const done: { follows: string[]; unfollows: string[]; still: string[] } = {
       follows: [],
@@ -232,8 +237,10 @@ function FollowDialog({
         reason: failure,
         ...cap,
       });
-      if (shown) setError(text);
-      else say(text, 'error');
+      if (shown) {
+        setAsked(null);
+        setError(text);
+      } else say(text, 'error');
       return;
     }
     if (shown) onClose();
