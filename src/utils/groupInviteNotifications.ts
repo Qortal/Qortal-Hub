@@ -9,9 +9,10 @@
  * - the account's groups (`/groups/member/<address>`): an invite to someone
  *   who asked to join makes them a member at once, and leaves no open invite.
  *
- * What was seen is kept per account on this device: the very first read on a
- * device only records what is there, and invites that came in while the
- * account was away show at its next sign-in.
+ * What was seen is kept per account on this device: invites that came in
+ * while the account was away show at its next sign-in. The very first read
+ * on a device shows the open invites (they wait to be taken up) and only
+ * records the groups.
  */
 
 /** How many GROUP_INVITE transactions one page of the search asks for. */
@@ -88,15 +89,14 @@ export function parseMemberGroupIds(data: unknown): number[] | null {
 
 /**
  * The new open invites, one per group (the one that runs longest), compared
- * with what was seen. Nothing is new on the first read on a device (`seen`
- * null).
+ * with what was seen. On the first read on a device (`seen` null) every open
+ * invite is new: it still waits to be taken up.
  */
 export function freshOpenInvites(
   seen: SeenGroupInvites | null,
   invites: OpenGroupInvite[]
 ): OpenGroupInvite[] {
-  if (!seen) return [];
-  const before = new Set(seen.invites);
+  const before = new Set(seen?.invites ?? []);
   const byGroup = new Map<number, OpenGroupInvite>();
   for (const invite of invites) {
     if (before.has(openInviteKey(invite))) continue;
