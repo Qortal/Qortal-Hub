@@ -850,12 +850,37 @@ export function shouldFirePushNotification(
 // Unread-count helpers (flat model)
 // ---------------------------------------------------------------------------
 
+/**
+ * A channel's (or a group's) unread messages that mention the user or reply
+ * to them, each counted once: main reports it as `mentionOrReplyCount`, as a
+ * reply that also mentions the user is in both of the other counts. Without
+ * it, the two counts are added.
+ */
+function mentionOrReplyCountOf(counts: any): number {
+  const counted = Number(counts?.mentionOrReplyCount);
+  if (Number.isFinite(counted)) return Math.max(0, counted);
+  return (
+    Math.max(0, Number(counts?.mentionCount ?? 0) || 0) +
+    Math.max(0, Number(counts?.replyCount ?? 0) || 0)
+  );
+}
+
 function computeFilteredChannelCounts(
   groupStore: GroupNotificationStore | undefined,
   summary: any
-): { totalUnread: number; totalMention: number; anyUnreadMention: boolean } {
+): {
+  totalUnread: number;
+  totalMention: number;
+  totalMentionOrReply: number;
+  anyUnreadMention: boolean;
+} {
   if (!summary) {
-    return { totalUnread: 0, totalMention: 0, anyUnreadMention: false };
+    return {
+      totalUnread: 0,
+      totalMention: 0,
+      totalMentionOrReply: 0,
+      anyUnreadMention: false,
+    };
   }
 
   const channels = Array.isArray(summary?.channels) ? summary.channels : [];
@@ -884,17 +909,24 @@ function computeFilteredChannelCounts(
       (ch) => !isMutedUntilActive(ch?.mutedUntil)
     );
     if (hasActiveMute && !hasNonActiveEntry) {
-      return { totalUnread: 0, totalMention: 0, anyUnreadMention: false };
+      return {
+        totalUnread: 0,
+        totalMention: 0,
+        totalMentionOrReply: 0,
+        anyUnreadMention: false,
+      };
     }
     return {
       totalUnread: Number(summary?.unreadCount ?? 0),
       totalMention: Number(summary?.mentionCount ?? 0),
+      totalMentionOrReply: mentionOrReplyCountOf(summary),
       anyUnreadMention: summary?.hasUnreadMention === true,
     };
   }
 
   let totalUnread = 0;
   let totalMention = 0;
+  let totalMentionOrReply = 0;
   let anyUnreadMention = false;
   for (const ch of channels) {
     const chId = String(ch?.channelId || '');
@@ -903,10 +935,11 @@ function computeFilteredChannelCounts(
     }
     totalUnread += Number(ch?.unreadCount ?? 0);
     totalMention += Number(ch?.mentionCount ?? 0);
+    totalMentionOrReply += mentionOrReplyCountOf(ch);
     if (ch?.hasUnreadMention === true) anyUnreadMention = true;
   }
 
-  return { totalUnread, totalMention, anyUnreadMention };
+  return { totalUnread, totalMention, totalMentionOrReply, anyUnreadMention };
 }
 
 /**
@@ -950,37 +983,6 @@ export function resolveEffectiveWelcomeUnread(
  * Determines whether a group should show its red unread dot, considering
  * per-channel mute state.
  */
-/**
- * Whether a group's row should show its @mention badge.
- *
- * This is the decision `GroupList`'s rail makes, lifted out so it can be tested
- * without mounting the row. It exists because the row used to subtract the
- * welcome count by hand (`mentionCount - welcomeUnreadCount > 0`), which is
- * wrong at the boundary: one stale welcome id from another device makes
- * `1 - 1 > 0` false and a real mention badge disappears. Use the shared clamp.
- *
- * When welcome posts are meant to notify, the welcome set is irrelevant and any
- * unread mention counts. When they are muted, only the mentions beyond the
- * welcome set count.
- */
-export function shouldShowMentionBadge(input: {
-  hasUnreadMention?: boolean;
-  mentionCount?: number;
-  notifyOnWelcomePosts?: boolean;
-  welcomeUnreadCount?: number;
-  unreadCount?: number;
-}): boolean {
-  const hasMention =
-    input?.hasUnreadMention === true || Number(input?.mentionCount ?? 0) > 0;
-  if (!hasMention) return false;
-  if (input?.notifyOnWelcomePosts !== false) return true;
-  const effectiveWelcome = resolveEffectiveWelcomeUnread(
-    input?.welcomeUnreadCount,
-    Number(input?.unreadCount ?? 0)
-  );
-  return Number(input?.mentionCount ?? 0) - effectiveWelcome > 0;
-}
-
 export function groupHasUnreadConsideringMute(
   groupStore: GroupNotificationStore | undefined,
   summary: any,
@@ -1033,6 +1035,148 @@ export function getGroupUnreadCountConsideringMute(
     : resolveEffectiveWelcomeUnread(welcomeUnreadCount, totalUnread);
 
   return Math.max(0, totalUnread - welcomeCount);
+}
+
+/**
+ * The number a group's red badge shows: unread messages that mention the user
+ * or reply to their messages, each counted once, in the channels that count
+ * toward the badge (muted channels don't).
+ *
+ * Plain unread messages show the badge without a number, so a group that has
+ * only those answers 0 and its badge is drawn as a dot. A group whose badge is
+ * not shown at all (everything read, or only muted channels unread) answers 0
+ * too, so a caller that adds these numbers up never counts a hidden badge.
+ *
+ * Welcome posts don't change the number: a welcome post is sent by the member
+ * who joined and mentions only them, so it is never an unread mention of the
+ * user.
+ */
+export function getGroupBadgeCountConsideringMute(
+  groupStore: GroupNotificationStore | undefined,
+  summary: any,
+  welcomeUnreadCount?: number,
+  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+): number {
+  if (
+    !groupHasUnreadConsideringMute(
+      groupStore,
+      summary,
+      welcomeUnreadCount,
+      fallback
+    )
+  ) {
+    return 0;
+  }
+  const { totalMentionOrReply } = computeFilteredChannelCounts(
+    groupStore,
+    summary
+  );
+  return Math.max(0, totalMentionOrReply);
+}
+
+/**
+ * Whether a group shows its @ marker: an unread mention of the user in the
+ * channels the badge number counts, so the marker and the number agree.
+ */
+export function groupHasMentionConsideringMute(
+  groupStore: GroupNotificationStore | undefined,
+  summary: any,
+  welcomeUnreadCount?: number,
+  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+): boolean {
+  if (
+    !groupHasUnreadConsideringMute(
+      groupStore,
+      summary,
+      welcomeUnreadCount,
+      fallback
+    )
+  ) {
+    return false;
+  }
+  const { totalMention, anyUnreadMention } = computeFilteredChannelCounts(
+    groupStore,
+    summary
+  );
+  return anyUnreadMention || totalMention > 0;
+}
+
+/**
+ * How many unread mentions of the user a group holds in the channels the
+ * badge counts (muted channels don't). Q-Chat's activity dashboard and Home's
+ * Group Activity show it next to their @, so they agree with the rail's @
+ * marker.
+ */
+export function getGroupMentionCountConsideringMute(
+  groupStore: GroupNotificationStore | undefined,
+  summary: any,
+  welcomeUnreadCount?: number,
+  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+): number {
+  if (
+    !groupHasUnreadConsideringMute(
+      groupStore,
+      summary,
+      welcomeUnreadCount,
+      fallback
+    )
+  ) {
+    return 0;
+  }
+  const { totalMention } = computeFilteredChannelCounts(groupStore, summary);
+  return Math.max(0, Number(totalMention) || 0);
+}
+
+/**
+ * When the first of a group's timed mutes that are still on runs out, or
+ * Infinity when none is timed. A mute until the user turns it back on never
+ * runs out.
+ */
+export function getNextMuteExpiry(
+  groupStore: GroupNotificationStore | undefined,
+  now: number = Date.now()
+): number {
+  let next = Number.POSITIVE_INFINITY;
+  for (const override of Object.values(groupStore?.channels ?? {})) {
+    const mutedUntil = override?.mutedUntil;
+    if (typeof mutedUntil === 'number' && mutedUntil > now) {
+      next = Math.min(next, mutedUntil);
+    }
+  }
+  return next;
+}
+
+/**
+ * The number on the app's own badge (dock, taskbar): the sum of the numbers
+ * the group badges show, so plain unread messages add nothing to it.
+ *
+ * A group whose settings can't be read counts as not muted, so a badge is
+ * shown rather than hidden.
+ */
+export async function getAppBadgeCountConsideringMute(
+  summaries: Record<string, any>,
+  welcomeUnreadMap: WelcomeUnreadMap,
+  loadGroupStore: (groupId: number) => Promise<GroupNotificationStore>,
+  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+): Promise<number> {
+  let total = 0;
+  for (const [groupIdStr, summary] of Object.entries(summaries || {})) {
+    const groupId = Number(groupIdStr);
+    if (!Number.isInteger(groupId) || groupId <= 0) continue;
+    let groupStore: GroupNotificationStore | undefined;
+    try {
+      groupStore = await loadGroupStore(groupId);
+    } catch {
+      groupStore = undefined;
+    }
+    total += getGroupBadgeCountConsideringMute(
+      groupStore,
+      summary,
+      getWelcomeUnreadCount(welcomeUnreadMap, groupIdStr),
+      fallback
+    );
+  }
+  return total;
 }
 
 // ---------------------------------------------------------------------------
