@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   Avatar,
@@ -111,6 +112,12 @@ import { requestHubOnboardingRestart } from '../Onboarding/hubOnboarding';
 
 type HomeProfileCardProps = {
   onOpenReceive?: (anchorEl: HTMLElement) => void;
+  /**
+   * Shows only the account settings window, open from the start, so the
+   * account panel in the top bar can open it anywhere, also while Home is
+   * not on screen. `onClose` runs once the window closes.
+   */
+  settingsOnly?: { onClose: () => void };
 };
 
 type NameAvailability = 'available' | 'loading' | 'not-available' | 'null';
@@ -177,6 +184,56 @@ const readStoredBoolean = (key: string, fallback: boolean) => {
   }
 };
 
+// Privacy mode and the animations switch are Hub's, not one card's: Home's
+// card and the settings window the account panel opens (settingsOnly) both
+// read them from storage, so neither holds an old copy to write back.
+const STORED_BOOLEAN_CHANGE_EVENT = 'hub-stored-boolean-change';
+
+// A switch storage refused to keep (it is full) still works, in both cards,
+// until Hub closes or storage takes a later change.
+const unstoredBooleans = new Map<string, boolean>();
+
+const subscribeStoredBooleans = (onChange: () => void) => {
+  window.addEventListener(STORED_BOOLEAN_CHANGE_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(STORED_BOOLEAN_CHANGE_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+};
+
+const useStoredBoolean = (
+  key: string,
+  fallback: boolean
+): [boolean, (next: boolean | ((current: boolean) => boolean)) => void] => {
+  const read = useCallback(() => {
+    const unstored = unstoredBooleans.get(key);
+    if (unstored !== undefined) return unstored;
+    const stored = readStoredBoolean(key, fallback);
+    return typeof stored === 'boolean' ? stored : fallback;
+  }, [key, fallback]);
+  const value = useSyncExternalStore(
+    subscribeStoredBooleans,
+    read,
+    () => fallback
+  );
+  const write = useCallback(
+    (next: boolean | ((current: boolean) => boolean)) => {
+      const resolved = typeof next === 'function' ? next(read()) : next;
+      try {
+        window.localStorage.setItem(key, JSON.stringify(resolved));
+        unstoredBooleans.delete(key);
+      } catch (error) {
+        console.warn(`Unable to store ${key}.`, error);
+        unstoredBooleans.set(key, resolved);
+      }
+      window.dispatchEvent(new Event(STORED_BOOLEAN_CHANGE_EVENT));
+    },
+    [key, read]
+  );
+  return [value, write];
+};
+
 type ReticulumDetailsPeer = {
   linkId: string;
   peerPresenceHash: string;
@@ -211,7 +268,10 @@ const formatReticulumConnectedDuration = (
 /** From this window width on, the avatar sits beside the account details. */
 const PROFILE_CARD_SIDE_BY_SIDE_PX = 480;
 
-export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
+export const HomeProfileCard = ({
+  onOpenReceive,
+  settingsOnly,
+}: HomeProfileCardProps) => {
   const { t } = useTranslation(['core', 'group']);
   const theme = useTheme();
   const hubTutorialAvailable = useMediaQuery(
@@ -263,8 +323,9 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   const [changeNamePassword, setChangeNamePassword] = useState('');
   const [isChangeNamePasswordEditable, setIsChangeNamePasswordEditable] =
     useState(false);
-  const [isPrivacyModeActive, setIsPrivacyModeActive] = useState(() =>
-    readStoredBoolean(ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY, false)
+  const [isPrivacyModeActive, setIsPrivacyModeActive] = useStoredBoolean(
+    ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY,
+    false
   );
   const [areAppNotificationsEnabled, setAreAppNotificationsEnabled] =
     useState(true);
@@ -283,8 +344,9 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   });
   const [autoLockTimeoutMinutes, setAutoLockTimeoutMinutes] =
     useState<AutoLockTimeoutMinutes>(DEFAULT_AUTO_LOCK_TIMEOUT_MINUTES);
-  const [areUiAnimationsEnabled, setAreUiAnimationsEnabled] = useState(() =>
-    readStoredBoolean(ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY, true)
+  const [areUiAnimationsEnabled, setAreUiAnimationsEnabled] = useStoredBoolean(
+    ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY,
+    true
   );
   const [closeAction, setCloseAction] = useState<CloseAction>('ask');
   const [reticulumManagedConfigEnabled, setReticulumManagedConfigEnabled] =
@@ -538,6 +600,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   }, [avatarFile]);
 
   useEffect(() => {
+    // The avatar upload opens from the card itself, which settingsOnly hides.
+    if (settingsOnly) return;
     const openFromEvent = () => {
       if (avatarAnchorRef.current) {
         openAvatarPanel(avatarAnchorRef.current);
@@ -545,7 +609,7 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
     };
     subscribeToEvent('openAvatarUpload', openFromEvent);
     return () => unsubscribeFromEvent('openAvatarUpload', openFromEvent);
-  }, [openAvatarPanel]);
+  }, [openAvatarPanel, settingsOnly]);
 
   useEffect(() => {
     if (!avatarAnchorEl) return;
@@ -626,32 +690,6 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
       console.warn('Unable to read developer mode preference.', error);
     }
   }, [setIsEnabledDevMode]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    try {
-      window.localStorage.setItem(
-        ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY,
-        JSON.stringify(isPrivacyModeActive)
-      );
-    } catch (error) {
-      console.warn('Unable to persist privacy mode preference.', error);
-    }
-  }, [isPrivacyModeActive]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    try {
-      window.localStorage.setItem(
-        ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY,
-        JSON.stringify(areUiAnimationsEnabled)
-      );
-    } catch (error) {
-      console.warn('Unable to persist UI animations preference.', error);
-    }
-  }, [areUiAnimationsEnabled]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -881,8 +919,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   }, [closeAccountSettingsModal, hubTutorialAvailable]);
 
   const openAccountSettingsModal = useCallback(
-    (event: MouseEvent<HTMLElement>) => {
-      event.stopPropagation();
+    (event?: MouseEvent<HTMLElement>) => {
+      event?.stopPropagation();
       setIsAccountSettingsOpen(true);
       setActiveSettingsTab('profile');
       setChangeNameValue('');
@@ -898,6 +936,26 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
     },
     [loadAppNotificationsPreference, loadGeneralAppSettings]
   );
+
+  // settingsOnly: the window opens with the card and, once it has been open,
+  // closing it ends the card's part.
+  const settingsOnlyRef = useRef(settingsOnly);
+  settingsOnlyRef.current = settingsOnly;
+  const settingsOnlyWasOpenRef = useRef(false);
+  const opensSettingsOnly = Boolean(settingsOnly);
+  useEffect(() => {
+    // Only when the card mounts: a new openAccountSettingsModal (the
+    // preferences' loaders change) must not open the window again.
+    if (opensSettingsOnly) openAccountSettingsModal();
+  }, [opensSettingsOnly]);
+  useEffect(() => {
+    if (!settingsOnlyRef.current) return;
+    if (isAccountSettingsOpen) {
+      settingsOnlyWasOpenRef.current = true;
+      return;
+    }
+    if (settingsOnlyWasOpenRef.current) settingsOnlyRef.current.onClose();
+  }, [isAccountSettingsOpen]);
 
   useEffect(() => {
     if (!isAccountSettingsOpen || activeSettingsTab !== 'blocked') return;
@@ -2162,6 +2220,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
           gap: '16px',
           gridTemplateColumns: '104px minmax(0, 1fr)',
         },
+        // Only its windows show: they open over the page, outside the card.
+        ...(settingsOnly ? { display: 'none' } : {}),
       }}
       onMouseMove={handleDashboardPanelPointerMove}
       onMouseLeave={handleDashboardPanelPointerLeave}
