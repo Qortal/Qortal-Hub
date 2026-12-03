@@ -21,7 +21,7 @@ export const GROUP_KEY_WAITING_LIST_MAX = 5;
 const knownNames = new Map<string, string>();
 
 /** The primary names of `addresses` ('' for none), filled in as they come. */
-function useMemberNames(addresses: string[]): Record<string, string> {
+export function useMemberNames(addresses: string[]): Record<string, string> {
   const key = addresses.join(',');
   const [names, setNames] = useState<Record<string, string>>({});
   useEffect(() => {

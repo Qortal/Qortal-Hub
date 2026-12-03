@@ -9,7 +9,10 @@ import {
   type PendingGroupKeyUpdate,
 } from '../Group/groupKeyUpdateNotice';
 import type { GroupSendPreview } from './groupE2eSend';
-import { useGroupKeyUpdateNoticeSender } from './useGroupKeyUpdateNoticeSender';
+import {
+  GROUP_KEY_UPDATE_NOTICE_RETRY_MS,
+  useGroupKeyUpdateNoticeSender,
+} from './useGroupKeyUpdateNoticeSender';
 
 const ADMIN = 'QAdminAccountPlaceholder000000000';
 const JOINED = 'QJoinedMemberPlaceholder000000000';
@@ -163,6 +166,33 @@ describe("posting a key's note in the group's general channel", () => {
     await flush();
     expect(publish).not.toHaveBeenCalled();
     expect(pendingGroupKeyUpdateNotices(ADMIN, 7)).toEqual([]);
+  });
+
+  it("drops the note, never posting it plain, where the group's chat doesn't encrypt", async () => {
+    queueGroupKeyUpdateNotice(pending());
+    run({ preview: { mode: 'plain' } });
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    expect(pendingGroupKeyUpdateNotices(ADMIN, 7)).toEqual([]);
+  });
+
+  it('tries a failed post again a minute later, with nothing else changing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      publish.mockResolvedValueOnce({ success: false, error: 'busy' });
+      queueGroupKeyUpdateNotice(pending());
+      run({ preview: sealWith(5) });
+      await flush();
+      expect(publish).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        vi.advanceTimersByTime(GROUP_KEY_UPDATE_NOTICE_RETRY_MS);
+      });
+      await flush();
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(pendingGroupKeyUpdateNotices(ADMIN, 7)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('posts nothing while off (Hub locked, roles not known)', async () => {

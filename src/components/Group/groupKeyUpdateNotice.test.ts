@@ -177,6 +177,12 @@ describe("the note's data, from Core", () => {
     ]);
   });
 
+  it('takes no ban that ran out for one', async () => {
+    bans = [{ groupId: 7, offender: BANNED, expiry: Date.now() - 1 }];
+    const system = await buildGroupKeyUpdateSystem(pending());
+    expect(system.removed.find((p) => p.address === BANNED)?.why).toBe('left');
+  });
+
   it("gives no reason where Core couldn't say", async () => {
     bans = null;
     const system = await buildGroupKeyUpdateSystem(pending());
@@ -218,16 +224,16 @@ describe('reading a note', () => {
     removed: [{ address: LEFT, name: '', why: 'eaten' }],
   });
 
-  it('keeps only what it knows', () => {
+  it('keeps only what it knows, and no name from the note', () => {
     expect(parseGroupKeyUpdateSystem(sent(), ADMIN, 7)).toEqual({
       type: 'group-key-update',
       groupId: 7,
       scope: 'g',
       keyNumber: 5,
       updatedBy: ADMIN,
-      updatedByName: 'Group-Admin',
+      updatedByName: '',
       reasons: ['members_joined'],
-      added: [{ address: JOINED, name: 'Joined' }],
+      added: [{ address: JOINED, name: '' }],
       removed: [{ address: LEFT, name: '', why: null }],
     });
   });

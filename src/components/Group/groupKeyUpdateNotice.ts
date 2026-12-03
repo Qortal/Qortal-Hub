@@ -61,7 +61,7 @@ export type PendingGroupKeyUpdate = {
 /** A pending note older than this isn't posted any more. */
 export const GROUP_KEY_UPDATE_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STORAGE_PREFIX = 'qortal-group-key-update-notices-v1-';
-const KICK_SEARCH_LIMIT = 20;
+const KICK_SEARCH_LIMIT = 50;
 
 /** Bumped when the pending notes change, so the chat looks again. */
 export const groupKeyUpdateNoticesRevisionAtom = atom(0);
@@ -227,7 +227,16 @@ async function whyRemoved(
   const banned = Array.isArray(bans)
     ? new Set(
         bans
-          .filter((row) => Number(row?.groupId) === item.groupId)
+          .filter(
+            (row) =>
+              Number(row?.groupId) === item.groupId &&
+              // A ban that ran out isn't one.
+              !(
+                typeof row?.expiry === 'number' &&
+                row.expiry > 0 &&
+                row.expiry <= Date.now()
+              )
+          )
           .map((row) => row?.offender)
           .filter(isAddress)
       )
@@ -403,10 +412,10 @@ export function parseGroupKeyUpdateSystem(
     scope: system.scope,
     keyNumber,
     updatedBy: sender,
-    updatedByName:
-      typeof system.updatedByName === 'string' ? system.updatedByName : '',
+    // Names are read from Core where the note is shown, never taken from it.
+    updatedByName: '',
     reasons: reasons.length ? reasons : ['refresh'],
-    added: people(system.added).map(({ address, name }) => ({ address, name })),
-    removed: people(system.removed),
+    added: people(system.added).map(({ address }) => ({ address, name: '' })),
+    removed: people(system.removed).map((person) => ({ ...person, name: '' })),
   };
 }

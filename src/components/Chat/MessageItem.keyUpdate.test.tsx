@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../i18n/i18n';
 import { MessageItemComponent } from './MessageItem';
@@ -80,8 +80,29 @@ const renderItem = async (
   });
 };
 
+const CORE_NAMES: Record<string, string> = {
+  [ADMIN]: 'Group-Admin',
+  [MEMBER]: 'New-Member',
+};
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        name: CORE_NAMES[
+          decodeURIComponent(String(url).split('/').pop() ?? '')
+        ],
+      }),
+    }))
+  );
+});
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('a key update note in the chat', () => {
@@ -89,11 +110,14 @@ describe('a key update note in the chat', () => {
     await renderItem(note(ADMIN), { [ADMIN]: 'admin' });
     const card = screen.getByTestId('group-key-update-notice');
     expect(
-      within(card).getByText('Group-Admin updated the group key')
+      await within(card).findByText('Group-Admin updated the group key')
     ).toBeTruthy();
     expect(within(card).getByText('key 6')).toBeTruthy();
     expect(
       within(card).getByText('New members can now read the chat.')
+    ).toBeTruthy();
+    expect(
+      await within(card).findByRole('img', { name: 'New-Member' })
     ).toBeTruthy();
     expect(within(card).getByRole('list', { name: 'added' })).toHaveTextContent(
       'New-Member'
@@ -123,5 +147,40 @@ describe('a key update note in the chat', () => {
     (forged.decryptedData.qchatSystem as any).updatedBy = MEMBER;
     await renderItem(forged, { [ADMIN]: 'admin' });
     expect(screen.queryByTestId('group-key-update-notice')).toBeNull();
+  });
+
+  it('names people as Core does, never as the note says', async () => {
+    const forged = note(ADMIN);
+    const system = forged.decryptedData.qchatSystem as any;
+    system.updatedByName = 'Someone-Else';
+    system.added = [
+      { address: 'QUnregisteredPlaceholder000000000', name: 'Famous-Name' },
+    ];
+    await renderItem(forged, { [ADMIN]: 'admin' });
+    const card = screen.getByTestId('group-key-update-notice');
+    expect(
+      await within(card).findByText('Group-Admin updated the group key')
+    ).toBeTruthy();
+    expect(within(card).queryByText(/Someone-Else/)).toBeNull();
+    expect(within(card).queryByText('Famous-Name')).toBeNull();
+    expect(within(card).getByText('QUnregi…00000')).toBeTruthy();
+    expect(within(card).queryByRole('img', { name: 'Famous-Name' })).toBeNull();
+  });
+
+  it('names twelve people in a list, then counts the rest', async () => {
+    const many = note(ADMIN);
+    (many.decryptedData.qchatSystem as any).added = Array.from(
+      { length: 15 },
+      (_, index) => ({
+        address: `QAddedMember${index}Placeholder00000000`,
+        name: '',
+      })
+    );
+    await renderItem(many, { [ADMIN]: 'admin' });
+    const added = within(
+      screen.getByTestId('group-key-update-notice')
+    ).getByRole('list', { name: 'added' });
+    expect(within(added).getAllByRole('listitem')).toHaveLength(13);
+    expect(added).toHaveTextContent('and 3 more');
   });
 });
