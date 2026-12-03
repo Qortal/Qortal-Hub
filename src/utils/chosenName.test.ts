@@ -93,6 +93,38 @@ describe('chosen name', () => {
     }
   });
 
+  it('keeps a choice for this run of Hub when storage cannot be written', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    const setItem = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+    try {
+      chooseName(OWN, 'Second', 'Publisher', 1_000);
+      expect(chosenNameFor(OWN)).toBe('Second');
+      expect(readNameUses(OWN).Second).toEqual({ count: 1, lastAt: 1_000 });
+      owners = { Publisher: OWN, Second: OWN };
+      await expect(
+        nameForApp(OWN, {
+          ownAddress: OWN,
+          primaryNameOf: async () => 'Publisher',
+          nameOwnerOf,
+          tabId: 't1',
+        })
+      ).resolves.toBe('Second');
+    } finally {
+      setItem.mockRestore();
+    }
+    // Saved with the next choice storage takes.
+    chooseName(OWN, 'Publisher', 'Publisher', 2_000);
+    resetChosenNameMemory();
+    expect(readNameUses(OWN)).toEqual({
+      Publisher: { count: 1, lastAt: 2_000 },
+      Second: { count: 1, lastAt: 1_000 },
+    });
+  });
+
   it('keeps a chosen name the account still owns', () => {
     chooseName(OWN, 'Second', 'Publisher');
     rememberAccountNames(OWN, ['Publisher', 'Second']);

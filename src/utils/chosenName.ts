@@ -29,7 +29,12 @@ const storageKey = (address: string) => `${STORAGE_PREFIX}${address}`;
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+// Choices storage couldn't keep, by account: they last until Hub restarts.
+const unsavedChoices = new Map<string, StoredChoice>();
+
 const readStored = (address: string): StoredChoice => {
+  const unsaved = unsavedChoices.get(address);
+  if (unsaved) return unsaved;
   try {
     const parsed: unknown = JSON.parse(
       localStorage.getItem(storageKey(address)) || '{}'
@@ -62,8 +67,10 @@ const readStored = (address: string): StoredChoice => {
 const writeStored = (address: string, value: StoredChoice) => {
   try {
     localStorage.setItem(storageKey(address), JSON.stringify(value));
+    unsavedChoices.delete(address);
   } catch {
     // Full or unavailable storage: the choice lasts until Hub restarts.
+    unsavedChoices.set(address, value);
   }
 };
 
@@ -393,6 +400,7 @@ export const nameForNamelessPublish = async (
 
 /** For tests: forgets the names and tabs this module keeps in memory. */
 export const resetChosenNameMemory = () => {
+  unsavedChoices.clear();
   knownOwnedNames.clear();
   nameOwners.clear();
   ownerReads.clear();
