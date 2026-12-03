@@ -4372,6 +4372,14 @@ export const Group = ({
     (e) => {
       if (isLoadingOpenSectionFromNotification.current) return;
 
+      // A group invite: Hub's invites, where it is taken up.
+      if (e.detail?.openInvites === true) {
+        setOpenAddGroupTab(2);
+        setOpenAddGroup(true);
+        openQChatTab();
+        return;
+      }
+
       const groupId = e.detail?.from;
       const channelId =
         typeof e.detail?.channelId === 'string' ? e.detail.channelId : '';
