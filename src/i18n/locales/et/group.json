@@ -880,6 +880,33 @@
     "update_group_key": "uuenda grupi võtit",
     "update_group_key_fee": "uuenda grupi võtit ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "uued administraatorid",
+    "added_members": "lisatud",
+    "key_number": "võti {{number}}",
+    "reason": {
+      "admins_added": "Uued administraatorid saavad nüüd lugeda ainult administraatoritele mõeldud sõnumeid.",
+      "admins_removed": "Endised administraatorid ei saa lugeda uusi ainult administraatoritele mõeldud sõnumeid.",
+      "first_key_admin": "Nüüd saab saata ainult administraatoritele mõeldud sõnumeid.",
+      "first_key_group": "Selle rühma sõnumid on nüüd otspunktkrüpteeritud.",
+      "members_joined": "Uued liikmed saavad nüüd vestlust lugeda.",
+      "members_left": "Rühmast lahkunud ei saa uusi sõnumeid lugeda.",
+      "not_current": "Uusima võtme tegi keegi, kes pole enam administraator.",
+      "refresh": "Uus võti uute sõnumite jaoks."
+    },
+    "removed_admins": "pole enam administraatorite võtmes",
+    "removed_members": "eemaldatud",
+    "title_first_admin": "{{name}} tegi administraatorite võtme",
+    "title_first_group": "{{name}} tegi rühma võtme",
+    "title_updated_admin": "{{name}} uuendas administraatorite võtit",
+    "title_updated_group": "{{name}} uuendas rühma võtit",
+    "why": {
+      "banned": "keelustatud",
+      "demoted": "pole enam administraator",
+      "kicked": "administraatori poolt eemaldatud",
+      "left": "lahkus rühmast"
+    }
+  },
   "last_message": "viimane sõnum",
   "last_message_date": "viimane sõnum: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

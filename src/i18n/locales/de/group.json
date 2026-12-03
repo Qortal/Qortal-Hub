@@ -880,6 +880,33 @@
     "update_group_key": "Gruppenschlüssel aktualisieren",
     "update_group_key_fee": "Gruppenschlüssel aktualisieren ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "neue Admins",
+    "added_members": "hinzugefügt",
+    "key_number": "Schlüssel {{number}}",
+    "reason": {
+      "admins_added": "Neue Admins können jetzt Nachrichten nur für Admins lesen.",
+      "admins_removed": "Ehemalige Admins können neue Nachrichten nur für Admins nicht lesen.",
+      "first_key_admin": "Nachrichten nur für Admins können jetzt gesendet werden.",
+      "first_key_group": "Nachrichten in dieser Gruppe sind jetzt Ende-zu-Ende-verschlüsselt.",
+      "members_joined": "Neue Mitglieder können den Chat jetzt lesen.",
+      "members_left": "Wer nicht mehr dabei ist, kann neue Nachrichten nicht lesen.",
+      "not_current": "Der neueste Schlüssel stammt von jemandem, der kein Admin mehr ist.",
+      "refresh": "Ein neuer Schlüssel für neue Nachrichten."
+    },
+    "removed_admins": "nicht mehr im Admin-Schlüssel",
+    "removed_members": "entfernt",
+    "title_first_admin": "{{name}} hat den Admin-Schlüssel erstellt",
+    "title_first_group": "{{name}} hat den Gruppenschlüssel erstellt",
+    "title_updated_admin": "{{name}} hat den Admin-Schlüssel aktualisiert",
+    "title_updated_group": "{{name}} hat den Gruppenschlüssel aktualisiert",
+    "why": {
+      "banned": "gesperrt",
+      "demoted": "kein Admin mehr",
+      "kicked": "von einem Admin entfernt",
+      "left": "hat die Gruppe verlassen"
+    }
+  },
   "last_message": "Letzte Nachricht",
   "last_message_date": "Letzte Nachricht: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

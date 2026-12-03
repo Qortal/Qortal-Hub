@@ -880,6 +880,33 @@
     "update_group_key": "mettre à jour la clé du groupe",
     "update_group_key_fee": "mettre à jour la clé du groupe ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "nouveaux administrateurs",
+    "added_members": "ajoutés",
+    "key_number": "clé {{number}}",
+    "reason": {
+      "admins_added": "Les nouveaux administrateurs peuvent désormais lire les messages réservés aux administrateurs.",
+      "admins_removed": "Les anciens administrateurs ne peuvent pas lire les nouveaux messages réservés aux administrateurs.",
+      "first_key_admin": "Les messages réservés aux administrateurs peuvent désormais être envoyés.",
+      "first_key_group": "Les messages de ce groupe sont désormais chiffrés de bout en bout.",
+      "members_joined": "Les nouveaux membres peuvent désormais lire la discussion.",
+      "members_left": "Ceux qui ne sont plus là ne peuvent pas lire les nouveaux messages.",
+      "not_current": "La clé la plus récente a été créée par quelqu’un qui n’est plus administrateur.",
+      "refresh": "Une nouvelle clé pour les nouveaux messages."
+    },
+    "removed_admins": "ne sont plus dans la clé des administrateurs",
+    "removed_members": "retirés",
+    "title_first_admin": "{{name}} a créé la clé des administrateurs",
+    "title_first_group": "{{name}} a créé la clé du groupe",
+    "title_updated_admin": "{{name}} a mis à jour la clé des administrateurs",
+    "title_updated_group": "{{name}} a mis à jour la clé du groupe",
+    "why": {
+      "banned": "banni",
+      "demoted": "n’est plus administrateur",
+      "kicked": "retiré par un administrateur",
+      "left": "a quitté le groupe"
+    }
+  },
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

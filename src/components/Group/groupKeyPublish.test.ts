@@ -33,6 +33,7 @@ import {
   type GroupKeyPublishDeps,
 } from './groupKeyPublish';
 import { mergeGroupKeyFiles, type GroupKeyUnionEntry } from './groupKeyUnion';
+import { pendingGroupKeyUpdateNotices } from './groupKeyUpdateNotice';
 import type { GroupKeyUnionResult } from './groupKeyUnionLoader';
 import { loadGroupKeyUnion } from './groupKeyUnionLoader';
 
@@ -1176,5 +1177,84 @@ describe('an admin key update that leaves out an admin the key it replaces lists
       account: '',
       groups: {},
     });
+  });
+});
+
+describe('the note a published key leaves for the group chat', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it('names who the new key and the one it replaced were sealed for', async () => {
+    deps.load.mockResolvedValue(
+      union('ok', [entry(4, 4)], {
+        recipients: ['Qme', 'Qold'],
+        newestPublishedAt: 500,
+      })
+    );
+    deps.publish.mockResolvedValue({
+      ...answer(5),
+      groupKey: { ...answer(5).groupKey, recipients: ['Qme', 'Qnew'] },
+    });
+    await publishGroupKeyUpdate(
+      { groupId: 5, scope: 'g', account: 'Qme' },
+      deps
+    );
+    expect(pendingGroupKeyUpdateNotices('Qme', 5)).toEqual([
+      expect.objectContaining({
+        account: 'Qme',
+        groupId: 5,
+        scope: 'g',
+        keyNumber: 5,
+        first: false,
+        recipients: ['Qme', 'Qnew'],
+        previousRecipients: ['Qme', 'Qold'],
+        previousPublishedAt: 500,
+        notCurrent: false,
+      }),
+    ]);
+  });
+
+  it("says when chat's newest key was in a file no current admin publishes", async () => {
+    getDefaultStore().set(groupE2eKeyStatesAtom, {
+      account: 'Qme',
+      states: {
+        '5': {
+          g: {
+            state: 'covered',
+            marked: true,
+            sendingKeyWithheld: 'newest_key_not_current',
+          },
+        },
+      },
+    });
+    deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
+    await publishGroupKeyUpdate(
+      { groupId: 5, scope: 'g', account: 'Qme' },
+      deps
+    );
+    expect(pendingGroupKeyUpdateNotices('Qme', 5)[0]).toMatchObject({
+      notCurrent: true,
+      previousRecipients: null,
+    });
+    getDefaultStore().set(groupE2eKeyStatesAtom, { account: '', states: {} });
+  });
+
+  it('marks a first key, and leaves no note when the publish fails', async () => {
+    deps.load.mockResolvedValue(union('no_file'));
+    deps.publish.mockResolvedValue(answer(1, true));
+    await publishGroupKeyUpdate(
+      { groupId: 5, scope: 'a', account: 'Qme' },
+      deps
+    );
+    expect(pendingGroupKeyUpdateNotices('Qme', 5)).toEqual([
+      expect.objectContaining({ scope: 'a', keyNumber: 1, first: true }),
+    ]);
+    window.localStorage.clear();
+    clearPendingGroupKeyPublishes();
+    deps.publish.mockResolvedValue({ error: 'nope' } as never);
+    await publishGroupKeyUpdate(
+      { groupId: 6, scope: 'g', account: 'Qme' },
+      deps
+    );
+    expect(pendingGroupKeyUpdateNotices('Qme', 6)).toEqual([]);
   });
 });

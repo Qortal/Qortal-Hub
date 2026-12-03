@@ -251,6 +251,7 @@ import {
   resolveGroupSendPlan,
   zeroGroupSendPlan,
 } from './groupE2eSend';
+import { useGroupKeyUpdateNoticeSender } from './useGroupKeyUpdateNoticeSender';
 import { AdminsOnlyBadge } from './AdminsOnlyBadge';
 import { GroupE2eComposerNotice } from './GroupE2eComposerNotice';
 import { GroupE2eHeaderStatus } from './GroupE2eHeaderStatus';
@@ -5374,6 +5375,25 @@ export const ChatGroup = ({
     selectedGroup,
     selectedGroupName,
   ]);
+
+  // Notes about the keys this account published for the open group (who
+  // the new key added and who is out), posted in general once they can go.
+  useGroupKeyUpdateNoticeSender({
+    enabled:
+      reticulumChatEnabled &&
+      reticulumMemberRolesReadyForSelectedGroup &&
+      !hubLocked,
+    groupId: Number(selectedGroup),
+    myAddress,
+    generalChannelId: DEFAULT_RETICULUM_CHANNEL_ID,
+    messages,
+    preview: () =>
+      previewGroupSend(decideGroupSendNow(Number(selectedGroup), 'g')),
+    publish: publishReticulumGroupChatEvent,
+    wake: `${groupSendClock}:${groupSendingKeysRevision}:${
+      groupKeyState?.g?.state ?? ''
+    }:${groupKeyState?.g?.currentKeyNumber ?? ''}`,
+  });
 
   const sendChatGroup = async ({
     groupId,

@@ -880,6 +880,33 @@
     "update_group_key": "päivitä ryhmän avain",
     "update_group_key_fee": "päivitä ryhmän avain ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "uudet ylläpitäjät",
+    "added_members": "lisätyt",
+    "key_number": "avain {{number}}",
+    "reason": {
+      "admins_added": "Uudet ylläpitäjät voivat nyt lukea vain ylläpitäjille tarkoitetut viestit.",
+      "admins_removed": "Entiset ylläpitäjät eivät voi lukea uusia vain ylläpitäjille tarkoitettuja viestejä.",
+      "first_key_admin": "Vain ylläpitäjille tarkoitettuja viestejä voi nyt lähettää.",
+      "first_key_group": "Tämän ryhmän viestit ovat nyt päästä päähän salattuja.",
+      "members_joined": "Uudet jäsenet voivat nyt lukea keskustelun.",
+      "members_left": "Ryhmästä poissa olevat eivät voi lukea uusia viestejä.",
+      "not_current": "Uusimman avaimen teki joku, joka ei ole enää ylläpitäjä.",
+      "refresh": "Uusi avain uusille viesteille."
+    },
+    "removed_admins": "eivät enää ylläpitäjien avaimessa",
+    "removed_members": "poistetut",
+    "title_first_admin": "{{name}} teki ylläpitäjien avaimen",
+    "title_first_group": "{{name}} teki ryhmän avaimen",
+    "title_updated_admin": "{{name}} päivitti ylläpitäjien avaimen",
+    "title_updated_group": "{{name}} päivitti ryhmän avaimen",
+    "why": {
+      "banned": "porttikiellossa",
+      "demoted": "ei enää ylläpitäjä",
+      "kicked": "ylläpitäjän poistama",
+      "left": "poistui ryhmästä"
+    }
+  },
   "last_message": "viimeinen viesti",
   "last_message_date": "viimeinen viesti: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
