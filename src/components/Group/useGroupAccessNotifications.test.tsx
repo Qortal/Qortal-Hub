@@ -84,7 +84,7 @@ async function flush() {
   });
 }
 
-const inApp = () => getDefaultStore().get(notificationsAtomHolder.atom);
+const inApp = (): any[] => getDefaultStore().get(notificationsAtomHolder.atom);
 const bellTexts = () => inApp().map((item: any) => String(item?.message?.en));
 const adminReads = () =>
   (fetch as any).mock.calls.filter((call: unknown[]) =>
