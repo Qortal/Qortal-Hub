@@ -29,6 +29,9 @@ const captured = vi.hoisted(() => ({
 }));
 const peerKeys = vi.hoisted(() => ({
   core: {} as Record<string, string>,
+  // When set, Core's answer waits for it; `asked` counts those looks.
+  held: null as null | Promise<string>,
+  asked: 0,
 }));
 const dmKeys = vi.hoisted(() => ({
   getReticulumDmKey: vi.fn(),
@@ -62,6 +65,10 @@ vi.mock('../../App', () => ({
 vi.mock('../../background/background.ts', () => ({
   // Core's answer: only keys of accounts that made a transaction.
   getPublicKey: vi.fn(async (address: string) => {
+    if (peerKeys.held) {
+      peerKeys.asked += 1;
+      return peerKeys.held;
+    }
     const key = peerKeys.core[address];
     if (!key) throw new Error('no public key');
     return key;
@@ -166,6 +173,8 @@ beforeEach(() => {
   encrypted = true;
   storedPeerKey = null;
   peerKeys.core = {};
+  peerKeys.held = null;
+  peerKeys.asked = 0;
   captured.snack = null;
   captured.onEnter = null;
   captured.html = '<p>see you soon</p>';
@@ -260,6 +269,18 @@ const sendFromComposer = async () => {
     await captured.onEnter!();
   });
 };
+
+// The texts of the DMs sent, each opened with the conversation key.
+const sentTexts = () =>
+  publishDirectEvent.mock.calls.map(([sent]: any[]) => {
+    const opened = openPayload(sent.payload, CONV_KEY, {
+      conversationId: sent.conversationId,
+      eventId: sent.eventId,
+      senderAddress: ME,
+      eventType: sent.eventType,
+    }) as any;
+    return JSON.parse(opened.plaintext).messageText;
+  });
 
 const peerMessage = (eventId: string, at: number) => ({
   eventId,
@@ -383,6 +404,66 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
     expect(publishDirectEvent).not.toHaveBeenCalled();
   });
 
+  // A message waits; a DM from the peer starts a look for the key, and
+  // Core's answer is held. Returns what answers it.
+  const holdKeyLookForWaitingMessage = async () => {
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    captured.html = '<p>waiting</p>';
+    await sendFromComposer();
+    await screen.findByTestId('reticulum-dm-outbox');
+    let answer!: (key: string) => void;
+    peerKeys.held = new Promise<string>((resolve) => {
+      answer = resolve;
+    });
+    act(() => {
+      for (const handler of directHandlers) {
+        handler({ event: peerMessage('peer-live', Date.now()) });
+      }
+    });
+    await waitFor(() => expect(peerKeys.asked).toBeGreaterThan(0));
+    return answer;
+  };
+
+  it('does not send a waiting message cancelled while its key is looked up', async () => {
+    const answer = await holdKeyLookForWaitingMessage();
+    fireEvent.click(
+      screen.getByTestId('reticulum-dm-outbox').querySelector('button')!
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('reticulum-dm-outbox')).toBeNull()
+    );
+    await act(async () => {
+      answer(PEER_KEY);
+    });
+    // A message written next goes out at once, and alone.
+    peerKeys.held = null;
+    peerKeys.core[PEER] = PEER_KEY;
+    captured.html = '<p>written next</p>';
+    await sendFromComposer();
+    await waitFor(() => expect(sentTexts()).toContain('<p>written next</p>'));
+    expect(sentTexts()).toEqual(['<p>written next</p>']);
+    expect(captured.snack).toBeNull();
+  });
+
+  it('does not send a waiting message once its panel has closed', async () => {
+    const answer = await holdKeyLookForWaitingMessage();
+    cleanup();
+    await act(async () => {
+      answer(PEER_KEY);
+    });
+    // Opened again, a message written there goes out alone.
+    peerKeys.held = null;
+    peerKeys.core[PEER] = PEER_KEY;
+    captured.onEnter = null;
+    captured.html = '<p>written next</p>';
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    await sendFromComposer();
+    await waitFor(() => expect(sentTexts()).toContain('<p>written next</p>'));
+    expect(sentTexts()).toEqual(['<p>written next</p>']);
+  });
+
   it('refuses a message too long to send once sealed, with a clear message', async () => {
     storedPeerKey = PEER_KEY;
     captured.html = `<p>${'x'.repeat(25_000)}</p>`;
@@ -442,18 +523,7 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
     captured.html = '<p>second</p>';
     await sendFromComposer();
     await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(2));
-    const textOf = (sent: any) => {
-      const opened = openPayload(sent.payload, CONV_KEY, {
-        conversationId: sent.conversationId,
-        eventId: sent.eventId,
-        senderAddress: ME,
-        eventType: sent.eventType,
-      }) as any;
-      return JSON.parse(opened.plaintext).messageText;
-    };
-    expect(publishDirectEvent.mock.calls.map(([sent]) => textOf(sent))).toEqual(
-      ['<p>first</p>', '<p>second</p>']
-    );
+    expect(sentTexts()).toEqual(['<p>first</p>', '<p>second</p>']);
     await waitFor(() =>
       expect(screen.queryByTestId('reticulum-dm-outbox')).toBeNull()
     );

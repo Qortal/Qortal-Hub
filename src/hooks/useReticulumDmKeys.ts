@@ -73,8 +73,9 @@ function summaryTime(summary: DmSummaryLike): number {
  *   handed over again a few times.
  *
  * The peer's public key comes only from this PC: the peer's own signed DMs.
- * Nothing is asked of the node here, so the DM list isn't revealed to it;
- * conversations without a known key get theirs when they are opened.
+ * Nothing is asked of the node here, so the DM list isn't revealed to it; a
+ * conversation beyond the newest 200, or with no signed DM from the peer
+ * among its 50 newest events, gets no key here.
  */
 export function useReticulumDmKeys({
   managed,
