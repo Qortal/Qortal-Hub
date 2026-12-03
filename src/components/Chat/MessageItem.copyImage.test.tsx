@@ -41,6 +41,14 @@ beforeEach(() => {
   written = [];
   notes = [];
   vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: {
@@ -80,31 +88,34 @@ const baseMessage = {
   messageText: '<p>look at this</p>',
 };
 
+// The chat's own root element: the image viewer opens inside it.
 const messageTree = (message: Record<string, unknown>) => (
   <ThemeProvider theme={createTheme()}>
-    <MessageItemComponent
-      handleReaction={vi.fn()}
-      isLast={false}
-      isShowingAsReply={false}
-      isTemp={false}
-      isUpdating={false}
-      lastSignature=""
-      // The prop is typed as a string; a message is an object.
-      message={message as never}
-      myAddress="QmyAddressForTests"
-      onEdit={vi.fn()}
-      onDelete={vi.fn()}
-      onReply={vi.fn()}
-      onSeen={vi.fn()}
-      reactions={{}}
-      reply={null}
-      replyIndex={-1}
-      reticulumChatEnabled
-      scrollToItem={vi.fn()}
-      selectedGroup={7}
-      secretKeyObject={null}
-      isPrivate={false}
-    />
+    <div data-reticulum-chat-root="true">
+      <MessageItemComponent
+        handleReaction={vi.fn()}
+        isLast={false}
+        isShowingAsReply={false}
+        isTemp={false}
+        isUpdating={false}
+        lastSignature=""
+        // The prop is typed as a string; a message is an object.
+        message={message as never}
+        myAddress="QmyAddressForTests"
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReply={vi.fn()}
+        onSeen={vi.fn()}
+        reactions={{}}
+        reply={null}
+        replyIndex={-1}
+        reticulumChatEnabled
+        scrollToItem={vi.fn()}
+        selectedGroup={7}
+        secretKeyObject={null}
+        isPrivate={false}
+      />
+    </div>
   </ThemeProvider>
 );
 
