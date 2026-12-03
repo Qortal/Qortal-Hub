@@ -63,7 +63,7 @@ beforeEach(() => {
 
 const firstOnly = () =>
   publishGroupKeyUpdate(
-    { groupId: 5, scope: 'a', account: 'Qadmin', firstOnly: true },
+    { groupId: 5, scope: 'a', account: 'QwalletAccount', firstOnly: true },
     deps
   );
 
@@ -111,7 +111,8 @@ describe('a first key only', () => {
   it('leaves the usual publish as it was: a key on top of a file found', async () => {
     deps.load.mockResolvedValue(union('ok', [entry(1)]));
     const result = await publishGroupKeyUpdate(
-      { groupId: 5, scope: 'a', account: 'Qadmin' },
+      // Another group: a publish just made holds its group's list for a while.
+      { groupId: 6, scope: 'a', account: 'QwalletAccount' },
       deps
     );
     expect(result.ok).toBe(true);
