@@ -17,7 +17,7 @@ import { normalizeAppIdentifier, normalizeAppService } from './appPageIds';
  */
 
 const PAGE_LINK_PATTERN =
-  /^qortal:\/\/use-app-page\/(app|website)\/([^/?#]+)\/?(?:\?identifier=([^&#]+))?$/i;
+  /^qortal:\/\/use-app-page\/(app|website)\/([^/?#]+)\/?(?:\?identifier=([^&#]*))?$/i;
 
 /** What a page link names: an app or website, or a widget (`identifier`). */
 export type AppPageRef = {
@@ -115,14 +115,19 @@ export const parseAppPageLink = (
   input: string | null | undefined
 ): AppPageRef | null => {
   // Chat leaves a sentence's punctuation on a link: "…/Q-Blog," still opens.
-  const match = withoutTrailing(String(input || '').trim(), '),.;!?').match(
-    PAGE_LINK_PATTERN
-  );
+  const text = String(input || '').trim();
+  const link = withoutTrailing(text, '),.;!?');
+  const match = link.match(PAGE_LINK_PATTERN);
   if (!match) return null;
   const name = decodeName(match[2]);
   if (!name) return null;
   const service = match[1].toUpperCase();
   if (match[3] === undefined) return { service, name };
+  // An empty identifier is the app, as `default` and `null` are; but not one
+  // left empty by taking punctuation off its end (`?identifier=..`).
+  if (match[3] === '') {
+    return service === 'APP' && link === text ? { service, name } : null;
+  }
   // Only a Q-App has widgets; the default resource is the app itself.
   const identifier = decodeIdentifier(match[3]);
   if (service !== 'APP' || !identifier) return null;

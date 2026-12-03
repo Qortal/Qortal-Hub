@@ -105,12 +105,18 @@ describe('widget page links', () => {
         'qortal://use-app-page/APP/Publisher'
       );
     }
-    for (const identifier of ['default', 'null']) {
-      expect(
-        parseAppPageLink(
-          `qortal://use-app-page/APP/Publisher?identifier=${identifier}`
-        )
-      ).toEqual({ service: 'APP', name: 'Publisher' });
+    for (const identifier of ['default', 'null', '']) {
+      const link = `qortal://use-app-page/APP/Publisher?identifier=${identifier}`;
+      expect(parseAppPageLink(link)).toEqual({
+        service: 'APP',
+        name: 'Publisher',
+      });
+      expect(parseQortalLink(link)).toEqual({
+        kind: 'page',
+        link,
+        service: 'APP',
+        name: 'Publisher',
+      });
     }
     // A website has no widgets.
     expect(buildAppPageLink('WEBSITE', 'Site', 'go-widget-x')).toBe(
@@ -121,6 +127,7 @@ describe('widget page links', () => {
   it('read only one plain identifier', () => {
     const base = 'qortal://use-app-page/APP/Publisher?identifier=';
     for (const identifier of [
+      '.',
       '..',
       '%2e%2e',
       'a%2Fb',
@@ -134,11 +141,13 @@ describe('widget page links', () => {
       expect(parseAppPageLink(base + identifier)).toBeNull();
     }
     expect(parseAppPageLink(`${base}go-widget-news&path=x`)).toBeNull();
-    expect(
-      parseAppPageLink(
-        'qortal://use-app-page/WEBSITE/Site?identifier=go-widget-x'
-      )
-    ).toBeNull();
+    for (const identifier of ['go-widget-x', '']) {
+      expect(
+        parseAppPageLink(
+          `qortal://use-app-page/WEBSITE/Site?identifier=${identifier}`
+        )
+      ).toBeNull();
+    }
     expect(parseAppPageLink(base + 'x'.repeat(64))).toMatchObject({
       identifier: 'x'.repeat(64),
     });

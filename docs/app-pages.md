@@ -235,14 +235,14 @@ on its own later; closing the page drops it.
 
 The identifier must be one QDN identifier of at most 64 characters, without
 `/`, `\`, `;`, `?`, `#`, control characters, spaces at either end, or dots
-alone; otherwise the link is not read. `default` and `null` are the app
-itself. While a widget's page is on screen the top bar shows its link, except
-for a widget whose identifier a link can't carry (`null` too: Core keeps it as
-an identifier of its own, but a link reads it as the app), and for a widget
-published as its name's default APP (its link is the app's, whose page has no
-Add to Home). Other apps, such as a social app showing a widget link, can send
-people here with this link (through OPEN_NEW_TAB) to add the widget
-themselves.
+alone; otherwise the link is not read. `default`, `null` and an empty
+identifier are the app itself. While a widget's page is on screen the top bar
+shows its link, except for a widget whose identifier a link can't carry (`null`
+too: Core keeps it as an identifier of its own, but a link reads it as the
+app), and for a widget published as its name's default APP (its link is the
+app's, whose page has no Add to Home). Other apps, such as a social app
+showing a widget link, can send people here with this link (through
+OPEN_NEW_TAB) to add the widget themselves.
 
 Hub reads a page link without the `.`, `!` or `)` a sentence leaves after it
 (`…/Q-Blog,` still opens). A page's text reads every link that way, and ends
