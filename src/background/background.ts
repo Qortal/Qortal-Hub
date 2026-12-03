@@ -57,6 +57,7 @@ import {
   qchatNotificationIdForEvent,
 } from '../utils/notificationClickRoute';
 import { hasInvisibleCharacters } from '../utils/hasInvisibleCharacters';
+import { ownerFromNameAnswer } from '../utils/chosenName';
 import { joinNodeEndpoint, nodePathSegment } from '../utils/nodeEndpointPath';
 import { Sha256 } from 'asmcrypto.js';
 import { TradeBotRespondMultipleRequest } from '../transactions/TradeBotRespondMultipleRequest';
@@ -612,6 +613,24 @@ export async function getNameInfoForOthers(address) {
     return nameData?.name;
   } else {
     return '';
+  }
+}
+
+/**
+ * Who owns `name`, as the node says: the owner's address, null when there is
+ * no such name, undefined when the node couldn't say.
+ */
+export async function getNameOwner(
+  name: string
+): Promise<string | null | undefined> {
+  try {
+    const validApi = await getBaseApi();
+    const response = await fetch(
+      `${validApi}/names/${encodeURIComponent(name)}`
+    );
+    return await ownerFromNameAnswer(response);
+  } catch {
+    return undefined;
   }
 }
 

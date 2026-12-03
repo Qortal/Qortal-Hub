@@ -24,6 +24,7 @@ import { useMessageQueue } from '../../messaging/MessageQueueContext';
 import { executeEvent } from '../../utils/events';
 import { ChatList } from './ChatList';
 import { TIME_MINUTES_2_IN_MILLISECONDS } from '../../constants/constants';
+import { sentAsNamePayload } from './sentAsName';
 
 const uid = new ShortUniqueId({ length: 5 });
 
@@ -398,6 +399,7 @@ export function MiniDirectThread({
         type: 'reaction',
         content: reaction,
         contentState: reactionState,
+        ...sentAsNamePayload(myAddress, myName),
       };
       const sendMessageFunc = async () =>
         new Promise<void>((resolve, reject) => {
@@ -420,7 +422,7 @@ export function MiniDirectThread({
       const messageObj = {
         message: {
           timestamp: Date.now(),
-          senderName: myName,
+          senderName: otherData.asName || myName,
           sender: myAddress,
           ...(otherData || {}),
         },
@@ -446,11 +448,16 @@ export function MiniDirectThread({
       let repliedTo = replyMessage?.signature;
       if (replyMessage?.chatReference) repliedTo = replyMessage.chatReference;
       const chatReference = onEditMessage?.signature;
+      // An edit keeps the name its message was sent as.
+      const sentAs: { asName?: string } = chatReference
+        ? {}
+        : sentAsNamePayload(myAddress, myName);
       const otherData = {
         ...(onEditMessage?.decryptedData || {}),
         specialId: uid.rnd(),
         repliedTo: onEditMessage ? onEditMessage?.repliedTo : repliedTo,
         type: chatReference ? 'edit' : '',
+        ...sentAs,
       };
       const sendMessageFunc = async () =>
         new Promise<void>((resolve, reject) => {
@@ -473,7 +480,7 @@ export function MiniDirectThread({
       const messageObj = {
         message: {
           timestamp: Date.now(),
-          senderName: myName,
+          senderName: sentAs.asName || myName,
           sender: myAddress,
           ...(otherData || {}),
           text: htmlContent,

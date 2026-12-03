@@ -784,6 +784,9 @@
     "offline": "offline",
     "park": "park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "cannot send a message without a access to your name",
@@ -909,6 +912,10 @@
     "open_failed": "The operating system could not open this file.",
     "open_file": "Open file",
     "quick_reactions": "Quick reactions",
+    "reactors": {
+      "more": "and {{number}} more",
+      "you": "You"
+    },
     "replied_to_deleted": "Replied to deleted message",
     "replying_to_you": "Replying to you",
     "try_again": "Try again",

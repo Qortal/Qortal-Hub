@@ -24,6 +24,20 @@
     "tooltip_block_self": "自分自身をブロックすることはできません。",
     "tooltip_send_disabled": "これはあなた自身のプロフィールです。"
   },
+  "account_names": {
+    "apps_note": "新しい Q-Chat のメッセージと、Hub に名前を問い合わせる Q-App は、ここで選んだ名前を使います。これらの名前が同じアカウントのものであることは誰でも確認できます。",
+    "apps_use_other_name": "開いている一部の Q-App は、まだ現在の名前を使っていません。",
+    "list": "あなたの名前",
+    "load_failed": "名前を読み込めませんでした。",
+    "no_match": "検索に一致する名前はありません。",
+    "primary": "プライマリ",
+    "primary_name_is": "プライマリ名: {{name}}",
+    "reload_apps": "再読み込み",
+    "search": "名前を検索",
+    "switch": "切り替え",
+    "switch_name": "名前を切り替え",
+    "title": "名前"
+  },
   "action": {
     "accept": "受け入れる",
     "access": "アクセス",

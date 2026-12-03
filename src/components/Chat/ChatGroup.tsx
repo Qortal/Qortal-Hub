@@ -217,6 +217,8 @@ import {
   saveReticulumMessageExpiryPreference,
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
+import { sentAsNamePayload } from './sentAsName';
+import { useNoteMemberPosts } from './memberChosenNames';
 
 type PendingReticulumResourceFile = {
   filePath?: string;
@@ -2791,6 +2793,9 @@ export const ChatGroup = ({
     [messages, reticulumCalendarSystemMessages]
   );
 
+  // The member list names each member by the name they last posted under.
+  useNoteMemberPosts(myAddress, selectedGroup, messages);
+
   const reticulumMentionUsers = useMemo(() => {
     const users: Record<
       string,
@@ -5328,6 +5333,7 @@ export const ChatGroup = ({
           isEdited: false,
           messageText: draft.messageText,
           ...messageExpiryPayload,
+          ...sentAsNamePayload(myAddress, myName),
           version: 3,
         });
         const result = await publishReticulumGroupChatEvent({
@@ -6653,6 +6659,10 @@ export const ChatGroup = ({
         const mentionTargets = resolveMentionTargets(htmlContent || '');
         const mentionedAddressHashes =
           await buildMentionAddressHashes(mentionedAddresses);
+        // An edit keeps the name its message was sent as.
+        const sentAs: { asName?: string } = chatReference
+          ? {}
+          : sentAsNamePayload(myAddress, myName);
         const otherData = {
           repliedTo,
           ...(onEditMessage?.decryptedData || {}),
@@ -6665,6 +6675,7 @@ export const ChatGroup = ({
           mentionedAddresses,
           mentionTargets,
           ...publicData,
+          ...sentAs,
         };
         const objectMessage = {
           ...(otherData || {}),
@@ -6702,7 +6713,7 @@ export const ChatGroup = ({
           message: {
             text: htmlContent,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: sentAs.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -7055,6 +7066,7 @@ export const ChatGroup = ({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
         const objectMessage = {
           message,
@@ -7090,7 +7102,7 @@ export const ChatGroup = ({
           message: {
             text: message,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -7121,6 +7133,8 @@ export const ChatGroup = ({
       balance,
       convertReticulumEventToChatItem,
       isPrivate,
+      myAddress,
+      myName,
       publishReticulumGroupChatEvent,
       reticulumChatEnabled,
     ]
@@ -13269,6 +13283,7 @@ export const ChatGroup = ({
                       tabId: '5558588',
                     }}
                     isSelected
+                    outsideStrip
                     ref={iframeRef}
                   />
                 </Box>

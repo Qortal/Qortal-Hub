@@ -145,6 +145,10 @@ import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard
 import { ReturningUserCaughtUpState } from './ReturningUserCaughtUpState';
 import { startReticulumGroupScoreScheduler } from './reticulumGroupScore';
 import { reticulumVisibleSearchTextFromPayload } from './reticulumSearchText';
+import {
+  confirmedSentAsName,
+  SENT_AS_NAME_NOTIFY_WAIT_MS,
+} from '../Chat/sentAsName';
 import { useAtom, useSetAtom, useAtomValue } from 'jotai';
 import { useGroupCallContext } from '../../contexts/GroupCallContext';
 import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
@@ -2893,6 +2897,7 @@ export const Group = ({
       } = {}
     ) => {
       if (!event?.eventId || !event?.groupId || !event?.eventType) return;
+      const processingAccount = myAddressRef.current;
       const alreadyProcessed = hasProcessedReticulumBackgroundEvent(
         event.eventId
       );
@@ -2952,8 +2957,10 @@ export const Group = ({
                 globalNotifFormRef.current
               ).catch(() => null);
               let reactionEmoji = '';
+              let reactionPayload: unknown = null;
               try {
                 const parsed = JSON.parse(String(event.encryptedPayload || ''));
+                reactionPayload = parsed;
                 reactionEmoji = String(
                   parsed?.message ||
                     parsed?.content ||
@@ -3007,6 +3014,17 @@ export const Group = ({
                       } catch {}
                     }
                   }
+                  // Sent as another of the reactor's names: named so once
+                  // Core confirms it. A slow answer doesn't hold the
+                  // notification up; it names the primary name.
+                  senderName =
+                    (await confirmedSentAsName(
+                      reactionPayload,
+                      event.authorAddress,
+                      { waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS }
+                    )) || senderName;
+                  // That answer can come after a switch to another account.
+                  if (myAddressRef.current !== processingAccount) return;
                   if (!senderName) senderName = 'Someone';
                   let parentMessageText = '';
                   try {
@@ -3215,6 +3233,22 @@ export const Group = ({
           isDirectMention: () => event.directMentionAuthorized === true,
         }
       );
+
+      if (
+        notificationPlan.reply ||
+        notificationPlan.mention ||
+        notificationPlan.message
+      ) {
+        // Sent as another of the author's names: named so once Core
+        // confirms it. A slow answer doesn't hold the notification up; it
+        // names the primary name.
+        senderName =
+          (await confirmedSentAsName(payload, event.authorAddress, {
+            waitMs: SENT_AS_NAME_NOTIFY_WAIT_MS,
+          })) || senderName;
+        // That answer can come after a switch to another account.
+        if (myAddressRef.current !== processingAccount) return;
+      }
 
       const channelId = String(event.channelId || 'general');
       if (notificationPlan.reply && groupName) {

@@ -93,6 +93,7 @@ import { ReticulumLargeImageDialog } from './ReticulumLargeImageDialog';
 import { shouldBlockChatForLowBalance } from './chatTransportBalance';
 import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
 import { ReactionPicker } from '../ReactionPicker';
+import { sentAsNamePayload } from './sentAsName';
 
 const uid = new ShortUniqueId({ length: 5 });
 const RETICULUM_ACTIVE_BLUE = '#2563eb';
@@ -846,6 +847,7 @@ export const ChatDirect = ({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
 
         const sendMessageFunc = async () => {
@@ -865,7 +867,7 @@ export const ChatDirect = ({
         const messageObj = {
           message: {
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -1935,6 +1937,7 @@ export const ChatDirect = ({
         senderReticulumDestinationHash: reticulumIdentity.destinationHash,
         senderReticulumIdentityPublicKeyBase64:
           reticulumIdentity.identityPublicKeyBase64,
+        ...sentAsNamePayload(myAddress, myName),
         data: {
           status: 'offer',
           transferId,
@@ -1979,7 +1982,7 @@ export const ChatDirect = ({
         {
           message: {
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...otherData,
           },
@@ -2750,9 +2753,11 @@ export const ChatDirect = ({
         const message = JSON.stringify(htmlContent);
 
         if (isNewChat) {
+          const sentAs = sentAsNamePayload(myAddress, myName);
           await sendChatDirect(
             {
               messageText: htmlContent,
+              ...(sentAs.asName ? { otherData: sentAs } : {}),
               ...(reticulumDirectUiEnabled
                 ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
                 : {}),
@@ -2769,6 +2774,10 @@ export const ChatDirect = ({
           repliedTo = replyMessage?.chatReference;
         }
         const chatReference = onEditMessage?.signature;
+        // An edit keeps the name its message was sent as.
+        const sentAs: { asName?: string } = chatReference
+          ? {}
+          : sentAsNamePayload(myAddress, myName);
 
         const reticulumResources = hasPendingReticulumResources
           ? await buildReticulumDirectResourcePayload()
@@ -2785,6 +2794,7 @@ export const ChatDirect = ({
           ...(reticulumResources.attachments.length > 0
             ? { attachments: reticulumResources.attachments }
             : {}),
+          ...sentAs,
         };
         const sendMessageFunc = async () => {
           return await sendChatDirect(
@@ -2806,7 +2816,7 @@ export const ChatDirect = ({
         const messageObj = {
           message: {
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: sentAs.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
             text: htmlContent,
