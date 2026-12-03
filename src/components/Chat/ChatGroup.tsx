@@ -13283,6 +13283,7 @@ export const ChatGroup = ({
                       tabId: '5558588',
                     }}
                     isSelected
+                    outsideStrip
                     ref={iframeRef}
                   />
                 </Box>

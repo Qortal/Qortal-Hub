@@ -274,3 +274,133 @@ describe('HomeProfileCard settingsOnly', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('HomeProfileCard switches when storage refuses the write', () => {
+  const account = {
+    name: 'Publisher',
+    address: 'QVosNNasvHkNBAQ6rCYVepY3ax8XQsyv1H',
+  };
+  const PRIVACY_KEY = 'home_account_settings_privacy_mode';
+  const ANIMATIONS_KEY = 'hub_ui_animations_enabled';
+
+  // localStorage is full: it refuses writes of this key until restored.
+  const refuseStorageFor = (refusedKey: string) => {
+    const setItem = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value
+    ) {
+      if (key === refusedKey) {
+        throw new DOMException('Storage is full', 'QuotaExceededError');
+      }
+      setItem.call(this, key, value);
+    });
+  };
+
+  const switchReduceUiAnimations = (dialog: HTMLElement) => {
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /^behavior$/i })
+    );
+    const row = within(dialog).getByText('Reduce UI Animations').closest('div')
+      ?.parentElement as HTMLElement;
+    fireEvent.click(row.querySelector('input[type="checkbox"]') as Element);
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal(
+      'sendMessage',
+      vi.fn(async () => ({}))
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    document.documentElement.dataset.hubUiAnimations = 'on';
+  });
+
+  it('turns privacy mode on for the session, and stores the switch once storage takes it', async () => {
+    const refusal = refuseStorageFor(PRIVACY_KEY);
+    renderCard(account, 1);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open account settings' })
+    );
+    const dialog = await screen.findByRole('dialog');
+    const togglePrivacyMode = () =>
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'Toggle privacy mode' })
+      );
+    expect(dialog.querySelector('.privacy-blur')).toBeNull();
+
+    togglePrivacyMode();
+    await waitFor(() =>
+      expect(dialog.querySelector('.privacy-blur')).not.toBeNull()
+    );
+    expect(localStorage.getItem(PRIVACY_KEY)).toBeNull();
+
+    // Storage has room again.
+    refusal.mockRestore();
+    togglePrivacyMode();
+    await waitFor(() =>
+      expect(dialog.querySelector('.privacy-blur')).toBeNull()
+    );
+    expect(localStorage.getItem(PRIVACY_KEY)).toBe('false');
+  });
+
+  it("keeps Reduce UI Animations from the panel's window for the session, also when Home shows again", async () => {
+    const refusal = refuseStorageFor(ANIMATIONS_KEY);
+    const store = createStore();
+    store.set(userInfoAtom, account);
+    store.set(balanceAtom, 1);
+    let openPanelSettings = () => {};
+    // The account panel: its gear mounts the window, closing it unmounts it.
+    const PanelSettings = () => {
+      const [open, setOpen] = useState(false);
+      openPanelSettings = () => setOpen(true);
+      return open ? (
+        <HomeProfileCard settingsOnly={{ onClose: () => setOpen(false) }} />
+      ) : null;
+    };
+    const ui = (homeShown: boolean) => (
+      <JotaiProvider store={store}>
+        <ThemeProvider theme={theme}>
+          <I18nextProvider i18n={i18n}>
+            {/* Home's account card, hidden while a Q-App tab shows. */}
+            <Activity mode={homeShown ? 'visible' : 'hidden'}>
+              <HomeProfileCard />
+            </Activity>
+            <PanelSettings />
+          </I18nextProvider>
+        </ThemeProvider>
+      </JotaiProvider>
+    );
+    const view = render(ui(true));
+    act(() => view.rerender(ui(false)));
+    act(() => openPanelSettings());
+    const panelWindow = await screen.findByRole('dialog');
+    switchReduceUiAnimations(panelWindow);
+    await waitFor(() =>
+      expect(document.documentElement.dataset.hubUiAnimations).toBe('off')
+    );
+    fireEvent.keyDown(panelWindow, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    act(() => view.rerender(ui(true)));
+    expect(document.documentElement.dataset.hubUiAnimations).toBe('off');
+    expect(localStorage.getItem(ANIMATIONS_KEY)).toBeNull();
+
+    // Storage has room again; Home's window switches animations back on.
+    refusal.mockRestore();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open account settings' })
+    );
+    switchReduceUiAnimations(await screen.findByRole('dialog'));
+    await waitFor(() =>
+      expect(document.documentElement.dataset.hubUiAnimations).toBe('on')
+    );
+    expect(localStorage.getItem(ANIMATIONS_KEY)).toBe('true');
+  });
+});

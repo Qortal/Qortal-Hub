@@ -85,16 +85,21 @@ vi.mock('../qapp-save-file', async () =>
 
 import { getUserAccount } from '../get';
 import { getPermission } from '../qortal-requests';
-import { getSaveWallet } from '../../background/background';
+import { getNameOwner, getSaveWallet } from '../../background/background';
 import { getNameInfo } from '../../encryption/encryption';
 import {
   chooseName,
+  rememberAccountNames,
   resetChosenNameMemory,
   tabsGivenOtherName,
 } from '../../utils/chosenName';
 
 const OWN = 'QOwnAddress0000000000000000000000';
+const BUYER = 'QBuyerAddress00000000000000000000';
 const app = { name: 'Opened-App', service: 'APP', tabId: 'tab-1' };
+
+/** Who Core says owns each name. */
+let owners: Record<string, string>;
 
 beforeEach(() => {
   localStorage.clear();
@@ -106,6 +111,10 @@ beforeEach(() => {
     publicKey: 'own-public-key',
   } as any);
   vi.mocked(getNameInfo).mockResolvedValue('Publisher');
+  owners = { Publisher: OWN, 'Second Name': OWN };
+  vi.mocked(getNameOwner).mockImplementation(
+    async (name) => owners[name] ?? null
+  );
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -138,5 +147,36 @@ describe('GET_USER_ACCOUNT', () => {
     await expect(
       getUserAccount({ isFromExtension: true, appInfo: app })
     ).resolves.toEqual({ address: OWN, publicKey: 'own-public-key' });
+  });
+});
+
+describe('GET_USER_ACCOUNT for a chosen name Core no longer gives the account', () => {
+  it('gives the primary name once the chosen one was sold while Hub runs', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second Name']);
+    chooseName(OWN, 'Second Name', 'Publisher');
+    owners['Second Name'] = BUYER;
+    await expect(
+      getUserAccount({ isFromExtension: true, appInfo: app })
+    ).resolves.toMatchObject({ name: 'Publisher', primaryName: 'Publisher' });
+  });
+
+  it('gives the primary name for a choice stored before this run that Core gives to another account', async () => {
+    // Hub just started: its read of the account's names hasn't finished.
+    localStorage.setItem(
+      `chosen-name-v1:${OWN}`,
+      JSON.stringify({ chosen: 'Second Name', uses: {} })
+    );
+    owners['Second Name'] = BUYER;
+    await expect(
+      getUserAccount({ isFromExtension: true, appInfo: app })
+    ).resolves.toMatchObject({ name: 'Publisher', primaryName: 'Publisher' });
+  });
+
+  it("gives the primary name while Core can't say who owns the chosen one", async () => {
+    chooseName(OWN, 'Second Name', 'Publisher');
+    vi.mocked(getNameOwner).mockResolvedValue(undefined);
+    await expect(
+      getUserAccount({ isFromExtension: true, appInfo: app })
+    ).resolves.toMatchObject({ name: 'Publisher', primaryName: 'Publisher' });
   });
 });

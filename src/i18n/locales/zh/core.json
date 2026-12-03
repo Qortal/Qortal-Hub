@@ -26,7 +26,7 @@
   },
   "account_names": {
     "apps_note": "你在 Q-Chat 的新消息，以及向 Hub 询问你名称的 Q-App，都会使用这里选择的名称。任何人都能看出这些名称属于同一个账户。",
-    "apps_use_earlier_name": "一些已打开的 Q-App 仍在使用你之前选择的名称。",
+    "apps_use_other_name": "一些已打开的 Q-App 尚未使用你当前的名称。",
     "list": "你的名称",
     "load_failed": "无法加载你的名称。",
     "no_match": "没有名称与搜索匹配。",

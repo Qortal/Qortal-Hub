@@ -129,6 +129,7 @@ import {
   getBalanceInfo,
   getFee,
   getKeyPair,
+  getNameOwner,
   getPublicKey,
   getSaveWallet,
   resolveRecipient,
@@ -785,6 +786,7 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
     localStorage.clear();
     resetChosenNameMemory();
     chooseName(ACCOUNT_S, 'Second', 'Publisher');
+    vi.mocked(getNameOwner).mockResolvedValue(ACCOUNT_S);
     const payloads = answerPrompts({ accepted: false });
     try {
       await expect(
@@ -796,6 +798,7 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
         )
       ).toEqual(['Second', 'Second']);
     } finally {
+      vi.mocked(getNameOwner).mockReset();
       localStorage.clear();
       resetChosenNameMemory();
     }

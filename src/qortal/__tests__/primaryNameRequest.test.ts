@@ -24,9 +24,13 @@ vi.mock('../../i18n/i18n', async () =>
   (await import('./common')).i18nFactory()
 );
 
-import { getNameInfoForOthers } from '../../background/background';
+import {
+  getNameInfoForOthers,
+  getNameOwner,
+} from '../../background/background';
 import {
   chooseName,
+  rememberAccountNames,
   resetChosenNameMemory,
   tabsGivenOtherName,
 } from '../../utils/chosenName';
@@ -37,6 +41,12 @@ import {
 
 const OWN = 'QOwnAddress0000000000000000000000';
 const OTHER = 'QOtherAddress00000000000000000000';
+const BUYER = 'QBuyerAddress00000000000000000000';
+
+/** Who Core says owns each name. */
+let owners: Record<string, string>;
+const primaryNameOf = (address: string) =>
+  Object.entries(owners).find(([, owner]) => owner === address)?.[0] ?? '';
 
 let answers: any[];
 let postMessage: ReturnType<typeof vi.spyOn>;
@@ -78,8 +88,12 @@ beforeEach(() => {
     .mockImplementation((data: any) => {
       if (data?.type === 'backgroundMessageResponse') answers.push(data);
     });
+  owners = { Publisher: OWN, Second: OWN, 'Someone Else': OTHER };
   vi.mocked(getNameInfoForOthers).mockImplementation(async (address) =>
-    address === OWN ? 'Publisher' : 'Someone Else'
+    primaryNameOf(address)
+  );
+  vi.mocked(getNameOwner).mockImplementation(
+    async (name) => owners[name] ?? null
   );
   signIn(OWN);
 });
@@ -125,6 +139,31 @@ describe("a Q-App's GET_PRIMARY_NAME", () => {
     chooseName(OWN, 'Second', 'Publisher');
     giveAccount();
     signIn(null);
+    expect(await askName(OWN)).toBe('Publisher');
+  });
+});
+
+describe('GET_PRIMARY_NAME for a chosen name Core no longer gives the account', () => {
+  it('answers the primary name once Core gives the chosen one to another address', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    giveAccount();
+    expect(await askName(OWN)).toBe('Second');
+    // 'Second' leaves the account while Hub runs (sold, or renamed and
+    // registered again by someone else).
+    owners = { Publisher: OWN, Second: BUYER };
+    expect(await askName(BUYER)).toBe('Second');
+    // Never the same name for two addresses.
+    expect(await askName(OWN)).toBe('Publisher');
+  });
+
+  it('answers the primary name for a stored choice Core gives to another address', async () => {
+    localStorage.setItem(
+      `chosen-name-v1:${OWN}`,
+      JSON.stringify({ chosen: 'Second', uses: {} })
+    );
+    owners = { Publisher: OWN, Second: BUYER };
+    giveAccount();
     expect(await askName(OWN)).toBe('Publisher');
   });
 });

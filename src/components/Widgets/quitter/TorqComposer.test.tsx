@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../../i18n/i18n';
 import { userInfoAtom } from '../../../atoms/global';
 import { HUB_REQUEST, isHubRequest } from '../../../qortal/requestingApp';
-import { chooseName } from '../../../utils/chosenName';
+import { chooseName, rememberAccountNames } from '../../../utils/chosenName';
 import { lightTheme } from '../../../styles/theme-light';
 import { executeEvent } from '../../../utils/events';
 import { TorqComposer, type PublishedTorqPost } from './TorqComposer';
@@ -297,6 +297,7 @@ describe('TorqComposer', () => {
   });
 
   it('publishes under the name chosen in the account panel', async () => {
+    rememberAccountNames('QAlice', ['Alice', 'Alice Two']);
     chooseName('QAlice', 'Alice Two', 'Alice');
     try {
       const { onPublished } = renderComposer();

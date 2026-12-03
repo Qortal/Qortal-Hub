@@ -17,6 +17,7 @@ import {
   chosenNameFor,
   nameForApp,
   resetChosenNameMemory,
+  showAppOutsideStrip,
 } from '../../utils/chosenName';
 import { AuthenticatedUserMenu } from './GlobalQortalNavBar';
 
@@ -300,15 +301,18 @@ describe('Account panel: names', () => {
   it('offers to reload the open Q-Apps given an earlier name', async () => {
     accountNames = ['Publisher', 'Second'];
     const primaryNameOf = async () => 'Publisher';
+    const nameOwnerOf = async () => ADDRESS;
     // One open app asked for the account's name; a closed one did too.
     await nameForApp(ADDRESS, {
       ownAddress: ADDRESS,
       primaryNameOf,
+      nameOwnerOf,
       tabId: 't1',
     });
     await nameForApp(ADDRESS, {
       ownAddress: ADDRESS,
       primaryNameOf,
+      nameOwnerOf,
       tabId: 'gone',
     });
     const refreshed: unknown[] = [];
@@ -322,7 +326,7 @@ describe('Account panel: names', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Second/ }));
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Some open Q-Apps still use the name you had chosen before.'
+      "Some open Q-Apps don't use your current name yet."
     );
     fireEvent.click(screen.getByRole('button', { name: 'Reload them' }));
     document.removeEventListener('refreshApp', onRefresh);
@@ -331,19 +335,75 @@ describe('Account panel: names', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it('offers to reload a Q-App that signed in before the account had a name', async () => {
+    // The app signed in while the account had no name yet.
+    await nameForApp(ADDRESS, {
+      ownAddress: ADDRESS,
+      primaryNameOf: async () => '',
+      nameOwnerOf: async () => null,
+      tabId: 't1',
+    });
+    // Then the account registered its first name: nothing was ever chosen.
+    renderMenu({ openTabIds: ['t1'] });
+    openPanel();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "Some open Q-Apps don't use your current name yet."
+    );
+    expect(localStorage.getItem(`chosen-name-v1:${ADDRESS}`)).toBeNull();
+  });
+
+  it('offers to reload the Q-Apps outside the tab strip given an earlier name', async () => {
+    accountNames = ['Publisher', 'Second'];
+    // Q-Manager in a group's chat and a Home widget signed in under the
+    // primary name; the app in the strip never asked.
+    const qManager = '5558588';
+    const widget = 'home-widget:Widget-App:';
+    for (const tabId of [qManager, widget]) {
+      await nameForApp(ADDRESS, {
+        ownAddress: ADDRESS,
+        primaryNameOf: async () => 'Publisher',
+        nameOwnerOf: async () => ADDRESS,
+        tabId,
+      });
+    }
+    const reloadQManager = vi.fn();
+    const reloadWidget = vi.fn();
+    const shown = [
+      showAppOutsideStrip(qManager, reloadQManager),
+      showAppOutsideStrip(widget, reloadWidget),
+    ];
+    try {
+      renderMenu({ openTabIds: ['t1'] });
+      await openNames();
+      fireEvent.click(screen.getByRole('button', { name: /^Second/ }));
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        "Some open Q-Apps don't use your current name yet."
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Reload them' }));
+      expect(reloadQManager).toHaveBeenCalledTimes(1);
+      expect(reloadWidget).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      shown.forEach((stop) => stop());
+    }
+  });
+
   it('offers a retry when the names cannot be read', async () => {
     accountNames = 'fail';
+    // Chosen in an earlier run of Hub.
     chooseName(ADDRESS, 'Second', 'Publisher');
     renderMenu();
     openPanel();
     expect(await screen.findByText("Couldn't load your names.")).toBeVisible();
-    // The choice stays until Core says the name is gone.
-    expect(chosenNameFor(ADDRESS)).toBe('Second');
+    // Kept, but not used before Core confirms it in this run.
+    expect(chosenNameFor(ADDRESS)).toBeNull();
 
     accountNames = ['Publisher', 'Second'];
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(
       await screen.findByRole('button', { name: 'Switch name' })
-    ).toBeVisible();
+    ).toHaveTextContent('Second');
+    expect(chosenNameFor(ADDRESS)).toBe('Second');
   });
 });
