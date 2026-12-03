@@ -14696,7 +14696,7 @@ export class ReticulumChatManager extends EventEmitter {
           !scopeA &&
           // A delete has nothing to read (as at import).
           event.eventType !== 'delete' &&
-          ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
+          this.isHeldAdminScopeEvent(this.db.getEvent(targetId))
       )
     ) {
       return {
@@ -17183,7 +17183,8 @@ export class ReticulumChatManager extends EventEmitter {
         continue;
       // An admins-only reply's parent is admins-only: asked of admins' Hubs
       // only, never of a member's.
-      const peers = ReticulumChatManager.isAdminScopeEvent(event)
+      const heldAsAdminsOnly = this.isHeldAdminScopeEvent(event);
+      const peers = heldAsAdminsOnly
         ? this.getAdminStreamRepairCandidates(groupId, {
             a: event.authorAddress,
             s: normalizeReticulumChatAuthorStreamId(event.authorStreamId),
@@ -17197,7 +17198,7 @@ export class ReticulumChatManager extends EventEmitter {
             ]),
           ].slice(0, 3);
       if (peers.length === 0) continue;
-      if (ReticulumChatManager.isAdminScopeEvent(event)) {
+      if (heldAsAdminsOnly) {
         this.noteAdminOnlyEventPull(groupId, eventId);
       }
       for (const peer of peers) {
@@ -26987,7 +26988,7 @@ export class ReticulumChatManager extends EventEmitter {
       if (
         !scopeA &&
         event.eventType !== 'delete' &&
-        ReticulumChatManager.isAdminScopeEvent(this.db.getEvent(targetId))
+        this.isHeldAdminScopeEvent(this.db.getEvent(targetId))
       ) {
         return 'refuse_author';
       }

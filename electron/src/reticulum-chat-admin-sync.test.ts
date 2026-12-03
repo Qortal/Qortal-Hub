@@ -123,6 +123,8 @@ function signGroupEvent(
     timestamp?: number;
     scope?: 'g' | 'a';
     plaintext?: string;
+    targetEventId?: string;
+    replyToEventId?: string;
   }
 ): ReticulumChatEvent {
   const channelId = fields.channelId ?? 'general';
@@ -157,6 +159,8 @@ function signGroupEvent(
     encryptedPayload,
     payloadHash: hashReticulumChatPayload(encryptedPayload),
     mentionAddressHashes: [],
+    ...(fields.targetEventId ? { targetEventId: fields.targetEventId } : {}),
+    ...(fields.replyToEventId ? { replyToEventId: fields.replyToEventId } : {}),
     signature: '',
   };
   event.signature = base58Encode(
@@ -2058,6 +2062,104 @@ describe("admins' settings and requests", () => {
         'missing-members-parent',
       ])
     ).toEqual(['missing-members-parent']);
+  });
+});
+
+// An admin's delete of an admins-only message replaces its stored envelope
+// with the delete marker; the row keeps the admins-only scope.
+describe('a deleted admins-only message as a reply target', () => {
+  function setup() {
+    const alice = identity('alice-admin');
+    const bob = identity('bob-admin');
+    const carol = identity('carol-member');
+    const { hub } = network(
+      [{ who: alice }, { who: bob }, { who: carol }],
+      new Set([alice.address, bob.address]),
+      new Set([alice.address, bob.address, carol.address])
+    );
+    /** Stores an admins-only event at `at`, then its admin's delete. */
+    const storeDeleted = (
+      at: Identity,
+      author: Identity,
+      event: ReticulumChatEvent
+    ) => {
+      const db = hub(at).db as any;
+      expect(db.insertEvent(event, false)).toBe(true);
+      db.e2eStatement(
+        `UPDATE reticulum_chat_events SET e2e_scope = 'a' WHERE event_id = ?`
+      ).run(event.eventId);
+      const removal = signGroupEvent(author, {
+        eventId: `delete-${event.eventId}`,
+        authorStreamId: SHARED_STREAM,
+        authorSeq: 9,
+        eventType: 'delete',
+        channelId: event.channelId,
+        targetEventId: event.eventId,
+      });
+      expect(db.insertEvent(removal, false)).toBe(true);
+      return db.getEvent(event.eventId) as ReticulumChatEvent;
+    };
+    return { alice, bob, carol, hub, storeDeleted };
+  }
+
+  it("asks a deleted admins-only reply's missing parent only of admins' Hubs", () => {
+    const { alice, bob, carol, hub, storeDeleted } = setup();
+    const atAlice = hub(alice).manager as any;
+    const asked: Array<[string, string]> = [];
+    atAlice.enqueueEventPull = (peer: string, hint: { eventId: string }) => {
+      asked.push([peer, hint.eventId]);
+    };
+    atAlice.getInterestedPeers = () => [carol.presence, bob.presence];
+    atAlice.getResourceDiscoveryPeers = () => [carol.presence];
+    const sequence = hub(bob).db.reserveAuthorSequence(
+      GROUP_ID,
+      bob.address,
+      'a'
+    );
+    const deletedReply = storeDeleted(
+      alice,
+      bob,
+      signGroupEvent(bob, {
+        eventId: 'deleted-reply',
+        authorStreamId: sequence.authorStreamId,
+        authorSeq: sequence.authorSeq,
+        scope: 'a',
+        replyToEventId: 'missing-admins-parent',
+      })
+    );
+    expect(hub(alice).db.isScrubbedAdminScopeEvent(deletedReply)).toBe(true);
+
+    atAlice.requestMissingReplyTargets(GROUP_ID, [deletedReply]);
+    expect(asked.map(([peer]) => peer)).not.toContain(carol.presence);
+    expect(asked).toEqual([[bob.presence, 'missing-admins-parent']]);
+  });
+
+  it("refuses a member's reply or reaction to a deleted admins-only message", async () => {
+    const { alice, carol, hub, storeDeleted } = setup();
+    const atCarol = hub(carol).manager as any;
+    storeDeleted(carol, alice, adminsOnly(hub(alice), 'deleted-parent'));
+    const aimed = (eventId: string, fields: Partial<ReticulumChatEvent>) => ({
+      ...signGroupEvent(carol, {
+        eventId,
+        authorStreamId: SHARED_STREAM,
+        authorSeq: 1,
+        scope: 'g',
+      }),
+      ...fields,
+    });
+    const reply = aimed('member-reply', { replyToEventId: 'deleted-parent' });
+    const reaction = aimed('member-reaction', {
+      eventType: 'reaction',
+      targetEventId: 'deleted-parent',
+    });
+    await expect(atCarol.e2eOnlyRefusal(reply)).resolves.toBe('refuse_author');
+    await expect(atCarol.e2eOnlyRefusal(reaction)).resolves.toBe(
+      'refuse_author'
+    );
+    // This Hub's own publish follows the same rule.
+    const published = await atCarol.publishEvent(reply);
+    expect(published.ok).toBe(false);
+    expect(String(published.error)).toMatch(/admins-only reply/);
   });
 });
 
