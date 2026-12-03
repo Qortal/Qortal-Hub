@@ -377,6 +377,63 @@ describe('members waiting for the group key, for its admins', () => {
   });
 });
 
+describe('a key from an older Hub (no recipient list)', () => {
+  const olderKey = (memberCount: number): GroupKeyStateInfo => ({
+    state: 'covered',
+    marked: true,
+    keyNumber: 1,
+    currentKeyNumber: 1,
+    // Every member below joined before it (100 on).
+    newestPublishedAt: 1_000,
+    memberCount,
+  });
+
+  it('pops up only when more members wait than before', async () => {
+    members = { 7: [ADMIN, ALICE, BOB, CAROL] };
+    await setAdminGroups([7]);
+    await setKeys({ 7: olderKey(2) });
+    renderHook(() => useGroupKeyWaitingNotifications(ADMIN));
+    await flush();
+    expect(bellTexts()).toEqual(['key_waiting_unnamed||||2|Group 7']);
+
+    // One left: fewer wait. The entry changes quietly.
+    members = { 7: [ADMIN, ALICE, BOB] };
+    await tick();
+    expect(bellTexts()).toEqual(['key_waiting_unnamed||||1|Group 7']);
+    expect(osTexts()).toEqual([]);
+
+    members = { 7: [ADMIN, ALICE, BOB, CAROL] };
+    await tick();
+    expect(osTexts()).toEqual(['key_waiting_unnamed||||2|Group 7']);
+  });
+});
+
+describe('an admin who can no longer update the key', () => {
+  it('loses the entry when no longer an admin', async () => {
+    await adminWithAliceWaiting();
+    await setAdminGroups([]);
+    await flush();
+    expect(inApp()).toEqual([]);
+  });
+
+  it('loses the entry when a new key leaves it out', async () => {
+    await adminWithAliceWaiting();
+    await setKeys({
+      7: { ...covered([OTHER_ADMIN], 2), state: 'not_covered' },
+    });
+    await flush();
+    expect(inApp()).toEqual([]);
+  });
+
+  it('keeps the entry while Hub is locked (keys loading)', async () => {
+    await adminWithAliceWaiting();
+    await setKeys({ 7: { state: 'loading', marked: true } });
+    await flush();
+    await tick();
+    expect(bellTexts()).toEqual(['key_waiting_one_name|Alice||||Group 7']);
+  });
+});
+
 describe('a check that ends after the account changed', () => {
   it('records nothing, also when nobody waits', async () => {
     members = { 7: [ADMIN] };

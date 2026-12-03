@@ -153,7 +153,10 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
     let seen = readSeen(address);
     // This session's entries: what each one names, so a dismissed entry
     // comes back only when who waits changes.
-    const presented = new Map<number, string>();
+    const presented = new Map<
+      number,
+      { text: string; waiting: GroupKeyWaiting }
+    >();
     const pending = new Set<number>();
     let chain: Promise<unknown> = Promise.resolve();
     const alive = () =>
@@ -167,6 +170,19 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
       if (states.account !== address || !adminIds.has(groupId)) return null;
       const g = states.states[String(groupId)]?.g;
       return g?.state === 'covered' ? g : null;
+    };
+    /**
+     * Whether a group no longer watched is gone for good (the account isn't
+     * its admin any more, or the newest key leaves it out, or it left the
+     * group): its entry is taken down. Keys loading (Hub locked, say) or a
+     * different account's states only pause it.
+     */
+    const gone = (groupId: number) => {
+      const { keyStates: states, adminIds } = latest.current;
+      if (states.account !== address) return false;
+      if (!adminIds.has(groupId)) return true;
+      const g = states.states[String(groupId)]?.g;
+      return !g || (g.state !== 'loading' && g.state !== 'error');
     };
     const held = (groupId: number, g: GroupKeyStateInfo) => {
       const { holds: current } = latest.current;
@@ -282,14 +298,22 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
     /** Checks one group; true when `nudge` is among those waiting. */
     const check = async (groupId: number, nudge?: string) => {
       const g = watched(groupId);
-      if (!g || held(groupId, g)) return false;
+      if (!g) {
+        if (gone(groupId)) takeDown(groupId);
+        return false;
+      }
+      if (held(groupId, g)) return false;
       const rows = parseGroupMemberRows(
         await readCore(`/groups/members/${groupId}?limit=0`).catch(() => null)
       );
       if (!alive() || !rows) return false;
       // The keys may have changed while Core answered.
       const now = watched(groupId);
-      if (!now || held(groupId, now)) return false;
+      if (!now) {
+        if (gone(groupId)) takeDown(groupId);
+        return false;
+      }
+      if (held(groupId, now)) return false;
       const id = String(groupId);
       const waiting = groupKeyWaitingFor({
         group: now,
@@ -305,16 +329,26 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
       }
       const list = groupKeyWaitingKey(waiting);
       const text = list.join(',');
-      // A group checked before on this device: whoever wasn't waiting then
-      // is news. The first check of a group only shows the bell entry.
+      // A group checked before on this device: someone who wasn't waiting
+      // then, or more members without an address, is news. The first check
+      // of a group only shows the bell entry.
       const before = seen?.[id];
-      const fresh = !!before && list.some((item) => !before.includes(item));
+      const namedBefore = new Set(
+        (before ?? []).filter((item) => !item.startsWith('#'))
+      );
+      const unnamedBefore = Number(
+        (before ?? []).find((item) => item.startsWith('#'))?.slice(1) ?? 0
+      );
+      const fresh =
+        !!before &&
+        (waiting.addresses.some((member) => !namedBefore.has(member)) ||
+          waiting.unnamed > unnamedBefore);
       const nudged = !!nudge && waiting.addresses.includes(nudge);
       const popUp = fresh || nudged;
-      if (popUp || presented.get(groupId) !== text) {
+      if (popUp || presented.get(groupId)?.text !== text) {
         const shown = await present(groupId, waiting, popUp);
         if (!shown || !alive()) return false;
-        presented.set(groupId, text);
+        presented.set(groupId, { text, waiting });
       }
       record({ ...(seen ?? {}), [id]: list });
       return nudged;
@@ -347,7 +381,15 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
 
     noteHandler = (account, groupId, requester) =>
       account === address && alive()
-        ? run(() => check(groupId, requester))
+        ? run(async () => {
+            if (await check(groupId, requester)) return true;
+            if (!alive()) return false;
+            // Not checked now (keys loading while Hub is locked, a hold):
+            // this session's entry still names them, so it pops up.
+            const shown = presented.get(groupId);
+            if (!shown?.waiting.addresses.includes(requester)) return false;
+            return present(groupId, shown.waiting, true);
+          })
         : Promise.resolve(false);
     const ownHandler = noteHandler;
 
@@ -388,6 +430,11 @@ export function useGroupKeyWaitingNotifications(myAddress: string | undefined) {
     }
     for (const [groupId, signature] of next) {
       if (signaturesRef.current.get(groupId) !== signature) enqueue(groupId);
+    }
+    // One no longer watched (made a member again, left out of a new key):
+    // its check takes its entry down.
+    for (const groupId of signaturesRef.current.keys()) {
+      if (!next.has(groupId)) enqueue(groupId);
     }
     signaturesRef.current = next;
   }, [adminGroups, holds, keyStates, myAddress]);

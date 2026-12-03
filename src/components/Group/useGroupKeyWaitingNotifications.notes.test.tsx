@@ -50,7 +50,10 @@ vi.mock('../../atoms/global', async () => {
   };
 });
 
-import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
+import {
+  groupE2eKeyStatesAtom,
+  groupKeyPromptHoldsAtom,
+} from '../../atoms/groupE2eKeys';
 import { useGroupAccessNotifications } from './useGroupAccessNotifications';
 import { useGroupKeyWaitingNotifications } from './useGroupKeyWaitingNotifications';
 
@@ -108,6 +111,7 @@ beforeEach(() => {
       },
     },
   });
+  store().set(groupKeyPromptHoldsAtom, { account: '', holds: {} });
   fireOsNotificationPayment.mockReset();
   accessListener = null;
   vi.stubGlobal(
@@ -200,5 +204,42 @@ describe('"Notify the admins" for the group key, on an admin Hub that checks', (
     });
     await flush();
     expect(ids()).toEqual(['group-key-waiting-7']);
+  });
+
+  it('pops the group entry up for a note that comes while Hub is locked', async () => {
+    await renderBoth();
+    const keys = store().get(groupE2eKeyStatesAtom);
+    await act(async () => {
+      store().set(groupE2eKeyStatesAtom, {
+        account: ADMIN,
+        states: { '7': { g: { state: 'loading', marked: true } } },
+      });
+    });
+    await note(7, ALICE);
+    await flush();
+    expect(ids()).toEqual(['group-key-waiting-7']);
+    expect(osTexts()).toEqual(['key_waiting_one_name|Alice|Group 7']);
+
+    // Unlocked: still the one entry.
+    await act(async () => {
+      store().set(groupE2eKeyStatesAtom, keys);
+    });
+    await flush();
+    expect(ids()).toEqual(['group-key-waiting-7']);
+  });
+
+  it('pops the group entry up for a note that comes while a newer key spreads', async () => {
+    await renderBoth();
+    await act(async () => {
+      store().set(groupKeyPromptHoldsAtom, {
+        account: ADMIN,
+        holds: { '7:g': { keyNumber: 2, until: Date.now() + 600_000 } },
+      });
+    });
+    await flush();
+    await note(7, ALICE);
+    await flush();
+    expect(ids()).toEqual(['group-key-waiting-7']);
+    expect(osTexts()).toEqual(['key_waiting_one_name|Alice|Group 7']);
   });
 });
