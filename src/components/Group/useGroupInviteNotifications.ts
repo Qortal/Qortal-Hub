@@ -12,13 +12,15 @@ import {
   getNotificationDeliveryMethod,
 } from '../../utils/qChatNotificationSettings';
 import {
-  GROUP_INVITE_READ_LIMIT,
-  diffGroupInvites,
-  groupInviteOpen,
-  parseReceivedGroupInvites,
+  GROUP_INVITE_SEARCH_MAX_PAGES,
+  GROUP_INVITE_SEARCH_PAGE,
+  freshOpenInvites,
+  inviteThatMadeMember,
+  openInviteKey,
+  parseMemberGroupIds,
+  parseOpenGroupInvites,
   readSeenGroupInvites,
   writeSeenGroupInvites,
-  type ReceivedGroupInvite,
   type SeenGroupInvites,
 } from '../../utils/groupInviteNotifications';
 import { isHubBeingViewed } from '../../utils/reticulumDmNotifications';
@@ -74,29 +76,22 @@ function noticeMessages(notice: InviteNotice): Record<string, string> {
   return message;
 }
 
-const groupIdsOf = (list: unknown): Set<number> | null => {
-  if (!Array.isArray(list)) return null;
-  const ids = new Set<number>();
-  for (const item of list) {
-    const groupId = Number((item as { groupId?: unknown })?.groupId);
-    if (Number.isSafeInteger(groupId) && groupId > 0) ids.add(groupId);
-  }
-  return ids;
-};
-
 /**
  * Tells an account about the group invites sent to it.
  *
- * Read from Core every few minutes and when Hub comes to the front: the
- * account's newest GROUP_INVITE transactions, compared with those it was
- * already told about. For each new one, Core's open invites and the account's
- * groups say what it did: still waiting for the account to join ("X invited
- * you to join G", opening Hub's invites), or, where the account had asked to
- * join, made it a member at once ("X accepted your request to join G",
- * opening the group). An invite the account took up itself, or one that ran
- * out or was cancelled, shows nothing. Nothing depends on the admin's Hub.
- * Every step is tied to the account that started it: after a sign-out or a
- * switch, nothing it found is shown or recorded.
+ * Read from Core every few minutes and when Hub comes to the front, and
+ * compared with what the account was already told about:
+ * - its open invites: a new one says "X invited you to join G" (a click opens
+ *   Hub's invites, where it is taken up). An invite that needs the group's
+ *   approval shows once approved; one that ran out shows nothing.
+ * - its groups: where the account had asked to join, an admin's invite makes
+ *   it a member at once and leaves no open invite. A group it newly shows in
+ *   says "X accepted your request to join G" (a click opens the group) when
+ *   the invite's time is the account's join time there; a group it joined
+ *   itself, or made, says nothing.
+ * Nothing depends on the admin's Hub. Every step is tied to the account that
+ * started it: after a sign-out or a switch, nothing it found is shown or
+ * recorded; what Core couldn't answer is read again next time.
  */
 export function useGroupInviteNotifications(myAddress: string | undefined) {
   const setNotifications = useSetAtom(paymentNotificationsAtom);
@@ -188,30 +183,59 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       );
     };
 
+    const record = (next: SeenGroupInvites) => {
+      seen = next;
+      writeSeenGroupInvites(address, next);
+    };
+
+    const tell = async (kind: InviteKind, groupId: number, inviter: string) => {
+      const [groupName, name] = await Promise.all([
+        groupNameFromCore(groupId),
+        displayName(inviter),
+      ]);
+      if (!alive()) return;
+      await present({ kind, groupId, groupName, name });
+    };
+
     /**
-     * What a new invite did, or null when nothing is to be said (or Core
-     * couldn't tell: then `undefined`, and it is read again next time).
+     * Who made the account a member of a group it newly shows in: the admin
+     * whose invite did (its time is the member's join time), null when no
+     * invite did (the account joined, or made the group), undefined when Core
+     * couldn't say (read again next time).
      */
-    const classify = async (
-      invite: ReceivedGroupInvite,
-      openInvites: Set<number>,
-      groups: Set<number>
-    ): Promise<InviteKind | null | undefined> => {
-      if (openInvites.has(invite.groupId)) {
-        return groupInviteOpen(invite, Date.now()) ? 'invite' : null;
-      }
-      if (!groups.has(invite.groupId)) return null;
-      // A member: made one by this invite (its join time is the invite's
-      // time), or by joining on the invite later (they know).
-      const data = await readCore(
-        `/groups/members/${invite.groupId}?limit=0`
-      ).catch(() => undefined);
+    const inviterThatMadeMember = async (
+      groupId: number
+    ): Promise<string | null | undefined> => {
+      const data = await readCore(`/groups/members/${groupId}?limit=0`).catch(
+        () => undefined
+      );
       const members = (data as { members?: unknown })?.members;
       if (!Array.isArray(members)) return undefined;
       const me = members.find(
         (member) => (member as { member?: unknown })?.member === address
       ) as { joined?: unknown } | undefined;
-      return Number(me?.joined) === invite.timestamp ? 'accepted' : null;
+      const joined = Number(me?.joined);
+      if (!Number.isFinite(joined)) return null;
+      // Newest first, back to the join: the account's own invites to others
+      // are in the same list.
+      for (let page = 0; page < GROUP_INVITE_SEARCH_MAX_PAGES; page += 1) {
+        const found = inviteThatMadeMember(
+          await readCore(
+            `/transactions/search?txType=GROUP_INVITE&address=${encodeURIComponent(
+              address
+            )}&confirmationStatus=CONFIRMED&limit=${GROUP_INVITE_SEARCH_PAGE}&offset=${
+              page * GROUP_INVITE_SEARCH_PAGE
+            }&reverse=true`
+          ).catch(() => undefined),
+          address,
+          groupId,
+          joined
+        );
+        if (!alive() || !found) return undefined;
+        if (found.inviter) return found.inviter;
+        if (found.done) return null;
+      }
+      return null;
     };
 
     const poll = async () => {
@@ -222,73 +246,65 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       inFlight = true;
       lastPollAt = Date.now();
       try {
-        const data = await readCore(
-          `/transactions/search?txType=GROUP_INVITE&address=${encodeURIComponent(
-            address
-          )}&confirmationStatus=CONFIRMED&limit=${GROUP_INVITE_READ_LIMIT}&reverse=true`
-        );
-        if (!alive()) return;
-        const invites = parseReceivedGroupInvites(data, address);
-        // An odd answer is not "no invites": nothing is recorded.
-        if (!invites) return;
-        const { next, fresh } = diffGroupInvites(seen, invites);
-        if (fresh.length === 0) {
-          seen = next;
-          writeSeenGroupInvites(address, next);
-          return;
-        }
-        const [openRead, groupsRead] = await Promise.all([
+        const [invitesRead, groupsRead] = await Promise.all([
           readCore(
             `/groups/invites/${encodeURIComponent(address)}?limit=0`
-          ).catch(() => null),
+          ).catch(() => undefined),
           readCore(`/groups/member/${encodeURIComponent(address)}`).catch(
-            () => null
+            () => undefined
           ),
         ]);
         if (!alive()) return;
-        const openInvites = groupIdsOf(openRead);
-        const groups = groupIdsOf(groupsRead);
-        // Core couldn't say what they did: the next read tries again.
-        if (!openInvites || !groups) return;
-        // Recorded invite by invite once told about, so a sign-out or switch
-        // midway leaves the rest for the next sign-in; one Core couldn't
-        // classify stays unrecorded and is read again next time.
-        const before = new Set(seen ?? []);
-        const handled = new Set<string>();
-        const record = () => {
-          seen = next.filter(
-            (signature) => before.has(signature) || handled.has(signature)
-          );
-          writeSeenGroupInvites(address, seen);
+        // An odd or failed answer is not "none": that half records nothing.
+        const invites = parseOpenGroupInvites(invitesRead, address, Date.now());
+        const groups = parseMemberGroupIds(groupsRead);
+        const before = seen;
+        let next: SeenGroupInvites = {
+          invites: before?.invites ?? [],
+          groups: before?.groups ?? [],
         };
-        // The newest invite per group speaks for it (Core lists newest
-        // first); older ones go with it, told about or not.
-        const groupOutcome = new Map<number, boolean>();
-        for (const invite of fresh) {
-          const resolved = groupOutcome.get(invite.groupId);
-          if (resolved !== undefined) {
-            if (resolved) handled.add(invite.signature);
-            continue;
-          }
-          const kind = await classify(invite, openInvites, groups);
-          if (!alive()) return;
-          groupOutcome.set(invite.groupId, kind !== undefined);
-          if (kind === undefined) continue;
-          if (kind) {
-            const [groupName, name] = await Promise.all([
-              groupNameFromCore(invite.groupId),
-              displayName(invite.inviter),
-            ]);
+
+        if (invites) {
+          // Recorded one by one once told about, so a sign-out or switch
+          // midway leaves the rest for the next sign-in.
+          for (const invite of freshOpenInvites(before, invites)) {
+            await tell('invite', invite.groupId, invite.inviter);
             if (!alive()) return;
-            await present({ kind, groupId: invite.groupId, groupName, name });
-            if (!alive()) return;
+            next = {
+              ...next,
+              invites: [...next.invites, openInviteKey(invite)],
+            };
+            record(next);
           }
-          handled.add(invite.signature);
-          record();
+          // Only what is open now is kept: one taken up, cancelled or run
+          // out drops out, and a new invite later is news again.
+          next = { ...next, invites: invites.map(openInviteKey) };
+          record(next);
         }
-        record();
+
+        if (groups) {
+          const known = new Set(before?.groups ?? []);
+          // A group left drops out; the first read on a device records all.
+          next = {
+            ...next,
+            groups: before ? groups.filter((id) => known.has(id)) : groups,
+          };
+          record(next);
+          const added = before ? groups.filter((id) => !known.has(id)) : [];
+          for (const groupId of added) {
+            const inviter = await inviterThatMadeMember(groupId);
+            if (!alive()) return;
+            if (inviter === undefined) continue;
+            if (inviter) {
+              await tell('accepted', groupId, inviter);
+              if (!alive()) return;
+            }
+            next = { ...next, groups: [...next.groups, groupId] };
+            record(next);
+          }
+        }
       } catch {
-        // Core unreachable: the next read tries again; nothing is recorded.
+        // Core unreachable: the next read tries again.
       } finally {
         inFlight = false;
         if (pollAgain && alive()) {

@@ -158,7 +158,11 @@ import {
 } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
-import { executeEvent } from '../../utils/events';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { JoinGroup } from '../GlobalActions/JoinGroup';
 import { Group } from './Group';
 
@@ -391,6 +395,25 @@ describe('a group invite notification, for the account invited', () => {
     );
     // No group is opened for it: the account isn't in the group yet.
     expect(store.get(selectedGroupIdAtom)).toBe(selectedBefore);
+  });
+
+  it('switches a groups window already open on another tab to its invites', async () => {
+    renderHub();
+    await receiveGroups([{ groupId: 5, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    await waitFor(() =>
+      expect(lastAddGroupProps()).toMatchObject({ open: true, initialTab: 2 })
+    );
+    // The window listens for this while it is open (AddGroup.tsx).
+    const switched = vi.fn();
+    subscribeToEvent('openGroupInvitesRequest', switched);
+    await act(async () => {
+      executeEvent('openGroupMessage', { openInvites: true });
+    });
+    unsubscribeFromEvent('openGroupInvitesRequest', switched);
+    expect(switched).toHaveBeenCalledTimes(1);
   });
 
   it('opens it on its invites when the window is already open elsewhere', async () => {
