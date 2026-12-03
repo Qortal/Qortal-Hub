@@ -62,13 +62,62 @@ one fee.
 ## Keys
 
 - A pin is `SERVICE|name|identifier`, a bookmark `SERVICE|name|identifier|path`,
-  a folder its `id`.
+  a private app's bookmark `private|SERVICE|name|identifier`, a folder its
+  `id`.
 - The service is in upper case, the name trimmed and in lower case. A missing
   identifier, `''`, `'null'` and `'default'` are all `''`, the default
   resource. A path loses its leading and trailing `/`, its query and its
   fragment. In each part `%` is `%25` and `|` is `%7C`.
 - So a page bookmarked on two devices is one bookmark. Editing a bookmark's
   link removes the old page and adds the new one; its `id` goes along.
+
+## Private apps in folders
+
+- A private app put into a folder gets a bookmark of itself, as a public app
+  gets one of its start page, and stays pinned. Its record keeps the encrypted
+  resource and the group that decrypts it inside `privateApp`, with no
+  `service` or `appName` of its own:
+
+```json
+{
+  "k": "private|DOCUMENT|publisher|tool-1",
+  "id": "p4Lm2QxR8s",
+  "name": "Notes",
+  "privateApp": {
+    "service": "DOCUMENT",
+    "name": "Publisher",
+    "identifier": "tool-1",
+    "groupId": 12
+  },
+  "folder": "f3Kq9TzA1b",
+  "pos": "W",
+  "at": 1795120000000
+}
+```
+
+- Its key is `private|` and the app's pin key, which no page bookmark's key
+  can be: a page of the same resource, as Hubs before this one bookmarked a
+  private app's tab, stays a bookmark of its own. Its identifier is kept as
+  the pin has it, `default` and `null` too.
+- A Hub that knows `savedApps` but not these records finds no page in one and
+  skips it, which never counts as a removal. If that Hub saves, the record is
+  gone from QDN's copy and stays on this device, which offers it again (see
+  Merging), unless that Hub unpinned the app: it showed the app in the row,
+  where unpinning was all there was to do, so the bookmark goes with the pin.
+  A record without its group is skipped too, never read as a page.
+- `appBookmarks`, `launcherOrder` and the order of `sortablePinnedApps` are
+  made as those older Hubs and GO make them, without these bookmarks: they
+  would open one as a page, and they show the app in the row, where the pin
+  list has it. A copy one of them saved says nothing about these bookmarks:
+  each stays, unless that copy no longer pins its app. If that copy no longer
+  has its folder, it goes to the row, as removing a folder here leaves it:
+  that client never showed it in the folder.
+- A device's first sign-in takes them in as QDN's copy has them, though #374's
+  rules fill the bookmarks from `appBookmarks`.
+- In the bookmarks store such a bookmark has the resource as `service`,
+  `appName` and `identifier`, an empty `path`, and `privateApp: { groupId }`.
+  The launcher, the apps bar and the bookmarks menu open it decrypted, as the
+  app's pin; the top bar suggests the pinned app, not its bookmark.
 
 ## Order
 
@@ -164,4 +213,5 @@ one fee.
 
 Code: `src/components/Apps/AppsLauncher/savedApps.ts` (format, merge, the
 older fields), `savedAppsSync.ts` (the device's records, sign-in, save,
-Revert), `savedAppsKeys.ts`, `savedAppsPositions.ts`.
+Revert), `savedAppsKeys.ts`, `savedAppsPositions.ts`, and
+`src/components/Apps/AppBookmarks/privateAppBookmarks.ts`.

@@ -7,6 +7,8 @@ import { resourceIdentifierKey } from '../resourceIdentifier';
  *
  * - A pinned app: `SERVICE|name|identifier`.
  * - A bookmark: `SERVICE|name|identifier|path`.
+ * - A private app's bookmark: `private|SERVICE|name|identifier`, its
+ *   encrypted resource, which no page bookmark's key can be.
  *
  * The service is in upper case and the name trimmed and in lower case, since
  * Qortal names don't differ by case. The identifier is kept as it is, except
@@ -45,6 +47,14 @@ export const pinKeyOf = (app: PinnedApp): string => {
   }
   return resourceKey(app?.service, app?.name);
 };
+
+/** The key of a private app's bookmark: its resource, marked as the app. */
+export const privateBookmarkKeyOf = (bookmark: {
+  service?: unknown;
+  appName?: unknown;
+  identifier?: unknown;
+}): string =>
+  `private|${resourceKey(bookmark?.service, bookmark?.appName, bookmark?.identifier)}`;
 
 /** The key of a bookmark: the page it opens. */
 export const bookmarkKeyOf = (bookmark: {
