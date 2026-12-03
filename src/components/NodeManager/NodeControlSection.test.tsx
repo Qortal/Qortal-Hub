@@ -89,11 +89,37 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     );
   if (down.has(pathname)) throw new TypeError('Failed to fetch');
   const answer = answers[`${init?.method ?? 'GET'} ${pathname}`];
-  // An answer can be worked out when it's asked for (a growing uptime).
+  // An answer can be worked out when it's asked for (a growing uptime, or
+  // the part of a log the query asks for).
   const body =
-    typeof answer === 'function' ? (answer as () => unknown)() : answer;
+    typeof answer === 'function'
+      ? (answer as (params: URLSearchParams) => unknown)(
+          new URL(url).searchParams
+        )
+      : answer;
   return body === undefined ? respond({ error: 1 }, 404) : respond(body);
 });
+
+/**
+ * Core's GET /admin/logs over a log of these lines, cut as Core 6.1.4's
+ * AdminResource.fetchLogs cuts it (reverse, tail, offset, limit, at most 500).
+ */
+const coreLog =
+  (all: string[]) =>
+  (params: URLSearchParams): string => {
+    let lines = params.get('reverse') === 'true' ? [...all].reverse() : all;
+    const limitParam = params.get('limit');
+    let limit = limitParam === null ? null : Number(limitParam);
+    let offset = params.has('offset') ? Number(params.get('offset')) : null;
+    if (params.get('tail') === 'true' && limit !== null && limit > 0)
+      offset = lines.length - limit;
+    if (offset !== null && (offset < 0 || offset >= lines.length)) return '';
+    if (offset !== null)
+      lines = lines.slice(Math.min(offset, lines.length - 1));
+    if (limit !== null && limit <= 0) return '';
+    limit = Math.min(limit ?? 500, 500, lines.length);
+    return lines.slice(0, limit).join('\n');
+  };
 
 /** A node's uptime as Core answers it: growing from when it started. */
 const runningSince = (startedAt: number) => () =>
@@ -1204,7 +1230,6 @@ describe('NodeControlSection', () => {
     ).toBeInTheDocument();
     const [asked] = requests('/admin/logs');
     expect(asked.searchParams.get('limit')).toBe(String(LOG_LINES));
-    expect(asked.searchParams.get('tail')).toBe('true');
     expect(asked.searchParams.get('apiKey')).toBe(KEY);
 
     fireEvent.click(card('control_log').getByRole('button', { name: 'Copy' }));
@@ -1224,6 +1249,32 @@ describe('NodeControlSection', () => {
     ).toBeInTheDocument();
     expect(card('control_log').queryByText('Copied!')).toBeNull();
     expect(requests('/admin/logs')).toHaveLength(2);
+  });
+
+  it.each([
+    ['shorter than that (a new node, or just after it rolled over)', 120],
+    ['longer than that', 300],
+  ])('shows the newest lines, in order, of a log %s', async (_log, length) => {
+    const all = Array.from(
+      { length },
+      (_, i) => `2026-11-21 00:00:00 INFO Controller - line ${i + 1}`
+    );
+    answers['GET /admin/logs'] = coreLog(all);
+    renderControl();
+    fireEvent.click(
+      screen.getByRole('button', { name: `Show the last ${LOG_LINES} lines` })
+    );
+    const copy = await card('control_log').findByRole('button', {
+      name: 'Copy',
+    });
+    await waitFor(() => expect(copy).toBeEnabled());
+    expect(card('control_log').queryByText('The log is empty.')).toBeNull();
+
+    fireEvent.click(copy);
+    await card('control_log').findByText('Copied!');
+    expect(clipboard.writeText).toHaveBeenLastCalledWith(
+      all.slice(-LOG_LINES).join('\n')
+    );
   });
 
   it('opens the log at its newest lines, which come last', async () => {

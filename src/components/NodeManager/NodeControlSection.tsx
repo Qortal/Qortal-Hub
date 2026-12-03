@@ -662,8 +662,15 @@ const LogCard = ({ nodeBase }: { nodeBase: string }) => {
   const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
   const read = async () => {
     setCopied('idle');
-    const result = await run('log', `/admin/logs?limit=${LOG_LINES}&tail=true`);
-    if (result.status === 'done') setText(result.answer);
+    // Core answers nothing to tail=true for a log shorter than the limit (a
+    // new node, or just after the log rolled over). Newest first works for a
+    // log of any length; the lines are put back in order here.
+    const result = await run(
+      'log',
+      `/admin/logs?limit=${LOG_LINES}&reverse=true`
+    );
+    if (result.status === 'done')
+      setText(result.answer.split('\n').reverse().join('\n'));
   };
   const copy = async () => {
     try {

@@ -73,14 +73,14 @@ The pure parts are in `nodeOverview.ts`: peer summaries, version comparison, syn
 
 Only for your own node.
 
-| Card               | Does                                                                                                                     | Node endpoints                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| Restart            | Restarts the node (asks first)                                                                                           | `/admin/restart`                   |
-| Stop               | Stops the node (asks first). Once the node on this PC stops answering: "Start Core" (Core setup's own start)             | `/admin/stop`, `/admin/uptime`     |
-| Bootstrap          | Replaces the node's chain with a fresh copy (asks first)                                                                 | `/admin/bootstrap`                 |
-| API key            | Whether Hub's key works for this node, checked when the section opens                                                    | `/admin/apikey/test`               |
-| Status for support | Copies a short summary for a help chat: versions, height, sync, peers, minting, memory. No addresses, names, IPs or keys | `/admin/info`, `/admin/systeminfo` |
-| Node log           | The newest 200 lines, on request; Refresh and Copy. The log can hold IP addresses and names, and the card says so        | `/admin/logs?limit=200&tail=true`  |
+| Card               | Does                                                                                                                     | Node endpoints                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Restart            | Restarts the node (asks first)                                                                                           | `/admin/restart`                     |
+| Stop               | Stops the node (asks first). Once the node on this PC stops answering: "Start Core" (Core setup's own start)             | `/admin/stop`, `/admin/uptime`       |
+| Bootstrap          | Replaces the node's chain with a fresh copy (asks first)                                                                 | `/admin/bootstrap`                   |
+| API key            | Whether Hub's key works for this node, checked when the section opens                                                    | `/admin/apikey/test`                 |
+| Status for support | Copies a short summary for a help chat: versions, height, sync, peers, minting, memory. No addresses, names, IPs or keys | `/admin/info`, `/admin/systeminfo`   |
+| Node log           | The newest 200 lines, on request; Refresh and Copy. The log can hold IP addresses and names, and the card says so        | `/admin/logs?limit=200&reverse=true` |
 
 - "Start Core" shows only once the node stopped answering, and only when Core's process on this PC is gone and Core is where Hub installs it (`isCoreRunningOnSystem`, `isCoreInstalledOnSystem`, every 10 seconds while it's down): a start while Core still runs does nothing. While its process still runs, wherever it runs from, the card says so instead.
 - When Core's process is gone and Core isn't where Hub looks (`~/qortal`, or the folder chosen in Core setup), the card says so and offers Core setup's own folder picker (`pickQortalDirectory`). It keeps the folder only when Core is in it; Hub then looks again at once.
