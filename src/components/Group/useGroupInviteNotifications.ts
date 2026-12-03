@@ -20,6 +20,7 @@ import {
   parseMemberGroupIds,
   parseOpenGroupInvites,
   readSeenGroupInvites,
+  toldOpenInvites,
   writeSeenGroupInvites,
   type SeenGroupInvites,
 } from '../../utils/groupInviteNotifications';
@@ -85,7 +86,10 @@ function noticeMessages(notice: InviteNotice): Record<string, string> {
  *   Hub's invites, where it is taken up). An invite that needs the group's
  *   approval shows once approved; one that ran out shows nothing. On the
  *   account's first read on this device its open invites go in the bell
- *   without a pop-up: they still wait to be taken up.
+ *   without a pop-up: they still wait to be taken up. The bell keeps its
+ *   entries only while Hub runs, so after a restart (or the next sign-in)
+ *   the open invites already told about go back in it once, without a
+ *   pop-up and dated when they were first told.
  * - its groups: where the account had asked to join, an admin's invite makes
  *   it a member at once and leaves no open invite. A group it newly shows in
  *   says "X accepted your request to join G" (a click opens the group) when
@@ -109,12 +113,18 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
     let inFlight = false;
     let pollAgain = false;
     let lastPollAt = 0;
+    // The open invites already told about are put back in the bell once.
+    let restored = false;
     const alive = () =>
       !disposed &&
       addressRef.current === address &&
       isNotificationSessionCurrent(session);
 
-    const present = async (notice: InviteNotice, popUp: boolean) => {
+    const present = async (
+      notice: InviteNotice,
+      popUp: boolean,
+      toldAt?: number
+    ) => {
       const [deliveryMethod, globalSettings] = await Promise.all([
         getNotificationDeliveryMethod().catch(() => 'native' as const),
         getGlobalNotificationSettings().catch(() => null),
@@ -122,6 +132,9 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       if (!alive()) return;
       const notificationId = inviteNotificationId(notice.groupId);
       const now = Date.now();
+      // An invite put back after a restart keeps the time it was first told,
+      // so it is unread only if the bell wasn't opened since.
+      const created = toldAt ?? now;
       const flag =
         notice.kind === 'invite'
           ? { qChatGroupInvite: true }
@@ -137,9 +150,9 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
             notificationId,
             image: LogoSelected,
             message: noticeMessages(notice),
-            timestamp: now,
+            timestamp: created,
             data: {
-              created: now,
+              created,
               groupId: notice.groupId,
               groupName: notice.groupName,
               identifier: notificationId,
@@ -194,14 +207,15 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
       kind: InviteKind,
       groupId: number,
       inviter: string,
-      popUp = true
+      popUp = true,
+      toldAt?: number
     ) => {
       const [groupName, name] = await Promise.all([
         groupNameFromCore(groupId),
         displayName(inviter),
       ]);
       if (!alive()) return;
-      await present({ kind, groupId, groupName, name }, popUp);
+      await present({ kind, groupId, groupName, name }, popUp, toldAt);
     };
 
     /**
@@ -271,24 +285,58 @@ export function useGroupInviteNotifications(myAddress: string | undefined) {
           // Not read yet on this device: stays so until it is, also when
           // this read is cut short by a sign-out while invites are told.
           groups: before?.groups ?? null,
+          told: before?.told ?? {},
         };
 
         if (invites) {
           // Recorded one by one once told about, so a sign-out or switch
           // midway leaves the rest for the next sign-in. The first read on a
           // device puts the open invites in the bell without a pop-up.
-          for (const invite of freshOpenInvites(before, invites)) {
+          const fresh = freshOpenInvites(before, invites);
+          for (const invite of fresh) {
+            const key = openInviteKey(invite);
+            const toldAt = Date.now();
             await tell('invite', invite.groupId, invite.inviter, !!before);
             if (!alive()) return;
             next = {
               ...next,
-              invites: [...next.invites, openInviteKey(invite)],
+              invites: [...next.invites, key],
+              told: { ...next.told, [key]: toldAt },
             };
             record(next);
           }
+          // The bell starts empty when Hub starts: the open invites told
+          // about before go back in it, once, without a pop-up. An invite
+          // an older Hub recorded without its time is dated now.
+          if (!restored) {
+            restored = true;
+            const freshGroups = new Set(fresh.map(({ groupId }) => groupId));
+            for (const invite of toldOpenInvites(before, invites)) {
+              if (freshGroups.has(invite.groupId)) continue;
+              const key = openInviteKey(invite);
+              const toldAt = next.told?.[key] ?? Date.now();
+              await tell(
+                'invite',
+                invite.groupId,
+                invite.inviter,
+                false,
+                toldAt
+              );
+              if (!alive()) return;
+              if (next.told?.[key] !== toldAt) {
+                next = { ...next, told: { ...next.told, [key]: toldAt } };
+                record(next);
+              }
+            }
+          }
           // Only what is open now is kept: one taken up, cancelled or run
           // out drops out, and a new invite later is news again.
-          next = { ...next, invites: invites.map(openInviteKey) };
+          const openKeys = invites.map(openInviteKey);
+          const told: Record<string, number> = {};
+          for (const key of openKeys) {
+            if (next.told?.[key] != null) told[key] = next.told[key];
+          }
+          next = { ...next, invites: openKeys, told };
           record(next);
         }
 
