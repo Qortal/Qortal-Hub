@@ -876,6 +876,33 @@
     "update_group_key": "更新群组密钥",
     "update_group_key_fee": "更新群组密钥（{{fee}} QORT）"
   },
+  "key_update": {
+    "added_admins": "新管理员",
+    "added_members": "已添加",
+    "key_number": "密钥 {{number}}",
+    "reason": {
+      "admins_added": "新管理员现在可以阅读仅限管理员的消息。",
+      "admins_removed": "前管理员无法阅读新的仅限管理员消息。",
+      "first_key_admin": "现在可以发送仅限管理员的消息。",
+      "first_key_group": "此群组中的消息现已端到端加密。",
+      "members_joined": "新成员现在可以阅读聊天。",
+      "members_left": "已离开的人无法阅读新消息。",
+      "not_current": "最新的密钥由一位已不再是管理员的人创建。",
+      "refresh": "为新消息准备的新密钥。"
+    },
+    "removed_admins": "不再在管理员密钥中",
+    "removed_members": "已移除",
+    "title_first_admin": "{{name}}创建了管理员密钥",
+    "title_first_group": "{{name}}创建了群组密钥",
+    "title_updated_admin": "{{name}}更新了管理员密钥",
+    "title_updated_group": "{{name}}更新了群组密钥",
+    "why": {
+      "banned": "已封禁",
+      "demoted": "不再是管理员",
+      "kicked": "被管理员移除",
+      "left": "已离开群组"
+    }
+  },
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
   "last_message_from": "{{sender}} • {{date}}",

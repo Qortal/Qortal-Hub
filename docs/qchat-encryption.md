@@ -1056,6 +1056,25 @@ How a Hub sends Reticulum Q-Chat events in a private group
   members' Hubs send nothing for this, so members on 3.0.x or GO are named
   too. It follows the group's "Join and group key requests" setting, and
   nothing is checked while a key notice holds the prompt back.
+- **A note in general for each key update** (`groupKeyUpdateNotice.ts`,
+  `useGroupKeyUpdateNoticeSender.ts`, `GroupKeyUpdateNotice.tsx`): after an
+  admin's Hub publishes a group key or admin key, it keeps a note (per account
+  on this PC, for a day) and the group's chat posts it in general as a
+  message, once this Hub seals with the new group key (an admin key's note
+  goes with the group key held; a send that would wait isn't tried). It says
+  who updated which key and its number, why (the first key, members joined
+  or left, admins added or removed, the newest key was a former admin's, or
+  a new key with the same people), who the new key added and who it left out
+  compared with the key it replaced (by name or address, with pictures), and
+  why each one is out: left the group, removed by an admin (a kick for the
+  group since the key it replaced), banned (the group's ban list), or no
+  longer an admin (still a member). With a key file that listed no one, the
+  members who joined after it count as added. Everyone in the group sees
+  both keys' notes. Updated Hubs draw it as the group's, in orange, in the
+  reader's language, only when its sender is an admin of the group and named
+  itself as the updater; elsewhere, and on 3.0.x and GO, its English text
+  shows as the sender's message (not translated, as the automatic welcome).
+  A note found among the loaded messages isn't posted again.
 - **Find groups** calls a private group "end-to-end encrypted" only when the
   signed-in account is in it and this PC knows it encrypts, and (like the
   chat header) only with the send switch on; every other private group is

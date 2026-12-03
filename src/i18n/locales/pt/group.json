@@ -876,6 +876,33 @@
     "update_group_key": "atualizar a chave do grupo",
     "update_group_key_fee": "atualizar a chave do grupo ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "novos administradores",
+    "added_members": "adicionados",
+    "key_number": "chave {{number}}",
+    "reason": {
+      "admins_added": "Os novos administradores já podem ler as mensagens só para administradores.",
+      "admins_removed": "Os ex-administradores não podem ler as novas mensagens só para administradores.",
+      "first_key_admin": "Já é possível enviar mensagens só para administradores.",
+      "first_key_group": "As mensagens deste grupo agora são criptografadas de ponta a ponta.",
+      "members_joined": "Os novos membros já podem ler o chat.",
+      "members_left": "Quem não está mais no grupo não pode ler as novas mensagens.",
+      "not_current": "A chave mais recente foi criada por alguém que não é mais administrador.",
+      "refresh": "Uma chave nova para as novas mensagens."
+    },
+    "removed_admins": "não estão mais na chave dos administradores",
+    "removed_members": "removidos",
+    "title_first_admin": "{{name}} criou a chave dos administradores",
+    "title_first_group": "{{name}} criou a chave do grupo",
+    "title_updated_admin": "{{name}} atualizou a chave dos administradores",
+    "title_updated_group": "{{name}} atualizou a chave do grupo",
+    "why": {
+      "banned": "banido",
+      "demoted": "não é mais administrador",
+      "kicked": "removido por um administrador",
+      "left": "saiu do grupo"
+    }
+  },
   "last_message": "última mensagem",
   "last_message_date": "última mensagem: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

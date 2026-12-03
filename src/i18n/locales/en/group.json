@@ -884,6 +884,33 @@
     "update_group_key": "update the group key",
     "update_group_key_fee": "update the group key ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "new admins",
+    "added_members": "added",
+    "key_number": "key {{number}}",
+    "reason": {
+      "admins_added": "New admins can now read admins only messages.",
+      "admins_removed": "Former admins can't read new admins only messages.",
+      "first_key_admin": "Admins only messages can now be sent.",
+      "first_key_group": "Messages in this group are now end-to-end encrypted.",
+      "members_joined": "New members can now read the chat.",
+      "members_left": "Members who are out can't read new messages.",
+      "not_current": "The newest key was made by someone who is no longer an admin.",
+      "refresh": "A new key for new messages."
+    },
+    "removed_admins": "no longer in the admin key",
+    "removed_members": "removed",
+    "title_first_admin": "{{name}} made the admin key",
+    "title_first_group": "{{name}} made the group key",
+    "title_updated_admin": "{{name}} updated the admin key",
+    "title_updated_group": "{{name}} updated the group key",
+    "why": {
+      "banned": "banned",
+      "demoted": "no longer an admin",
+      "kicked": "removed by an admin",
+      "left": "left the group"
+    }
+  },
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

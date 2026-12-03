@@ -1754,6 +1754,11 @@ export const ChatList = ({
     processedRows.forEach((row, index) => {
       const key = String(getMessageKey(messages[index], index));
       const message = row.message;
+      // A key update note is drawn as one only once its sender's role is
+      // known (MessageItem); its row is measured again when that changes.
+      const keyUpdate =
+        (message?.qchatSystem || message?.decryptedData?.qchatSystem)?.type ===
+        'group-key-update';
       const welcome =
         message?.qchatSystem?.type === 'group-welcome'
           ? message.qchatSystem
@@ -1779,6 +1784,12 @@ export const ChatList = ({
               welcome.joinedAddress,
               welcome.groupId,
               welcome.joinedAt,
+            ]
+          : null,
+        keyUpdate
+          ? [
+              reticulumMemberRolesReady,
+              reticulumMemberRolesByAddress?.[message?.sender] ?? null,
             ]
           : null,
       ]);
@@ -1821,6 +1832,7 @@ export const ChatList = ({
     processedRows,
     reticulumChatEnabled,
     reticulumMemberJoinedByAddress,
+    reticulumMemberRolesByAddress,
     reticulumMemberRolesReady,
     rowVirtualizer,
     tempMessages,

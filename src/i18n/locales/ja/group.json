@@ -876,6 +876,33 @@
     "update_group_key": "グループの鍵を更新",
     "update_group_key_fee": "グループの鍵を更新（{{fee}} QORT）"
   },
+  "key_update": {
+    "added_admins": "新しい管理者",
+    "added_members": "追加",
+    "key_number": "鍵 {{number}}",
+    "reason": {
+      "admins_added": "新しい管理者が管理者限定のメッセージを読めるようになりました。",
+      "admins_removed": "元管理者は新しい管理者限定のメッセージを読めません。",
+      "first_key_admin": "管理者限定のメッセージを送れるようになりました。",
+      "first_key_group": "このグループのメッセージはエンドツーエンドで暗号化されるようになりました。",
+      "members_joined": "新しいメンバーがチャットを読めるようになりました。",
+      "members_left": "グループを離れた人は新しいメッセージを読めません。",
+      "not_current": "最新の鍵は、もう管理者ではない人が作成したものでした。",
+      "refresh": "新しいメッセージ用の新しい鍵です。"
+    },
+    "removed_admins": "管理者鍵から外れた人",
+    "removed_members": "削除",
+    "title_first_admin": "{{name}}さんが管理者鍵を作成しました",
+    "title_first_group": "{{name}}さんがグループ鍵を作成しました",
+    "title_updated_admin": "{{name}}さんが管理者鍵を更新しました",
+    "title_updated_group": "{{name}}さんがグループ鍵を更新しました",
+    "why": {
+      "banned": "追放",
+      "demoted": "管理者ではなくなりました",
+      "kicked": "管理者により削除",
+      "left": "グループを退出"
+    }
+  },
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",

@@ -7,6 +7,7 @@ import {
 import { getSaveWallet } from '../../background/background.ts';
 import { executeEvent } from '../../utils/events';
 import { GROUP_KEY_PUBLISHED_EVENT } from './groupKeyEvents';
+import { queueGroupKeyUpdateNotice } from './groupKeyUpdateNotice';
 import { dropQappGroupKeys } from '../../qortal/qappGroupKeys';
 import { sendGroupKeyNotice } from '../../lib/reticulum/e2eKeysBridge';
 import type { GroupKeyScope, GroupKeyUnionEntry } from './groupKeyUnion';
@@ -428,6 +429,28 @@ function rememberAdminRemoval(
 }
 
 /**
+ * Whether, as this account's key loader last loaded it, the list's newest key
+ * was held only in a file no current admin publishes (chat's sending key
+ * withheld): the new key's note says so.
+ */
+function keyWithheldBeforePublish(
+  account: string,
+  groupId: number,
+  scope: GroupKeyScope
+): boolean {
+  try {
+    const states = getDefaultStore().get(groupE2eKeyStatesAtom);
+    return (
+      states.account === account &&
+      states.states[String(groupId)]?.[scope]?.sendingKeyWithheld ===
+        'newest_key_not_current'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Publishes a new key for the group (`g`) or its admins (`a`) on the merged
  * list read now, then sends the key notice. One at a time per account, group
  * and list, and not again until the list read holds this account's last key
@@ -593,6 +616,29 @@ async function publishOnce(
       kind: first ? 'f' : 'n',
     }).catch(() => ({ ok: false, error: 'ipc_failed' }));
     const { groupKey: _groupKey, ...transaction } = response;
+    // The note the group's chat posts once the key is held: who it added and
+    // left out (groupKeyUpdateNotice.ts).
+    queueGroupKeyUpdateNotice({
+      account,
+      groupId,
+      scope,
+      keyNumber: groupKey.keyNumber,
+      first,
+      recipients: Array.isArray(groupKey.recipients)
+        ? groupKey.recipients.filter(
+            (address: unknown): address is string =>
+              typeof address === 'string' && address.length > 0
+          )
+        : [],
+      previousRecipients:
+        !first && union?.recipients?.length ? [...union.recipients] : null,
+      previousPublishedAt:
+        !first && typeof union?.newestPublishedAt === 'number'
+          ? union.newestPublishedAt
+          : null,
+      notCurrent: keyWithheldBeforePublish(account, groupId, scope),
+      at: Date.now(),
+    });
     executeEvent(GROUP_KEY_PUBLISHED_EVENT, {
       account,
       groupId,

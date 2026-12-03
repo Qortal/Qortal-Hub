@@ -891,6 +891,33 @@
     "update_group_key": "تحديث مفتاح المجموعة",
     "update_group_key_fee": "تحديث مفتاح المجموعة ({{fee}} QORT)"
   },
+  "key_update": {
+    "added_admins": "أدمنز جداد",
+    "added_members": "اتضافوا",
+    "key_number": "مفتاح {{number}}",
+    "reason": {
+      "admins_added": "الأدمنز الجداد يقدروا دلوقتي يقروا رسايل الأدمنز بس.",
+      "admins_removed": "الأدمنز القدام مش هيقدروا يقروا رسايل الأدمنز الجديدة.",
+      "first_key_admin": "دلوقتي تقدر تبعت رسايل للأدمنز بس.",
+      "first_key_group": "الرسايل في الجروب ده بقت مشفرة من الطرف للطرف.",
+      "members_joined": "الأعضاء الجداد يقدروا دلوقتي يقروا الشات.",
+      "members_left": "اللي خرجوا مش هيقدروا يقروا الرسايل الجديدة.",
+      "not_current": "أحدث مفتاح عمله حد مبقاش أدمن.",
+      "refresh": "مفتاح جديد للرسايل الجديدة."
+    },
+    "removed_admins": "مبقوش في مفتاح الأدمنز",
+    "removed_members": "اتشالوا",
+    "title_first_admin": "{{name}} عمل مفتاح الأدمنز",
+    "title_first_group": "{{name}} عمل مفتاح الجروب",
+    "title_updated_admin": "{{name}} حدّث مفتاح الأدمنز",
+    "title_updated_group": "{{name}} حدّث مفتاح الجروب",
+    "why": {
+      "banned": "محظور",
+      "demoted": "مبقاش أدمن",
+      "kicked": "أدمن شاله",
+      "left": "خرج من الجروب"
+    }
+  },
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
   "last_message_from": "{{sender}} • {{date}}",
