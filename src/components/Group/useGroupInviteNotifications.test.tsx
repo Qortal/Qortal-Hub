@@ -502,6 +502,46 @@ describe('the account changing', () => {
   });
 });
 
+describe('a first read cut short', () => {
+  it('keeps the groups unread, so old groups never come up as accepted later', async () => {
+    // First sign-in on this Hub: two open invites, and the account is
+    // already in group 3 (an invite accepted its request long ago).
+    openInvites = [
+      { groupId: 5, inviter: ADMIN },
+      { groupId: 6, inviter: SECOND_ADMIN },
+    ];
+    acceptedInto(3, 900);
+    let calls = 0;
+    getGlobalNotificationSettings.mockImplementation(() => {
+      calls += 1;
+      // The second invite's entry waits: the account signs out meanwhile.
+      return calls === 1
+        ? Promise.resolve({ pushLevel: 'mentions' })
+        : new Promise(() => undefined);
+    });
+    const { rerender } = renderHook(
+      ({ address }) => useGroupInviteNotifications(address),
+      { initialProps: { address: ME } }
+    );
+    await flush();
+    rerender({ address: OTHER });
+    await flush();
+    expect(seenNow()).toEqual({ invites: [expect.any(String)], groups: null });
+
+    // Signed in again: group 3 is recorded, not told about.
+    getGlobalNotificationSettings.mockImplementation(async () => ({
+      pushLevel: 'mentions',
+    }));
+    getDefaultStore().set(notificationsAtomHolder.atom, []);
+    rerender({ address: ME });
+    await flush();
+    expect(bellTexts()).not.toContain(
+      'group:access_requests.accepted_your_request|Group-Admin|Group 3'
+    );
+    expect(seenNow().groups).toEqual([3]);
+  });
+});
+
 describe('when Core is read', () => {
   it('reads again when Hub comes to the front, at most every 30 seconds', async () => {
     renderHook(() => useGroupInviteNotifications(ME));
