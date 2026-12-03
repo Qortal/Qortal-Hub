@@ -33,6 +33,7 @@ import {
 } from '../../qdn/encryption/group-encryption';
 import { ChatList } from './ChatList';
 import { AdminSpaceInner } from './AdminSpaceInner';
+import { PublicGroupKeysGate } from './PublicGroupKeysGate';
 import { useAdminPopoverDismiss } from './useAdminPopoverDismiss';
 import Tiptap, { type MentionSuggestionItem } from './TipTap';
 import { SpellCheckContextMenu } from './SpellCheckContextMenu';
@@ -13075,13 +13076,19 @@ export const ChatGroup = ({
           }}
         >
           {isReticulumChannelAdmin ? (
-            <AdminSpaceInner
+            <PublicGroupKeysGate
               key={selectedGroup}
-              adminsWithNames={adminsWithNames}
               compact
-              isOwner={isGroupOwner}
-              selectedGroup={selectedGroup}
-            />
+              isPrivate={isPrivate}
+            >
+              <AdminSpaceInner
+                key={selectedGroup}
+                adminsWithNames={adminsWithNames}
+                compact
+                isOwner={isGroupOwner}
+                selectedGroup={selectedGroup}
+              />
+            </PublicGroupKeysGate>
           ) : (
             <Typography
               sx={{
