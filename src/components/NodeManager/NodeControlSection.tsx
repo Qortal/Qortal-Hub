@@ -26,9 +26,17 @@ import {
   useLastShown,
   useNodeActions,
 } from './NodeActionParts';
+import { NodeInUseCard } from './NodeSwitch';
 import { CardText, OverviewCard } from './OverviewParts';
 import { quietButtonSx, textButtonSx } from './nodeManagerLook';
-import { formatBytes, formatCount, formatDuration } from './nodeOverview';
+import {
+  formatBytes,
+  formatCount,
+  formatDuration,
+  statusFromNode,
+  syncStateOf,
+  type NodeStatus,
+} from './nodeOverview';
 import {
   getNodeJson,
   getNodeText,
@@ -37,15 +45,6 @@ import {
   type AdminInfo,
   type SystemInfo,
 } from './useNodeOverviewData';
-
-type NodeStatus = {
-  height?: number;
-  isMintingPossible?: boolean;
-  isSynchronizing?: boolean;
-  numberOfConnections?: number;
-  numberOfDataConnections?: number;
-  syncPercent?: number;
-};
 
 /** How many of the newest log lines the window shows (Core allows 500). */
 export const LOG_LINES = 200;
@@ -479,7 +478,12 @@ export const NodeControlSection = ({
         )}
       </OverviewCard>
 
-      <SupportStatusCard nodeBase={nodeBase} status={status} />
+      <SupportStatusCard
+        nodeBase={nodeBase}
+        status={statusFromNode(status, nodeBase)}
+      />
+
+      <NodeInUseCard />
 
       <LogCard nodeBase={nodeBase} />
 
@@ -510,7 +514,8 @@ const SupportStatusCard = ({
   status,
 }: {
   nodeBase: string;
-  status: NodeStatus;
+  /** Only Hub's status for this node (see statusFromNode); null without one. */
+  status: NodeStatus | null;
 }) => {
   const { i18n, t } = useTranslation(['node', 'core']);
   const language = i18n.language;
@@ -550,16 +555,13 @@ const SupportStatusCard = ({
       : t('node:manager.node_kind.custom_short');
     // Without Hub's status for the node (its websocket closed, say), the
     // sync state isn't known.
+    const sync = syncStateOf(status);
     const synced =
-      typeof status.isSynchronizing !== 'boolean'
-        ? null
-        : status.isSynchronizing &&
-            !(
-              typeof status.syncPercent === 'number' &&
-              status.syncPercent >= 100
-            )
+      sync === 'unavailable'
+        ? t('node:manager.status.unavailable')
+        : sync === 'syncing'
           ? t('node:manager.sync.syncing', {
-              percent: status.syncPercent ?? 0,
+              percent: status?.syncPercent ?? 0,
             })
           : t('node:manager.sync.synced', capitalize);
     const lines = [
@@ -572,24 +574,30 @@ const SupportStatusCard = ({
           : dash
       }`,
       `${t('node:manager.sync.height', capitalize)}: ${
-        typeof status.height === 'number'
+        typeof status?.height === 'number'
           ? formatCount(status.height, language)
           : dash
-      }${synced ? ` (${synced})` : ''}`,
+      } (${synced})`,
       t('node:manager.status.peers', {
         peers:
-          typeof status.numberOfConnections === 'number'
+          typeof status?.numberOfConnections === 'number'
             ? formatCount(status.numberOfConnections, language)
             : dash,
       }),
       `${t('node:manager.data_peers.title')}: ${
-        typeof status.numberOfDataConnections === 'number'
+        typeof status?.numberOfDataConnections === 'number'
           ? formatCount(status.numberOfDataConnections, language)
           : dash
       }`,
-      `${t('node:manager.minting.title', capitalize)}: ${t(
-        status.isMintingPossible ? 'core:core.minting' : 'core:core.not_minting'
-      )}`,
+      `${t('node:manager.minting.title', capitalize)}: ${
+        status
+          ? t(
+              status.isMintingPossible
+                ? 'core:core.minting'
+                : 'core:core.not_minting'
+            )
+          : dash
+      }`,
       `${t('node:manager.node.memory', capitalize)}: ${
         typeof system?.memoryInUse === 'number' &&
         typeof system?.maxMemory === 'number'
@@ -657,8 +665,15 @@ const LogCard = ({ nodeBase }: { nodeBase: string }) => {
   const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
   const read = async () => {
     setCopied('idle');
-    const result = await run('log', `/admin/logs?limit=${LOG_LINES}&tail=true`);
-    if (result.status === 'done') setText(result.answer);
+    // Core answers nothing to tail=true for a log shorter than the limit (a
+    // new node, or just after the log rolled over). Newest first works for a
+    // log of any length; the lines are put back in order here.
+    const result = await run(
+      'log',
+      `/admin/logs?limit=${LOG_LINES}&reverse=true`
+    );
+    if (result.status === 'done')
+      setText(result.answer.split('\n').reverse().join('\n'));
   };
   const copy = async () => {
     try {
