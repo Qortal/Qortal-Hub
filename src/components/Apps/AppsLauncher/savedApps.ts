@@ -1078,10 +1078,11 @@ export const heldPrivatePins = (
 /**
  * The bookmarks of an older copy with `base`'s private apps' bookmarks: the
  * older fields never hold them (`olderFieldsOf`), so they say nothing about
- * them. One goes when that copy no longer has its folder (removing a folder
- * puts its apps in the row), or no longer pins its app where `base` did
+ * them. One goes when that copy no longer pins its app where `base` did
  * (that client showed the app in the row, and unpinned it there). With
  * `pins` null the pin list is not known, and the app is taken as pinned.
+ * One whose folder that copy no longer has goes to the row, as removing a
+ * folder here leaves it: that client never showed it in the folder.
  */
 export const withPrivateBookmarksKept = (
   data: { folders: AppBookmarkFolder[]; bookmarks: AppBookmark[] },
@@ -1100,14 +1101,16 @@ export const withPrivateBookmarksKept = (
   const keys = new Set(
     data.bookmarks.map((bookmark) => getBookmarkKey(bookmark))
   );
-  const kept = derived.data.bookmarks.filter((bookmark) => {
-    if (!isPrivateAppBookmark(bookmark)) return false;
+  const kept = derived.data.bookmarks.flatMap((bookmark) => {
+    if (!isPrivateAppBookmark(bookmark)) return [];
     if (ids.has(bookmark.id) || keys.has(getBookmarkKey(bookmark))) {
-      return false;
+      return [];
     }
-    if (bookmark.folderId && !folderIds.has(bookmark.folderId)) return false;
     const app = privateAppKeyOfBookmark(bookmark);
-    return !pinnedNow || !pinnedBefore.has(app) || pinnedNow.has(app);
+    if (pinnedNow && pinnedBefore.has(app) && !pinnedNow.has(app)) return [];
+    return bookmark.folderId && !folderIds.has(bookmark.folderId)
+      ? [{ ...bookmark, folderId: null }]
+      : [bookmark];
   });
   return kept.length
     ? { ...data, bookmarks: [...data.bookmarks, ...kept] }

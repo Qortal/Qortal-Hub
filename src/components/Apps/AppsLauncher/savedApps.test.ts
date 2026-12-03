@@ -870,7 +870,7 @@ describe('a private app in a folder', () => {
     ]);
   });
 
-  it('goes with its folder when such a copy removed the folder', () => {
+  it('goes to the row with its pin when such a copy removed the folder', () => {
     const base = savedFrom(launcherWithPrivateApp());
     const go = olderFieldsOf(base);
     // Removing the folder put the page it held in the row.
@@ -883,13 +883,46 @@ describe('a private app in a folder', () => {
 
     const result = changesFromOlderFields(base, readOlderFields(go), 500);
 
-    expect(result.changed.bookmarks.get(TOOL_KEY)).toEqual({
-      k: TOOL_KEY,
-      removed: true,
-      at: 500,
-    });
-    // The app itself stays pinned, now in the row.
+    const shown = deriveLauncher(result.apps);
+    expect(shown.data.bookmarks.filter((entry) => !!entry.privateApp)).toEqual([
+      expect.objectContaining({ id: 'p1', folderId: null }),
+    ]);
+    expect(result.changed.bookmarks.get(TOOL_KEY)).toMatchObject({ at: 500 });
+    // The app itself stays pinned, now in the row, and shows once.
     expect(pinNames(result.apps)).toContain('tool-1');
+    const row = buildLauncherItems(
+      buildLauncherPins(shown.pins, []),
+      { ...shown.data, updatedAt: 0 },
+      { order: shown.order, openFolders: [] }
+    );
+    expect(row).toHaveLength(3);
+  });
+
+  it('stays, in the row, when such a copy removed the folder of an unpinned private app', () => {
+    // Its app was unpinned, or it was bookmarked into the folder from its
+    // tab: to that client the folder looked empty.
+    const base = savedFrom(
+      stores(
+        [app('Q-Mail')],
+        [folder('f1', 'Tools')],
+        [privateBookmark('p1', 'tool-1', 'f1')],
+        ['APP-Q-Mail', 'folder:f1']
+      )
+    );
+    const go = olderFieldsOf(base);
+    go.appBookmarks.folders = [];
+    go.launcherOrder = go.launcherOrder.filter((key) => key !== 'folder:f1');
+
+    const result = changesFromOlderFields(base, readOlderFields(go), 500);
+
+    expect(
+      deriveLauncher(result.apps).data.bookmarks.filter(
+        (entry) => !!entry.privateApp
+      )
+    ).toEqual([expect.objectContaining({ id: 'p1', folderId: null })]);
+    expect(result.changed.bookmarks.get(TOOL_KEY)).not.toHaveProperty(
+      'removed'
+    );
   });
 });
 

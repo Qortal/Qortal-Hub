@@ -109,8 +109,9 @@ one fee.
   made as those older Hubs and GO make them, without these bookmarks: they
   would open one as a page, and they show the app in the row, where the pin
   list has it. A copy one of them saved says nothing about these bookmarks:
-  each stays, unless that copy no longer has its folder (removing a folder
-  puts its apps in the row) or no longer pins its app.
+  each stays, unless that copy no longer pins its app. If that copy no longer
+  has its folder, it goes to the row, as removing a folder here leaves it:
+  that client never showed it in the folder.
 - A device's first sign-in takes them in as QDN's copy has them, though #374's
   rules fill the bookmarks from `appBookmarks`.
 - In the bookmarks store such a bookmark has the resource as `service`,
