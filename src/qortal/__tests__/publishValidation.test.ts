@@ -100,6 +100,7 @@ import {
 } from '../../background/background';
 import {
   chooseName,
+  NAME_OWNER_TTL_MS,
   nameForApp,
   rememberAccountNames,
   resetChosenNameMemory,
@@ -332,7 +333,16 @@ describe('the name a Q-App publish goes under when it names none', () => {
   it('is the name chosen since once the name its tab was given was sold', async () => {
     await tabGivenSecondThenThirdChosen();
     owners.Second = BUYER;
-    expect(await nameOfGrantedPublish()).toEqual(['Third']);
+    // Core's answer that the account owned it is kept for a while.
+    const now = Date.now();
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(now + NAME_OWNER_TTL_MS + 1000);
+    try {
+      expect(await nameOfGrantedPublish()).toEqual(['Third']);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('is the chosen name for a tab never given one', async () => {
