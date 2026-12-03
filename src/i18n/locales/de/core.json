@@ -2113,6 +2113,8 @@
   "widgets": {
     "add_to_home": "zur Startseite hinzufügen",
     "added_to_home": "{{title}} ist jetzt auf der Startseite.",
+    "link_failed": "Ihr Knoten hat nicht geantwortet, daher kann die Seite dieses Widgets noch nicht angezeigt werden.",
+    "link_loading": "Dieses Widget wird gesucht…",
     "on_home": "auf der Startseite",
     "qdn_resource": "QDN-Ressource",
     "remove_from_home": "von der Startseite entfernen",

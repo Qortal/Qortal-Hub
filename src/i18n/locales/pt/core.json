@@ -2113,6 +2113,8 @@
   "widgets": {
     "add_to_home": "adicionar ao Início",
     "added_to_home": "{{title}} está agora no Início.",
+    "link_failed": "seu nó não respondeu, então a página deste widget ainda não pode ser exibida.",
+    "link_loading": "procurando este widget…",
     "on_home": "no Início",
     "qdn_resource": "recurso QDN",
     "remove_from_home": "remover do Início",
