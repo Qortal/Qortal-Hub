@@ -82,7 +82,11 @@ import {
   USER_DECLINED_REQUEST_CODE,
 } from './qortal-request-errors.ts';
 import { refuseWhileHubLocked } from './hubLocked';
-import { confirmedChosenName, noteNameGivenToTab } from '../utils/chosenName';
+import {
+  confirmedChosenName,
+  nameForNamelessPublish,
+  noteNameGivenToTab,
+} from '../utils/chosenName';
 import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
 import { openQortalLink } from '../utils/qortalLink/openQortalLink';
 import {
@@ -699,14 +703,16 @@ export const getWhichUI = async () => {
 };
 
 /**
- * The name a Q-App's publish goes under when it names none: the name chosen
- * in the account panel while Core confirms the account owns it, or else the
- * account's primary name.
+ * The name a Q-App's publish goes under when it names none: the name its tab
+ * was given, else the name chosen in the account panel, while Core confirms
+ * the account owns it; or else the account's primary name.
  */
-const nameToPublishUnder = async (): Promise<string> => {
+const nameToPublishUnder = async (
+  tabId: string | number | null | undefined
+): Promise<string> => {
   const wallet = await getSaveWallet();
   return (
-    (await confirmedChosenName(wallet?.address0, getNameOwner)) ||
+    (await nameForNamelessPublish(wallet?.address0, tabId, getNameOwner)) ||
     (await getNameInfo())
   );
 };
@@ -2052,7 +2058,8 @@ export const publishQDNResource = async (
   // Use "default" if user hasn't specified an identifier
   const service = data.service;
   const { appFee, hasAppFee } = readAppFee(data);
-  const registeredName = data?.name || (await nameToPublishUnder());
+  const registeredName =
+    data?.name || (await nameToPublishUnder(appInfo?.tabId));
   const name = registeredName;
   if (!name) {
     throw new Error(
@@ -2481,7 +2488,7 @@ export const publishMultipleQDNResources = async (
   }
 
   const fee = await getFee('ARBITRARY');
-  const registeredName = await nameToPublishUnder();
+  const registeredName = await nameToPublishUnder(appInfo?.tabId);
 
   const name = registeredName;
 
@@ -8563,7 +8570,7 @@ export const multiPaymentWithPrivateData = async (
         }
 
         if (!name) {
-          const getName = await nameToPublishUnder();
+          const getName = await nameToPublishUnder(appInfo?.tabId);
           if (!getName)
             throw new Error(
               i18n.t('question:message.error.registered_name', {
@@ -8621,7 +8628,7 @@ export const multiPaymentWithPrivateData = async (
       }
 
       if (!name) {
-        const getName = await nameToPublishUnder();
+        const getName = await nameToPublishUnder(appInfo?.tabId);
         if (!getName)
           throw new Error(
             i18n.t('question:message.error.registered_name', {

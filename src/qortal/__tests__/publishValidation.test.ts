@@ -100,6 +100,7 @@ import {
 } from '../../background/background';
 import {
   chooseName,
+  nameForApp,
   rememberAccountNames,
   resetChosenNameMemory,
 } from '../../utils/chosenName';
@@ -281,6 +282,64 @@ describe('the name a Q-App publish goes under when it names none', () => {
         ([args]) => (args as { registeredName: string }).registeredName
       );
   };
+
+  /** The app in APP's tab signed in while 'Second' was chosen; then 'Third' was. */
+  const tabGivenSecondThenThirdChosen = async () => {
+    owners.Third = OWN;
+    rememberAccountNames(OWN, ['Publisher', 'Second', 'Third']);
+    chooseName(OWN, 'Second', 'Publisher');
+    await expect(
+      nameForApp(OWN, {
+        ownAddress: OWN,
+        primaryNameOf: async () => 'Publisher',
+        nameOwnerOf: getNameOwner,
+        tabId: APP.tabId,
+      })
+    ).resolves.toBe('Second');
+    // Not reloaded since: the app still shows 'Second'.
+    chooseName(OWN, 'Third', 'Publisher');
+  };
+
+  it('is the name its tab was given, not one chosen since (no window)', async () => {
+    await tabGivenSecondThenThirdChosen();
+    // The app reads its resource back under 'Second'.
+    expect(await nameOfGrantedPublish()).toEqual(['Second']);
+  });
+
+  it('is the name its tab was given for the nameless resources of a multi-publish', async () => {
+    await tabGivenSecondThenThirdChosen();
+    vi.mocked(hasSessionPermission).mockReturnValue(false);
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+          ],
+        },
+        null,
+        true,
+        APP
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Second']);
+  });
+
+  it('is the name chosen since once the name its tab was given was sold', async () => {
+    await tabGivenSecondThenThirdChosen();
+    owners.Second = BUYER;
+    expect(await nameOfGrantedPublish()).toEqual(['Third']);
+  });
+
+  it('is the chosen name for a tab never given one', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    expect(await nameOfGrantedPublish()).toEqual(['Second']);
+  });
 
   it('is the primary name once the chosen one was sold while Hub runs (no window)', async () => {
     rememberAccountNames(OWN, ['Publisher', 'Second']);

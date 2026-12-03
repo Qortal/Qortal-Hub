@@ -371,6 +371,26 @@ export const nameForApp = async (
   return name;
 };
 
+/**
+ * The name a nameless publish from Q-App tab `tabId` goes under: the name
+ * the tab was given (the app shows it and reads its resources back under
+ * it), while Core confirms the account still owns it; otherwise the chosen
+ * name Core confirms. Null for the primary name.
+ */
+export const nameForNamelessPublish = async (
+  address: string | null | undefined,
+  tabId: string | number | null | undefined,
+  nameOwnerOf: NameOwnerOf
+): Promise<string | null> => {
+  if (!address) return null;
+  const given =
+    tabId === null || tabId === undefined
+      ? undefined
+      : namesGivenToTabs.get(address)?.get(String(tabId));
+  if (given && (await ownsName(address, given, nameOwnerOf))) return given;
+  return confirmedChosenName(address, nameOwnerOf);
+};
+
 /** For tests: forgets the names and tabs this module keeps in memory. */
 export const resetChosenNameMemory = () => {
   knownOwnedNames.clear();
