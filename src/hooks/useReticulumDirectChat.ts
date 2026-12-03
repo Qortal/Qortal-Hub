@@ -552,11 +552,13 @@ export function useReticulumDirectChat(
   useEffect(() => {
     if (locked || !enabled || !valid || !myAddress || !peerAddress) return;
     if (!e2eEncrypted || !e2eConversationId || !e2ePeerPublicKey) return;
+    let cancelled = false;
     void (async () => {
       // Until main answers for this conversation, the state can still be the
       // one opened before.
       const conversationId = await conversationIdFor(myAddress, peerAddress);
-      if (conversationId !== e2eConversationId) return;
+      // Closed, locked or another conversation meanwhile: not asked for.
+      if (cancelled || conversationId !== e2eConversationId) return;
       const result = await getReticulumDmKey({
         account: myAddress,
         peerAddress,
@@ -565,6 +567,9 @@ export function useReticulumDirectChat(
       // Only main needs it; a failure shows nothing (sending handles its own).
       if (result.ok === true) result.key.fill(0);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [
     locked,
     enabled,

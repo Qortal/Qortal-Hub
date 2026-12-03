@@ -809,4 +809,46 @@ describe('opening a conversation that encrypts', () => {
     expect(dmKeys.getReticulumDmKey).toHaveBeenCalledTimes(1);
     expect(published).toEqual([]);
   });
+
+  it('asks for no key once the conversation closed while its id was worked out', async () => {
+    e2eStates[PEER] = stateFor(PEER, {
+      encrypted: true,
+      peerPublicKey: STORED_PEER_KEY,
+    });
+    // The conversation id is a SHA-256 digest; once main has said the
+    // conversation encrypts, the next digests wait (a slow PC).
+    const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+    const waiting: Array<() => void> = [];
+    let slow = false;
+    const digest = vi
+      .spyOn(crypto.subtle, 'digest')
+      .mockImplementation(
+        async (...args: Parameters<SubtleCrypto['digest']>) => {
+          if (slow) await new Promise<void>((resolve) => waiting.push(resolve));
+          return realDigest(...args);
+        }
+      );
+    const getState = (window as any).reticulumChat.getDirectE2eState;
+    (window as any).reticulumChat.getDirectE2eState = vi.fn(
+      async (...args: unknown[]) => {
+        const state = await getState(...args);
+        slow = true;
+        return state;
+      }
+    );
+    try {
+      const hook = renderHook(() => useReticulumDirectChat(ME, PEER));
+      await waitFor(() => expect(hook.result.current.e2e.known).toBe(true));
+      await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+      // Closed (or another DM opened) before the digest finished.
+      hook.unmount();
+      await act(async () => {
+        waiting.splice(0).forEach((resolve) => resolve());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dmKeys.getReticulumDmKey).not.toHaveBeenCalled();
+    } finally {
+      digest.mockRestore();
+    }
+  });
 });
