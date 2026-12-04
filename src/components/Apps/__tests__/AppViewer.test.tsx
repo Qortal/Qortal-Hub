@@ -11,9 +11,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // The page Core reported last, as useQortalMessageListener keeps it, and
 // what AppViewer passed it.
 const reported = vi.hoisted(() => ({ path: '', calls: [] as unknown[][] }));
+// The node Hub uses: a test may change it, as Hub's node menus do.
+const LOCAL_NODE = 'http://localhost:12391';
+const node = vi.hoisted(() => ({ base: 'http://localhost:12391' }));
 
 vi.mock('../../../App', () => ({
-  getBaseApiReact: () => 'http://localhost:12391',
+  getBaseApiReact: () => node.base,
 }));
 vi.mock('../../../hooks/useQortalMessageListener', () => ({
   useQortalMessageListener: (...args: unknown[]) => {
@@ -41,6 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   reported.path = '';
   reported.calls = [];
+  node.base = LOCAL_NODE;
 });
 
 describe('AppViewer and the requests of its app', () => {
@@ -179,6 +183,237 @@ describe('AppViewer guest recovery', () => {
     );
     expect(send).toHaveBeenCalledWith('qapp:ready', 'a'.repeat(32));
     expect(prepare).toHaveBeenCalledTimes(1);
+  });
+});
+
+const helloFrom = (view: Element) =>
+  act(() =>
+    view.dispatchEvent(
+      Object.assign(new Event('ipc-message'), {
+        channel: 'qapp:hello',
+        args: [{ documentId: 'b'.repeat(32) }],
+      })
+    )
+  );
+// Main's prepare: a guest for the node of the address it is given.
+const stubPrepare = (
+  answer?: (call: number) => Promise<unknown> | undefined
+) => {
+  const prepare = vi.fn((owner, url: string) => {
+    const call = prepare.mock.calls.length;
+    if (!qappGuestUrlAllowed(url, url, owner, false))
+      return Promise.reject(new Error('QAPP_INVALID_URL'));
+    return (
+      answer?.(call) ??
+      Promise.resolve({
+        partition: `persist:qapp-${new URL(url).host}`,
+        preload: `file:///test/qapp-guest-preload.js?authorization=${call}`,
+      })
+    );
+  });
+  vi.stubGlobal('electronAPI', {
+    qappGuestPrepare: prepare,
+    qappGuestRelease: vi.fn().mockResolvedValue(true),
+  });
+  return prepare;
+};
+
+describe('AppViewer after Hub changes nodes', () => {
+  const PUBLIC_NODE = 'https://ext-node.qortal.link';
+  const app = { tabId: 'opened', name: 'Opened-App', service: 'APP' };
+
+  it('prepares the tab again, in a new webview, when it reloads from the new node', async () => {
+    const prepare = stubPrepare();
+    const { container } = render(<AppViewer app={app} isDevMode={false} />);
+    const view = () => container.querySelector('webview');
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain(
+        `${LOCAL_NODE}/render/APP/Opened-App?`
+      )
+    );
+    const first = view()!;
+    Object.assign(first, { send: vi.fn() });
+    helloFrom(first);
+
+    node.base = PUBLIC_NODE;
+    act(() => executeEvent('refreshApp', { tabId: 'opened' }));
+
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain(
+        `${PUBLIC_NODE}/render/APP/Opened-App?`
+      )
+    );
+    const second = view()!;
+    expect(second).not.toBe(first);
+    expect(second.getAttribute('partition')).toBe(
+      'persist:qapp-ext-node.qortal.link'
+    );
+    // The old webview, prepared for the local node, never loads a page of
+    // the public node: main would refuse that guest.
+    expect(first.getAttribute('src')).toContain(LOCAL_NODE);
+    const [owner, preparedUrl] = prepare.mock.calls[1];
+    expect(
+      qappGuestUrlAllowed(
+        preparedUrl,
+        second.getAttribute('src')!,
+        owner,
+        false
+      )
+    ).toBe(true);
+    // The new guest starts its handshake from the beginning.
+    const send = vi.fn();
+    Object.assign(second, { send });
+    helloFrom(second);
+    expect(send).toHaveBeenCalledWith('qapp:ready', 'b'.repeat(32));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('prepares the tab for the newest node when Hub changes nodes while the tab is being prepared', async () => {
+    let finishFirst: (config: unknown) => void = () => {};
+    const prepare = stubPrepare((call) =>
+      call === 1
+        ? new Promise((resolve) => {
+            finishFirst = resolve;
+          })
+        : undefined
+    );
+    const { container } = render(<AppViewer app={app} isDevMode={false} />);
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+
+    node.base = PUBLIC_NODE;
+    act(() => executeEvent('refreshApp', { tabId: 'opened' }));
+    await act(async () =>
+      finishFirst({
+        partition: 'persist:qapp-localhost:12391',
+        preload: 'file:///test/qapp-guest-preload.js?authorization=1',
+      })
+    );
+
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(prepare.mock.calls[1][1]).toContain(PUBLIC_NODE);
+    await waitFor(() =>
+      expect(container.querySelector('webview')?.getAttribute('src')).toContain(
+        `${PUBLIC_NODE}/render/APP/Opened-App?`
+      )
+    );
+    expect(container.querySelectorAll('webview')).toHaveLength(1);
+  });
+
+  it('prepares the tab again on Retry when preparing it for the new node failed', async () => {
+    const prepare = stubPrepare((call) =>
+      call === 2 ? Promise.reject(new Error('QAPP_INVALID_URL')) : undefined
+    );
+    const { container } = render(<AppViewer app={app} isDevMode={false} />);
+    await waitFor(() =>
+      expect(container.querySelector('webview')).not.toBeNull()
+    );
+
+    node.base = PUBLIC_NODE;
+    act(() => executeEvent('refreshApp', { tabId: 'opened' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(container.querySelector('webview')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'core:retry' }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(container.querySelector('webview')?.getAttribute('src')).toContain(
+        `${PUBLIC_NODE}/render/APP/Opened-App?`
+      )
+    );
+    expect(prepare.mock.calls[2][1]).toContain(PUBLIC_NODE);
+  });
+
+  it('shows the app from the new node when Reload follows a failed load on the old node', async () => {
+    let finishSecond: (config: unknown) => void = () => {};
+    const prepare = stubPrepare((call) =>
+      call === 2
+        ? new Promise((resolve) => {
+            finishSecond = resolve;
+          })
+        : undefined
+    );
+    const { container } = render(<AppViewer app={app} isDevMode={false} />);
+    const view = () => container.querySelector('webview');
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain(LOCAL_NODE)
+    );
+    // The old node stopped: its page can't load.
+    act(() =>
+      view()!.dispatchEvent(
+        Object.assign(new Event('did-fail-load'), {
+          isMainFrame: true,
+          errorCode: -102,
+        })
+      )
+    );
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    node.base = PUBLIC_NODE;
+    act(() => executeEvent('refreshApp', { tabId: 'opened' }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    // No Retry while the tab is prepared for the new node.
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () =>
+      finishSecond({
+        partition: 'persist:qapp-ext-node.qortal.link',
+        preload: 'file:///test/qapp-guest-preload.js?authorization=2',
+      })
+    );
+
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain(
+        `${PUBLIC_NODE}/render/APP/Opened-App?`
+      )
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('AppViewer after a private app is built again', () => {
+  it('prepares the tab again for the new build on the same node', async () => {
+    const prepare = stubPrepare();
+    const app = {
+      tabId: 'private',
+      name: 'Publisher',
+      service: 'APP',
+      identifier: 'private-app',
+      isPreview: true,
+      isPrivate: true,
+    };
+    const { container, rerender } = render(
+      <AppViewer
+        app={{ ...app, url: `${LOCAL_NODE}/render/hash/AAAA?secret=S1` }}
+        isDevMode={false}
+      />
+    );
+    const view = () => container.querySelector('webview');
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain('/render/hash/AAAA')
+    );
+    const first = view()!;
+
+    // Reload builds the app again on the node: each build has its own hash.
+    rerender(
+      <AppViewer
+        app={{ ...app, url: `${LOCAL_NODE}/render/hash/BBBB?secret=S2` }}
+        isDevMode={false}
+      />
+    );
+    await waitFor(() =>
+      expect(view()?.getAttribute('src')).toContain('/render/hash/BBBB')
+    );
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(view()).not.toBe(first);
+    const [owner, preparedUrl] = prepare.mock.calls[1];
+    expect(
+      qappGuestUrlAllowed(
+        preparedUrl,
+        view()!.getAttribute('src')!,
+        owner,
+        false
+      )
+    ).toBe(true);
   });
 });
 
