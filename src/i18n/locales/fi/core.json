@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "käynnissä olevat tapahtumat: kaikki vahvistettu",
-      "pending": "käynnissä olevat tapahtumat: matkalla"
+      "pending": "käynnissä olevat tapahtumat: matkalla",
+      "pending_due": "käynnissä olevat tapahtumat: matkalla, lohkossa minä hetkenä hyvänsä",
+      "pending_time_left": "käynnissä olevat tapahtumat: matkalla, lohkossa noin {{time}} kuluttua"
     },
     "copy_failed": "kopiointi epäonnistui",
     "copy_signature": "kopioi allekirjoitus",

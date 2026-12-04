@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "transactions en cours : toutes confirmées",
-      "pending": "transactions en cours : en route"
+      "pending": "transactions en cours : en route",
+      "pending_due": "transactions en cours : en route, dans un bloc d’un instant à l’autre",
+      "pending_time_left": "transactions en cours : en route, dans un bloc dans environ {{time}}"
     },
     "copy_failed": "impossible de copier",
     "copy_signature": "copier la signature",

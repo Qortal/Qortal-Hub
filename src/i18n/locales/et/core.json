@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "kestvad tehingud: kõik kinnitatud",
-      "pending": "kestvad tehingud: teel"
+      "pending": "kestvad tehingud: teel",
+      "pending_due": "kestvad tehingud: teel, plokis iga hetk",
+      "pending_time_left": "kestvad tehingud: teel, plokis umbes {{time}} pärast"
     },
     "copy_failed": "kopeerimine ebaõnnestus",
     "copy_signature": "kopeeri allkiri",

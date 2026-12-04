@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "transações em andamento: todas confirmadas",
-      "pending": "transações em andamento: a caminho"
+      "pending": "transações em andamento: a caminho",
+      "pending_due": "transações em andamento: a caminho, num bloco a qualquer momento",
+      "pending_time_left": "transações em andamento: a caminho, num bloco em cerca de {{time}}"
     },
     "copy_failed": "não foi possível copiar",
     "copy_signature": "copiar assinatura",

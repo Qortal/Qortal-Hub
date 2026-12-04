@@ -244,9 +244,10 @@ export type BarState = 'idle' | 'pending' | 'confirmed' | 'failed';
 
 /**
  * What the bar's button shows, from the window's own sections, given the
- * tasks the window has shown done or dropped (`seen`): the error colour for
- * a send the node dropped, until the window shows it; orange while one is
- * on its way; green once the last is done, until the window shows it; else
+ * tasks already shown done or dropped (`seen`): the error colour for a send
+ * the node dropped, until the window shows it; orange while one is on its
+ * way; green once the last is done, until it has been shown (TaskManager
+ * counts it shown a few seconds later, or when the window shows it); else
  * neutral.
  */
 export function barStateOf(

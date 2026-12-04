@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "ongoing transactions: all confirmed",
-      "pending": "ongoing transactions: on their way"
+      "pending": "ongoing transactions: on their way",
+      "pending_due": "ongoing transactions: on their way, in a block any moment now",
+      "pending_time_left": "ongoing transactions: on their way, in a block in about {{time}}"
     },
     "copy_failed": "couldn't copy",
     "copy_signature": "copy signature",

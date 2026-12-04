@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "laufende Transaktionen: alle bestätigt",
-      "pending": "laufende Transaktionen: unterwegs"
+      "pending": "laufende Transaktionen: unterwegs",
+      "pending_due": "laufende Transaktionen: unterwegs, jeden Moment in einem Block",
+      "pending_time_left": "laufende Transaktionen: unterwegs, in etwa {{time}} in einem Block"
     },
     "copy_failed": "konnte nicht kopiert werden",
     "copy_signature": "Signatur kopieren",

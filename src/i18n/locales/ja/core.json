@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "継続中の取引：すべて承認済み",
-      "pending": "継続中の取引：処理中"
+      "pending": "継続中の取引：処理中",
+      "pending_due": "継続中の取引：処理中、まもなくブロックに入ります",
+      "pending_time_left": "継続中の取引：処理中、約{{time}}でブロックに入ります"
     },
     "copy_failed": "コピーできませんでした",
     "copy_signature": "署名をコピー",

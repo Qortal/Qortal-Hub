@@ -8,16 +8,14 @@ import {
   type TooltipProps,
 } from '@mui/material';
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
-import PendingIcon from '@mui/icons-material/Pending';
-import TaskAltIcon from '@mui/icons-material/TaskAlt';
-import { alpha, keyframes } from '@mui/material/styles';
+import { alpha } from '@mui/material/styles';
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
 import { useAtom, useSetAtom } from 'jotai';
@@ -33,30 +31,30 @@ import { TransactionsPanel } from './TransactionsPanel';
 import {
   barStateOf,
   readTransaction,
+  recordKey,
   sectionsOf,
   SENT_KIND,
   settledKeys,
   signatureOf,
+  statusOf,
   type BarState,
 } from './txWindowData';
 import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
+import { TxStateIcon } from './TxStateIcon';
+import { ringProgressOf, timeLeftOf, timeLeftText } from './txTimer';
 import { useTxChainStatus } from './useTxChainStatus';
+import { useTxTimer } from './useTxTimer';
 
 /** How often a sent transaction is checked for its block. */
 export const SENT_CHECK_INTERVAL_MS = 20_000;
 /** A sent transaction the node no longer knows after this long was dropped. */
 export const SENT_DROPPED_AFTER_MS = 10 * 60_000;
+/** How long the button stays green once the last one is done. */
+export const CONFIRMED_SHOWN_MS = 5_000;
 
-/** On its way: the icon breathes, slowly. */
-const pendingPulse = keyframes`
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-`;
-/** Done: the icon settles in once. */
-const settle = keyframes`
-  from { opacity: 0.4; transform: scale(0.8); }
-  to { opacity: 1; transform: scale(1); }
-`;
+/** The window, kept still while the button's timer ticks. */
+const Panel = memo(TransactionsPanel);
+const WINDOW_MODIFIERS = [{ name: 'offset', options: { offset: [0, 6] } }];
 
 export const TaskManager = ({
   getUserInfo,
@@ -88,7 +86,7 @@ export const TaskManager = ({
     Record<string, ReturnType<typeof setInterval>>
   >({});
   const theme = useTheme();
-  const { t } = useTranslation(['auth', 'core', 'group', 'question']);
+  const { t, i18n } = useTranslation(['auth', 'core', 'group', 'question']);
 
   const popoverOpen = windowOpen;
   // The nav bar keeps this button while the window is open, also when
@@ -106,19 +104,68 @@ export const TaskManager = ({
     windowAccount.current = account;
     setWindowOpen(false);
   }, [account]);
-  // Where each transaction stands, read only while the window is open.
-  // Closed, what was read in a block stays and Hub's own checks of each
-  // task stand for the rest.
+  // Where each transaction stands, read while the window is open or one is
+  // on its way (then on each new block, so the button turns as soon as it
+  // is in one). With neither, what was read in a block stays and Hub's own
+  // checks of each task stand for the rest.
+  const [watching, setWatching] = useState(() =>
+    (txList || []).some((tx) => tx && !tx.done)
+  );
   const chain = useTxChainStatus(
     (txList || []).map(signatureOf).filter(Boolean),
-    popoverOpen
+    popoverOpen ? 'open' : watching ? 'watch' : 'off'
   );
   // The window's sections, which the button shows too: orange while a task
   // is on its way, green once the last is done, the error colour for a send
-  // the node dropped; neutral again once the window has shown them.
+  // the node dropped; neutral again a few seconds after the last is done,
+  // or once the window has shown them.
   const sections = sectionsOf(txList || [], chain.reads, chain.height);
+  const onTheirWay = sections.pending.length > 0;
+  useEffect(() => {
+    setWatching(onTheirWay);
+  }, [onTheirWay]);
   const [seen, setSeen] = useAtom(taskWindowSeenAtom);
   const barState = barStateOf(sections, seen);
+  const sectionsRef = useRef(sections);
+  sectionsRef.current = sections;
+  // Green for a few seconds, then neutral, window or not. A send the node
+  // dropped keeps its colour until the window shows it.
+  const justDone =
+    barState === 'confirmed'
+      ? sections.done
+          .map(recordKey)
+          .filter((key) => !seen.includes(key))
+          .join(',')
+      : '';
+  useEffect(() => {
+    if (!justDone) return;
+    const timer = window.setTimeout(
+      () => setSeen(settledKeys(sectionsRef.current)),
+      CONFIRMED_SHOWN_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [justDone, setSeen]);
+  // The timer: when the last one on its way should be in its block.
+  const run = useTxTimer(
+    sections.pending.map((record) => {
+      const signature = signatureOf(record);
+      return {
+        record,
+        status: statusOf(
+          record,
+          signature ? chain.reads[signature] : undefined,
+          chain.height
+        ),
+      };
+    }),
+    chain.tip,
+    chain.offset
+  );
+  const ticked = useNow(run != null);
+  // The tick may be older than the run when a new one has just started.
+  const now = run ? Math.max(ticked, run.startAt) : ticked;
+  const progress = run ? ringProgressOf(run, now) : null;
+  const timeLeft = run ? timeLeftOf(run.endAt - now) : null;
   // A task Hub has just called done is read again at once, so the window
   // shows it reaching Done without waiting for the next round.
   const doneFlags = (txList || []).map((tx) => (tx?.done ? 1 : 0)).join('');
@@ -143,6 +190,9 @@ export const TaskManager = ({
     showWindow(false);
     buttonRef.current?.focus();
   };
+  const closeRef = useRef(handleClosePopover);
+  closeRef.current = handleClosePopover;
+  const closeFromWindow = useCallback(() => closeRef.current(), []);
   // Closed by a click elsewhere, the keyboard stays where the click put it.
   const handleClickAway = () => {
     showWindow(false);
@@ -487,14 +537,23 @@ export const TaskManager = ({
     });
   }, [txList]);
 
-  const barLabel = t(
-    barState === 'idle'
-      ? 'core:message.generic.ongoing_transactions'
-      : barState === 'failed'
-        ? 'core:tx_window.section.dropped'
-        : `core:tx_window.bar.${barState}`,
-    { postProcess: 'capitalizeFirstChar' }
-  );
+  const cap = { postProcess: 'capitalizeFirstChar' } as const;
+  const barLabel =
+    barState === 'pending' && run
+      ? timeLeft
+        ? t('core:tx_window.bar.pending_time_left', {
+            time: timeLeftText(timeLeft, i18n.language),
+            ...cap,
+          })
+        : t('core:tx_window.bar.pending_due', cap)
+      : t(
+          barState === 'idle'
+            ? 'core:message.generic.ongoing_transactions'
+            : barState === 'failed'
+              ? 'core:tx_window.section.dropped'
+              : `core:tx_window.bar.${barState}`,
+          cap
+        );
   const barColor: Record<BarState, string | undefined> = {
     idle: undefined,
     pending: theme.palette.warning.main,
@@ -502,17 +561,6 @@ export const TaskManager = ({
     failed: theme.palette.error.main,
   };
   const stateColor = barColor[barState];
-  const BarIcon =
-    barState === 'pending'
-      ? PendingIcon
-      : barState === 'failed'
-        ? ErrorOutlineIcon
-        : TaskAltIcon;
-  // No motion when the system or Hub's "Reduce UI Animations" asks.
-  const stillSx = {
-    '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-    'html[data-hub-ui-animations="off"] &': { animation: 'none' },
-  };
 
   const triggerButton = (
     <IconButton
@@ -547,18 +595,12 @@ export const TaskManager = ({
           'background-color 450ms ease, border-color 450ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease',
       }}
     >
-      <BarIcon
-        key={barState}
+      <TxStateIcon
+        progress={progress}
+        state={barState}
         sx={{
           ...(iconSx || {}),
           ...(stateColor ? { color: stateColor } : {}),
-          animation:
-            barState === 'pending'
-              ? `${pendingPulse} 1.8s ease-in-out infinite`
-              : barState === 'confirmed'
-                ? `${settle} 420ms ease-out`
-                : 'none',
-          ...stillSx,
         }}
       />
     </IconButton>
@@ -582,7 +624,7 @@ export const TaskManager = ({
 
       <Popper
         anchorEl={buttonRef.current}
-        modifiers={[{ name: 'offset', options: { offset: [0, 6] } }]}
+        modifiers={WINDOW_MODIFIERS}
         open={popoverOpen && Boolean(buttonRef.current)}
         placement="bottom-end"
         // A box for the dialog inside it, not a tooltip (Popper's default).
@@ -625,11 +667,11 @@ export const TaskManager = ({
               handleClosePopover();
             }}
           >
-            <TransactionsPanel
+            <Panel
               height={chain.height}
               reads={chain.reads}
               txList={txList}
-              onClose={handleClosePopover}
+              onClose={closeFromWindow}
               onRetry={chain.refresh}
             />
           </Paper>
@@ -638,3 +680,15 @@ export const TaskManager = ({
     </>
   );
 };
+
+/** The time now, ticking each second while `ticking`. */
+function useNow(ticking: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  return now;
+}

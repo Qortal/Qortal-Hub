@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "正在进行的交易：全部已确认",
-      "pending": "正在进行的交易：处理中"
+      "pending": "正在进行的交易：处理中",
+      "pending_due": "正在进行的交易：处理中，随时会进入区块",
+      "pending_time_left": "正在进行的交易：处理中，约{{time}}后进入区块"
     },
     "copy_failed": "无法复制",
     "copy_signature": "复制签名",

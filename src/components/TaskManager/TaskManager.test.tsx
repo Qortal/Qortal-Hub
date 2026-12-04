@@ -30,13 +30,15 @@ import { txListAtom, userInfoAtom } from '../../atoms/global';
 import { darkTheme } from '../../styles/theme-dark';
 import { lightTheme } from '../../styles/theme-light';
 import {
+  CONFIRMED_SHOWN_MS,
   SENT_CHECK_INTERVAL_MS,
   SENT_DROPPED_AFTER_MS,
   TaskManager,
 } from './TaskManager';
+import { RING_AT_END, RING_MAX } from './txTimer';
 import { SENT_KIND } from './txWindowData';
 import { taskWindowOpenAtom } from './taskWindowState';
-import { CHAIN_STATUS_INTERVAL_MS } from './useTxChainStatus';
+import { CHAIN_STATUS_INTERVAL_MS, TIP_POLL_MS } from './useTxChainStatus';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 
 const SIG_NAME = '2'.repeat(88);
@@ -53,8 +55,18 @@ type NodeTx =
   | 'hang'
   | 'server-error';
 
-/** The node: its transactions by signature, and its height. */
-let node: { height: number; txs: Record<string, NodeTx> };
+/**
+ * The node: its transactions by signature, its height, and the time of its
+ * last block (null: it doesn't give its blocks), one every `interval`.
+ */
+let node: {
+  height: number;
+  txs: Record<string, NodeTx>;
+  tipTime: number | null;
+  interval: number;
+};
+/** The node never answers for its blocks (until the read is given up). */
+let summariesHang = false;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const txReads = (signature?: string) =>
@@ -67,10 +79,29 @@ const txReads = (signature?: string) =>
     ).length;
 
 beforeEach(() => {
-  node = { height: 2_816_751, txs: {} };
+  node = { height: 2_816_751, txs: {}, tipTime: null, interval: 73_000 };
+  summariesHang = false;
   fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const path = String(input).slice('http://node.test'.length);
     if (path === '/blocks/height') return new Response(String(node.height));
+    if (path.startsWith('/blocks/summaries?')) {
+      if (summariesHang)
+        return new Promise<Response>((_resolve, reject) =>
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError'))
+          )
+        );
+      if (node.tipTime == null) return new Response('{}', { status: 500 });
+      const query = new URLSearchParams(path.split('?')[1]);
+      const blocks = [];
+      const end = Math.min(Number(query.get('end')), node.height + 1);
+      for (let height = Number(query.get('start')); height < end; height++)
+        blocks.push({
+          height,
+          timestamp: node.tipTime - (node.height - height) * node.interval,
+        });
+      return new Response(JSON.stringify(blocks));
+    }
     if (path.startsWith('/transactions/signature/')) {
       const signature = path.slice('/transactions/signature/'.length);
       const tx = node.txs[signature] ?? 'unknown';
@@ -172,6 +203,12 @@ const settle = () =>
 /** The bar's button, whatever its state says. */
 const barButton = () =>
   screen.getByRole('button', { name: /^(Ongoing transactions|Dropped$)/ });
+
+/** What the bar's button's icon shows. */
+const iconState = () =>
+  barButton()
+    .querySelector('[data-testid="TxStateIcon"]')
+    ?.getAttribute('data-state');
 
 const closeWindow = async () => {
   fireEvent.click(
@@ -400,10 +437,14 @@ describe('where a transaction stands', () => {
 describe('reading the node', () => {
   // Under a minute in all: TaskManager's own check of a name registration
   // reads the same address once a minute.
-  it('reads only while the window is open, and a confirmed transaction once', async () => {
+  it('reads each round while the window is open, a confirmed transaction once, and closed only on a new block', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = { [SIG_NAME]: nameTx, [SIG_GROUP]: groupTx };
     renderTasks([nameRecord, groupRecord]);
+    // Read as soon as one is on its way; opening the window just after
+    // doesn't read them again.
+    await act(async () => {});
+    expect(txReads(SIG_NAME)).toBe(1);
 
     const dialog = openWindow();
     await within(dialog).findByText('Waiting for a block');
@@ -422,11 +463,21 @@ describe('reading the node', () => {
       await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS * 2);
     });
     expect(txReads()).toBe(readsWhenClosed);
+    // A new block: the one on its way is read, once.
+    node.height += 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TIP_POLL_MS * 3);
+    });
+    expect(txReads(SIG_NAME)).toBe(3);
+    expect(txReads(SIG_GROUP)).toBe(1);
 
-    // Opened again: read again, the one in a block still not.
+    // Opened again a while later: read again, the one in a block still not.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
     openWindow();
     await act(async () => {});
-    expect(txReads(SIG_NAME)).toBe(3);
+    expect(txReads(SIG_NAME)).toBe(4);
     expect(txReads(SIG_GROUP)).toBe(1);
   });
 
@@ -462,6 +513,40 @@ describe('reading the node', () => {
     expect(
       within(dialog).queryByText("Couldn't read it from the node")
     ).toBeNull();
+  });
+
+  it('reads at once on opening again a few seconds after closing, when it kept nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: 'fail' };
+    renderTasks([{ ...nameRecord, done: true }]);
+    let dialog = openWindow();
+    await within(dialog).findByText("Couldn't read it from the node");
+    await closeWindow();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    dialog = openWindow();
+    await act(async () => {});
+    expect(txReads(SIG_NAME)).toBe(2);
+    expect(
+      within(dialog).getByText("Couldn't read it from the node")
+    ).toBeTruthy();
+  });
+
+  it('keeps counting confirmations while the node doesn’t answer for its blocks', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    summariesHang = true;
+    node.txs = { [SIG_GROUP]: groupTx };
+    renderTasks([groupRecord]);
+    const dialog = openWindow();
+    await within(dialog).findByText('In block 2,816,749 · 3 confirmations');
+    node.height += 2;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TIP_POLL_MS * 3);
+    });
+    expect(
+      within(dialog).getByText('In block 2,816,749 · 5 confirmations')
+    ).toBeTruthy();
   });
 
   it('counts confirmations up as the chain grows', async () => {
@@ -543,12 +628,10 @@ describe('the sections', () => {
     const dialog = openWindow();
     await within(dialog).findByRole('heading', { name: 'Done' });
     expect(within(dialog).queryByText(/on its way/)).toBeNull();
-    expect(within(barButton()).queryByTestId('PendingIcon')).toBeNull();
-    expect(within(barButton()).getByTestId('TaskAltIcon')).toBeTruthy();
+    expect(iconState()).not.toBe('pending');
 
     await closeWindow();
-    expect(within(barButton()).queryByTestId('PendingIcon')).toBeNull();
-    expect(within(barButton()).getByTestId('TaskAltIcon')).toBeTruthy();
+    expect(iconState()).not.toBe('pending');
   });
 
   it('are what the bar’s button shows: on its way while it waits for a block', async () => {
@@ -562,8 +645,7 @@ describe('the sections', () => {
     });
     await act(async () => {});
     expect(within(dialog).getByText('1 on its way')).toBeTruthy();
-    expect(within(barButton()).getByTestId('PendingIcon')).toBeTruthy();
-    expect(within(barButton()).queryByTestId('TaskAltIcon')).toBeNull();
+    expect(iconState()).toBe('pending');
   });
 
   it('go by the task until the node has answered', () => {
@@ -1023,7 +1105,10 @@ describe('a transaction Hub only knows as sent', () => {
     ).toBeTruthy();
     // Neither the window's header nor the bar's button.
     expect(screen.queryByTestId('TaskAltIcon')).toBeNull();
-    expect(within(barButton()).getByTestId('ErrorOutlineIcon')).toBeTruthy();
+    expect(iconState()).toBe('failed');
+    expect(
+      barButton().querySelector('.tx-check')?.getAttribute('stroke-dashoffset')
+    ).toBe('1');
   });
 
   it('doesn’t open the window when the node dropped it', async () => {
@@ -1103,15 +1188,12 @@ describe('the bar’s button', () => {
       expect(barButton().getAttribute('data-state')).toBe('confirmed');
       expect(iconColor()).toBe(rgb(theme.palette.success.main));
 
-      // Green stays until the window is opened.
-      await act(async () => {});
-      expect(barButton().getAttribute('data-state')).toBe('confirmed');
-
-      // The window shows it: neutral.
+      // The window shows it: neutral at once.
       openWindow();
       expect(barButton().getAttribute('data-state')).toBe('idle');
       await closeWindow();
       expect(barButton().getAttribute('data-state')).toBe('idle');
+      expect(iconColor()).not.toBe(rgb(theme.palette.success.main));
 
       act(() => {
         store.set(txListAtom, [
@@ -1170,35 +1252,362 @@ describe('the bar’s button', () => {
     expect(barButton().getAttribute('data-state')).toBe('failed');
     expect(barButton().getAttribute('aria-label')).toBe('Dropped');
     expect(iconColor()).toBe(rgb(lightTheme.palette.error.main));
+    // Not just for a few seconds, as green is.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONFIRMED_SHOWN_MS * 2);
+    });
+    expect(barButton().getAttribute('data-state')).toBe('failed');
     openWindow();
     expect(barButton().getAttribute('data-state')).toBe('idle');
   });
 
-  it('goes by Hub’s own check once the window is closed, not by what the window last read', async () => {
+  it('goes by the chain with the window closed too: on its way until it is in a block, whatever Hub’s own check says', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = { [SIG_NAME]: nameTx };
     const store = renderTasks([nameRecord]);
-    const dialog = openWindow();
-    await within(dialog).findByText('Waiting for a block');
-    await closeWindow();
+    await act(async () => {});
     expect(barButton().getAttribute('data-state')).toBe('pending');
-    // Nothing reads the node with the window closed: Hub's own check calls
-    // it done.
+    // Hub's own check calls it done while it still waits for a block: read
+    // again at once, and still on its way.
     act(() => {
       store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    await act(async () => {});
+    expect(barButton().getAttribute('data-state')).toBe('pending');
+    // In the next block: done, with the window never opened.
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: node.height + 1 };
+    node.height += 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TIP_POLL_MS);
     });
     expect(barButton().getAttribute('data-state')).toBe('confirmed');
   });
 
+  it('goes by Hub’s own check when the node can’t be read', async () => {
+    node.txs = { [SIG_NAME]: 'fail' };
+    const store = renderTasks([nameRecord]);
+    await act(async () => {});
+    expect(barButton().getAttribute('data-state')).toBe('pending');
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    await act(async () => {});
+    expect(barButton().getAttribute('data-state')).toBe('confirmed');
+  });
+
   it('holds still when Hub’s Reduce UI Animations is on', () => {
+    // No time to go by: the ring turns.
     renderTasks([nameRecord]);
-    const icon = barButton().querySelector('svg')!;
-    expect(getComputedStyle(icon).animation).toMatch(/infinite/);
+    const turning = barButton().querySelector('.tx-turn')!;
+    const arc = barButton().querySelector('.tx-arc')!;
+    expect(getComputedStyle(turning).animation).toMatch(/infinite/);
+    expect(getComputedStyle(arc).transition).toMatch(/stroke-dashoffset/);
     document.documentElement.dataset.hubUiAnimations = 'off';
     try {
-      expect(getComputedStyle(icon).animation).toBe('none');
+      expect(getComputedStyle(turning).animation).toMatch(/^none/);
+      expect(getComputedStyle(arc).transition).toMatch(/^none/);
     } finally {
       delete document.documentElement.dataset.hubUiAnimations;
     }
+  });
+});
+
+describe('the timer', () => {
+  /** Sent now, as Hub lists it. */
+  const sentNow = (record: object) => ({ ...record, timestamp: Date.now() });
+  const shareRecord = {
+    signature: SIG_SHARE,
+    type: 'add-rewardShare',
+    label: 'Adding a reward share',
+    labelDone: 'Reward share added',
+    done: false,
+  };
+  const shareTx = {
+    type: 'REWARD_SHARE',
+    signature: SIG_SHARE,
+    fee: '0.01000000',
+    creatorAddress: ACCOUNT,
+  };
+  const progressOf = () =>
+    Number(
+      barButton()
+        .querySelector('[data-testid="TxStateIcon"]')
+        ?.getAttribute('data-progress')
+    );
+  const label = () => barButton().getAttribute('aria-label');
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  it('fills towards the block it should be in, goes green when it is in it, and neutral a few seconds later', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = Date.now();
+    // The last block came 10 s ago: the next is due in 63 s, seen about 2 s
+    // later.
+    node.tipTime = start - 10_000;
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 65 sec'
+    );
+    expect(progressOf()).toBeCloseTo(0, 1);
+
+    await pass(32_500);
+    expect(progressOf()).toBeCloseTo(RING_AT_END / 2, 1);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 35 sec'
+    );
+
+    // The block comes, with it.
+    await pass(30_500);
+    node.height += 1;
+    node.tipTime = start + 63_000;
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: node.height };
+    await pass(TIP_POLL_MS);
+    expect(iconState()).toBe('confirmed');
+    expect(
+      barButton().querySelector('.tx-arc')?.getAttribute('stroke-dashoffset')
+    ).toBe('0');
+    expect(label()).toBe('Ongoing transactions: all confirmed');
+
+    // Green for a few seconds, the window never opened, then neutral.
+    await pass(CONFIRMED_SHOWN_MS - 500);
+    expect(iconState()).toBe('confirmed');
+    await pass(1_000);
+    expect(iconState()).toBe('idle');
+    expect(label()).toBe('Ongoing transactions');
+  });
+
+  it('expects the block after the next when it came too close to it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The next block is due in 13 s: too soon to be in it.
+    node.tipTime = Date.now() - 60_000;
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 90 sec'
+    );
+  });
+
+  it('waits near full when its block comes without it, never running back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = Date.now();
+    node.tipTime = start - 10_000;
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    await pass(62_000);
+    const before = progressOf();
+    // Its block comes without it.
+    node.height += 1;
+    node.tipTime = start + 63_000;
+    await pass(4_000);
+    expect(iconState()).toBe('pending');
+    expect(progressOf()).toBeGreaterThanOrEqual(before);
+    expect(progressOf()).toBeGreaterThanOrEqual(RING_AT_END - 0.01);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block any moment now'
+    );
+    const late = progressOf();
+    await pass(30_000);
+    expect(progressOf()).toBeGreaterThan(late);
+    expect(progressOf()).toBeLessThan(RING_MAX);
+  });
+
+  it('starts from when it was sent, when Hub lists it a little later', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = Date.now();
+    // The next block is due in 20 s. Sent 30 s ago, it is in time for it.
+    node.tipTime = start - 53_000;
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([{ ...nameRecord, timestamp: start - 30_000 }]);
+    await pass(0);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 25 sec'
+    );
+    expect(progressOf()).toBeCloseTo((RING_AT_END * 30) / 52, 1);
+  });
+
+  it('times a QDN publish from when Hub lists it, not from its own time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = Date.now();
+    node.tipTime = start - 53_000;
+    node.txs = { [SIG_SHARE]: { ...shareTx, type: 'ARBITRARY' } };
+    // Its own time is from before its proof of work and upload.
+    renderTasks([
+      {
+        signature: SIG_SHARE,
+        type: SENT_KIND,
+        txType: 'ARBITRARY',
+        label: 'QDN publish: VIDEO',
+        done: false,
+        timestamp: start - 30_000,
+      },
+    ]);
+    await pass(0);
+    // Listed 20 s before the next block: too late for it.
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 95 sec'
+    );
+    expect(progressOf()).toBeCloseTo(0, 1);
+  });
+
+  it('times the next one from the chain as it is then, not as it was before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.tipTime = Date.now() - 10_000;
+    node.txs = { [SIG_NAME]: nameTx, [SIG_SHARE]: shareTx };
+    const store = renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    node.height += 1;
+    node.tipTime = Date.now();
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: node.height };
+    await pass(TIP_POLL_MS);
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    await pass(CONFIRMED_SHOWN_MS + 1_000);
+    expect(iconState()).toBe('idle');
+
+    // An hour later, nothing read meanwhile; the chain went at 70 s a block.
+    vi.setSystemTime(Date.now() + 3_600_000);
+    node.interval = 70_000;
+    node.height += Math.floor(3_600_000 / 70_000);
+    node.tipTime = Date.now() - 20_000;
+    act(() => {
+      store.set(txListAtom, [
+        sentNow(shareRecord),
+        { ...nameRecord, done: true },
+      ] as never);
+    });
+    await pass(0);
+    await pass(100);
+    // The next block is due in 50 s.
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 55 sec'
+    );
+  });
+
+  it('doesn’t run back when the first of two lands in its block', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = Date.now();
+    node.tipTime = start - 10_000;
+    node.txs = { [SIG_NAME]: nameTx, [SIG_SHARE]: shareTx };
+    const store = renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    await pass(40_000);
+    // A second one, too late for the next block.
+    act(() => {
+      store.set(txListAtom, [sentNow(shareRecord), nameRecord] as never);
+    });
+    await pass(22_000);
+    const before = progressOf();
+    expect(before).toBeGreaterThan(0.3);
+
+    node.height += 1;
+    node.tipTime = start + 63_000;
+    node.txs[SIG_NAME] = { ...nameTx, blockHeight: node.height };
+    await pass(TIP_POLL_MS);
+    expect(iconState()).toBe('pending');
+    expect(progressOf()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('promises no block for one the node doesn’t know, nor while one is still being sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.tipTime = Date.now() - 10_000;
+    node.txs = {};
+    const store = renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    const dialog = openWindow();
+    await within(dialog).findByText("The node doesn't know this transaction");
+    await closeWindow();
+    await pass(10 * 60_000);
+    expect(iconState()).toBe('pending');
+    expect(label()).toBe('Ongoing transactions: on their way');
+    expect(progressOf()).toBe(0);
+    expect(
+      barButton()
+        .querySelector('[data-testid="TxStateIcon"]')
+        ?.getAttribute('data-progress')
+    ).toBe('');
+
+    // Still on its way to the node: no signature yet.
+    act(() => {
+      store.set(txListAtom, [
+        {
+          type: 'joining-group',
+          label: 'Joining group Second',
+          done: false,
+          groupId: 7,
+        },
+      ] as never);
+    });
+    await pass(0);
+    expect(label()).toBe('Ongoing transactions: on their way');
+  });
+
+  it('says the time to the next block when this PC’s clock is behind the chain’s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The chain's clock is 5 min ahead; its last block came 10 s ago by it,
+    // so the next is due in 63 s. Before Hub has seen a block arrive, the
+    // time is off by at most how old the last block was.
+    node.tipTime = Date.now() + 300_000 - 10_000;
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([sentNow(nameRecord)]);
+    await pass(0);
+    expect(label()).toBe(
+      'Ongoing transactions: on their way, in a block in about 75 sec'
+    );
+  });
+
+  it('turns, with no time said, while the node doesn’t give its blocks', async () => {
+    node.txs = { [SIG_NAME]: nameTx };
+    renderTasks([nameRecord]);
+    await act(async () => {});
+    expect(iconState()).toBe('pending');
+    expect(
+      barButton()
+        .querySelector('[data-testid="TxStateIcon"]')
+        ?.getAttribute('data-progress')
+    ).toBe('');
+    expect(label()).toBe('Ongoing transactions: on their way');
+  });
+
+  it('starts the few seconds again for one done after another went on its way', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const nextTask = {
+      signature: SIG_SHARE,
+      type: 'add-rewardShare',
+      label: 'Adding a reward share',
+      labelDone: 'Reward share added',
+      done: false,
+      timestamp: SENT,
+    };
+    const store = renderTasks([nameRecord]);
+    act(() => {
+      store.set(txListAtom, [{ ...nameRecord, done: true }] as never);
+    });
+    expect(iconState()).toBe('confirmed');
+    await pass(3_000);
+    act(() => {
+      store.set(txListAtom, [nextTask, { ...nameRecord, done: true }] as never);
+    });
+    expect(iconState()).toBe('pending');
+    await pass(1_000);
+    act(() => {
+      store.set(txListAtom, [
+        { ...nextTask, done: true },
+        { ...nameRecord, done: true },
+      ] as never);
+    });
+    expect(iconState()).toBe('confirmed');
+    // Five seconds from the first, but only one from the second.
+    await pass(1_500);
+    expect(iconState()).toBe('confirmed');
+    await pass(CONFIRMED_SHOWN_MS);
+    expect(iconState()).toBe('idle');
   });
 });
 

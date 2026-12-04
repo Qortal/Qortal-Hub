@@ -2004,7 +2004,9 @@
   "tx_window": {
     "bar": {
       "confirmed": "transazioni in corso: tutte confermate",
-      "pending": "transazioni in corso: in arrivo"
+      "pending": "transazioni in corso: in arrivo",
+      "pending_due": "transazioni in corso: in arrivo, in un blocco da un momento all’altro",
+      "pending_time_left": "transazioni in corso: in arrivo, in un blocco tra circa {{time}}"
     },
     "copy_failed": "impossibile copiare",
     "copy_signature": "copia la firma",
