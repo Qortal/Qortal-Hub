@@ -67,6 +67,8 @@ import {
 import { QMailStatus } from '../QMailStatus';
 import { GeneralNotifications } from '../GeneralNotifications';
 import { TaskManager } from '../TaskManager/TaskManager';
+import { taskWindowOpenAtom } from '../TaskManager/taskWindowState';
+import { useSentTransactions } from '../TaskManager/useSentTransactions';
 import { GlobalActions } from '../GlobalActions/GlobalActions';
 import { SubscriptionsStatus } from './SubscriptionsStatus';
 import { AppBookmarksButton } from '../Apps/AppBookmarks';
@@ -798,6 +800,8 @@ export function GlobalQortalNavBar({
   const balance = useAtomValue(balanceAtom);
   const qortBalanceLoading = useAtomValue(qortBalanceLoadingAtom);
   const txList = useAtomValue(txListAtom);
+  // Every transaction the node takes from Hub, into the ongoing window.
+  useSentTransactions();
   const userInfo = useAtomValue(userInfoAtom);
   const sortablePinnedApps = useAtomValue(sortablePinnedAppsAtom);
   const setOpenSnackGlobal = useSetAtom(openSnackGlobalAtom);
@@ -1571,7 +1575,13 @@ export function GlobalQortalNavBar({
     ml: 0.125,
     pl: 0.25,
   } as const;
-  const hasActiveTasks = !!txList?.some((item: any) => item && !item.done);
+  // The ongoing transactions button: always there while signed in, and
+  // while a task is on its way or its window is open.
+  const taskWindowOpen = useAtomValue(taskWindowOpenAtom);
+  const hasActiveTasks =
+    taskWindowOpen || !!txList?.some((item: any) => item && !item.done);
+  const showTaskManager =
+    utilityNav?.extState === 'authenticated' || hasActiveTasks;
   const utilityLayoutTransition = {
     duration: 0.22,
     ease: [0.22, 1, 0.36, 1],
@@ -2259,7 +2269,7 @@ export function GlobalQortalNavBar({
                   />
                 </Box>
               )}
-              {hasActiveTasks && (
+              {showTaskManager && (
                 <Box
                   component={motion.span}
                   layout
@@ -2271,9 +2281,7 @@ export function GlobalQortalNavBar({
                     buttonSx={utilityModuleButtonSx}
                     iconSx={utilityModuleIconSx}
                     tooltipSlotProps={tooltipSlotProps}
-                    tooltipTitle={tooltipTitle(
-                      t('core:message.generic.ongoing_transactions')
-                    )}
+                    tooltipTitle={tooltipTitle}
                   />
                 </Box>
               )}
