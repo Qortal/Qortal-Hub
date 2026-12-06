@@ -1115,7 +1115,7 @@
   "thread_posts": "新主题消息",
   "whats_new": {
     "close": "关闭新功能介绍",
-    "closing_note": "这只是新 Q-Chat 的开始。更多社交体验、社区工具和优化已经在路上。",
+    "closing_note": "更多社交体验、社区工具和优化已经在路上。",
     "comparison": {
       "aria_label": "旧版 Q-Chat 与 Reticulum Q-Chat 的对比",
       "body": "旧版 Q-Chat 在 Qortal 内部确立了去中心化的社交沟通。Reticulum 版本在此成就之上，构建了为更快速、更具互动性的日常交流而设计的网络与界面。",
@@ -1124,17 +1124,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "社区发现",
-        "legacy": "成员数量和既有的群组信息",
-        "reticulum": "搜索、实用筛选、预览和 Group Score"
+        "legacy": "按名称搜索，并显示成员数量和群组详情",
+        "reticulum": "按名称和描述搜索、开放/私密筛选、排序和 Group Score"
       },
       "live": {
         "area": "实时沟通",
-        "legacy": "以持久的文字聊天为主",
-        "reticulum": "文字、提及、私聊、通话和近距离语音"
+        "legacy": "支持回复、表情回应和图片的文字聊天",
+        "reticulum": "文字、@here 和 @everyone 提及、通话，以及 QortalLand 中的近距离语音"
       },
       "organization": {
         "area": "组织方式",
-        "legacy": "一个群组通常围绕一段对话",
+        "legacy": "每个群组一个聊天，另有公告和论坛帖子",
         "reticulum": "同一群组内的频道和分类"
       },
       "title": "从旧版 Q-Chat 到 Reticulum Q-Chat",
@@ -1144,18 +1144,9 @@
         "reticulum": "快速、实时的 Reticulum 对话"
       }
     },
-    "gallery": {
-      "legacy_caption": "旧版 Q-Chat（2022 年）",
-      "legacy_heart_aria": "致敬旧版 Q-Chat",
-      "legacy_placeholder_aria": "旧版 Q-Chat 图片占位符",
-      "legacy_placeholder_text": "旧界面图片即将推出",
-      "reticulum_alt": "2026 年的 Reticulum Q-Chat 界面",
-      "reticulum_caption": "Reticulum Q-Chat（2026 年）",
-      "reticulum_star_aria": "致敬 Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "无需离开 Q-Chat 即可发起一对一通话和群组通话。群组通话最多支持七人，并以紧凑视图开始，随时可以展开。",
+        "description": "无需离开 Q-Chat 即可发起一对一通话和群组通话。群组通话最多可容纳 15 人，并以紧凑视图开始，随时可以展开。",
         "title": "不打扰的通话"
       },
       "channels": {
@@ -1163,25 +1154,25 @@
         "title": "一个社区，多种对话"
       },
       "discovery": {
-        "description": "全新的 Group Score 把持有量、活跃度、历史和社区规模汇总为一个清晰的 0–100 分数，帮助活跃的公开群组在群组查找和邀请中脱颖而出。",
-        "title": "带着背景发现社区"
+        "description": "Group Score 把成员的 QORT 持有量、活跃度、历史和社区规模汇总为一个 0–100 的分数，让你一眼看出群组成员持有多少 QORT，以及哪些群组活跃、历史悠久且规模较大。你可以在“查找群组”、聊天中的群组邀请链接和“关于群组”里看到它。",
+        "title": "了解背景，发现社区"
       },
       "expiry": {
-        "description": "选择消息保留的时长，从 24 小时到一周，或让它们永不过期。回复、提及、附件、编辑以及更丰富的消息工具让日常聊天更轻松。",
+        "description": "选择消息保留的时长，从一天到一个月，或让它们永不过期。回复、提及、附件、编辑以及更丰富的消息工具让日常聊天更轻松。",
         "title": "由你决定的消息"
       },
       "network": {
-        "description": "Q-Chat 现在使用 Reticulum 进行实时对话，同时把 Qortal 身份和群组成员身份放在核心位置。消息即时、可靠，并与 Hub 融为一体。",
+        "description": "Q-Chat 现在使用 Reticulum 进行实时对话，同时把 Qortal 身份和群组成员身份放在核心位置。消息会被签名并先保存在你的设备上，重新连接后，错过的消息会从其他在线成员那里补齐。",
         "title": "更快的聊天网络"
       },
       "qortalland": {
-        "description": "进入一个全新的共享社交空间，在这里你可以结识其他成员、使用心情和近距离语音，并邀请他人来一局国际象棋、跳棋或 Qonnect Four，一切都在你的社区内完成。",
-        "title": "隆重推出 QortalLand"
+        "description": "进入一个共享社交空间，在这里你可以结识其他成员、使用心情和近距离语音，并邀请他人来一局国际象棋、跳棋或 Qonnect Four，一切都在你的社区内完成。",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "亮点",
-    "intro_body": "此版本将 Qortal 的社区身份与 Reticulum 的速度结合起来。它是 Q-Chat 的一次重大演进：使用更快、组织更方便，并为更丰富的相处方式而打造。",
-    "intro_title": "Qortal 对话的全新基础",
+    "intro_body": "Q-Chat 将 Qortal 的社区身份与 Reticulum 的点对点网络结合起来：消息在 Hub 与 Hub 之间传递，每条消息都无需工作量证明或区块链交易。它使用更快、组织更方便，并为更丰富的相处方式而打造。",
+    "intro_title": "Qortal 对话的基础",
     "title": "Q-Chat 新功能",
     "version": "版本 {{version}}"
   }
