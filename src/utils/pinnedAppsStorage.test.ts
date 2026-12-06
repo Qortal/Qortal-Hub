@@ -5,6 +5,7 @@ import {
   localPinnedAppsTimestamp,
   localStorageKeyFor,
   pinnedAppsStorageKey,
+  savePinnedAppsFor,
   setPinnedAppsAccount,
 } from './pinnedAppsStorage';
 import { saveToLocalStorage } from '../components/Apps/AppsNavBarDesktop';
@@ -115,5 +116,27 @@ describe('pinned apps storage', () => {
 
     localStorage.setItem('ext_saved_settings:QAlice', 'not json');
     expect(localPinnedAppsTimestamp()).toBe(-1);
+  });
+
+  it('keeps the time the pins changed for a change that isn’t one to them', () => {
+    setPinnedAppsAccount('QAlice');
+    vi.spyOn(Date, 'now').mockReturnValue(500);
+    savePinnedAppsFor('QAlice', pins('A'));
+    expect(localPinnedAppsTimestamp()).toBe(500);
+
+    vi.spyOn(Date, 'now').mockReturnValue(900);
+    savePinnedAppsFor('QAlice', pins('A', 'B'), localStorage, {
+      keepTime: true,
+    });
+    expect(localPinnedAppsTimestamp()).toBe(500);
+    expect(
+      JSON.parse(localStorage.getItem('ext_saved_settings:QAlice') ?? '{}')
+        .sortablePinnedApps
+    ).toEqual(pins('A', 'B'));
+
+    // With no list kept before, it counts as no newer than any copy.
+    savePinnedAppsFor('QBob', pins('B'), localStorage, { keepTime: true });
+    setPinnedAppsAccount('QBob');
+    expect(localPinnedAppsTimestamp()).toBe(0);
   });
 });
