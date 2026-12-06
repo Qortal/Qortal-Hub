@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { chosenNameFor } from '../../utils/chosenName';
+import { chosenNameFor, NAME_OWNER_TTL_MS } from '../../utils/chosenName';
 import { getBaseApiReact } from '../../utils/globalApi';
 
 /**
@@ -46,11 +46,10 @@ export const sentAsNameClaim = (message: unknown): SentAsClaim | null => {
 
 type NameOwner = { name: string; owner: string } | null;
 
-/** Names change hands rarely; an answer is trusted this long. */
-export const NAME_OWNER_TTL_MS = 10 * 60 * 1000;
-
-// Core's answers by name: who owns it, or null for no such name. A read that
-// failed is not kept, so the next message asks again.
+// Core's answers by name: who owns it, or null for no such name, trusted as
+// long as chosenName's (NAME_OWNER_TTL_MS). This one also keeps Core's
+// spelling, which messages show. A read that failed is not kept, so the next
+// message asks again.
 const owners = new Map<string, { at: number; value: NameOwner }>();
 const reads = new Map<string, Promise<NameOwner | undefined>>();
 
