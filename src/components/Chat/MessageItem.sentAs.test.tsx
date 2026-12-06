@@ -260,10 +260,21 @@ describe('who reacted, shown on hover over a reaction chip', () => {
     ) as HTMLElement;
   };
 
+  /** The tooltip's lines: one per reactor, then "and N more". */
+  const lineElements = (tooltip: HTMLElement) =>
+    Array.from(tooltip.querySelector('span')?.children ?? []) as HTMLElement[];
+
   const lines = (tooltip: HTMLElement) =>
-    Array.from(tooltip.querySelectorAll('span > span')).map(
-      (line) => line.textContent
-    );
+    lineElements(tooltip).map((line) => line.textContent);
+
+  /** The picture a line asks the node for, or null when it asks for none. */
+  const pictureOf = (line: HTMLElement) =>
+    line.querySelector('img')?.getAttribute('src') ?? null;
+
+  const avatarAt = (name: string) =>
+    `http://node.test/arbitrary/THUMBNAIL/${encodeURIComponent(
+      name
+    )}/qortal_avatar?async=true`;
 
   it('names the account as You first, then the others by the name Core confirms', async () => {
     renderMessage(readersMessage, null, {
@@ -298,6 +309,69 @@ describe('who reacted, shown on hover over a reaction chip', () => {
       'You',
       ...others.slice(0, 9).map((item) => item.senderName),
       'and 3 more',
+    ]);
+  });
+
+  it('shows each reactor’s picture beside the name, from the name Core confirms', async () => {
+    renderMessage(readersMessage, null, {
+      '👍': [
+        { sender: OTHER, senderName: 'Other Primary', asName: 'Unknown Name' },
+        { sender: SENDER, senderName: 'Primary Name', asName: 'Second Name' },
+        { sender: READER, senderName: 'Reader' },
+      ],
+    });
+
+    const tooltip = await hover(chipOf('👍'));
+
+    await waitFor(() =>
+      expect(lineElements(tooltip).map(pictureOf)).toEqual([
+        avatarAt('Reader'),
+        avatarAt('Other Primary'),
+        avatarAt('Second Name'),
+      ])
+    );
+    // The pictures add nothing to what the chip is described by: names only.
+    for (const line of lineElements(tooltip)) {
+      expect(
+        line.querySelector('.MuiAvatar-root')?.getAttribute('aria-hidden')
+      ).toBe('true');
+    }
+  });
+
+  it('asks for no picture for an address without a name, and none beside the count', async () => {
+    const others = Array.from({ length: 10 }, (_, index) => ({
+      sender: `QReactor${String(index).padStart(24, '0')}`,
+      senderName: `Reactor ${index + 1}`,
+    }));
+    renderMessage(readersMessage, null, {
+      '🎉': [{ sender: OTHER }, ...others],
+    });
+
+    const tooltip = await hover(chipOf('🎉'));
+    const [unnamed, ...rest] = lineElements(tooltip);
+
+    expect(unnamed.textContent).toBe(OTHER);
+    expect(pictureOf(unnamed)).toBeNull();
+    expect(unnamed.querySelector('.MuiAvatar-root')).not.toBeNull();
+    expect(pictureOf(rest[0])).toBe(avatarAt('Reactor 1'));
+    const count = rest[rest.length - 1];
+    expect(count.textContent).toBe('and 1 more');
+    expect(count.querySelector('.MuiAvatar-root')).toBeNull();
+  });
+
+  it('asks for no picture for a name that is not one path segment', async () => {
+    renderMessage(readersMessage, null, {
+      '👍': [
+        { sender: OTHER, senderName: '..' },
+        { sender: SENDER, senderName: 'Primary Name' },
+      ],
+    });
+
+    const tooltip = await hover(chipOf('👍'));
+
+    expect(lineElements(tooltip).map(pictureOf)).toEqual([
+      null,
+      avatarAt('Primary Name'),
     ]);
   });
 

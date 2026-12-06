@@ -106,6 +106,7 @@ import { createReticulumImageRequestGate } from './reticulumImageRequestGate';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
 import { useMessageSentAs } from './sentAsName';
+import { isAppRenderSegment } from '../Apps/appRenderUrl';
 
 const QCHAT_FILE_TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
 const RETICULUM_FILE_UNAVAILABLE_TIMEOUT_MS = 12_000;
@@ -310,6 +311,11 @@ type Reactor = ReactionsMap[string][number];
 const useReactorName = (reaction: Reactor) => {
   const reactor = useMessageSentAs(reaction);
   return {
+    // Only a registered name has a picture; an address alone has none, and a
+    // name that isn't one path segment asks the node for none.
+    avatarName: isAppRenderSegment(reactor.senderName)
+      ? reactor.senderName
+      : '',
     name: reactor.senderName || reactor.sender,
     unsafe: Boolean(
       reactor.senderName && hasInvisibleCharacters(reactor.senderName)
@@ -358,24 +364,71 @@ const ReactorListItem = ({ reaction }: { reaction: Reactor }) => {
 /** Reactors a reaction chip's tooltip names; the rest are counted. */
 const REACTORS_NAMED_ON_HOVER = 10;
 
-const ReactorOnHover = ({ reaction }: { reaction: Reactor }) => {
+/** Size of a reactor's picture in a reaction chip's tooltip, in px. */
+const REACTOR_AVATAR_ON_HOVER = 20;
+const REACTOR_AVATAR_GAP = 6;
+
+/**
+ * Someone in a reaction chip's tooltip: their picture, as the name they
+ * reacted as publishes it, and that name, or `label` in its place.
+ */
+const ReactorOnHover = ({
+  label,
+  reaction,
+}: {
+  label?: string;
+  reaction: Reactor;
+}) => {
   const theme = useTheme();
-  const { name, unsafe } = useReactorName(reaction);
+  const { avatarName, name, unsafe } = useReactorName(reaction);
   return (
     <Box
       component="span"
       sx={{
-        display: 'block',
-        ...(unsafe
-          ? {
-              textDecorationLine: 'line-through',
-              textDecorationThickness: '2px',
-              textDecorationColor: theme.palette.error.main,
-            }
-          : {}),
+        alignItems: 'center',
+        display: 'flex',
+        gap: `${REACTOR_AVATAR_GAP}px`,
+        py: '1px',
       }}
     >
-      {name}
+      <Avatar
+        alt=""
+        aria-hidden
+        src={
+          avatarName
+            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
+                avatarName
+              )}/qortal_avatar?async=true`
+            : undefined
+        }
+        sx={{
+          backgroundColor: alpha(theme.palette.common.white, 0.2),
+          color: theme.palette.common.white,
+          flexShrink: 0,
+          fontSize: '11px',
+          fontWeight: 600,
+          height: `${REACTOR_AVATAR_ON_HOVER}px`,
+          width: `${REACTOR_AVATAR_ON_HOVER}px`,
+        }}
+      >
+        {avatarName ? avatarName.charAt(0) : undefined}
+      </Avatar>
+      <Box
+        component="span"
+        sx={{
+          minWidth: 0,
+          overflowWrap: 'anywhere',
+          ...(unsafe && !label
+            ? {
+                textDecorationLine: 'line-through',
+                textDecorationThickness: '2px',
+                textDecorationColor: theme.palette.error.main,
+              }
+            : {}),
+        }}
+      >
+        {label ?? name}
+      </Box>
     </Box>
   );
 };
@@ -395,25 +448,30 @@ const ReactorsOnHover = ({
   const { t } = useTranslation(['group']);
   const isOwn = (item: Reactor) =>
     Boolean(myAddress) && item?.sender === myAddress;
-  const reactedMyself = reactors.some(isOwn);
+  const myself = reactors.find(isOwn);
   const others = reactors.filter((item) => !isOwn(item));
-  const named = others.slice(
-    0,
-    REACTORS_NAMED_ON_HOVER - (reactedMyself ? 1 : 0)
-  );
+  const named = others.slice(0, REACTORS_NAMED_ON_HOVER - (myself ? 1 : 0));
   const more = others.length - named.length;
   return (
     <Box component="span" sx={{ display: 'block' }}>
-      {reactedMyself && (
-        <Box component="span" sx={{ display: 'block' }}>
-          {t('group:message_item.reactors.you')}
-        </Box>
+      {myself && (
+        <ReactorOnHover
+          label={t('group:message_item.reactors.you')}
+          reaction={myself}
+        />
       )}
       {named.map((item, index) => (
         <ReactorOnHover key={item?.sender || index} reaction={item} />
       ))}
       {more > 0 && (
-        <Box component="span" sx={{ display: 'block' }}>
+        <Box
+          component="span"
+          sx={{
+            display: 'block',
+            // In line with the names above, past their pictures.
+            pl: `${REACTOR_AVATAR_ON_HOVER + REACTOR_AVATAR_GAP}px`,
+          }}
+        >
           {t('group:message_item.reactors.more', { number: more })}
         </Box>
       )}
