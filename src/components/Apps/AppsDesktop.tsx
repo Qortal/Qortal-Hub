@@ -50,6 +50,8 @@ import {
   useAppRatings,
 } from '../../hooks/useAppRatings';
 import { PendingVotesWatcher } from './AppPage/PendingVotesWatcher';
+import { QAppContextMenu } from './QAppContextMenu/QAppContextMenu';
+import { QAppSavesNotice } from './QAppContextMenu/QAppSavesNotice';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import {
@@ -505,23 +507,13 @@ export const AppsDesktop = ({
 
   const myApp = useMemo(() => {
     return availableQapps.find(
-      (app) =>
-        app.name === myName &&
-        app.service ===
-          t('core:app', {
-            postProcess: 'capitalizeAll',
-          })
+      (app) => app.name === myName && app.service === 'APP'
     );
   }, [myName, availableQapps]);
 
   const myWebsite = useMemo(() => {
     return availableQapps.find(
-      (app) =>
-        app.name === myName &&
-        app.service ===
-          t('core:website', {
-            postProcess: 'capitalizeAll',
-          })
+      (app) => app.name === myName && app.service === 'WEBSITE'
     );
   }, [myName, availableQapps]);
 
@@ -2299,6 +2291,8 @@ export const AppsDesktop = ({
         info={infoSnack}
         setInfo={setInfoSnack}
       />
+      <QAppContextMenu />
+      <QAppSavesNotice />
     </AppsParent>
   );
 };

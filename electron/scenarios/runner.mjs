@@ -11,6 +11,10 @@
  * `ctx.check`, and returns when done. The runner enforces a wall-clock budget,
  * guarantees teardown, prints one line per assertion, and exits non-zero if any
  * assertion failed.
+ *
+ * A scenario that sets `needsLegacyBuild: true` gets `ctx.legacyBuild`, the
+ * older Hub build `QCHAT_LEGACY_BUILD` names (see builds.mjs). Without that
+ * variable it is skipped: it prints SKIP with the reason and exits 0.
  */
 
 import { readdirSync } from 'node:fs';
@@ -119,6 +123,7 @@ async function main() {
 
   const scenario = await loadScenario(scenarioName);
   const { ctx, checks, cleanups } = createContext(scenarioName);
+  let skipReason = null;
 
   const timeoutMs = scenario.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let timedOut = false;
@@ -189,7 +194,14 @@ async function main() {
       }
     });
 
-    await scenario.run(ctx);
+    if (scenario.needsLegacyBuild) {
+      const builds = await import(pathToFileURL(join(HERE, 'builds.mjs')).href);
+      const legacy = builds.legacyBuildForScenario();
+      skipReason = legacy.skip ?? null;
+      ctx.legacyBuild = legacy.build ?? null;
+    }
+
+    if (!skipReason) await scenario.run(ctx);
   } catch (error) {
     console.log(`  FAIL  scenario threw`);
     console.log(
@@ -208,6 +220,11 @@ async function main() {
         // Teardown errors must not mask the scenario result.
       }
     }
+  }
+
+  if (skipReason) {
+    console.log(`\nSKIP  ${scenarioName}: ${skipReason}`);
+    process.exit(0);
   }
 
   const failed = checks.filter((entry) => !entry.ok).length;
