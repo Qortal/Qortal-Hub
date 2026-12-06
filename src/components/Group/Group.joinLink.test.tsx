@@ -1,6 +1,6 @@
 import { createContext, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { createStore, Provider } from 'jotai';
 import i18n from 'i18next';
@@ -25,7 +25,14 @@ vi.mock('../../App', () => ({
   QORTAL_APP_CONTEXT: createContext({ show: vi.fn() }),
 }));
 vi.mock('../../background/background.ts', () => ({ getFee: vi.fn() }));
-vi.mock('../Chat/ChatGroup', () => ({ ChatGroup: none }));
+// Draws only its header's QortalLand button.
+vi.mock('../Chat/ChatGroup', () => ({
+  ChatGroup: (props: { onQortalLandClick?: () => void }) => (
+    <button type="button" onClick={() => props.onQortalLandClick?.()}>
+      chat-header-land
+    </button>
+  ),
+}));
 vi.mock('../Chat/ChatDirect', () => ({ ChatDirect: none }));
 vi.mock('../Chat/GroupAnnouncements', () => ({ GroupAnnouncements: none }));
 vi.mock('../Chat/GroupForum', () => ({ GroupForum: none }));
@@ -355,9 +362,67 @@ describe("a join-request notification, for the group's admin", () => {
     expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
   });
 
-  it('opens the members window with Reticulum chat off', async () => {
-    await openFromNotification({ from: 6, openJoinRequests: true });
+  it('opens the members window asked for the join requests with Reticulum chat off', async () => {
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
     await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+    expect(lastProps(false)?.inline).toBeFalsy();
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+  });
+
+  it('ends the request when the members window closes before showing it', async () => {
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+    const setOpen = lastProps(false)?.setOpen as (open: boolean) => void;
+    await act(async () => {
+      setOpen(false);
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('ends the request when the members panel closes before showing it', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+    // The section header's Members button: the one ChatGroup's header
+    // also calls (ChatGroup draws only its Land button here).
+    const membersButton = screen
+      .getAllByRole('button', { hidden: true })
+      .find((button) =>
+        (button.getAttribute('aria-label') ?? '').includes('members_panel')
+      );
+    expect(membersButton).toBeTruthy();
+    await act(async () => {
+      membersButton?.click();
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('ends the request when QortalLand shows before the join requests', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+    // QortalLand's own members panel takes the chat's place.
+    await act(async () => {
+      screen.getAllByText('chat-header-land')[0].click();
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
   });
 });
 

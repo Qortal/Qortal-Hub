@@ -7574,11 +7574,8 @@ export class ReticulumChatManager extends EventEmitter {
   >();
   /** "Notify the admins" notes already handled, keyed by group and signed body. */
   private recentInboundGroupAccessPings = new Map<string, number>();
-  /** Per (local admin, group, requester, reason): last shown, and how many since. */
-  private groupAccessRequestsShown = new Map<
-    string,
-    { shownAt: number; coalesced: number }
-  >();
+  /** Per (local admin, group, requester, reason): when last shown. */
+  private groupAccessRequestsShown = new Map<string, number>();
   /** Per (signer, group, reason): when this Hub last sent a note. */
   private groupAccessPingsSent = new Map<string, number>();
   /**
@@ -20931,16 +20928,15 @@ export class ReticulumChatManager extends EventEmitter {
     }).catch(() => undefined);
     const shownKey = `${adminAddress}:${groupId}:${material.authorAddress}:${material.reason}`;
     const now = this.now();
-    const shown = this.groupAccessRequestsShown.get(shownKey);
+    const shownAt = this.groupAccessRequestsShown.get(shownKey);
     if (
-      shown &&
-      now - shown.shownAt < RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS
+      shownAt !== undefined &&
+      now - shownAt < RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS
     ) {
-      shown.coalesced += 1;
       return;
     }
     this.groupAccessRequestsShown.delete(shownKey);
-    this.groupAccessRequestsShown.set(shownKey, { shownAt: now, coalesced: 0 });
+    this.groupAccessRequestsShown.set(shownKey, now);
     while (
       this.groupAccessRequestsShown.size >
       RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
@@ -20956,8 +20952,6 @@ export class ReticulumChatManager extends EventEmitter {
       adminAddress,
       requesterAddress: material.authorAddress,
       reason: material.reason === 'j' ? 'join' : 'key',
-      // Notes that arrived in the last interval and weren't shown.
-      coalesced: shown?.coalesced ?? 0,
       receivedAt: now,
     });
   }

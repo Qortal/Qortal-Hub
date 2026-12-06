@@ -4328,9 +4328,11 @@ export const Group = ({
         memberGroupsRef.current?.find(isTheGroup) ??
         memberGroupsAtomRef.current?.find(isTheGroup);
       if (e.detail?.openJoinRequests === true && findGroup) {
+        // The members panel, or the members window with Reticulum chat off,
+        // opens on the join requests once it shows this group.
+        setJoinRequestsOpenGroupId(Number(findGroup.groupId));
         if (reticulumChatEnabled) {
           setReticulumChatMembersPanelOpen(true);
-          setJoinRequestsOpenGroupId(Number(findGroup.groupId));
         } else {
           setOpenManageMembers(true);
         }
@@ -4735,6 +4737,25 @@ export const Group = ({
   }, [
     joinRequestsOpenGroupId,
     selectedGroup?.groupId,
+    setJoinRequestsOpenGroupId,
+  ]);
+
+  useEffect(() => {
+    // The members panel or window closed before it showed the join requests:
+    // the request ends with it, so it opens on Members the next time. Going
+    // to QortalLand puts its own members panel there, so it ends it too.
+    const membersOpen = reticulumChatEnabled
+      ? groupSection !== 'land' && reticulumChatMembersPanelOpen
+      : openManageMembers;
+    if (joinRequestsOpenGroupId != null && !membersOpen) {
+      setJoinRequestsOpenGroupId(null);
+    }
+  }, [
+    groupSection,
+    joinRequestsOpenGroupId,
+    openManageMembers,
+    reticulumChatEnabled,
+    reticulumChatMembersPanelOpen,
     setJoinRequestsOpenGroupId,
   ]);
 

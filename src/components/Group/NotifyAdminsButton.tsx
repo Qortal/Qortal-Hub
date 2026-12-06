@@ -3,12 +3,12 @@ import { Box, Typography } from '@mui/material';
 import { LoadingButton } from '@mui/lab';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { getBaseApiReact } from '../../App';
 import {
   reticulumChatEnabledAtom,
   txListAtom,
   userInfoAtom,
 } from '../../atoms/global';
+import { readCore } from './groupAccessCore';
 import {
   notifyGroupAdmins,
   type NotifyAdminsOutcome,
@@ -155,13 +155,11 @@ export function JoinRequestNotifyAdmins({
     let current = true;
     const controller = new AbortController();
     setPending('unknown');
-    fetch(
-      `${getBaseApiReact()}/groups/joinrequests/address/${encodeURIComponent(account)}`,
-      { signal: controller.signal }
+    readCore(
+      `/groups/joinrequests/address/${encodeURIComponent(account)}`,
+      controller.signal
     )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Core answered ${response.status}`);
-        const rows = await response.json();
+      .then((rows) => {
         if (!current) return;
         if (!Array.isArray(rows)) {
           setPending('unknown');
@@ -176,7 +174,7 @@ export function JoinRequestNotifyAdmins({
         );
       })
       .catch(() => {
-        // Not known: nothing is offered.
+        // Not known (no answer, or none in 10 seconds): nothing is offered.
         if (current) setPending('unknown');
       });
     return () => {

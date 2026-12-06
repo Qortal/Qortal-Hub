@@ -207,14 +207,21 @@ export const ManageMembers = ({
     };
   }, []);
 
+  // The Reticulum panel has a Join Requests tab only for a private group
+  // (canReviewJoinRequests). The members window always has one: join
+  // requests are Core's, so the owner and admins review them there with
+  // Reticulum chat off too.
+  const canOpenJoinRequests =
+    inline && reticulumSidebar ? canReviewJoinRequests : canManageMembers;
+
   useEffect(() => {
     if (
       (!canManageMembers && value !== 0) ||
-      (!canReviewJoinRequests && value === 4)
+      (!canOpenJoinRequests && value === 4)
     ) {
       setValue(0);
     }
-  }, [canManageMembers, canReviewJoinRequests, value]);
+  }, [canManageMembers, canOpenJoinRequests, value]);
 
   // A join-request notification asked for this group's join requests: open
   // them once this panel shows that group and they can be reviewed.
@@ -222,14 +229,14 @@ export const ManageMembers = ({
     if (
       joinRequestsOpenGroupId == null ||
       Number(selectedGroup?.groupId) !== joinRequestsOpenGroupId ||
-      !canReviewJoinRequests
+      !canOpenJoinRequests
     ) {
       return;
     }
     setValue(4);
     setJoinRequestsOpenGroupId(null);
   }, [
-    canReviewJoinRequests,
+    canOpenJoinRequests,
     joinRequestsOpenGroupId,
     selectedGroup?.groupId,
     setJoinRequestsOpenGroupId,
@@ -261,7 +268,9 @@ export const ManageMembers = ({
         ? [
             {
               icon: <CheckCircleRoundedIcon sx={{ fontSize: 19 }} />,
-              label: 'Join Requests',
+              label: t('group:join_requests', {
+                postProcess: 'capitalizeFirstChar',
+              }),
               showNotificationDot: joinRequestCount > 0,
             },
           ]

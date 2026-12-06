@@ -1,4 +1,4 @@
-import { getBaseApiReact } from '../../App';
+import { readCore } from './groupAccessCore';
 
 /** `j` = a join request is waiting, `r` = a member waits for the group key. */
 export type NotifyAdminsReason = 'j' | 'r';
@@ -17,7 +17,6 @@ export type NotifyAdminsOutcome =
 
 /** One notification per account, group and reason in this time. */
 export const NOTIFY_ADMINS_COOLDOWN_MS = 10 * 60_000;
-const CORE_READ_TIMEOUT_MS = 10_000;
 /**
  * Core's null owner (`Group.NULL_OWNER_ADDRESS`): it owns some closed groups,
  * such as MINTER, and Core lists it among their admins, but nobody holds it.
@@ -31,20 +30,6 @@ const notifiedAt = new Map<string, number>();
 /** Test hook: forget the notifications sent. */
 export function resetNotifyAdminsCooldowns(): void {
   notifiedAt.clear();
-}
-
-async function readCore(path: string): Promise<unknown> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CORE_READ_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${getBaseApiReact()}${path}`, {
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`Core answered ${response.status}`);
-    return await response.json();
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 /**
