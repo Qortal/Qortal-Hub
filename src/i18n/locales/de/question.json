@@ -79,6 +79,7 @@
       "gateway_retrieve_balance": "Abruf des {{ token }}-Saldos über das Gateway nicht erlaubt",
       "gateway_wallet_local_node": "{{ token }}-Wallet kann über das Gateway nicht angezeigt werden. Bitte lokalen Node verwenden.",
       "get_foreign_fee": "Fehler beim Abrufen der externen Gebühr",
+      "group_key_not_for_apps": "Dies ist der Verschlüsselungsschlüssel einer Gruppe, den Apps nicht lesen können. Stattdessen ENCRYPT_QORTAL_GROUP_DATA und DECRYPT_QORTAL_GROUP_DATA verwenden.",
       "hub_locked": "Qortal Hub ist gesperrt. Entsperren Sie es und versuchen Sie es erneut.",
       "insufficient_balance": "Ihr Asset-Saldo ist unzureichend",
       "insufficient_balance_qort": "Ihr QORT-Saldo ist unzureichend",

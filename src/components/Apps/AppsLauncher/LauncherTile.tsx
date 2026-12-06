@@ -71,18 +71,15 @@ const askForPicture = (
 });
 
 /**
- * The rounded square that holds an app's picture. A node that is busy can
- * fail to answer at first, so its pictures are asked for again a few times,
- * and again when the node changes. The Qortal logo stands in meanwhile, and
- * for good when there is no picture. A picture that is showing is kept.
+ * An app's picture as it is asked for. A node that is busy can fail to answer
+ * at first, so it is asked for again a few times, and again when the node
+ * changes. A picture that is showing is kept. `settle` takes what became of
+ * the picture at the address asked for; an older one is ignored.
  */
-export const LauncherAppIcon = ({
-  src,
-  appName,
-  children,
-  badge,
-  size = LAUNCHER_ICON_SIZE_PX,
-}: LauncherAppIconProps) => {
+const useAppPicture = (
+  appName: string | null | undefined,
+  src: string | null | undefined
+) => {
   const nodeUrl = useAtomValue(selectedNodeInfoAtom)?.url;
   const [request, setRequest] = useState(() =>
     askForPicture(appName, src, nodeUrl)
@@ -134,8 +131,7 @@ export const LauncherAppIcon = ({
     return () => clearTimeout(timer);
   }, [request]);
 
-  const { address, status } = request;
-  /** What became of the picture at this address; an older one is ignored. */
+  const { address } = request;
   const settle = (outcome: 'loaded' | 'failed') =>
     setRequest((current) =>
       current.address === address
@@ -146,6 +142,23 @@ export const LauncherAppIcon = ({
           }
         : current
     );
+  return { request, settle };
+};
+
+/**
+ * The rounded square that holds an app's picture. The Qortal logo stands in
+ * while a picture that failed is asked for again, and for good when there is
+ * none.
+ */
+export const LauncherAppIcon = ({
+  src,
+  appName,
+  children,
+  badge,
+  size = LAUNCHER_ICON_SIZE_PX,
+}: LauncherAppIconProps) => {
+  const { request, settle } = useAppPicture(appName, src);
+  const { address, status } = request;
   const badgeSize = Math.max(12, Math.round(size * 0.36));
   const showPicture = !!address && status !== 'failed' && !children;
   const showLogo =
@@ -242,6 +255,63 @@ export type FolderPicture = {
 const FOLDER_PICTURES_MAX = 9;
 
 /**
+ * One of the small pictures on a folder's icon: the picture its tile shows,
+ * asked for the same way, with the Qortal logo standing in the same way. A
+ * private app with no logo of its own shows a lock, as its tile does.
+ */
+const FolderPictureCell = ({
+  picture,
+  size,
+}: {
+  picture: FolderPicture;
+  size: number;
+}) => {
+  const { request, settle } = useAppPicture(picture.appName, picture.src);
+  const { address, hasFailed, status } = request;
+  if (!address) return <LockIcon sx={{ fontSize: size }} />;
+  return (
+    <Box
+      sx={{
+        borderRadius: `${Math.max(2, Math.round(size * 0.3))}px`,
+        height: size,
+        overflow: 'hidden',
+        position: 'relative',
+        width: size,
+      }}
+    >
+      {status !== 'loaded' && hasFailed ? (
+        <Box
+          alt=""
+          component="img"
+          draggable={false}
+          src={LogoSelected}
+          sx={{ height: '100%', objectFit: 'contain', width: '100%' }}
+        />
+      ) : null}
+      {status !== 'failed' ? (
+        <Box
+          alt=""
+          component="img"
+          draggable={false}
+          key={address}
+          onError={() => settle('failed')}
+          onLoad={() => settle('loaded')}
+          src={address}
+          sx={{
+            height: '100%',
+            inset: 0,
+            objectFit: 'cover',
+            opacity: status === 'loaded' ? 1 : 0,
+            position: 'absolute',
+            width: '100%',
+          }}
+        />
+      ) : null}
+    </Box>
+  );
+};
+
+/**
  * A folder's icon: small pictures of what is inside, four of them, or nine
  * when it holds more than four. An empty folder shows a folder outline.
  */
@@ -278,33 +348,15 @@ export const LauncherFolderIcon = ({
           sx={{ fontSize: iconSize * 0.46, gridColumn: '1 / -1' }}
         />
       ) : (
-        pictures.slice(0, FOLDER_PICTURES_MAX).map((picture) => {
-          const src =
-            picture.src ||
-            (picture.appName
-              ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(picture.appName)}/qortal_avatar?async=true`
-              : null);
-          return src ? (
-            <Box
-              alt=""
-              component="img"
-              draggable={false}
+        pictures
+          .slice(0, FOLDER_PICTURES_MAX)
+          .map((picture) => (
+            <FolderPictureCell
               key={picture.key}
-              onError={(event) => {
-                event.currentTarget.style.visibility = 'hidden';
-              }}
-              src={src}
-              sx={{
-                borderRadius: `${Math.max(2, Math.round(size * 0.3))}px`,
-                height: size,
-                objectFit: 'cover',
-                width: size,
-              }}
+              picture={picture}
+              size={size}
             />
-          ) : (
-            <LockIcon key={picture.key} sx={{ fontSize: size }} />
-          );
-        })
+          ))
       )}
     </Box>
   );
