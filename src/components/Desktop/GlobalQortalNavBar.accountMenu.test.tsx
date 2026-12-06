@@ -9,6 +9,10 @@ import {
 } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  resetAppsOutsideStrip,
+  showAppOutsideStrip,
+} from '../../hooks/useAppsOutsideStrip';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../i18n/i18n';
 import { lightTheme } from '../../styles/theme-light';
@@ -17,7 +21,6 @@ import {
   chosenNameFor,
   nameForApp,
   resetChosenNameMemory,
-  showAppOutsideStrip,
 } from '../../utils/chosenName';
 import { AuthenticatedUserMenu } from './GlobalQortalNavBar';
 
@@ -106,6 +109,7 @@ const openPanel = () =>
 beforeEach(() => {
   localStorage.clear();
   resetChosenNameMemory();
+  resetAppsOutsideStrip();
   accountNames = ['Publisher'];
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);

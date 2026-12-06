@@ -15,13 +15,15 @@ import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import SearchIcon from '@mui/icons-material/Search';
 import { useTranslation } from 'react-i18next';
 import type { AccountNamesStatus } from '../../hooks/useAccountNames';
-import { useAppTabIdsOutsideStrip } from '../../hooks/useAppsOutsideStrip';
+import {
+  reloadAppOutsideStrip,
+  useAppTabIdsOutsideStrip,
+} from '../../hooks/useAppsOutsideStrip';
 import {
   chooseName,
   filterNames,
   forgetNamesGivenToTabs,
   readNameUses,
-  reloadAppOutsideStrip,
   sortNamesForPicker,
   tabsGivenOtherName,
 } from '../../utils/chosenName';

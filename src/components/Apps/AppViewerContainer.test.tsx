@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   appTabIdsOutsideStrip,
   reloadAppOutsideStrip,
-} from '../../utils/chosenName';
+} from '../../hooks/useAppsOutsideStrip';
 import AppViewerContainer from './AppViewerContainer';
 
 vi.mock('./AppViewer', () => ({ AppViewer: () => null }));

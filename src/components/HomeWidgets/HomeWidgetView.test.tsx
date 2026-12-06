@@ -24,7 +24,7 @@ import { qappGuestUrlAllowed } from '../../../electron/src/qapp-guest-policy';
 import {
   appTabIdsOutsideStrip,
   reloadAppOutsideStrip,
-} from '../../utils/chosenName';
+} from '../../hooks/useAppsOutsideStrip';
 import { HomeWidgetView, widgetGuestOwner } from './HomeWidgetView';
 import type { SavedHomeWidget } from './homeWidgets';
 import { WIDGET_REQUEST_NOT_ALLOWED } from './widgetRequests';
