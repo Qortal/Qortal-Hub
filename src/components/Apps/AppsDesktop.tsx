@@ -313,6 +313,16 @@ export const AppsDesktop = ({
   const tabAddButtonRef = useRef<HTMLButtonElement | null>(null);
   const tabsToNavTimeoutRef = useRef<number | null>(null);
   const tabEntryCleanupTimeoutRef = useRef<number | null>(null);
+  // Updates sent a moment after a tab changes: none may come once this view
+  // is gone (a sign-out, the window closing).
+  const lateEventTimersRef = useRef(new Set<number>());
+  const sendLater = useCallback((send: () => void, delayMs: number) => {
+    const timer = window.setTimeout(() => {
+      lateEventTimersRef.current.delete(timer);
+      send();
+    }, delayMs);
+    lateEventTimersRef.current.add(timer);
+  }, []);
   const recentTabIdsRef = useRef<string[]>([]);
   const tabPointerUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -623,6 +633,7 @@ export const AppsDesktop = ({
   }, [selectedTab?.tabId]);
 
   useEffect(() => {
+    const lateEventTimers = lateEventTimersRef.current;
     return () => {
       if (tabEntryCleanupTimeoutRef.current !== null) {
         window.clearTimeout(tabEntryCleanupTimeoutRef.current);
@@ -631,6 +642,8 @@ export const AppsDesktop = ({
         clearTimeout(tabPointerUnlockTimerRef.current);
         tabPointerUnlockTimerRef.current = null;
       }
+      lateEventTimers.forEach((timer) => window.clearTimeout(timer));
+      lateEventTimers.clear();
       tabInteractionLockedRef.current = false;
     };
   }, []);
@@ -1223,7 +1236,7 @@ export const AppsDesktop = ({
           setIsNewTabWindow(false);
         });
 
-        setTimeout(() => {
+        sendLater(() => {
           executeEvent(`navigateToPath-${existingTab.tabId}`, {
             path: path || '',
           });
@@ -1372,7 +1385,7 @@ export const AppsDesktop = ({
     }
     tabsTokenRef.current += 1;
     const tabsToken = tabsTokenRef.current;
-    setTimeout(() => {
+    sendLater(() => {
       executeEvent('setTabsToNav', {
         data: {
           tabs: tabs,
@@ -1799,7 +1812,7 @@ export const AppsDesktop = ({
     }
     tabsTokenRef.current += 1;
     const tabsToken = tabsTokenRef.current;
-    window.setTimeout(() => {
+    sendLater(() => {
       executeEvent('setTabsToNav', {
         data: {
           tabs,
@@ -1816,6 +1829,7 @@ export const AppsDesktop = ({
     desktopViewMode,
     selectedTab,
     tabs,
+    sendLater,
     setDesktopViewMode,
     setDevMode,
     setMode,

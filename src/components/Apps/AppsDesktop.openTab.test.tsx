@@ -1,5 +1,5 @@
 import { ThemeProvider } from '@mui/material/styles';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { useState } from 'react';
 import {
@@ -125,17 +125,9 @@ beforeEach(() => {
   );
 });
 
-// AppsDesktop sends a tab it switches to its page 200 ms later. That has to
-// come while the page is still there, not after the file is done.
-const LATE_PAGE_UPDATE_MS = 200;
-
-afterEach(async () => {
+afterEach(() => {
   unsubscribeFromEvent('setTabsToNav', recordNav);
   unsubscribeFromEvent('openGlobalSnackBar', recordSnack);
-  // Timers fire in order, so this one comes after any late update.
-  await new Promise((resolve) =>
-    setTimeout(resolve, LATE_PAGE_UPDATE_MS + 100)
-  );
   vi.unstubAllGlobals();
 });
 
@@ -251,4 +243,64 @@ describe('opening a resource of an app', () => {
       expect(nav.tabs).toHaveLength(2);
     }
   );
+});
+
+describe('once the tabs are gone', () => {
+  // A sign-out or the window closing takes the tabs away. What they were
+  // about to send a moment after a tab changed must not come after that.
+  const sentAfterGone = (eventName: string, trigger: () => void) => {
+    const sent: unknown[] = [];
+    const record = (event: CustomEvent) => sent.push(event.detail);
+    subscribeToEvent(eventName, record);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      act(trigger);
+      sent.length = 0;
+      cleanup();
+      vi.advanceTimersByTime(1_000);
+    } finally {
+      vi.useRealTimers();
+      unsubscribeFromEvent(eventName, record);
+    }
+    return sent;
+  };
+
+  it('sends a tab it switched to nothing', async () => {
+    await openTabs('Example', 'Q-Mail');
+    const example = nav.tabs.find((tab) => tab.name === 'Example');
+
+    const sent = sentAfterGone(`navigateToPath-${example.tabId}`, () => {
+      executeEvent('addTab', {
+        data: {
+          name: 'Example',
+          navigateIfAlreadyOpen: true,
+          path: '/page',
+          service: 'APP',
+        },
+      });
+    });
+
+    expect(sent).toEqual([]);
+  });
+
+  it('sends the top bar nothing about a tab chosen just before', async () => {
+    await openTabs('Example', 'Q-Mail');
+    const example = nav.tabs.find((tab) => tab.name === 'Example');
+
+    const sent = sentAfterGone('setTabsToNav', () => {
+      executeEvent('setSelectedTab', { data: example });
+    });
+
+    expect(sent).toEqual([]);
+  });
+
+  it('sends the top bar nothing about the tab that took the place of one', async () => {
+    await openTabs('Example', 'Q-Mail');
+
+    const sent = sentAfterGone('setTabsToNav', () => {
+      executeEvent('setSelectedTab', { data: null });
+    });
+
+    expect(sent).toEqual([]);
+  });
 });
