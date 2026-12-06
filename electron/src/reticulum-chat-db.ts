@@ -3959,6 +3959,17 @@ export class ReticulumChatDatabase {
             AND incoming.event_type = 'message'
             AND incoming.read_at = 0
             AND (incoming.expires_at IS NULL OR incoming.expires_at > ?)
+            -- The chat leaves out a message its sender deleted, so opening the
+            -- chat never marks it read: it isn't unread either (the same rule
+            -- as isDirectEventDeleted).
+            AND NOT EXISTS (
+              SELECT 1
+              FROM rchat_dm_events deletion
+              WHERE deletion.target_event_id = incoming.event_id
+                AND deletion.event_type = 'delete'
+                AND deletion.conversation_id = incoming.conversation_id
+                AND deletion.sender_address = incoming.sender_address
+            )
             AND NOT EXISTS (
               SELECT 1
               FROM rchat_silences silence
