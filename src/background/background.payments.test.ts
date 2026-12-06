@@ -5,6 +5,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest';
 
@@ -583,6 +584,45 @@ describe('transferAsset', () => {
   });
 });
 
+describe('getAssetBalanceInfo', () => {
+  /** A node that answers `body` to /assets/balances. */
+  function stubAssetBalances(body: unknown, ok = true) {
+    const fetchMock = vi.fn(async (_url: string) => response(body, ok));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  const row = (balance: string) => ({
+    address: self.address,
+    assetId: 5,
+    balance,
+    assetName: 'TESTASSET',
+  });
+
+  it.each(['0.00000001', '900.00000000', '90071992.54740993'])(
+    'gives the decimal text the node answers, unrounded: %s',
+    async (balance) => {
+      const fetchMock = stubAssetBalances([row(balance)]);
+      await expect(bg.getAssetBalanceInfo(5)).resolves.toBe(balance);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        `${NODE}/assets/balances?address=${self.address}&assetid=5&ordering=ASSET_BALANCE_ACCOUNT&limit=1`,
+      ]);
+    }
+  );
+
+  it('gives undefined for an asset the account never held', async () => {
+    stubAssetBalances([]);
+    await expect(bg.getAssetBalanceInfo(5)).resolves.toBeUndefined();
+  });
+
+  it('throws when the node refuses the request', async () => {
+    stubAssetBalances({ error: 601, message: 'invalid asset ID' }, false);
+    await expect(bg.getAssetBalanceInfo(5)).rejects.toThrow(
+      'Cannot fetch asset balance'
+    );
+  });
+});
+
 describe('resolveRecipient', () => {
   it('returns an address as given, without asking the node', async () => {
     const fetchMock = stubNode();
@@ -749,4 +789,73 @@ describe('names with invisible characters', () => {
       expect(createTransaction).not.toHaveBeenCalled();
     }
   );
+});
+
+describe("sendCoin: the node's answer", () => {
+  // What Core 6.1.9 answers on /transactions/process: the transaction with its
+  // signature when it accepts it, `{ error, message }` when it refuses it. An
+  // error page or no reply at all doesn't say whether the payment went through.
+  const GATEWAY_PAGE =
+    '<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>';
+  const pay = () =>
+    bg.sendCoin(
+      { amount: 1, receiver: accountA.address, approvedFee: APPROVED_FEE },
+      true
+    );
+
+  it('counts the payment as sent when the answer carries its signature', async () => {
+    const fetchMock = stubNode();
+    const { res } = await pay();
+    expect(res).toMatchObject({ success: true, outcome: 'sent' });
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
+
+  it('does not count an error page as sent', async () => {
+    const fetchMock = stubNode({ process: GATEWAY_PAGE });
+    const { res } = await pay();
+    expect(res).toEqual({
+      success: false,
+      outcome: 'unknown',
+      data: GATEWAY_PAGE,
+    });
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
+
+  it('does not count an answer for another transaction as sent', async () => {
+    stubNode({
+      process: {
+        type: 'PAYMENT',
+        signature: Base58.encode(new Uint8Array(64).fill(7)),
+      },
+    });
+    const { res } = await pay();
+    expect(res).toMatchObject({ success: false, outcome: 'unknown' });
+  });
+
+  it('does not count an answer without a signature as sent', async () => {
+    stubNode({ process: { type: 'PAYMENT', amount: '1.00000000' } });
+    const { res } = await pay();
+    expect(res).toMatchObject({ success: false, outcome: 'unknown' });
+  });
+
+  it("reads the node's refusal as refused", async () => {
+    const refusal = {
+      error: 312,
+      message: 'transaction invalid: insufficient balance (NO_BALANCE)',
+    };
+    stubNode({ process: refusal });
+    const { res } = await pay();
+    expect(res).toEqual({ success: false, outcome: 'refused', data: refusal });
+  });
+
+  it('resolves, sent once, when no answer comes back', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    onTestFinished(() => consoleError.mockRestore());
+    const fetchMock = stubNode({ process: new TypeError('Failed to fetch') });
+    const { res } = await pay();
+    expect(res).toMatchObject({ success: false, outcome: 'unknown' });
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
 });

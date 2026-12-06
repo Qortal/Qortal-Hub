@@ -54,16 +54,21 @@ import {
   sendChatGroup,
 } from '../background/background.ts';
 import {
+  balanceToAtomic,
   checkSignedTransactionFee,
   checkValueTransferFee,
+  feeToAtomic,
   formatAtomicAmount,
   parseAssetId,
   parseDecimalAmount,
   type ParsedAmount,
   InvalidRecipientError,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   RecipientInvisibleCharactersError,
   recipientDisplayLabel,
 } from '../transactions/paymentSafety';
+import { paymentNotSentError } from '../transactions/paymentAnswer';
 import {
   encryptAndPublishSymmetricKeyGroupChat,
   getAllUserNames,
@@ -108,6 +113,12 @@ import {
   PERMISSION_ALREADY_GIVEN,
 } from './permissionPromptQueue';
 import { isHubRequest, requestingAppFromAppInfo } from './requestingApp';
+import {
+  askUnlessBudgeted,
+  BudgetAccountChangedError,
+  checkBudgetSigner,
+  resourcesOnNode,
+} from './appBudgetApproval';
 import Base58 from '../encryption/Base58.ts';
 import {
   assertPublicKeyForAddress,
@@ -137,6 +148,7 @@ import {
   setPermission,
   setSessionPermissions,
   hasSessionPermission,
+  isSessionPermissionTakenBack,
   VALID_SESSION_PERMISSIONS,
   AUTO_GRANTED_PERMISSIONS_ON_AUTH,
 } from './qortal-requests.ts';
@@ -377,10 +389,16 @@ export const _voteOnPoll = async (
 ) => {
   const fee = await getFee('VOTE_ON_POLL');
   let resPermission = {};
+  // Set when the app's budget pays for this vote instead of the window.
+  let budgetTicket = null;
 
   if (!skipPermission) {
-    resPermission = await getUserPermission(
-      {
+    const asked = await askUnlessBudgeted({
+      appInfo,
+      kind: 'vote',
+      fee: fee.fee,
+      poll: pollName,
+      payload: {
         text1: i18n.t('question:request_vote_poll', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -394,18 +412,37 @@ export const _voteOnPoll = async (
         }),
         fee: fee.fee,
       },
-      isFromExtension,
-      appInfo
-    );
+      ask: (payload, isAlreadyAllowed) =>
+        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
+    });
+    resPermission = asked.answer || {};
+    budgetTicket = asked.ticket;
   }
 
   const { accepted = false } = resPermission;
 
-  if (accepted || skipPermission) {
+  if (!accepted && !skipPermission) {
+    throw new Error(
+      i18n.t('question:message.generic.user_declined_request', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  try {
+    const res = await signAndSendVote();
+    budgetTicket?.done({ poll: pollName });
+    return res;
+  } finally {
+    budgetTicket?.release();
+  }
+
+  async function signAndSendVote() {
     const wallet = await getSaveWallet();
     const address = wallet.address0;
     const resKeyPair = await getKeyPair();
     const parsedData = resKeyPair;
+    // Signed by the account whose budget took the vote, or not at all.
+    checkBudgetSigner(budgetTicket, parsedData.publicKey);
     const uint8PrivateKey = Base58.decode(parsedData.privateKey);
     const uint8PublicKey = Base58.decode(parsedData.publicKey);
     const keyPair = {
@@ -421,6 +458,8 @@ export const _voteOnPoll = async (
       rOptionIndex: optionIndex,
       lastReference: lastRef,
     });
+    // Again after the waits above: reading the bytes signs them.
+    checkBudgetSigner(budgetTicket, parsedData.publicKey);
     const signedBytes = Base58.encode(tx.signedBytes);
     const res = await processTransactionVersion2(signedBytes);
     if (!res?.signature)
@@ -431,12 +470,6 @@ export const _voteOnPoll = async (
           })
       );
     return res;
-  } else {
-    throw new Error(
-      i18n.t('question:message.generic.user_declined_request', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
   }
 };
 
@@ -717,12 +750,22 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
       setPermission(`qAPPAutoAuth-${appInfo?.name}`, checkbox1);
     }
     if (accepted || skip) {
-      // Auto-grant read-only permissions for authenticated session
+      // Auto-grant read-only permissions for authenticated session, but not
+      // the ones the user took back from this tab: those wait until the user
+      // allows them again or the tab closes. The sign-in itself just happened.
       if (!hadSessionPermissions && appInfo?.tabId && appInfo?.name) {
         setSessionPermissions(
           appInfo.tabId,
           appInfo.name,
-          AUTO_GRANTED_PERMISSIONS_ON_AUTH
+          AUTO_GRANTED_PERMISSIONS_ON_AUTH.filter(
+            (permission) =>
+              permission === 'GET_USER_ACCOUNT' ||
+              !isSessionPermissionTakenBack(
+                appInfo.tabId,
+                appInfo.name,
+                permission
+              )
+          )
         );
       }
 
@@ -1888,8 +1931,8 @@ async function prepareAppFee(appFee: ParsedAmount, appFeeRecipient: unknown) {
 /**
  * Pays a Q-App's app fee after its publish went through. The publish has
  * already been reported to the Q-App, so a payment that fails or is refused
- * (for example a node fee above the one the dialog showed) is told to the
- * user instead.
+ * (for example a node fee above the one the dialog showed), or one the node's
+ * answer doesn't show as sent, is told to the user instead.
  */
 export function payAppFeeAfterPublish(payment: {
   amount: unknown;
@@ -1910,7 +1953,19 @@ export function payAppFeeAfterPublish(payment: {
   return sendCoinFunc({ ...payment }, true).then(
     (result) => {
       if (result?.res?.success) return;
-      const message = result?.res?.data?.message;
+      if (result?.res?.outcome === 'unknown') {
+        // It may have gone through: the user checks before paying again.
+        console.warn('[app fee] the node did not say whether it was sent');
+        executeEvent('openGlobalSnackBar', {
+          message: i18n.t('question:message.error.app_fee_outcome_unknown', {
+            postProcess: 'capitalizeFirstChar',
+          }),
+          type: 'warning',
+          duration: 8000,
+        });
+        return;
+      }
+      const message = (result?.res?.data as { message?: unknown })?.message;
       tellUser(typeof message === 'string' ? message : '');
     },
     (error) => {
@@ -2107,9 +2162,18 @@ export const publishQDNResource = async (
   // shown.
   let acceptVar = (hasPermission && !hasAppFee) || false;
   let checkbox1Var = false;
+  // The app's budget's hold, or the publish approved in the window, kept
+  // track of so no budget publishes the same resource meanwhile.
+  let budgetTicket = null;
   if (!hasPermission || hasAppFee) {
-    const resPermission = await getUserPermission(
-      {
+    const resPermission = await askUnlessBudgeted({
+      appInfo,
+      kind: 'publish',
+      fee: fee.fee,
+      resources: [{ service, name, identifier }],
+      // A publish with an app fee always asks.
+      allowed: !hasAppFee,
+      payload: {
         text1: i18n.t('question:permission.publish_qdn', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -2119,10 +2183,13 @@ export const publishQDNResource = async (
         fee: fee.fee,
         ...handleDynamicValues,
       },
-      isFromExtension,
-      appInfo
-    );
-    const { accepted, checkbox1 = false } = resPermission || {
+      ask: (payload, isAlreadyAllowed) =>
+        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
+      resourcesOnNode: (resources) =>
+        resourcesOnNode(resources, createEndpoint),
+    });
+    budgetTicket = resPermission.ticket;
+    const { accepted, checkbox1 = false } = resPermission.answer || {
       accepted: false,
       checkbox1: false,
     };
@@ -2159,20 +2226,25 @@ export const publishQDNResource = async (
         tag5,
         apiVersion: 2,
         withFee: true,
-        // The fee the dialog showed, in the atomic unit `publishData` sends to
-        // Core as `?fee=`. Without it publishData re-reads the ARBITRARY fee at
-        // signing time and the amount the user approved is discarded.
-        feeAmount: Number(
-          parseDecimalAmount(fee.fee, { allowZero: true }).atomic
-        ),
+        // The fee the window showed, or the fee the budget counted when it
+        // paid, in the atomic unit `publishData` sends to Core as `?fee=`.
+        feeAmount: budgetTicket?.paid
+          ? Number(budgetTicket.fee)
+          : Number(parseDecimalAmount(fee.fee, { allowZero: true }).atomic),
         encryption: isStreamedEncryption ? encryption : null,
+        // Signed by the account whose budget took the publish, or not at all.
+        beforeSigning: (publicKey: string) =>
+          checkBudgetSigner(budgetTicket, publicKey),
       });
+      budgetTicket?.done({ service, name, identifier });
       if (resPublish?.signature && appFeePayment && checkbox1Var) {
         void payAppFeeAfterPublish(appFeePayment);
       }
       return resPublish;
     } catch (error) {
       throw new Error(error?.message || 'Upload failed');
+    } finally {
+      budgetTicket?.release();
     }
   } else {
     throw new Error(
@@ -2436,9 +2508,23 @@ export const publishMultipleQDNResources = async (
   // the app fee was never paid.
   let acceptVar = (hasPermission && !hasAppFee) || false;
   let checkbox1Var = false;
+  // The app's budget's hold, or the publishes approved in the window, kept
+  // track of so no budget publishes the same resources meanwhile.
+  let budgetTicket = null;
   if (!hasPermission || hasAppFee) {
-    const resPermission = await getUserPermission(
-      {
+    const resPermission = await askUnlessBudgeted({
+      appInfo,
+      kind: 'publish',
+      count: resources.length,
+      fee: fee.fee,
+      resources: resources.map((resource) => ({
+        service: resource?.service,
+        name: resource?.name || name,
+        identifier: resource?.identifier,
+      })),
+      // A publish with an app fee always asks.
+      allowed: !hasAppFee,
+      payload: {
         text1: i18n.t('question:permission.publish_qdn', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -2454,10 +2540,13 @@ export const publishMultipleQDNResources = async (
         fee: +fee.fee * resources.length,
         ...handleDynamicValues,
       },
-      isFromExtension,
-      appInfo
-    );
-    const { accepted, checkbox1 = false } = resPermission || {
+      ask: (payload, isAlreadyAllowed) =>
+        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
+      resourcesOnNode: (resourcesToCheck) =>
+        resourcesOnNode(resourcesToCheck, createEndpoint),
+    });
+    budgetTicket = resPermission.ticket;
+    const { accepted, checkbox1 = false } = resPermission.answer || {
       accepted: false,
       checkbox1: false,
     };
@@ -2481,11 +2570,24 @@ export const publishMultipleQDNResources = async (
     reason: string;
     identifier: any;
     service: any;
+    name?: string;
   };
 
   const failedPublishesIdentifiers: FailedPublish[] = [];
   const publishedResponses = [];
+  // Set when the account changed before a resource the budget pays for was
+  // signed: the resources after it aren't published either.
+  let accountChanged: BudgetAccountChangedError | null = null;
   for (const resource of resources) {
+    if (accountChanged) {
+      failedPublishesIdentifiers.push({
+        reason: accountChanged.message,
+        identifier: resource.identifier,
+        service: resource.service,
+        name: resource?.name || name,
+      });
+      continue;
+    }
     try {
       const requiredFields = ['service'];
       const missingFields: string[] = [];
@@ -2640,13 +2742,20 @@ export const publishMultipleQDNResources = async (
           title,
           uploadType: dataType,
           withFee: true,
-          // As in the single-resource path: pass the fee that was shown, in
-          // atomic units, so signing does not re-read it.
-          feeAmount: Number(
-            parseDecimalAmount(fee.fee, { allowZero: true }).atomic
-          ),
+          // The fee the window showed, or the fee the budget counted when it
+          // paid, in the atomic unit `publishData` sends to Core as `?fee=`.
+          feeAmount: budgetTicket?.paid
+            ? Number(budgetTicket.fee)
+            : Number(parseDecimalAmount(fee.fee, { allowZero: true }).atomic),
           appInfo,
           encryption: encryption || null,
+          beforeSigning: (publicKey: string) =>
+            checkBudgetSigner(budgetTicket, publicKey),
+        });
+        budgetTicket?.done({
+          service: resource.service,
+          name: resource?.name || name,
+          identifier: resource.identifier,
         });
         if (response?.signature) {
           publishedResponses.push(response);
@@ -2657,6 +2766,7 @@ export const publishMultipleQDNResources = async (
           }, TIME_SECONDS_1_IN_MILLISECONDS);
         });
       } catch (error) {
+        if (error instanceof BudgetAccountChangedError) accountChanged = error;
         const errorMsg =
           error.message ||
           i18n.t('question:message.error.upload', {
@@ -2682,6 +2792,9 @@ export const publishMultipleQDNResources = async (
       });
     }
   }
+  // Each resource catches its own failure: what failed goes back to the
+  // budget.
+  budgetTicket?.release();
   if (failedPublishesIdentifiers.length > 0) {
     const obj = {
       message: i18n.t('question:message.error.resources_publish', {
@@ -2867,9 +2980,14 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
     skip = true;
   }
   let resPermission;
+  // Set when the app's budget allows this message instead of the window.
+  let budgetTicket = null;
   if (!skip) {
-    resPermission = await getUserPermission(
-      {
+    const asked = await askUnlessBudgeted({
+      appInfo,
+      kind: 'chat',
+      fee: null,
+      payload: {
         text1: i18n.t('question:permission.send_chat_message', {
           postProcess: 'capitalizeFirstChar',
         }),
@@ -2894,16 +3012,37 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
           }),
         },
       },
-      isFromExtension,
-      appInfo,
-      alreadyAllowed(appInfo, null, `qAPPSendChatMessage-${appInfo?.name}`)
-    );
+      ask: (payload, isAlreadyAllowed) =>
+        getUserPermission(payload, isFromExtension, appInfo, isAlreadyAllowed),
+      alsoAllowed: alreadyAllowed(
+        appInfo,
+        null,
+        `qAPPSendChatMessage-${appInfo?.name}`
+      ),
+    });
+    resPermission = asked.answer;
+    budgetTicket = asked.ticket;
   }
   const { accepted = false, checkbox1 = false } = resPermission || {};
   if (resPermission && accepted && checkbox1) {
     setPermission(`qAPPSendChatMessage-${appInfo?.name}`, checkbox1);
   }
-  if (accepted || skip) {
+  if (!accepted && !skip) {
+    throw new Error(
+      i18n.t('question:message.generic.user_declined_send_message', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  try {
+    const sent = await sendTheMessage();
+    budgetTicket?.done(isRecipient ? { recipient } : { groupId });
+    return sent;
+  } finally {
+    budgetTicket?.release();
+  }
+
+  async function sendTheMessage() {
     const tiptapJson = {
       type: 'doc',
       content: [
@@ -2997,6 +3136,8 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
       let reference = Base58.encode(_reference);
       const resKeyPair = await getKeyPair();
       const parsedData = resKeyPair;
+      // Sent by the account whose budget took the message, or not at all.
+      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       const uint8PrivateKey = Base58.decode(parsedData.privateKey);
       const uint8PublicKey = Base58.decode(parsedData.publicKey);
       const keyPair = {
@@ -3028,7 +3169,8 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         chatBytes,
         difficulty
       );
-
+      // Again after the proof of work: signChatFunc signs at once.
+      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       let _response = await signChatFunc(chatBytesArray, nonce, null, keyPair);
       if (_response?.error) {
         throw new Error(_response?.message);
@@ -3041,6 +3183,7 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
       let reference = Base58.encode(_reference);
       const resKeyPair = await getKeyPair();
       const parsedData = resKeyPair;
+      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       const uint8PrivateKey = Base58.decode(parsedData.privateKey);
       const uint8PublicKey = Base58.decode(parsedData.publicKey);
       const keyPair = {
@@ -3078,7 +3221,8 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         chatBytes,
         difficulty
       );
-
+      // Again after the proof of work: signChatFunc signs at once.
+      checkBudgetSigner(budgetTicket, parsedData.publicKey);
       let _response = await signChatFunc(chatBytesArray, nonce, null, keyPair);
       if (_response?.error) {
         throw new Error(_response?.message);
@@ -3091,12 +3235,6 @@ export const sendChatMessage = async (data, isFromExtension, appInfo) => {
         })
       );
     }
-  } else {
-    throw new Error(
-      i18n.t('question:message.generic.user_declined_send_message', {
-        postProcess: 'capitalizeFirstChar',
-      })
-    );
   }
 };
 
@@ -5968,7 +6106,11 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
         },
         true
       );
-      return makePayment.res?.data;
+      // Only a payment the node's answer shows as sent resolves the request.
+      if (!makePayment.res?.success) {
+        throw paymentNotSentError(makePayment.res);
+      }
+      return makePayment.res.data;
     } else {
       throw codedQortalRequestError(
         USER_DECLINED_REQUEST_CODE,
@@ -8325,7 +8467,9 @@ export const multiPaymentWithPrivateData = async (
   const additionalArbitraryTxsWithoutPayment =
     data?.additionalArbitraryTxsWithoutPayment || [];
   let totalAtomic = BigInt(0);
-  let fee = 0;
+  let feeAtomic = BigInt(0);
+  const paymentFeeAtomic = feeToAtomic(paymentFee);
+  const arbitraryFeeAtomic = feeToAtomic(arbitraryFee);
   for (const payment of payments) {
     const paymentRefId = uid.rnd();
     const requiredFieldsPayment = ['recipient', 'amount'];
@@ -8367,7 +8511,7 @@ export const multiPaymentWithPrivateData = async (
       paymentRefId,
     });
 
-    fee = fee + +paymentFee;
+    feeAtomic = feeAtomic + paymentFeeAtomic;
     totalAtomic = totalAtomic + parsedAmount.atomic;
 
     if (payment.arbitraryTxs && payment.arbitraryTxs.length > 0) {
@@ -8420,7 +8564,7 @@ export const multiPaymentWithPrivateData = async (
           publicKeys: [receiverPublicKey, ...additionalPublicKeys],
         });
 
-        fee = fee + +arbitraryFee;
+        feeAtomic = feeAtomic + arbitraryFeeAtomic;
       }
     }
   }
@@ -8477,7 +8621,7 @@ export const multiPaymentWithPrivateData = async (
         publicKeys: additionalPublicKeys,
       });
 
-      fee = fee + +arbitraryFee;
+      feeAtomic = feeAtomic + arbitraryFeeAtomic;
     }
   }
 
@@ -8489,7 +8633,10 @@ export const multiPaymentWithPrivateData = async (
     );
   const balance = await getBalanceInfo();
 
-  if (+balance < fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, totalAtomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
@@ -8498,19 +8645,9 @@ export const multiPaymentWithPrivateData = async (
   const totalAmountText = formatAtomicAmount(totalAtomic);
   const assetBalance = await getAssetBalanceInfo(assetId);
   const assetInfo = await getAssetInfo(assetId);
-  // `getAssetBalanceInfo` answers atomic units (it reads /assets/balances) and
-  // `totalAtomic` is atomic too, so they are compared as such. Comparing the
-  // atomic balance against the decimal text reduced this guard to
-  // `100000000 < 3.25`, which is false for every request: an under-funded
-  // multi-payment was approved and only failed at the first transfer.
-  //
-  // A balance that did not parse is treated as insufficient, not as "unknown,
-  // carry on": BigInt(NaN) would throw a RangeError here, and skipping the check
-  // would approve a payment that cannot fund itself.
-  const assetBalanceAtomic = Number.isFinite(assetBalance)
-    ? BigInt(Math.trunc(assetBalance))
-    : BigInt(0);
-  if (assetBalanceAtomic < totalAtomic)
+  // Core answers the balance as decimal text. Both sides are compared in atomic
+  // units, and a balance that cannot be read is treated as insufficient.
+  if (balanceToAtomic(assetBalance) < totalAtomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
@@ -8547,7 +8684,7 @@ export const multiPaymentWithPrivateData = async (
         amount: totalAmountText,
         postProcess: 'capitalizeFirstChar',
       }),
-      fee: fee,
+      fee: formatAtomicAmount(feeAtomic),
       confirmCheckbox: true,
     },
     isFromExtension,
@@ -8737,16 +8874,20 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
   // The fee the dialog shows: no fee above the ceiling is shown, and the
   // transfer refuses a node fee higher than this one.
   checkValueTransferFee(fee);
+  const feeAtomic = feeToAtomic(fee);
   const balance = await getBalanceInfo();
 
-  if (+balance < +fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, parsedAmount.atomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
       })
     );
   const assetBalance = await getAssetBalanceInfo(assetId);
-  if (assetBalance < amount)
+  if (balanceToAtomic(assetBalance) < parsedAmount.atomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
