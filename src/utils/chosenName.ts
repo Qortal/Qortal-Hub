@@ -29,8 +29,30 @@ const storageKey = (address: string) => `${STORAGE_PREFIX}${address}`;
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const nameKey = (name: string) => name.toLocaleLowerCase();
+
+// What this module keeps in memory; resetChosenNameMemory empties all of it.
+
 // Choices storage couldn't keep, by account: they last until Hub restarts.
 const unsavedChoices = new Map<string, StoredChoice>();
+
+/**
+ * The names Core said each account owns in this run of Hub: its list of the
+ * account's names, plus names it confirmed one by one since. A stored choice
+ * is used only while it is among them.
+ */
+const knownOwnedNames = new Map<string, Set<string>>();
+
+// Core's answers by name (in any case): who owns it, and when that was read.
+// A read that failed is not kept, so the next use asks again.
+const nameOwners = new Map<string, { at: number; owner: string | null }>();
+const ownerReads = new Map<string, Promise<string | null | undefined>>();
+
+/**
+ * The name each Q-App tab was last given for the account (GET_PRIMARY_NAME),
+ * so the panel can offer to reload the apps still using an earlier choice.
+ */
+const namesGivenToTabs = new Map<string, Map<string, string>>();
 
 const readStored = (address: string): StoredChoice => {
   const unsaved = unsavedChoices.get(address);
@@ -80,13 +102,6 @@ const announce = (address: string) => {
     new CustomEvent(CHOSEN_NAME_CHANGE_EVENT, { detail: { address } })
   );
 };
-
-/**
- * The names Core said each account owns in this run of Hub: its list of the
- * account's names, plus names it confirmed one by one since. A stored choice
- * is used only while it is among them.
- */
-const knownOwnedNames = new Map<string, Set<string>>();
 
 /** The name `address` chose, while Core says it is still one of its names. */
 export const chosenNameFor = (
@@ -178,13 +193,6 @@ export const ownerFromNameAnswer = async (
     return undefined;
   }
 };
-
-const nameKey = (name: string) => name.toLocaleLowerCase();
-
-// Core's answers by name (in any case): who owns it, and when that was read.
-// A read that failed is not kept, so the next use asks again.
-const nameOwners = new Map<string, { at: number; owner: string | null }>();
-const ownerReads = new Map<string, Promise<string | null | undefined>>();
 
 /**
  * Takes an answer Core gave elsewhere: `owner` holds `name` now. Kept only
@@ -303,12 +311,7 @@ export const filterNames = (names: readonly string[], query: string) => {
     : [...names];
 };
 
-/**
- * The name each Q-App tab was last given for the account (GET_PRIMARY_NAME),
- * so the panel can offer to reload the apps still using an earlier choice.
- */
-const namesGivenToTabs = new Map<string, Map<string, string>>();
-
+/** Notes the name Q-App tab `tabId` was given for `address`. */
 export const noteNameGivenToTab = (
   address: string,
   tabId: string | number | null | undefined,
@@ -341,59 +344,6 @@ export const forgetNamesGivenToTabs = (
 ) => {
   const tabs = namesGivenToTabs.get(address);
   tabIds.forEach((tabId) => tabs?.delete(tabId));
-};
-
-/**
- * Q-Apps shown outside the tab strip (Q-Manager in a group's chat, the
- * wallets app, Home widgets) while they are mounted, with how to reload
- * each. The account panel checks them with the strip's tabs.
- */
-const appsOutsideStrip = new Map<
-  symbol,
-  { tabId: string; reload: () => void }
->();
-let appTabIdsOutside: readonly string[] = [];
-const outsideStripListeners = new Set<() => void>();
-
-const appsOutsideStripChanged = () => {
-  appTabIdsOutside = [
-    ...new Set([...appsOutsideStrip.values()].map(({ tabId }) => tabId)),
-  ];
-  outsideStripListeners.forEach((listener) => listener());
-};
-
-/** Lists a Q-App shown outside the strip until the returned call. */
-export const showAppOutsideStrip = (
-  tabId: string | number,
-  reload: () => void
-): (() => void) => {
-  const key = Symbol('app outside the strip');
-  appsOutsideStrip.set(key, { tabId: String(tabId), reload });
-  appsOutsideStripChanged();
-  return () => {
-    if (appsOutsideStrip.delete(key)) appsOutsideStripChanged();
-  };
-};
-
-/** The tab ids of the Q-Apps shown outside the strip. */
-export const appTabIdsOutsideStrip = (): readonly string[] => appTabIdsOutside;
-
-export const subscribeToAppsOutsideStrip = (listener: () => void) => {
-  outsideStripListeners.add(listener);
-  return () => {
-    outsideStripListeners.delete(listener);
-  };
-};
-
-/** Reloads the Q-Apps shown outside the strip as `tabId`; false for none. */
-export const reloadAppOutsideStrip = (tabId: string): boolean => {
-  let found = false;
-  appsOutsideStrip.forEach((app) => {
-    if (app.tabId !== tabId) return;
-    found = true;
-    app.reload();
-  });
-  return found;
 };
 
 /**
@@ -451,7 +401,7 @@ export const nameForNamelessPublish = async (
   return confirmedChosenName(address, nameOwnerOf);
 };
 
-/** For tests: forgets the names and tabs this module keeps in memory. */
+/** For tests: empties every store this module keeps in memory (at its top). */
 export const resetChosenNameMemory = () => {
   unsavedChoices.clear();
   knownOwnedNames.clear();
