@@ -187,11 +187,12 @@ export function createRouter() {
      * `savePath`. Copy the bytes there and report `received`, which is what the
      * real bridge emits once the transfer completes.
      *
-     * Both sides choose their own random `transferId`, so ids do NOT match
-     * across peers. What does match is the content identity: the reader sends
-     * `authMessage` describing the event it wants, and the provider registered
-     * `metadata.eventId`. Correlate on that, and fall back to the id only when
-     * the message carries no identity at all (provider-side authorization).
+     * The resource is looked up by `transferId` first. A reader may open an
+     * offered resource under an id of its own, so the fallback is the content
+     * identity: the reader sends `authMessage` describing the event it wants,
+     * and the provider registered `metadata.eventId`. A history page is the
+     * exception: the provider registers it under the reader's id
+     * (`authorizeResource` below), so it is matched by that id only.
      */
     bus.acceptReticulumChatResourceDetailed = async (payload) => {
       const transferId = String(payload?.transferId || '');
@@ -212,7 +213,8 @@ export function createRouter() {
       // wire kind here was silently ignored, so the provider never registered
       // anything and every page request failed `unknown-resource`.
       const authType = String(payload?.authMessage?.type || '');
-      if (authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST') {
+      const pageRequest = authType === 'RETICULUM_CHAT_HISTORY_PAGE_REQUEST';
+      if (pageRequest) {
         stats.historyPageRequests += 1;
         const providerManager = managersByPresence.get(
           String(payload?.peerPresenceHash || '').toLowerCase()
@@ -238,10 +240,22 @@ export function createRouter() {
       // can land after `authorizeResource` resolves. Poll rather than sampling
       // once — a single check reported `unknown-resource` even though the
       // provider had already logged the page as authorized.
+      //
+      // A page is registered under the reader's own transfer id, so it is
+      // matched by that id only. Matching it by type and group instead handed
+      // the reader an earlier page whose file the provider had already
+      // released, whenever the new page wasn't registered yet.
       const findResource = () => {
         const direct = resources.get(transferId);
         if (direct) return direct;
+        if (pageRequest) return null;
         for (const candidate of resources.values()) {
+          if (
+            candidate.from !== provider.identity.presence ||
+            candidate.status !== 'offered'
+          ) {
+            continue;
+          }
           if (
             wantedLogicalType &&
             candidate.metadata?.logicalResourceType !== wantedLogicalType
@@ -283,6 +297,7 @@ export function createRouter() {
         const size = existsSync(savePath)
           ? readFileSync(savePath).byteLength
           : 0;
+        resource.status = 'transferred';
         const received = {
           transferId,
           status: 'received',

@@ -128,7 +128,11 @@ export default defineConfig({
     ],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}', 'electron/src/**/*.test.ts'],
+    include: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'electron/src/**/*.test.ts',
+      'electron/scenarios/**/*.test.ts',
+    ],
     environmentMatchGlobs: [['electron/**', 'node']],
     // Leave Vitest's 5s default in place. A suite that genuinely needs longer
     // should say so on its own `describe`, as AppPublishWidget already does,

@@ -17,6 +17,12 @@ import {
 import { isMainWindowUrl } from './main-window-policy';
 import { openExternalHttp } from './desktop-shell';
 import { subscribeTabShortcuts, type TabShortcutAction } from './tab-shortcuts';
+import {
+  QAPP_MENU_CHANNELS,
+  type QAppMenuOpen,
+  type QAppMenuSettings,
+  type QAppSaveUpdate,
+} from './qapp-context-menu-types';
 
 // A preload runs again after navigation. Never expose shell capabilities to
 // remote pages, opaque documents, or subframes, even if navigation is forced
@@ -770,6 +776,49 @@ try {
       ipcRenderer.invoke('qappGuest:release', owner),
     qappGuestShot: (owner, request) =>
       ipcRenderer.invoke('qappGuest:shot', owner, request),
+    onQAppMenuOpen: (callback: (menu: QAppMenuOpen) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        menu: QAppMenuOpen
+      ) => callback(menu);
+      ipcRenderer.on(QAPP_MENU_CHANNELS.open, listener);
+      return () =>
+        ipcRenderer.removeListener(QAPP_MENU_CHANNELS.open, listener);
+    },
+    onQAppSaveUpdate: (callback: (update: QAppSaveUpdate) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        update: QAppSaveUpdate
+      ) => callback(update);
+      ipcRenderer.on(QAPP_MENU_CHANNELS.save, listener);
+      return () =>
+        ipcRenderer.removeListener(QAPP_MENU_CHANNELS.save, listener);
+    },
+    qappMenuAct: (menuId: string, action: string, index?: number) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.act, menuId, action, index),
+    qappMenuDismiss: (menuId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.dismiss, menuId),
+    qappSaveCancel: (saveId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.cancelSave, saveId),
+    qappSaveShow: (saveId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.showSaved, saveId),
+    qappMenuHubLocked: (locked: boolean) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.hubLocked, locked),
+    qappMenuRightClick: (
+      guestId: number,
+      x: number,
+      y: number,
+      shift?: boolean
+    ) =>
+      ipcRenderer.invoke(
+        QAPP_MENU_CHANNELS.rightClick,
+        guestId,
+        x,
+        y,
+        shift === true
+      ),
+    qappMenuSettings: (settings: QAppMenuSettings) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.settings, settings),
     onQAppReticulumEvent: (callback: (payload: unknown) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: unknown) =>
         callback(payload);
@@ -1079,6 +1128,23 @@ try {
       ipcRenderer.invoke('publishProfiles:merge', key, patch),
   });
 
+  // Zoom of the Hub and of each Q-App or website (hub-zoom.ts, app-zoom.ts).
+  contextBridge.exposeInMainWorld('hubZoom', {
+    onScreen: (report: unknown) => ipcRenderer.send('hubZoom:onScreen', report),
+    panelPointer: (tabId: unknown) =>
+      ipcRenderer.send('hubZoom:panelPointer', tabId),
+    get: (tabId: unknown) => ipcRenderer.invoke('hubZoom:get', tabId),
+    change: (target: unknown, action: unknown) =>
+      ipcRenderer.invoke('hubZoom:change', target, action),
+    onChanged: (listener: (change: unknown) => void) => {
+      const handler = (_event: unknown, change: unknown) => listener(change);
+      ipcRenderer.on('hubZoom:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('hubZoom:changed', handler);
+      };
+    },
+  });
+
   // Generic persistent store (persistent-store.json, in-memory cache + debounced writes in main)
   contextBridge.exposeInMainWorld('foreignWalletSigner', {
     importKeys: (keys: Record<string, unknown>) =>
@@ -1159,6 +1225,13 @@ try {
   });
 
   // Expose it
+  contextBridge.exposeInMainWorld('nodeData', {
+    folderState: (signature: string) =>
+      ipcRenderer.invoke('nodeData:folderState', signature),
+    showFolder: (signature: string) =>
+      ipcRenderer.invoke('nodeData:showFolder', signature),
+  });
+
   contextBridge.exposeInMainWorld('coreSetup', {
     isCoreRunning: async () => {
       const raw = await ipcRenderer.invoke('coreSetup:isCoreRunning');
@@ -2930,7 +3003,6 @@ try {
     cleanupStorage: qortinoInvoke('qortino:cleanupStorage'),
     downloadUrl: qortinoInvoke('qortino:downloadUrl'),
     cancelDownload: qortinoInvoke('qortino:cancelDownload'),
-    otherModelPath: qortinoInvoke('qortino:otherModelPath'),
     removeOtherModel: qortinoInvoke('qortino:removeOtherModel'),
     pickModelFile: qortinoInvoke('qortino:pickModelFile'),
     loadModel: qortinoInvoke('qortino:loadModel'),

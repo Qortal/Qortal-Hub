@@ -5,6 +5,13 @@ import type {
   AudioSurfaceEvent,
 } from '../lib/group-call/audioSurfaceBridge';
 import type { TabShortcutAction } from '../../electron/src/tab-shortcuts';
+import type {
+  QAppMenuAction,
+  QAppMenuOpen,
+  QAppMenuResult,
+  QAppMenuSettings,
+  QAppSaveUpdate,
+} from '../../electron/src/qapp-context-menu-types';
 
 declare global {
   interface ReticulumCalendarRecurrenceInput {
@@ -127,6 +134,25 @@ declare global {
       ) => Promise<
         import('../components/Apps/publishProfiles').PublishProfile | null
       >;
+    };
+    /** Zoom of the Hub and of each Q-App or website (hub-zoom.ts). */
+    hubZoom?: {
+      /** What the Hub page shows: the app tab on screen, and the lock. */
+      onScreen: (report: { tabId: string | null; locked: boolean }) => void;
+      /** The pointer is on the magnifier (its tab, or null: Hub), or left it. */
+      panelPointer: (tabId: string | null | undefined) => void;
+      get: (
+        tabId: string | null
+      ) => Promise<import('../components/Desktop/hubZoom').HubZoomState>;
+      change: (
+        target: { tabId: string } | 'hub',
+        action: 'in' | 'out' | 'reset'
+      ) => Promise<import('../components/Desktop/hubZoom').HubZoomState>;
+      onChanged: (
+        listener: (
+          change: import('../components/Desktop/hubZoom').HubZoomChange
+        ) => void
+      ) => () => void;
     };
     coreSetup?: {
       isCoreRunning?: () => Promise<boolean>;
@@ -414,6 +440,37 @@ declare global {
         owner: { tabId: string; name: string; service: string },
         request: { action: 'capture' }
       ) => Promise<{ png: Uint8Array; width: number; height: number }>;
+      /** A right-click inside a Q-App: the menu main asks the Hub page to show. */
+      onQAppMenuOpen?: (callback: (menu: QAppMenuOpen) => void) => () => void;
+      /** Progress of saves started from that menu. */
+      onQAppSaveUpdate?: (
+        callback: (update: QAppSaveUpdate) => void
+      ) => () => void;
+      /**
+       * The item chosen: true or false once main has acted, or what the Hub
+       * page carries out (a link to open, a name to look up, a question).
+       */
+      qappMenuAct?: (
+        menuId: string,
+        action: QAppMenuAction,
+        index?: number
+      ) => Promise<boolean | QAppMenuResult>;
+      qappMenuDismiss?: (menuId: string) => Promise<boolean>;
+      qappSaveCancel?: (saveId: string) => Promise<boolean>;
+      qappSaveShow?: (saveId: string) => Promise<boolean>;
+      qappMenuHubLocked?: (locked: boolean) => Promise<boolean>;
+      /**
+       * A right-click passed on to the app webview `guestId` at x, y, with
+       * Shift held when it was.
+       */
+      qappMenuRightClick?: (
+        guestId: number,
+        x: number,
+        y: number,
+        shift?: boolean
+      ) => Promise<boolean>;
+      /** Hub's settings the menu follows: dev mode, Qortino set up. */
+      qappMenuSettings?: (settings: QAppMenuSettings) => Promise<boolean>;
       onQAppReticulumEvent?: (callback: (payload: any) => void) => () => void;
       qappFileSave?: (owner: any, request: any) => Promise<any>;
       privateChannelOpen?: (
