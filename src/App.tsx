@@ -107,6 +107,7 @@ import { NotAuthenticated } from './components/NotAuthenticated.tsx';
 import { useFetchResources } from './hooks/useFetchResources.tsx';
 import { useHandleUserInfo } from './hooks/useHandleUserInfo.tsx';
 import { Minting } from './components/Minting/Minting';
+import { NodeManagerHost } from './components/NodeManager/NodeManager';
 import { isRunningGateway } from './qortal/qortal-requests.ts';
 import { useBlockedAddressesLoader } from './hooks/useBlockUsers.tsx';
 import { UserLookup } from './components/UserLookup.tsx/UserLookup';
@@ -864,7 +865,12 @@ function App() {
             message?.payload?.checkbox1?.value || false;
         }
         setConfirmRequestRead(false);
-        await showQortalRequestExtension(message?.payload);
+        const answer = await showQortalRequestExtension(message?.payload);
+        // "Top up and approve": get.ts checks the choices again.
+        const budgetTopUp =
+          answer && typeof answer === 'object' && 'budgetTopUp' in answer
+            ? { budgetTopUp: answer.budgetTopUp }
+            : {};
 
         if (qortalRequestCheckbox1Ref.current) {
           event.source.postMessage(
@@ -874,6 +880,7 @@ function App() {
               result: {
                 accepted: true,
                 checkbox1: qortalRequestCheckbox1Ref.current,
+                ...budgetTopUp,
               },
             },
             event.origin
@@ -886,6 +893,7 @@ function App() {
             requestId: message?.requestId,
             result: {
               accepted: true,
+              ...budgetTopUp,
             },
           },
           event.origin
@@ -1625,6 +1633,21 @@ function App() {
     confirmRequestRead,
     onOkQortalRequestExtension,
   ]);
+  const onOkQortalRequestExtensionTopUp = useCallback(
+    (budgetTopUp: unknown) => {
+      const ext = messageQortalRequestExtension as
+        | { confirmCheckbox?: boolean }
+        | null
+        | undefined;
+      if (ext?.confirmCheckbox && !confirmRequestRead) return;
+      onOkQortalRequestExtension({ budgetTopUp });
+    },
+    [
+      messageQortalRequestExtension,
+      confirmRequestRead,
+      onOkQortalRequestExtension,
+    ]
+  );
   const onOpenCoreSetup = useCallback(
     () => setOpenCoreSetup(true),
     [setOpenCoreSetup]
@@ -2009,6 +2032,7 @@ function App() {
               qortalRequestCheckbox1Ref.current = checked;
             }}
             onAccept={onOkQortalRequestExtensionAccept}
+            onAcceptWithTopUp={onOkQortalRequestExtensionTopUp}
             onCancel={onCancelQortalRequestExtension}
             onCountdownComplete={onCancelQortalRequestExtension}
           />
@@ -2051,6 +2075,8 @@ function App() {
         />
         <BuyQortInformation balance={balance} />
       </QORTAL_APP_CONTEXT.Provider>
+
+      {isAuthenticated && isMainWindow && <NodeManagerHost />}
 
       {isOpenMinting && (
         <Minting
