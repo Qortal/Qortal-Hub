@@ -13,6 +13,7 @@ import {
   alpha,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
+import { visuallyHiddenSx } from '../../Apps/AppsLibrary/libraryStyles';
 import {
   checkersPieceSeat,
   getCheckersLegalMoves,
@@ -512,20 +513,7 @@ export function CheckersGameDialog({
                 }}
               >
                 <CheckersPlayerRow color={opponentColor} name={opponentName} />
-                <Typography
-                  aria-live="polite"
-                  sx={{
-                    border: 0,
-                    clip: 'rect(0 0 0 0)',
-                    height: '1px',
-                    margin: '-1px',
-                    overflow: 'hidden',
-                    padding: 0,
-                    position: 'absolute',
-                    whiteSpace: 'nowrap',
-                    width: '1px',
-                  }}
-                >
+                <Typography aria-live="polite" sx={visuallyHiddenSx}>
                   {selectionHint ||
                     (hasCapture
                       ? 'Capture required'
