@@ -1075,7 +1075,8 @@ try {
   });
 
   // Home's Video publisher. Files cross as paths to main only: the page gets
-  // ids back, never paths.
+  // ids back, and no path but the one the user picked in saveOutput's Save
+  // dialog, which the card shows.
   const videoTool: VideoToolBridge = {
     status: () => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.status),
     addFiles: (files: File[], relativePaths?: (string | undefined)[]) => {

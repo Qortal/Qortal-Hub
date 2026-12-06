@@ -2090,6 +2090,37 @@ describe('estimates', () => {
     await finished(job.jobId);
   });
 
+  it('keeps an estimate running when a job start is refused', async () => {
+    probeOf = tenMinutes;
+    const source = await addFilm();
+    await fs.writeFile(path.join(mediaDir, 'gone.mkv'), 'film');
+    const gone = await addFilm('gone.mkv');
+    service.forgetSource(OWNER, gone.id);
+    let held: FakeChild | undefined;
+    encode = (child) => {
+      held = child;
+    };
+    const estimating = service
+      .estimate(OWNER, spec(source.id), [28])
+      .catch((error) => videoToolErrorCode(error));
+    await waitFor(() => held);
+    const piece = held;
+    // A start for a video the page no longer has is refused before anything
+    // is stopped.
+    let refused: string | null = null;
+    try {
+      service.startJob(OWNER, spec(gone.id));
+    } catch (error) {
+      refused = videoToolErrorCode(error);
+    }
+    expect(refused).toBe('source-missing');
+    expect(piece.killedWith).toBeNull();
+    // The estimate goes on to its answer.
+    encode = writeOutputs(2000);
+    await writeOutputs(2000)(piece);
+    expect(await estimating).toMatchObject({ ok: true, mode: 'encode' });
+  });
+
   it('encodes nothing for a file kept as it is, or a size too long for the limit', async () => {
     probeOf = () => ({
       streams: [

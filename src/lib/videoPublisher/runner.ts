@@ -359,7 +359,9 @@ function pendingUnits(tx: PendingTransaction): number {
  * fees and the QORT they pay) comes off first: the node checks each new
  * transaction against the confirmed balance alone, so it takes them all,
  * and those the balance can't pay for never confirm. A node that can't list
- * them gives no answer (it throws), never "nothing pending".
+ * them gives no answer (it throws), never "nothing pending". Without the
+ * public key they can't be asked for, so only the confirmed balance is
+ * compared; the window passes the signed-in account's key.
  */
 export async function checkPublishBalance(
   address: string,

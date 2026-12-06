@@ -482,6 +482,8 @@ public key). The node checks each new transaction against the confirmed
 balance alone, so it would take them all and never confirm the last ones
 (the listing). Short: `balance`, nothing asked or sent, and the run stops.
 A node that can't list them: `fee-unknown`, never "nothing pending".
+Without the public key they can't be asked for, so only the confirmed
+balance is compared; the window passes the signed-in account's key.
 
 ### Order and safety
 

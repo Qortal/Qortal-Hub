@@ -1366,9 +1366,6 @@ export class VideoToolService {
     if (this.stopping) throw new VideoToolError('cancelled');
     const spec = normalizeJobSpec(rawSpec);
     if (!spec) throw new VideoToolError('invalid-request', 'spec');
-    // A conversion has the PC to itself: an estimate would slow it, and its
-    // time would be wrong.
-    this.stopEstimate();
     const source = this.source(ownerId, spec.sourceId);
     const subtitleSources = new Map<number, SourceEntry>();
     spec.subtitles.forEach((track, index) => {
@@ -1376,6 +1373,10 @@ export class VideoToolService {
       const entry = this.sources.get(ownerId, track.sourceId);
       if (entry) subtitleSources.set(index, entry);
     });
+    // A conversion has the PC to itself: an estimate would slow it, and its
+    // time would be wrong. Only a job that starts stops it: a start refused
+    // above leaves the estimate running.
+    this.stopEstimate();
     const jobId = randomUUID();
     const job: Job = {
       ownerId,

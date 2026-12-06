@@ -3,9 +3,12 @@
  * which runs ffmpeg/ffprobe. Shared by both sides; no runtime code here
  * besides constants.
  *
- * Paths never cross into the renderer: a source is a file the user dropped or
+ * The renderer gets ids, not paths: a source is a file the user dropped or
  * picked (preload turns the File into a path with webUtils and main keeps it
  * under an id), and a job's outputs live in main's job folder, reached by id.
+ * The one path it gets is where the user just saved a video in saveOutput's
+ * Save dialog, for the card to show; Play and Show in folder still take
+ * saveOutput's id, never a path.
  */
 
 /** Hub's channel names, `videoTool:*`. */
