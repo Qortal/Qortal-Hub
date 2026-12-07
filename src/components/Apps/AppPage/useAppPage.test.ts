@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement, type ReactNode } from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { Provider, createStore } from 'jotai';
 
 vi.mock('../../../App', () => ({ getBaseApiReact: () => 'http://node' }));
 
@@ -7,7 +10,9 @@ import {
   clearAppPageCache,
   hiddenStateChangeCount,
   rememberHiddenState,
+  useAppListing,
 } from './useAppPage';
+import { appStatusKey, checkedAppStatusesAtom } from '../appNodeStatus';
 
 const app = { service: 'APP', name: 'Q-Blog' };
 
@@ -53,5 +58,48 @@ describe('hiding or showing an app from several pages', () => {
     expect(hiddenStateChangeCount({ service: 'WEBSITE', name: 'Q-Blog' })).toBe(
       0
     );
+  });
+});
+
+describe("the app page's listing", () => {
+  it('shows Core’s newer status for an app opened since', async () => {
+    const stale = {
+      name: 'Q-Blog',
+      service: 'APP',
+      identifier: 'default',
+      latestSignature: 'sig-1',
+      metadata: { title: 'Q-Blog' },
+      status: { status: 'PUBLISHED' },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => [stale] })
+    );
+    const store = createStore();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store }, children);
+    const { result } = renderHook(() => useAppListing(app), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('found'));
+    expect(result.current.listing.status.status).toBe('PUBLISHED');
+
+    act(() =>
+      store.set(checkedAppStatusesAtom, {
+        [appStatusKey('APP', 'Q-Blog')]: {
+          node: 'http://node',
+          status: {
+            status: 'READY',
+            id: 'READY',
+            title: 'Ready',
+            description: 'Ready',
+          },
+          signature: 'sig-1',
+          listedStatus: 'PUBLISHED',
+          at: 1,
+        },
+      })
+    );
+
+    expect(result.current.listing.status.status).toBe('READY');
+    vi.unstubAllGlobals();
   });
 });

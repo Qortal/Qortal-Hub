@@ -159,8 +159,14 @@ import {
   TIME_DAYS_1_IN_MILLISECONDS,
 } from '../../constants/constants';
 import { useWebsocketStatus } from './useWebsocketStatus';
+import {
+  openGroupAdmins,
+  useOpenGroupRoles,
+  type OpenGroupRoles,
+} from './useOpenGroupRoles';
 import { useNotificationSettingsCache } from '../../hooks/useNotificationSettingsCache';
 import { useBumpNewlyJoinedGroups } from '../../hooks/useBumpNewlyJoinedGroups';
+import { useGroupCreationWatcher } from '../../hooks/useGroupCreationWatcher';
 import { DirectsSidebar } from './DirectsSidebar';
 import { GlobalChatWidget } from './GlobalChatWidget';
 import { openQChatTab, QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
@@ -925,6 +931,7 @@ export const Group = ({
 }: GroupProps) => {
   useNotificationSettingsCache();
   useBumpNewlyJoinedGroups();
+  useGroupCreationWatcher(myAddress);
   const [desktopSideView, setDesktopSideView] = useState('groups');
   const [chatWidgetClosed, setChatWidgetClosed] = useAtom(chatWidgetClosedAtom);
   const [lastQappViewMode, setLastQappViewMode] = useState('apps');
@@ -3387,22 +3394,46 @@ export const Group = ({
     processReticulumBackgroundEvent,
   ]);
 
-  const getAdminsForGroup = useCallback(async (selectedGroup) => {
-    try {
-      const groupId = selectedGroup?.groupId;
-      const { names, addresses, both } = await getGroupAdmins(groupId);
-      if (
-        String(selectedGroupRef.current?.groupId || '') !==
-        String(groupId || '')
-      ) {
-        return;
-      }
-      setAdmins(addresses);
-      setAdminsWithNames(both);
-    } catch (error) {
-      console.log(error);
-    }
+  // The open group's members and roles, kept current while it stays open:
+  // its admin list here, the role badges in the chat and the members panel.
+  const applyOpenGroupAdmins = useCallback((roles: OpenGroupRoles) => {
+    const { addresses, both } = openGroupAdmins(roles);
+    setAdmins((current) =>
+      JSON.stringify(current) === JSON.stringify(addresses)
+        ? current
+        : addresses
+    );
+    setAdminsWithNames((current) =>
+      JSON.stringify(current) === JSON.stringify(both) ? current : both
+    );
   }, []);
+  // Another group opened: its admin list comes from its own read, never the
+  // last group's (also when that read fails).
+  useEffect(() => {
+    setAdmins((current) => (current.length ? [] : current));
+    setAdminsWithNames((current) => (current.length ? [] : current));
+  }, [selectedGroup?.groupId]);
+  // The open group's chat or members are on screen: the Q-Chat tab shows the
+  // group (no direct chat over it), or the members dialog is open.
+  const openGroupRolesShown =
+    !!selectedGroup &&
+    ((isQChatTabActive &&
+      desktopSideView !== 'directs' &&
+      (reticulumChatEnabled || (!selectedDirect && !newChat))) ||
+      (openManageMembers && !reticulumChatEnabled));
+  const { roles: openGroupRoles, refresh: refreshOpenGroupRoles } =
+    useOpenGroupRoles(selectedGroup?.groupId, {
+      onRead: applyOpenGroupAdmins,
+      shown: openGroupRolesShown,
+    });
+
+  // A read started before the call is not taken: a change Hub has just
+  // learned of (the account's admin groups) is never undone by it.
+  const getAdminsForGroup = useCallback(
+    (selectedGroup) =>
+      refreshOpenGroupRoles(selectedGroup?.groupId, { fresh: true }),
+    [refreshOpenGroupRoles]
+  );
 
   useEffect(() => {
     if (selectedGroup && isPrivate !== null) {
@@ -5335,6 +5366,7 @@ export const Group = ({
                   <ReticulumChatGroup
                     myAddress={myAddress}
                     adminsWithNames={adminsWithNames}
+                    groupRoles={openGroupRoles}
                     isReticulumChannelAdmin={canManageReticulumGroup}
                     reticulumChannelAccessReady={
                       reticulumAdminGroupsLoadedAddress === myAddress &&
@@ -5410,6 +5442,7 @@ export const Group = ({
                 >
                   <ChatGroup
                     myAddress={myAddress}
+                    groupRoles={openGroupRoles}
                     selectedGroup={selectedGroup?.groupId}
                     selectedGroupName={
                       selectedGroup?.groupName || selectedGroup?.name || ''
@@ -5673,6 +5706,8 @@ export const Group = ({
                       <LazyManageMembers
                         inline
                         selectedGroup={selectedGroup}
+                        groupRoles={openGroupRoles}
+                        refreshGroupRoles={refreshOpenGroupRoles}
                         address={myAddress}
                         open
                         setOpen={setOpenManageMembers}
@@ -5766,6 +5801,8 @@ export const Group = ({
                       inline
                       reticulumSidebar
                       selectedGroup={selectedGroup}
+                      groupRoles={openGroupRoles}
+                      refreshGroupRoles={refreshOpenGroupRoles}
                       address={myAddress}
                       open
                       setOpen={setOpenManageMembers}
@@ -5785,6 +5822,8 @@ export const Group = ({
               <Suspense fallback={null}>
                 <LazyManageMembers
                   selectedGroup={selectedGroup}
+                  groupRoles={openGroupRoles}
+                  refreshGroupRoles={refreshOpenGroupRoles}
                   address={myAddress}
                   open={openManageMembers}
                   setOpen={setOpenManageMembers}

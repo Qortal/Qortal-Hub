@@ -273,7 +273,7 @@ export const JoinGroup = () => {
                   {
                     ...response,
                     type: 'joined-group',
-                    label: t('group:message.success.group_join_label', {
+                    label: t('group:message.success.group_join_name', {
                       group_name: group?.groupName,
                       postProcess: 'capitalizeFirstChar',
                     }),

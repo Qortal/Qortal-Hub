@@ -41,6 +41,7 @@ import { MemberCategoryHeader } from './MemberCategoryHeader';
 import { executeEvent } from '../../utils/events';
 import { useMemberChosenName } from '../Chat/memberChosenNames';
 import { MemberNameWithPrimary } from './MemberNameWithPrimary';
+import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 const MEMBER_ROW_HEIGHT = 64;
 const QORTAL_LAND_REMOTE_TTL_MS = 30_000;
@@ -58,7 +59,8 @@ const ListOfMembers = ({
   reticulumUserCards = false,
 }) => {
   const [popoverAnchor, setPopoverAnchor] = useState(null); // Track which list item the popover is anchored to
-  const [openPopoverIndex, setOpenPopoverIndex] = useState(null); // Track which list item has the popover open
+  // The member whose actions are open: rows move when the list changes.
+  const [openPopoverMember, setOpenPopoverMember] = useState(null);
   const [isLoadingKick, setIsLoadingKick] = useState(false);
   const [isLoadingBan, setIsLoadingBan] = useState(false);
   const [isLoadingMakeAdmin, setIsLoadingMakeAdmin] = useState(false);
@@ -379,15 +381,27 @@ const ListOfMembers = ({
     t,
   ]);
 
-  const handlePopoverOpen = (event, index) => {
+  const handlePopoverOpen = (event, address) => {
     setPopoverAnchor(event.currentTarget);
-    setOpenPopoverIndex(index);
+    setOpenPopoverMember(address);
   };
 
   const handlePopoverClose = () => {
     setPopoverAnchor(null);
-    setOpenPopoverIndex(null);
+    setOpenPopoverMember(null);
   };
+
+  // Its member left the list: the actions close rather than open again
+  // if they come back.
+  useEffect(() => {
+    if (
+      openPopoverMember !== null &&
+      !categorizedRows.some((row) => row?.member?.member === openPopoverMember)
+    ) {
+      setPopoverAnchor(null);
+      setOpenPopoverMember(null);
+    }
+  }, [categorizedRows, openPopoverMember]);
 
   const handleKick = async (address) => {
     try {
@@ -417,6 +431,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -478,6 +493,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -535,6 +551,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -592,6 +609,7 @@ const ListOfMembers = ({
               });
               setOpenSnack(true);
               handlePopoverClose();
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
               res(response);
               return;
             }
@@ -842,7 +860,7 @@ const ListOfMembers = ({
       <div key={semanticRowKey} style={style}>
         {isOwner && (
           <Popover
-            open={openPopoverIndex === index}
+            open={openPopoverMember === member?.member}
             anchorEl={popoverAnchor}
             onClose={handlePopoverClose}
             transformOrigin={{
@@ -973,7 +991,7 @@ const ListOfMembers = ({
                     ? (event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        handlePopoverOpen(event, index);
+                        handlePopoverOpen(event, member.member);
                       }
                     : undefined
                 }
@@ -998,7 +1016,9 @@ const ListOfMembers = ({
           ) : (
             <ListItemButton
               onClick={
-                isOwner ? (event) => handlePopoverOpen(event, index) : undefined
+                isOwner
+                  ? (event) => handlePopoverOpen(event, member.member)
+                  : undefined
               }
               sx={{
                 borderRadius: compact ? '6px' : undefined,
