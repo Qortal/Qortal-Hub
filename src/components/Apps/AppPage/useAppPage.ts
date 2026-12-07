@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useAtomValue } from 'jotai';
 import { getBaseApiReact } from '../../../App';
 import { getPrimaryNamesForAddresses } from '../../Group/groupApi';
 import { normalizeAppService } from './appPageIds';
@@ -18,6 +19,7 @@ import {
 } from './appPageQdn';
 import type { AppPageData, ShotsManifest } from './appPageData';
 import type { AppHiddenState } from './appHidden';
+import { checkedAppStatusesAtom, withCheckedStatus } from '../appNodeStatus';
 
 const enc = encodeURIComponent;
 
@@ -101,7 +103,13 @@ export const useAppListing = (app: any) => {
   }, [app, token]);
 
   const reload = useCallback(() => setToken((value) => value + 1), []);
-  return { listing, status, reload };
+  // Core's newer status for an app opened since (appNodeStatus.ts).
+  const checked = useAtomValue(checkedAppStatusesAtom);
+  const shown = useMemo(
+    () => withCheckedStatus(listing, checked),
+    [listing, checked]
+  );
+  return { listing: shown, status, reload };
 };
 
 interface PageState {

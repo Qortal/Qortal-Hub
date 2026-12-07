@@ -5,9 +5,8 @@ import { useAtomValue } from 'jotai';
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { userInfoAtom } from '../../../atoms/global';
-import { executeEvent } from '../../../utils/events';
-import { HOME_EDIT_LAYOUT_EVENT } from './homeDesktopConstants';
 import { isVideoPublisherAvailable } from '../../VideoPublisher/useVideoPublisher';
+import { requestHomeLayoutEdit } from './homeEditRequest';
 import {
   HOME_BOTTOM_PANEL_IDS,
   HOME_LAYOUT_DEFAULT,
@@ -150,7 +149,7 @@ export const HomeLayoutSettings = ({
           disabled={!address}
           onClick={() => {
             onCloseSettings?.();
-            executeEvent(HOME_EDIT_LAYOUT_EVENT, {});
+            requestHomeLayoutEdit();
           }}
           size="small"
           startIcon={<DashboardCustomizeRoundedIcon />}

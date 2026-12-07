@@ -12,6 +12,7 @@ import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
+import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
@@ -41,10 +42,20 @@ import {
   getBaseApiReact,
   QORTAL_APP_CONTEXT,
 } from '../../App';
-import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { useTranslation } from 'react-i18next';
-import { useSetAtom } from 'jotai';
-import { txListAtom } from '../../atoms/global';
+import { useAtomValue, useSetAtom } from 'jotai';
+import { balanceAtom, txListAtom, userInfoAtom } from '../../atoms/global';
+import {
+  avatarDataUrl,
+  createdGroupAvatarPreviewsAtom,
+  groupCreationsAtom,
+  upsertGroupCreation,
+} from './groupCreation';
 import ImageUploader from '../../common/ImageUploader';
 import { fileToBase64 } from '../../utils/fileReading';
 import { MAX_SIZE_AVATAR } from '../../constants/constants.ts';
@@ -53,6 +64,12 @@ import { getClickableAvatarSx } from '../Chat/clickableAvatarStyles';
 
 const RETICULUM_ACTIVE_BLUE = '#2563eb';
 const GROUP_DESCRIPTION_MAX_LENGTH = 300;
+
+/** Adds QORT fees without float noise (0.01 + 0.02 → "0.03"). */
+const addQortFees = (...fees: Array<number | string>): string =>
+  String(
+    Number(fees.reduce<number>((sum, fee) => sum + Number(fee), 0).toFixed(8))
+  );
 
 /** Block-delay choices; `unit`/`count` feed the pluralised core:time.* keys. */
 type BlockDelayOption = {
@@ -128,6 +145,10 @@ export const AddGroup = ({
 }) => {
   const { show } = useContext(QORTAL_APP_CONTEXT);
   const setTxList = useSetAtom(txListAtom);
+  const setGroupCreations = useSetAtom(groupCreationsAtom);
+  const setCreatedAvatarPreviews = useSetAtom(createdGroupAvatarPreviewsAtom);
+  const userInfo = useAtomValue(userInfoAtom);
+  const knownBalance = useAtomValue(balanceAtom);
   const theme = useTheme();
 
   const [openAdvance, setOpenAdvance] = useState(false);
@@ -155,6 +176,10 @@ export const AddGroup = ({
     if (isCreating) return;
     setOpen(false);
   };
+  // A group avatar is published under the owner's name, so creating one
+  // needs a registered name.
+  const registeredName: string =
+    (mode === 'create' ? userInfo?.name : myName) || '';
 
   const handleChangeApprovalThreshold = (event: SelectChangeEvent) => {
     setApprovalThreshold(event.target.value as string);
@@ -196,19 +221,49 @@ export const AddGroup = ({
       setIsCreating(true);
 
       const fee = await getFee('CREATE_GROUP');
+      // The avatar is published once the chain gives the group its id; its
+      // fee is agreed to here, with the group's, so nothing asks again later.
+      const withAvatar = Boolean(avatarFile && registeredName);
+      const avatarFee = withAvatar ? await getFee('ARBITRARY') : null;
+      const totalFee = addQortFees(fee.fee, avatarFee?.fee ?? 0);
+      const balanceNumber = Number(knownBalance);
+      if (
+        knownBalance != null &&
+        Number.isFinite(balanceNumber) &&
+        balanceNumber < Number(totalFee)
+      ) {
+        throw new Error(
+          t('question:message.error.insufficient_balance_qort', {
+            postProcess: 'capitalizeFirstChar',
+          })
+        );
+      }
+      const avatar = withAvatar
+        ? {
+            base64: String(await fileToBase64(avatarFile)),
+            mimeType: avatarFile.type || 'image/webp',
+          }
+        : null;
 
       try {
         await show({
-          message: t('core:message.question.perform_transaction', {
-            action: 'CREATE_GROUP',
-            postProcess: 'capitalizeFirstChar',
-          }),
-          publishFee: fee.fee + ' QORT',
+          message: withAvatar
+            ? t('group:add_group.confirm_with_avatar', {
+                avatar_fee: addQortFees(avatarFee.fee),
+                group_fee: addQortFees(fee.fee),
+                group_name: name,
+              })
+            : t('core:message.question.perform_transaction', {
+                action: 'CREATE_GROUP',
+                postProcess: 'capitalizeFirstChar',
+              }),
+          publishFee: totalFee + ' QORT',
         });
       } catch (error) {
         return;
       }
 
+      const createdName = name;
       await new Promise((res, rej) => {
         window
           .sendMessage('createGroup', {
@@ -221,13 +276,31 @@ export const AddGroup = ({
           })
           .then((response) => {
             if (!response?.error) {
-              setInfoSnack({
-                type: 'success',
-                message: t('group:message.success.group_creation', {
-                  postProcess: 'capitalizeFirstChar',
+              const signature = (response as { signature?: unknown })
+                ?.signature;
+              if (typeof signature === 'string' && signature) {
+                // Shown in the group list at once, as creating, until the
+                // chain confirms it (useGroupCreationWatcher).
+                setGroupCreations((current) =>
+                  upsertGroupCreation(current, {
+                    avatar: avatar
+                      ? { ...avatar, status: 'waiting' }
+                      : undefined,
+                    createdAt: Date.now(),
+                    creatorAddress: address,
+                    groupName: createdName,
+                    isOpen: groupType === '1',
+                    signature,
+                    status: 'pending',
+                  })
+                );
+              }
+              executeEvent('openGlobalSnackBar', {
+                message: t('group:add_group.created_pending', {
+                  group_name: createdName,
                 }),
+                type: 'success',
               });
-              setOpenSnack(true);
               setTxList((prev) => [
                 {
                   ...response,
@@ -247,6 +320,8 @@ export const AddGroup = ({
               setName('');
               setDescription('');
               setGroupType('1');
+              setAvatarFile(null);
+              setOpen(false);
               res(response);
               return;
             }
@@ -534,6 +609,7 @@ export const AddGroup = ({
         publishFee: fee.fee + ' QORT',
       });
       setIsLoadingAvatar(true);
+      const avatarMimeType = avatarFile?.type ?? '';
       const avatarBase64 = await fileToBase64(avatarFile);
 
       await new Promise((res, rej) => {
@@ -563,6 +639,20 @@ export const AddGroup = ({
       setAvatarFile(null);
       setTempAvatar(`data:image/webp;base64,${avatarBase64}`);
       setHasAvatar(true);
+      // A group created this session shows the picture picked at Create in
+      // the group list (groupCreation.ts): from now on it shows this one.
+      const previewKey = String(groupId);
+      setCreatedAvatarPreviews((current) =>
+        current[previewKey]
+          ? {
+              ...current,
+              [previewKey]: avatarDataUrl({
+                base64: String(avatarBase64),
+                mimeType: avatarMimeType,
+              }),
+            }
+          : current
+      );
     } catch (error) {
       if (error?.message) {
         setOpenSnack(true);
@@ -821,6 +911,124 @@ export const AddGroup = ({
                       postProcess: 'capitalizeFirstChar',
                     })}
                   </LoadingButton>
+                </Box>
+              )}
+              {mode === 'create' && (
+                <Box
+                  data-testid="create-group-avatar"
+                  sx={{ alignItems: 'center', display: 'flex', gap: 2 }}
+                >
+                  <Avatar
+                    alt={name}
+                    src={avatarPreviewUrl || undefined}
+                    sx={{
+                      ...getClickableAvatarSx(theme, Boolean(avatarPreviewUrl)),
+                      backgroundColor: avatarPreviewUrl
+                        ? 'transparent'
+                        : 'action.selected',
+                      color: 'text.primary',
+                      flexShrink: 0,
+                      fontSize: 26,
+                      fontWeight: 800,
+                      height: 64,
+                      width: 64,
+                    }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      handleAvatarPreview(avatarPreviewUrl);
+                    }}
+                  >
+                    {name.trim().charAt(0).toUpperCase() || (
+                      <AddPhotoAlternateOutlinedIcon />
+                    )}
+                  </Avatar>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography
+                      sx={{
+                        color: 'text.primary',
+                        fontSize: 15,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {t('group:add_group.avatar_label')}
+                    </Typography>
+                    <Typography
+                      sx={{
+                        color: 'text.secondary',
+                        fontSize: 12.5,
+                        lineHeight: '18px',
+                        mt: 0.25,
+                      }}
+                    >
+                      {registeredName
+                        ? t('group:add_group.avatar_hint')
+                        : t('group:message.generic.avatar_registered_name', {
+                            postProcess: 'capitalizeFirstChar',
+                          })}
+                    </Typography>
+                    {registeredName && (
+                      <Box
+                        sx={{
+                          alignItems: 'center',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 1,
+                          mt: 0.75,
+                        }}
+                      >
+                        <ImageUploader
+                          onPick={(file: File) => setAvatarFile(file)}
+                        >
+                          <Button
+                            disabled={isCreating}
+                            size="small"
+                            variant="outlined"
+                            sx={{
+                              borderColor: 'divider',
+                              borderRadius: '8px',
+                              color: 'text.primary',
+                              fontWeight: 700,
+                              textTransform: 'none',
+                            }}
+                          >
+                            {avatarFile
+                              ? t('core:action.change_avatar', {
+                                  postProcess: 'capitalizeFirstChar',
+                                })
+                              : t('core:action.set_avatar', {
+                                  postProcess: 'capitalizeFirstChar',
+                                })}
+                          </Button>
+                        </ImageUploader>
+                        {avatarFile && (
+                          <Button
+                            disabled={isCreating}
+                            onClick={() => setAvatarFile(null)}
+                            size="small"
+                            sx={{
+                              borderRadius: '8px',
+                              color: 'text.secondary',
+                              fontWeight: 700,
+                              textTransform: 'none',
+                            }}
+                          >
+                            {t('core:action.remove', {
+                              postProcess: 'capitalizeFirstChar',
+                            })}
+                          </Button>
+                        )}
+                        <Typography
+                          component="span"
+                          sx={{ color: 'text.secondary', fontSize: 11 }}
+                        >
+                          {t('core:message.generic.avatar_size', {
+                            size: MAX_SIZE_AVATAR,
+                            postProcess: 'capitalizeFirstChar',
+                          })}
+                        </Typography>
+                      </Box>
+                    )}
+                  </Box>
                 </Box>
               )}
               <Box>

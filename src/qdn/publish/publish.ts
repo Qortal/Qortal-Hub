@@ -17,8 +17,11 @@ import {
   needsApiKey,
   nodeAnswerError,
   nodeAnswerErrorFromStatus,
+  isAlreadyOnNode,
 } from './nodeAnswer';
 import { isQAppFileReference } from '../../qortal/qapp-file-reference';
+import { noteSentTransaction } from '../../transactions/sentTransactions';
+import publicKeyToAddress from '../../utils/generateWallet/publicKeyToAddress';
 import { QAppFileUploadError } from '../../../electron/src/qapp-file-protocol';
 
 async function encryptAesCtrChunkWithFallback(
@@ -89,6 +92,16 @@ export async function reusableGet(endpoint) {
   const response = await fetch(validApi + endpoint);
   const data = await response.json();
   return data;
+}
+
+/** The node's own copy of a transaction it holds, or null if not read. */
+async function transactionOnNode(signature) {
+  try {
+    const tx = await reusableGet(`/transactions/signature/${signature}`);
+    return tx?.signature === signature ? tx : null;
+  } catch {
+    return null;
+  }
 }
 
 async function reusablePost(endpoint, _body) {
@@ -203,21 +216,6 @@ async function resuablePostRetry(
       // Wait 10 seconds before next retry
       await new Promise((res) => setTimeout(res, 25_000));
     }
-  }
-}
-
-/** The node's copy of a transaction (confirmed or not), else null. */
-async function knownTransaction(signature: string): Promise<unknown> {
-  try {
-    const url = await createEndpoint(
-      `/transactions/signature/${encodeURIComponent(signature)}`
-    );
-    const response = await fetch(url);
-    if (!response.ok) return null;
-    const transaction = await response.json();
-    return transaction?.signature === signature ? transaction : null;
-  } catch {
-    return null;
   }
 }
 
@@ -338,9 +336,11 @@ export const publishData = async ({
     return utils.appendBuffer(arbitraryBytesBuffer, signature);
   };
 
-  const processTransactionVersion2 = async (bytes) => {
+  const processTransactionVersion2 = async (bytes, publicKey) => {
+    const sentAt = Date.now();
+    let answer;
     try {
-      return await resuablePostRetry(
+      answer = await resuablePostRetry(
         '/transactions/process?apiVersion=2',
         Base58.encode(bytes),
         3,
@@ -350,19 +350,42 @@ export const publishData = async ({
     } catch (error) {
       // The node may have taken it although its answer was lost: a retry
       // then hears that it already exists, or no answer comes at all. The
-      // signature (the last 64 bytes) says whether it did.
-      const known = await knownTransaction(
-        Base58.encode(bytes.slice(bytes.length - 64))
-      );
-      if (known) return known;
-      // Not known yet, but the node may still take it (it goes on with a
-      // request that timed out or was cut off): not a failure a caller should
-      // try again by itself (a second transaction pays a second fee).
-      if (isWorthRetrying(error)) {
-        throw new Error(error?.message || 'Failed to make request');
+      // signature (the last 64 bytes signed) says whether it did; the node's
+      // own copy then takes the answer's place.
+      const signature = Base58.encode(bytes.slice(-64));
+      const known = await transactionOnNode(signature);
+      if (known) {
+        answer = known;
+      } else if (isAlreadyOnNode(error)) {
+        // An earlier try reached the node and its answer was lost: the
+        // transaction is there all the same, so the publish is done, as it
+        // would be with that answer. The node's copy can't be read, so what
+        // was signed stands in: the account whose key signed it (so it goes
+        // only on that account's list in the window) and when it was first
+        // sent.
+        answer = {
+          type: 'ARBITRARY',
+          signature,
+          creatorAddress: publicKeyToAddress(publicKey),
+          timestamp: sentAt,
+          name: registeredName,
+          service,
+          identifier,
+        };
+      } else {
+        // Not known yet, but the node may still take it (it goes on with a
+        // request that timed out or was cut off): not a failure a caller
+        // should try again by itself (a second transaction pays a second
+        // fee).
+        if (isWorthRetrying(error)) {
+          throw new Error(error?.message || 'Failed to make request');
+        }
+        throw error;
       }
-      throw error;
     }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(answer);
+    return answer;
   };
 
   const signAndProcessWithFee = async (transactionBytesBase58: string) => {
@@ -392,7 +415,10 @@ export const publishData = async ({
       convertedBytesBase58,
       keyPair
     );
-    const response = await processTransactionVersion2(signedArbitraryBytes);
+    const response = await processTransactionVersion2(
+      signedArbitraryBytes,
+      keyPair.publicKey
+    );
 
     let myResponse = { error: '' };
 

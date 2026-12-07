@@ -13,7 +13,7 @@ export type DropTile = {
   rect: DropRect;
   /** The open folder the tile is shown in, or null for the row of tiles. */
   folderId: string | null;
-  /** A tile that cannot be in a folder: a private app has no bookmark. */
+  /** A tile that cannot be in a folder (`canBeInFolder`). */
   staysInRow?: boolean;
 };
 
@@ -53,9 +53,9 @@ const sideOf = (rect: DropRect, point: Point): 'before' | 'after' =>
  * - On a tile's edge, or between tiles: next to the nearest tile.
  * - In the free space of the row or of an open folder: at its end.
  *
- * A folder and a private app only move along the row: neither can go into a
- * folder. Inside an open folder there is nothing to drop onto, so there a tile
- * only has two halves.
+ * A folder, and an app that can't be in a folder, only move along the row.
+ * Inside an open folder there is nothing to drop onto, so there a tile only
+ * has two halves.
  */
 export function getLauncherDrop(
   point: Point,

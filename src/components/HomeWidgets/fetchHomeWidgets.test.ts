@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearHomeWidgetCacheForTests,
   fetchHomeWidgets,
+  fetchWidgetListing,
   mergeWidgetResults,
   rememberPublishedWidget,
   widgetSearchUrls,
@@ -206,5 +207,79 @@ describe('fetchHomeWidgets – an update published from this Hub', () => {
     const widgets = await fetchHomeWidgets(BASE, { fetcher, now: 65_000 });
 
     expect(widgets.map((widget) => widget.title)).toEqual(['Clock 2']);
+  });
+});
+
+describe('fetchWidgetListing', () => {
+  const rows = [
+    // Core matches part of an identifier: a longer one comes back too.
+    {
+      name: 'Publisher',
+      service: 'APP',
+      identifier: 'go-widget-news-old',
+      metadata: { title: 'Old news', tags: ['go-widget'] },
+    },
+    {
+      name: 'Publisher',
+      service: 'APP',
+      identifier: 'go-widget-news',
+      metadata: { title: 'News', tags: ['GO-Widget'] },
+      updated: 5,
+    },
+  ];
+
+  it('finds the widget under exactly that identifier, asking the node for it', async () => {
+    const fetcher = vi.fn<(url: string) => Promise<Response>>(() => ok(rows));
+    const widget = await fetchWidgetListing(
+      BASE,
+      'Publisher',
+      'go-widget-news',
+      {
+        fetcher,
+      }
+    );
+    expect(widget).toMatchObject({
+      name: 'Publisher',
+      identifier: 'go-widget-news',
+      title: 'News',
+    });
+    const url = new URL(fetcher.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe(
+      `${BASE}/arbitrary/resources/search`
+    );
+    expect(url.searchParams.get('service')).toBe('APP');
+    expect(url.searchParams.get('name')).toBe('Publisher');
+    expect(url.searchParams.get('identifier')).toBe('go-widget-news');
+    expect(url.searchParams.get('exactmatchnames')).toBe('true');
+    expect(url.searchParams.get('excludeblocked')).toBe('true');
+  });
+
+  it('is no widget when untagged (retired) or not there', async () => {
+    const retired = [
+      { ...rows[1], metadata: { title: 'News', tags: ['news'] } },
+    ];
+    expect(
+      await fetchWidgetListing(BASE, 'Publisher', 'go-widget-news', {
+        fetcher: () => ok(retired),
+      })
+    ).toBeNull();
+    expect(
+      await fetchWidgetListing(BASE, 'Publisher', 'go-widget-other', {
+        fetcher: () => ok(rows),
+      })
+    ).toBeNull();
+  });
+
+  it('throws when the node fails, so a failure is never taken for no widget', async () => {
+    await expect(
+      fetchWidgetListing(BASE, 'Publisher', 'go-widget-news', {
+        fetcher: () => Promise.resolve(new Response('', { status: 500 })),
+      })
+    ).rejects.toThrow('HTTP 500');
+    await expect(
+      fetchWidgetListing(BASE, 'Publisher', 'go-widget-news', {
+        fetcher: () => ok({ error: 'unavailable' }),
+      })
+    ).rejects.toThrow('Not a list');
   });
 });

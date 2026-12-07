@@ -4,7 +4,9 @@ import {
   coreErrorMessage,
   isRetryableStatus,
   isWorthRetrying,
+  isAlreadyOnNode,
   nodeAnswerError,
+  nodeAnswerErrorFromStatus,
 } from './nodeAnswer';
 import { publishData } from './publish';
 import { attachQAppFileClient } from '../../qortal/qapp-file-reference';
@@ -305,5 +307,37 @@ describe('publishing against those answers', () => {
       })
     ).rejects.toThrow('invalid data');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('isAlreadyOnNode', () => {
+  it('knows Core already holding the transaction, in any language', () => {
+    const answer = (message: string, error = 312) =>
+      nodeAnswerErrorFromStatus(400, JSON.stringify({ error, message }));
+    expect(
+      isAlreadyOnNode(
+        answer(
+          'transaction invalid: transaction already exists (TRANSACTION_ALREADY_EXISTS)'
+        )
+      )
+    ).toBe(true);
+    expect(
+      isAlreadyOnNode(
+        answer(
+          'Transaktion ungültig: Transaktion existiert bereits (TRANSACTION_ALREADY_EXISTS)'
+        )
+      )
+    ).toBe(true);
+    expect(
+      isAlreadyOnNode(
+        answer('transaction invalid: insufficient fee (INSUFFICIENT_FEE)')
+      )
+    ).toBe(false);
+    expect(isAlreadyOnNode(answer('(TRANSACTION_ALREADY_EXISTS)', 1))).toBe(
+      false
+    );
+    expect(isAlreadyOnNode(new Error('(TRANSACTION_ALREADY_EXISTS)'))).toBe(
+      false
+    );
   });
 });

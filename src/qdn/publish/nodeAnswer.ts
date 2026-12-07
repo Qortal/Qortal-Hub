@@ -24,15 +24,38 @@ const isBlockchainBusy = (status: number, message: string): boolean =>
 export class NodeAnswerError extends Error {
   readonly status: number;
   readonly retryable: boolean;
+  /** Core's own error number (`{ error }`), when it gave one. */
+  readonly coreCode: number | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, coreCode: number | null = null) {
     super(message);
     this.name = 'NodeAnswerError';
     this.status = status;
     this.retryable =
       isRetryableStatus(status) || isBlockchainBusy(status, message);
+    this.coreCode = coreCode;
   }
 }
+
+/** Core's error number in its JSON answer (`{ error }`), or null. */
+const coreErrorCode = (text: string): number | null => {
+  try {
+    const code = Number(JSON.parse(text)?.error);
+    return Number.isInteger(code) ? code : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Core already holds the transaction: it answers TRANSACTION_INVALID (312)
+ * with the reason's name in brackets, in every language. An earlier try
+ * reached it even though its answer was lost.
+ */
+export const isAlreadyOnNode = (error: unknown): boolean =>
+  error instanceof NodeAnswerError &&
+  error.coreCode === 312 &&
+  error.message.includes('(TRANSACTION_ALREADY_EXISTS)');
 
 /** Core answers errors as JSON (`{ error, message }`); otherwise the text. */
 export const coreErrorMessage = (text: string): string => {
@@ -56,7 +79,7 @@ export const nodeAnswerErrorFromStatus = (
         postProcess: 'capitalizeFirstChar',
       })
     : coreErrorMessage(text) || `HTTP ${status}`;
-  return new NodeAnswerError(message, status);
+  return new NodeAnswerError(message, status, coreErrorCode(text));
 };
 
 export const nodeAnswerError = async (response: {
