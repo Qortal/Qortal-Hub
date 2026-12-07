@@ -108,8 +108,9 @@ export function buildChatGroupMessageParts({
 /**
  * The payload of one part of a group message. The first part carries the
  * reply and the images and file attachments; later parts are plain text.
- * Edit data, public flags and expiry go on every part. For a message sent as
- * one part this is, key for key, the payload a single message always had.
+ * Edit data, public flags, the name it is sent as (`sentAs`, sentAsName.ts)
+ * and expiry go on every part. For a message sent as one part this is, key
+ * for key, the payload a single message always had.
  */
 export function buildChatGroupPartPayload({
   attachments,
@@ -124,6 +125,7 @@ export function buildChatGroupPartPayload({
   plainPayload,
   publicData,
   repliedTo,
+  sentAs,
   specialId,
 }: {
   attachments: unknown[];
@@ -138,6 +140,7 @@ export function buildChatGroupPartPayload({
   plainPayload: boolean;
   publicData: Record<string, unknown>;
   repliedTo?: string;
+  sentAs?: { asName?: string };
   specialId: string;
 }) {
   const isFirstPart = partIndex === 0;
@@ -154,6 +157,7 @@ export function buildChatGroupPartPayload({
     mentionedAddresses,
     mentionTargets,
     ...(publicData || {}),
+    ...(sentAs || {}),
   };
   const objectMessage = {
     ...otherData,

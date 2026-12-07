@@ -24,6 +24,21 @@ const DIRECT_MESSAGE_ENVELOPE_BYTES = 200;
 export const directMessageHtmlSize = (html: string): number =>
   utf8ByteLength(JSON.stringify(html)) + DIRECT_MESSAGE_ENVELOPE_BYTES;
 
+/**
+ * The bytes the name a DM is sent as (sentAsName.ts) adds to each of its
+ * messages, beyond the envelope: its `"asName"` field and the comma before
+ * it. A reply's first message has no room left in the envelope for it.
+ */
+export const sentAsNameBytes = (sentAs: { asName?: string }): number =>
+  sentAs.asName ? utf8ByteLength(JSON.stringify(sentAs)) - 1 : 0;
+
+/**
+ * The most each message of a text sent as `sentAs` may take, as the send
+ * plans it and the line under the composer counts it.
+ */
+export const directMessagePartMaximum = (sentAs: { asName?: string }): number =>
+  MAX_SIZE_MESSAGE - sentAsNameBytes(sentAs);
+
 /** One message of a composer send; `doc` is set on the parts of a split. */
 export type DirectMessagePart = { doc?: ChatDocNode; html: string };
 
@@ -83,7 +98,8 @@ export type DirectMessagePartPayload = {
  * The sendChatDirect fields of each message of one composer send. The first
  * carries the reply, the images and file attachments (and an edit's original
  * data); the later parts of a split text are plain text. Each gets its own
- * specialId, so the queue shows it as a message of its own.
+ * specialId, so the queue shows it as a message of its own, and each carries
+ * the name it is sent as (`sentAs`, sentAsName.ts).
  */
 export const buildDirectMessagePartPayloads = ({
   texts,
@@ -93,6 +109,7 @@ export const buildDirectMessagePartPayloads = ({
   repliedTo,
   images = [],
   attachments = [],
+  sentAs = {},
 }: {
   texts: string[];
   createSpecialId: () => string;
@@ -101,6 +118,7 @@ export const buildDirectMessagePartPayloads = ({
   repliedTo?: string;
   images?: unknown[];
   attachments?: unknown[];
+  sentAs?: { asName?: string };
 }): DirectMessagePartPayload[] =>
   texts.map((messageText, index) => {
     const first = index === 0;
@@ -113,6 +131,7 @@ export const buildDirectMessagePartPayloads = ({
         type: isEdit ? 'edit' : '',
         ...(first && images.length > 0 ? { images } : {}),
         ...(first && attachments.length > 0 ? { attachments } : {}),
+        ...sentAs,
       },
     };
   });

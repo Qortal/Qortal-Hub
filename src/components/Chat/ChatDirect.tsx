@@ -100,6 +100,7 @@ import {
   NO_MESSAGE_SPLIT,
   buildDirectMessagePartPayloads,
   directMessageHtmlSize,
+  directMessagePartMaximum,
   measureDirectComposerSplit,
   nextMessageSplit,
   planDirectComposerMessages,
@@ -118,6 +119,7 @@ import { shouldBlockChatForLowBalance } from './chatTransportBalance';
 import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
 import { ReactionPicker } from '../ReactionPicker';
 import { sentAsNamePayload } from './sentAsName';
+import { useChosenName } from '../../hooks/useAccountNames';
 
 const uid = new ShortUniqueId({ length: 5 });
 const RETICULUM_ACTIVE_BLUE = '#2563eb';
@@ -514,6 +516,14 @@ export const ChatDirect = ({
   // How an over-limit text would be sent: as N messages, or not at all.
   const [messageSplit, setMessageSplit] =
     useState<DirectMessageSplitState>(NO_MESSAGE_SPLIT);
+  // Counted as the send plans it: each message with room for the name it
+  // goes out as, which can change in the account panel.
+  useChosenName(myAddress);
+  const partMaximum = directMessagePartMaximum(
+    sentAsNamePayload(myAddress, myName)
+  );
+  const partMaximumRef = useRef(partMaximum);
+  partMaximumRef.current = partMaximum;
   const [showDmExpiryNotice, setShowDmExpiryNotice] = useState(false);
   const groupSocketTimeoutRef = useRef(null);
   const [replyMessage, setReplyMessage] = useState(null);
@@ -939,7 +949,9 @@ export const ChatDirect = ({
       const size = html ? directMessageHtmlSize(restoredHtml) : 0;
       setMessageSize(size);
       setMessageSplit(
-        nextMessageSplit(measureDirectComposerSplit(editor, restoredHtml, size))
+        nextMessageSplit(
+          measureDirectComposerSplit(editor, restoredHtml, size, partMaximum)
+        )
       );
     },
   });
@@ -2787,7 +2799,12 @@ export const ChatDirect = ({
       const html = editor.getHTML();
       setMessageSplit(
         nextMessageSplit(
-          measureDirectComposerSplit(editor, html, directMessageHtmlSize(html))
+          measureDirectComposerSplit(
+            editor,
+            html,
+            directMessageHtmlSize(html),
+            partMaximumRef.current
+          )
         )
       );
     }, 400);
@@ -2811,6 +2828,20 @@ export const ChatDirect = ({
       measureSplit.cancel();
     };
   }, [editorRef?.current]);
+
+  // Another name chosen while the text is over the limit: count it again.
+  useEffect(() => {
+    const editor = editorRef?.current;
+    if (!editor || editor.isDestroyed) return;
+    const html = editor.getHTML();
+    const size = directMessageHtmlSize(html);
+    if (size <= MAX_SIZE_MESSAGE) return;
+    setMessageSplit(
+      nextMessageSplit(
+        measureDirectComposerSplit(editor, html, size, partMaximum)
+      )
+    );
+  }, [partMaximum]);
 
   useEffect(() => {
     if (!editorRef?.current) return;
@@ -2895,12 +2926,19 @@ export const ChatDirect = ({
           !hasPendingReticulumResources
         )
           return;
+        // Every message of the text goes out as the chosen name; an edit
+        // keeps the name its message was sent as.
+        const sentAs: { asName?: string } = onEditMessage?.signature
+          ? {}
+          : sentAsNamePayload(myAddress, myName);
         // A text over the limit goes out as consecutive messages. Planned from
-        // the editor itself, since the size shown can lag behind the text.
+        // the editor itself, since the size shown can lag behind the text,
+        // with room in each message for that name.
         const messagePlan = planDirectComposerMessages(
           editorRef.current,
           htmlContent,
-          Boolean(onEditMessage)
+          Boolean(onEditMessage),
+          directMessagePartMaximum(sentAs)
         );
         if (messagePlan.error) {
           setMessageSize(directMessageHtmlSize(htmlContent));
@@ -2927,7 +2965,6 @@ export const ChatDirect = ({
           // this view; what does not go out goes back into that
           // conversation's composer, or its draft.
           const sessionAtEnter = queueSession();
-          const sentAs = sentAsNamePayload(myAddress, myName);
           const first = (await sendChatDirect(
             {
               messageText: messageParts[0].html,
@@ -2958,6 +2995,7 @@ export const ChatDirect = ({
             const restPayloads = buildDirectMessagePartPayloads({
               texts: rest.map((part) => part.html),
               createSpecialId: () => uid.rnd(),
+              sentAs,
             });
             const queuedRest = guardQueuedMessageParts(
               restPayloads.map(
@@ -2982,7 +3020,7 @@ export const ChatDirect = ({
                 {
                   message: {
                     timestamp: Date.now(),
-                    senderName: myName,
+                    senderName: sentAs.asName || myName,
                     sender: myAddress,
                     ...otherData,
                     text: messageText,
@@ -3005,6 +3043,7 @@ export const ChatDirect = ({
               const result = (await sendChatDirect(
                 {
                   messageText: part.html,
+                  ...(sentAs.asName ? { otherData: sentAs } : {}),
                   ...(reticulumDirectUiEnabled
                     ? { expiryDurationMs: reticulumDirectExpiryDurationMs }
                     : {}),
@@ -3042,10 +3081,6 @@ export const ChatDirect = ({
           repliedTo = replyMessage?.chatReference;
         }
         const chatReference = onEditMessage?.signature;
-        // An edit keeps the name its message was sent as.
-        const sentAs: { asName?: string } = chatReference
-          ? {}
-          : sentAsNamePayload(myAddress, myName);
 
         const reticulumResources = hasPendingReticulumResources
           ? await buildReticulumDirectResourcePayload()
@@ -3061,6 +3096,7 @@ export const ChatDirect = ({
           repliedTo: onEditMessage ? onEditMessage?.repliedTo : repliedTo,
           images: reticulumResources.images,
           attachments: reticulumResources.attachments,
+          sentAs,
         });
         const partSends = partPayloads.map(({ messageText, otherData }) => ({
           sendMessageFunc: async () => {
@@ -3082,7 +3118,7 @@ export const ChatDirect = ({
           messageObj: {
             message: {
               timestamp: Date.now(),
-              senderName: myName,
+              senderName: sentAs.asName || myName,
               sender: myAddress,
               ...(otherData || {}),
               text: messageText,

@@ -14,8 +14,14 @@ import {
   useMessageQueue,
 } from '../../messaging/MessageQueueContext';
 import { getDefaultStore } from 'jotai';
-import { balanceAtom } from '../../atoms/global';
+import { RESET } from 'jotai/utils';
+import { balanceAtom, userInfoAtom } from '../../atoms/global';
 import { getChatDraft, groupChannelDraftKey } from '../../utils/chatDrafts';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { ChatGroup } from './ChatGroup';
 
 // A text over the size limit, sent from ChatGroup's composer the way Group
@@ -44,6 +50,8 @@ const captured = vi.hoisted(() => ({
   chatTexts: [] as string[],
   // A group key load still under way, as getSecretKey answers it.
   keyLoad: null as null | Promise<unknown>,
+  // What the thread (discussion) dialog was given last.
+  discussion: null as any,
 }));
 
 function none() {
@@ -143,7 +151,10 @@ vi.mock('./ReticulumGifCompressionStatus', () => ({
 }));
 vi.mock('./MessageSizeLimitLip', () => ({ MessageSizeLimitLip: none }));
 vi.mock('./ReticulumDiscussionDialog', () => ({
-  ReticulumDiscussionDialog: none,
+  ReticulumDiscussionDialog: (props: any) => {
+    captured.discussion = props;
+    return null;
+  },
 }));
 vi.mock('./ReticulumGroupCalendarDialog', () => ({
   ReticulumGroupCalendarDialog: none,
@@ -268,6 +279,7 @@ beforeEach(() => {
   captured.reticulumEnabled = true;
   captured.chatTexts = [];
   captured.keyLoad = null;
+  captured.discussion = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   stubReticulum(101);
   (window as any).sendMessage = async (type: string, payload: any) => {
@@ -564,5 +576,148 @@ describe('ChatGroup: a text over the size limit in a private on-chain group', ()
     await settle(300);
 
     expect(sentWords()).toEqual(ALL_WORDS);
+  }, 20000);
+});
+
+describe('ChatGroup: a long text sent as another of the account’s names', () => {
+  beforeEach(() => {
+    resetChosenNameMemory();
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    rememberAccountNames(ME, ['Primary Name', 'Second Name']);
+    chooseName(ME, 'Second Name', 'Primary Name');
+  });
+
+  afterEach(() => {
+    getDefaultStore().set(userInfoAtom, RESET);
+    resetChosenNameMemory();
+  });
+
+  /** The name each published event says it was sent as. */
+  const publishedNames = () =>
+    captured.published.map(
+      (event) => JSON.parse(event.encryptedPayload).asName
+    );
+  /** Every message the queue holds, in every chat. */
+  const queuedRows = () =>
+    Object.values(captured.queue.queueChats || {}).flat() as any[];
+
+  it('sends every part as that name, and shows them under it while they wait', async () => {
+    let releaseFirst!: () => void;
+    captured.holds[1] = new Promise<void>((done) => {
+      releaseFirst = done;
+    });
+    await showReady();
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.publishCalls === 1);
+
+    expect(queuedRows().length).toBeGreaterThan(1);
+    for (const row of queuedRows()) {
+      expect(row.message.senderName).toBe('Second Name');
+    }
+    releaseFirst();
+    await waitUntil(
+      () => sentDocs().flatMap(wordsOf).length >= ALL_WORDS.length
+    );
+
+    expect(sentDocs().flatMap(wordsOf)).toEqual(ALL_WORDS);
+    expect(publishedNames()).toEqual(
+      captured.published.map(() => 'Second Name')
+    );
+  }, 15000);
+
+  it('sends an edit as the name its message was sent as', async () => {
+    await showReady();
+    for (const decryptedData of [
+      { specialId: 'old-1', type: '', asName: 'Earlier Name' },
+      { specialId: 'old-2', type: '' },
+    ]) {
+      captured.chatList.onEdit({
+        signature: `sig-${decryptedData.specialId}`,
+        sender: ME,
+        messageText: '<p>earlier message</p>',
+        text: '<p>earlier message</p>',
+        decryptedData,
+      });
+      await settle(200);
+      type(['edited message']);
+      const before = captured.published.length;
+      await captured.tiptap.onEnter();
+      await waitUntil(() => captured.published.length === before + 1);
+    }
+
+    expect(captured.published.map((event) => event.eventType)).toEqual([
+      'edit',
+      'edit',
+    ]);
+    expect(publishedNames()).toEqual(['Earlier Name', undefined]);
+  }, 15000);
+
+  it('sends every reply of a long thread reply as that name', async () => {
+    await showReady();
+    captured.chatList.onOpenReticulumDiscussion({ signature: 'root-event' });
+    await waitUntil(() => Boolean(captured.discussion?.open));
+    const drafts = ['one', 'two', 'three'].map((word) => ({
+      htmlContent: `<p>${word}</p>`,
+      messageText: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: word }] },
+        ],
+      },
+    }));
+
+    expect(await captured.discussion.onSend(drafts)).toBe(3);
+    expect(sentDocs().flatMap(wordsOf)).toEqual(['one', 'two', 'three']);
+    expect(
+      captured.published.map(
+        (event) => JSON.parse(event.encryptedPayload).repliedTo
+      )
+    ).toEqual(['root-event', 'root-event', 'root-event']);
+    expect(publishedNames()).toEqual([
+      'Second Name',
+      'Second Name',
+      'Second Name',
+    ]);
+  }, 15000);
+
+  it('sends every message of a private on-chain group as that name, each within the limit', async () => {
+    const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+    captured.reticulumEnabled = false;
+    getDefaultStore().set(balanceAtom, 100);
+    show({
+      getSecretKey: () => Promise.resolve(KEY),
+      secretKey: KEY,
+      isPrivate: true,
+    });
+    await settle(300);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    // Encryption leaves the base64 as it is, so what was sent can be read.
+    const sent = () =>
+      captured.chatTexts.map((text) =>
+        JSON.parse(
+          new TextDecoder().decode(
+            Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+          )
+        )
+      );
+    await waitUntil(
+      () =>
+        sent().flatMap((json) => wordsOfHtml(json.message)).length >=
+        ALL_WORDS.length,
+      10000
+    );
+    await settle(300);
+
+    expect(sent().flatMap((json) => wordsOfHtml(json.message))).toEqual(
+      ALL_WORDS
+    );
+    expect(sent().map((json) => json.asName)).toEqual(
+      captured.chatTexts.map(() => 'Second Name')
+    );
+    for (const text of captured.chatTexts) {
+      expect(text.length).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
   }, 20000);
 });

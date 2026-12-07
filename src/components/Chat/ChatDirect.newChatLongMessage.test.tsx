@@ -1,17 +1,36 @@
 import { ThemeProvider } from '@mui/material/styles';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
-import { balanceAtom } from '../../atoms/global';
+import { RESET } from 'jotai/utils';
+import { balanceAtom, userInfoAtom } from '../../atoms/global';
+import { MAX_SIZE_MESSAGE } from '../../constants/constants';
+import nacl from '../../encryption/nacl-fast';
 import { darkTheme } from '../../styles/theme-dark';
-import { directDraftKey, getChatDraft } from '../../utils/chatDrafts';
+import {
+  directDraftKey,
+  getChatDraft,
+  setChatDraft,
+} from '../../utils/chatDrafts';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { executeEvent } from '../../utils/events';
+import '../../i18n/i18n';
 import {
   MessageQueueProvider,
   useMessageQueue,
 } from '../../messaging/MessageQueueContext';
 import { ChatDirect } from './ChatDirect';
+import {
+  planDirectComposerMessages,
+  sentAsNameBytes,
+} from './directMessageParts';
 
 // The first message to someone new, on-chain (no Reticulum), over the size
 // limit. Group shows the new-chat composer in its own overlay and, once the
@@ -25,6 +44,8 @@ const captured = vi.hoisted(() => ({
   editors: [] as any[],
   // The rows each mounted chat list shows, by the DM it shows.
   rows: {} as Record<string, any[]>,
+  // What the chat list showing a DM was given last.
+  chatList: null as any,
   signOut: null as null | (() => void),
 }));
 
@@ -54,7 +75,10 @@ vi.mock('./TipTap', async () => {
 });
 vi.mock('./ChatList', () => ({
   ChatList: (props: any) => {
-    if (props.chatId) captured.rows[props.chatId] = props.tempMessages;
+    if (props.chatId) {
+      captured.rows[props.chatId] = props.tempMessages;
+      captured.chatList = props;
+    }
     return null;
   },
 }));
@@ -126,7 +150,11 @@ class SilentWebSocket {
 
 // The node's answer to each on-chain DM, in order; taken when none is set.
 // Each DM is signed with the key of the account signed in when it goes out.
-let sends: Array<{ messageText: string; signedInAs: string }>;
+let sends: Array<{
+  messageText: string;
+  otherData?: Record<string, any>;
+  signedInAs: string;
+}>;
 let answers: Array<() => unknown>;
 let signedInAs: string;
 
@@ -138,6 +166,7 @@ beforeEach(() => {
   captured.editor = null;
   captured.editors = [];
   captured.rows = {};
+  captured.chatList = null;
   captured.signOut = null;
   signedInAs = ME;
   // Enough QORT for on-chain chat.
@@ -384,5 +413,257 @@ describe('ChatDirect: a long first message to someone new, on-chain', () => {
     );
     expect(sends.map((send) => send.signedInAs)).toEqual([ME]);
     expect(getChatDraft(NEXT_ACCOUNT, directDraftKey(FIRST))).toBe('');
+  });
+});
+
+describe('ChatDirect: a long message sent as another of the account’s names, on-chain', () => {
+  // Registered names take up to 40 characters.
+  const LONG_NAME = 'A Name Forty Characters Long For Testing';
+
+  const chooseOtherName = (name: string) => {
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    rememberAccountNames(ME, ['Primary Name', name]);
+    chooseName(ME, name, 'Primary Name');
+  };
+
+  beforeEach(() => {
+    resetChosenNameMemory();
+  });
+
+  afterEach(() => {
+    getDefaultStore().set(userInfoAtom, RESET);
+    resetChosenNameMemory();
+  });
+
+  // nacl-fast is untyped; this is the call ChatTransaction encrypts with.
+  const { secretbox } = nacl as {
+    secretbox: (
+      message: Uint8Array,
+      nonce: Uint8Array,
+      key: Uint8Array
+    ) => Uint8Array;
+  };
+  // The bytes background sendChatDirect puts in the CHAT transaction.
+  const onChainSize = (send: (typeof sends)[number]) =>
+    secretbox(
+      new TextEncoder().encode(
+        JSON.stringify({
+          message: send.messageText,
+          version: 2,
+          ...(send.otherData || {}),
+        })
+      ),
+      new Uint8Array(24),
+      new Uint8Array(32)
+    ).length;
+
+  it('sends every message of a new chat as that name, and shows the rest under it while it waits', async () => {
+    chooseOtherName('Second Name');
+    let answerSecond!: () => void;
+    const secondAnswered = new Promise<void>((done) => {
+      answerSecond = done;
+    });
+    answers = [
+      () => ({ recipient: FIRST, signature: 'signature-1' }),
+      async () => {
+        await secondAnswered;
+        return { signature: 'signature-2' };
+      },
+    ];
+    await sendLongTextToNewChat();
+    // The rest waits in the DM the first message opened.
+    await waitFor(() => expect(sends).toHaveLength(2));
+    await waitFor(() =>
+      expect((captured.rows[FIRST] || []).length).toBeGreaterThan(0)
+    );
+    for (const row of captured.rows[FIRST]) {
+      expect(row.message.senderName).toBe('Second Name');
+    }
+    await act(async () => {
+      answerSecond();
+    });
+    await waitFor(
+      () =>
+        expect(sends.flatMap((send) => wordsOfHtml(send.messageText))).toEqual(
+          ALL_WORDS
+        ),
+      { timeout: 3000 }
+    );
+
+    expect(sends.length).toBeGreaterThan(2);
+    expect(sends.map((send) => send.otherData?.asName)).toEqual(
+      sends.map(() => 'Second Name')
+    );
+  });
+
+  it('sends each part of a long reply as that name, within the CHAT limit', async () => {
+    chooseOtherName(LONG_NAME);
+    render(
+      <MessageQueueProvider>
+        <ThemeProvider theme={darkTheme}>
+          <ChatDirect
+            {...({
+              myAddress: ME,
+              isNewChat: false,
+              selectedDirect: { address: FIRST, name: '' },
+              setSelectedDirect: vi.fn(),
+              setNewChat: vi.fn(),
+              getTimestampEnterChat: vi.fn(),
+              close: vi.fn(),
+              setMobileViewModeKeepOpen: vi.fn(),
+              isActive: true,
+              reticulumChatEnabled: false,
+            } as any)}
+          />
+        </ThemeProvider>
+      </MessageQueueProvider>
+    );
+    await settle();
+    const replySignature = '5'.repeat(88);
+    await waitFor(() => expect(captured.chatList).not.toBeNull());
+    await act(async () => {
+      captured.chatList.onReply({
+        signature: replySignature,
+        sender: FIRST,
+        text: '<p>a question</p>',
+      });
+    });
+    // One paragraph with no breaks fills each part up to its last word.
+    await act(async () => {
+      captured.editor.commands.setContent(
+        `<p>${ALL_WORDS.join(' ')}</p>`,
+        true
+      );
+    });
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+    await act(async () => {
+      void captured.onEnter!();
+    });
+    await waitFor(
+      () =>
+        expect(sends.flatMap((send) => wordsOfHtml(send.messageText))).toEqual(
+          ALL_WORDS
+        ),
+      { timeout: 3000 }
+    );
+
+    expect(sends.length).toBeGreaterThan(1);
+    expect(sends[0].otherData?.repliedTo).toBe(replySignature);
+    for (const send of sends) {
+      expect(send.otherData?.asName).toBe(LONG_NAME);
+      expect(onChainSize(send)).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
+    // Shown under that name while they are sent.
+    expect(
+      (captured.rows[FIRST] || []).map((row: any) => row.message.senderName)
+    ).toEqual(sends.map(() => LONG_NAME));
+  });
+
+  // The fewest words that need three messages with room in each for the
+  // name, planned as the send plans them: two hold them at 4,000 bytes.
+  const wordsTippedOverByTheName = () => {
+    const scratch = new Editor({ extensions: [StarterKit], content: '' });
+    const partsOf = (count: number, maximum: number) => {
+      scratch.commands.setContent(
+        `<p>${ALL_WORDS.slice(0, count).join(' ')}</p>`
+      );
+      const plan = planDirectComposerMessages(
+        scratch,
+        scratch.getHTML(),
+        false,
+        maximum
+      );
+      return plan.parts?.length ?? 0;
+    };
+    const withRoom = MAX_SIZE_MESSAGE - sentAsNameBytes({ asName: LONG_NAME });
+    let count = 1;
+    let most = ALL_WORDS.length;
+    while (count < most) {
+      const middle = Math.floor((count + most) / 2);
+      if (partsOf(middle, withRoom) >= 3) most = middle;
+      else count = middle + 1;
+    }
+    expect(partsOf(count, withRoom)).toBe(3);
+    expect(partsOf(count, MAX_SIZE_MESSAGE)).toBe(2);
+    scratch.destroy();
+    return ALL_WORDS.slice(0, count);
+  };
+
+  /** Opens the on-chain DM with FIRST, and types `words` in its composer. */
+  const openChat = async () => {
+    render(
+      <MessageQueueProvider>
+        <ThemeProvider theme={darkTheme}>
+          <ChatDirect
+            {...({
+              myAddress: ME,
+              isNewChat: false,
+              selectedDirect: { address: FIRST, name: '' },
+              setSelectedDirect: vi.fn(),
+              setNewChat: vi.fn(),
+              getTimestampEnterChat: vi.fn(),
+              close: vi.fn(),
+              setMobileViewModeKeepOpen: vi.fn(),
+              isActive: true,
+              reticulumChatEnabled: false,
+            } as any)}
+          />
+        </ThemeProvider>
+      </MessageQueueProvider>
+    );
+    await settle();
+    await waitFor(() => expect(captured.editor).not.toBeNull());
+  };
+  const typeInOpenChat = async (words: string[]) => {
+    await openChat();
+    await act(async () => {
+      captured.editor.commands.setContent(`<p>${words.join(' ')}</p>`, true);
+    });
+  };
+
+  const sizeLine = (count: number) =>
+    screen.findByText(`Long message: it will be sent as ${count} messages.`);
+
+  it('says under the composer as many messages as go out, when the name tips a part over', async () => {
+    chooseOtherName(LONG_NAME);
+    const words = wordsTippedOverByTheName();
+    await typeInOpenChat(words);
+    expect(await sizeLine(3)).toBeInTheDocument();
+
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+    await act(async () => {
+      void captured.onEnter!();
+    });
+    await waitFor(
+      () =>
+        expect(sends.flatMap((send) => wordsOfHtml(send.messageText))).toEqual(
+          words
+        ),
+      { timeout: 3000 }
+    );
+    expect(sends).toHaveLength(3);
+    expect(sends.map((send) => send.otherData?.asName)).toEqual(
+      sends.map(() => LONG_NAME)
+    );
+  });
+
+  it('counts again when the name is chosen while the text is in the composer', async () => {
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    rememberAccountNames(ME, ['Primary Name', LONG_NAME]);
+    await typeInOpenChat(wordsTippedOverByTheName());
+    expect(await sizeLine(2)).toBeInTheDocument();
+
+    await act(async () => {
+      chooseName(ME, LONG_NAME, 'Primary Name');
+    });
+    expect(await sizeLine(3)).toBeInTheDocument();
+  });
+
+  it('counts a draft that comes back into the composer the same way', async () => {
+    chooseOtherName(LONG_NAME);
+    const words = wordsTippedOverByTheName();
+    setChatDraft(ME, directDraftKey(FIRST), `<p>${words.join(' ')}</p>`);
+    await openChat();
+    expect(await sizeLine(3)).toBeInTheDocument();
   });
 });

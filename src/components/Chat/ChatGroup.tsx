@@ -5542,6 +5542,8 @@ export const ChatGroup = ({
               };
             })
         );
+        // Every reply of a split text goes out as the same name.
+        const sentAs = sentAsNamePayload(myAddress, myName);
         for (const draft of drafts) {
           const first = sent === 0;
           const mentionedAddresses = resolveMentionedAddresses(
@@ -5565,6 +5567,7 @@ export const ChatGroup = ({
             isEdited: false,
             messageText: draft.messageText,
             ...messageExpiryPayload,
+            ...sentAs,
             version: 3,
           });
           const result = await publishReticulumGroupChatEvent({
@@ -6712,6 +6715,11 @@ export const ChatGroup = ({
         }
 
         const chatReference = onEditMessage?.signature;
+        // Each part goes out as the chosen name; an edit keeps the name its
+        // message was sent as.
+        const sentAs: { asName?: string } = chatReference
+          ? {}
+          : sentAsNamePayload(myAddress, myName);
         const messageExpiryPayload =
           reticulumChatEnabled && !chatReference
             ? buildReticulumMessageExpiryPayload(
@@ -6755,6 +6763,7 @@ export const ChatGroup = ({
             plainPayload: reticulumPlainPayload,
             publicData,
             repliedTo,
+            sentAs,
             specialId: uid.rnd(),
           });
           const encryptSingle: string = reticulumPlainPayload
@@ -7171,7 +7180,7 @@ export const ChatGroup = ({
             message: {
               text: partHtml,
               timestamp: partTimestamp,
-              senderName: myName,
+              senderName: sentAs.asName || myName,
               sender: myAddress,
               ...(otherData || {}),
             },
@@ -13836,6 +13845,8 @@ export const ChatGroup = ({
                       service: 'APP',
                       tabId: '5558588',
                     }}
+                    hide={false}
+                    isDevMode={false}
                     isSelected
                     outsideStrip
                     ref={iframeRef}
