@@ -2,6 +2,7 @@ import { alpha, Box, Chip, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../../../utils/numberFunctions';
 import { formatLongDate, SectionCard, SectionTitle } from './AppPageParts';
+import { isAppOnNode } from '../appNodeStatus';
 
 const Row = ({
   label,
@@ -50,7 +51,7 @@ export const AppDetailsCard = ({
   const theme = useTheme();
   const { t, i18n } = useTranslation(['core']);
   const tags = appTags(app);
-  const isInstalled = app?.status?.status === 'READY';
+  const isInstalled = isAppOnNode(app);
   const date = (value?: number) =>
     value
       ? formatLongDate(value, i18n.language)

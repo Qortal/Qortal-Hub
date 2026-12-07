@@ -432,6 +432,78 @@ describe('AppsLauncher', () => {
     expect(searchBox()).toHaveValue('');
   });
 
+  describe('a private app put in a folder', () => {
+    /** The bookmark a launcher folder keeps for the private app. */
+    const helperInFolder = () => ({
+      folders: [{ id: 'f1', name: 'Minting', createdAt: 1, updatedAt: 1 }],
+      bookmarks: [
+        {
+          id: 'p1',
+          name: 'Minter Helper',
+          service: 'DOCUMENT',
+          appName: 'Q-Minter',
+          identifier: 'helper',
+          path: '',
+          link: 'qortal://DOCUMENT/Q-Minter?identifier=helper',
+          folderId: 'f1',
+          createdAt: 1,
+          updatedAt: 1,
+          privateApp: { groupId: 5 },
+        },
+      ],
+      updatedAt: 1,
+    });
+
+    it('is found once, as the pinned app', async () => {
+      const user = userEvent.setup();
+      installBookmarkStorage(helperInFolder());
+      await renderLauncher({}, [privatePin]);
+
+      await user.type(searchBox(), 'minter');
+
+      const results = screen.getByText('core:launcher.results_saved')
+        .parentElement as HTMLElement;
+      expect(
+        within(results).getAllByRole('button', { name: 'Minter Helper' })
+      ).toHaveLength(1);
+    });
+
+    it('is found by the name its bookmark was given, as the pinned app', async () => {
+      const user = userEvent.setup();
+      const store = helperInFolder();
+      store.bookmarks[0].name = 'Mint toolbox';
+      installBookmarkStorage(store);
+      await renderLauncher({}, [privatePin]);
+
+      await user.type(searchBox(), 'toolbox{Enter}');
+
+      expect(openPrivateApp).toHaveBeenCalledWith(
+        privatePin.privateAppProperties,
+        false,
+        undefined
+      );
+    });
+
+    it('is found and opened decrypted when it is no longer pinned', async () => {
+      const user = userEvent.setup();
+      installBookmarkStorage(helperInFolder());
+      await renderLauncher({}, []);
+
+      await user.type(searchBox(), 'minter{Enter}');
+
+      expect(openPrivateApp).toHaveBeenCalledWith(
+        privatePin.privateAppProperties,
+        false,
+        undefined
+      );
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+      expect(searchBox()).toHaveValue('');
+    });
+  });
+
   it('keeps the search when a private app could not open', async () => {
     const user = userEvent.setup();
     openPrivateApp.mockResolvedValue(false);

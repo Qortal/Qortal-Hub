@@ -52,7 +52,7 @@ import {
   pinnedAppOfTab,
   useTogglePinnedApp,
 } from '../../hooks/usePinnedApps';
-import { buildAppPageLink } from '../Apps/AppPage/appPageLink';
+import { appPageLinkFor } from '../Apps/AppPage/appPageLink';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
 import { getBaseApiReactForAvatar } from '../../utils/globalApi';
 import { formatQortAmount } from '../../utils/numberFunctions';
@@ -944,7 +944,7 @@ export function GlobalQortalNavBar({
   const shownLink =
     currentLink ||
     (desktopViewMode === 'apps' && shownAppPage
-      ? buildAppPageLink(shownAppPage.service, shownAppPage.name)
+      ? appPageLinkFor(shownAppPage)
       : '');
   const bookmarkSelectedTab = useMemo(() => {
     const parsedLink = currentLink
