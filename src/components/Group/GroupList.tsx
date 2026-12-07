@@ -1095,16 +1095,6 @@ export const ReticulumChatSettingsDialog = ({
                   onChange={(_, checked) => setLegacyThreadsEnabled(checked)}
                 />
               </Box>
-              <Typography
-                sx={{
-                  color: theme.palette.error.main,
-                  fontSize: 13,
-                  lineHeight: '19px',
-                  mt: 1.5,
-                }}
-              >
-                {t('reticulum:settings.legacy.warning')}
-              </Typography>
             </>
           ) : null}
         </DialogContent>

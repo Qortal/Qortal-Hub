@@ -72,22 +72,30 @@ export const localPinnedAppsTimestamp = (
 
 /**
  * Keeps an account's pin list on this device, with the time it changed. It
- * writes to that account's own key, whichever account is signed in.
+ * writes to that account's own key, whichever account is signed in. With
+ * `keepTime` (a change that isn't one to the pins, such as a private app's
+ * logo) the time stays the one kept before, or 0 for none.
  */
 export const savePinnedAppsFor = (
   address: string,
   pins: unknown[],
-  storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage
+  storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
+  { keepTime = false }: { keepTime?: boolean } = {}
 ): void => {
   try {
     const key = pinnedAppsStorageKey(address);
     const stored = JSON.parse(storage.getItem(key) ?? 'null');
+    const kept =
+      typeof stored?.timestamp === 'number' &&
+      Array.isArray(stored?.sortablePinnedApps)
+        ? stored.timestamp
+        : 0;
     storage.setItem(
       key,
       JSON.stringify({
         ...(stored && typeof stored === 'object' ? stored : {}),
         sortablePinnedApps: pins,
-        timestamp: Date.now(),
+        timestamp: keepTime ? kept : Date.now(),
       })
     );
   } catch (error) {

@@ -16,8 +16,35 @@ vi.mock('../background/background', () => ({
 vi.mock('../components/Apps/AppsNavBarDesktop', () => ({
   saveToLocalStorage: vi.fn(),
 }));
+vi.mock('../components/Chat/MessageDisplay', () => ({
+  extractComponents: vi.fn(),
+}));
+/** How a logo is made small: a canvas, which jsdom doesn't draw. */
+const logos = vi.hoisted(() => ({
+  make: vi.fn<(source: string) => Promise<string | null>>(),
+}));
+vi.mock(
+  '../components/Apps/AppsLauncher/privateAppLogos',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    makePinLogo: (source: string) => logos.make(source),
+  })
+);
 
-import { infoSnackGlobalAtom } from '../atoms/global';
+import { infoSnackGlobalAtom, sortablePinnedAppsAtom } from '../atoms/global';
+import {
+  emptySavedApps,
+  olderFieldsOf,
+  recordStores,
+  toSavedAppsField,
+} from '../components/Apps/AppsLauncher/savedApps';
+import { useSavedAppsSync } from '../components/Apps/AppsLauncher/savedAppsSync';
+import {
+  localPinnedAppsTimestamp,
+  pinnedAppsStorageKey,
+  savePinnedAppsFor,
+  setPinnedAppsAccount,
+} from '../utils/pinnedAppsStorage';
 import { useHandlePrivateApps } from './useHandlePrivateApps';
 
 const minter = {
@@ -194,5 +221,258 @@ describe('useHandlePrivateApps openApp', () => {
     expect(eventsOf('closeGlobalSnackBar')).toEqual([
       { sourceId: messages[0].sourceId },
     ]);
+  });
+
+  describe('a pinned app’s logo, once the app is open', () => {
+    const ACCOUNT = 'Qaccount';
+    /** SHA-256 of the bytes "logo" and "new logo", as hex. */
+    const HASH =
+      '3598ce6f965b2481fe26316c06b30950c46ac7f8e7229f104aa78f579997668d';
+    const NEW_HASH =
+      '22e26db2bd325ae2985227a13bf4abc7011721d143ae01b0ce7398b90ff39c2a';
+    const WHOLE = 'data:image/png;base64,bG9nbw==';
+    const SMALL = 'data:image/webp;base64,c21hbGw=';
+    const OTHER_SMALL = 'data:image/webp;base64,b3RoZXI=';
+    const publicPin = { name: 'Q-Mail', service: 'APP' };
+    const minterPin = (extra: Record<string, unknown> = {}) => ({
+      isPrivate: true,
+      isPreview: true,
+      privateAppProperties: { ...minter, appName: 'Minter Helper', ...extra },
+    });
+
+    const pins = () => store.get(sortablePinnedAppsAtom) as unknown[];
+    const storedPins = () =>
+      JSON.parse(localStorage.getItem(pinnedAppsStorageKey(ACCOUNT)) ?? 'null')
+        ?.sortablePinnedApps;
+
+    /** Opens it from the launcher, as a pin opens: not pinned again. */
+    const open = async (logo = 'bG9nbw==', addToPinnedApps = false) => {
+      sendMessage.mockImplementation(async () =>
+        btoa(JSON.stringify({ app: 'UEsDBA==', name: 'Minter Helper', logo }))
+      );
+      const openApp = renderOpenApp();
+      await act(async () => {
+        await openApp(minter, addToPinnedApps, undefined);
+      });
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      setPinnedAppsAccount(ACCOUNT);
+      logos.make.mockReset();
+      logos.make.mockImplementation(async () => SMALL);
+    });
+
+    afterEach(() => {
+      setPinnedAppsAccount(null);
+    });
+
+    it('shows on its pin, made small, after an open from the launcher', async () => {
+      store.set(sortablePinnedAppsAtom, [publicPin, minterPin()] as never);
+      await open();
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([
+          publicPin,
+          minterPin({ logo: SMALL, logoHash: HASH }),
+        ])
+      );
+      expect(logos.make).toHaveBeenCalledWith(WHOLE);
+      expect(storedPins()).toEqual(pins());
+      // The tab shows the whole logo.
+      expect(eventsOf('addTab')[0].data.privateAppProperties.logo).toBe(WHOLE);
+    });
+
+    it('changes when the app has another logo', async () => {
+      store.set(sortablePinnedAppsAtom, [
+        minterPin({ logo: OTHER_SMALL, logoHash: HASH }),
+      ] as never);
+      await open('bmV3IGxvZ28=');
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([minterPin({ logo: SMALL, logoHash: NEW_HASH })])
+      );
+    });
+
+    it('isn’t made again when the pin shows the app’s logo', async () => {
+      const shown = [minterPin({ logo: OTHER_SMALL, logoHash: HASH })];
+      store.set(sortablePinnedAppsAtom, shown as never);
+      await open();
+      await act(async () => {});
+
+      expect(logos.make).not.toHaveBeenCalled();
+      expect(pins()).toBe(shown);
+    });
+
+    it('leaves the pins alone when the app isn’t pinned', async () => {
+      const shown = [publicPin];
+      store.set(sortablePinnedAppsAtom, shown as never);
+      await open();
+      await act(async () => {});
+
+      expect(logos.make).not.toHaveBeenCalled();
+      expect(pins()).toBe(shown);
+      expect(storedPins()).toBeUndefined();
+    });
+
+    it('shows whole where it can’t be made small', async () => {
+      logos.make.mockImplementation(async () => null);
+      store.set(sortablePinnedAppsAtom, [minterPin()] as never);
+      await open();
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([minterPin({ logo: WHOLE, logoHash: HASH })])
+      );
+    });
+
+    it('goes to no other account that signs in meanwhile', async () => {
+      let finish: (logo: string) => void = () => undefined;
+      logos.make.mockImplementation(
+        () => new Promise<string>((resolve) => (finish = resolve))
+      );
+      const shown = [minterPin()];
+      store.set(sortablePinnedAppsAtom, shown as never);
+      await open();
+      await vi.waitFor(() => expect(logos.make).toHaveBeenCalled());
+
+      setPinnedAppsAccount('Qother');
+      await act(async () => {
+        finish(SMALL);
+      });
+
+      expect(pins()).toBe(shown);
+      expect(storedPins()).toBeUndefined();
+    });
+
+    it('goes to no other account that signs in while the app downloads', async () => {
+      let release: () => void = () => undefined;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === APP_DATA) {
+          await new Promise<void>((resolve) => (release = resolve));
+          return { ok: true, status: 200, text: async () => 'ZW5jcnlwdGVk' };
+        }
+        if (url === PREVIEW_BUILD && init?.method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '/render/hash/abc?secret=xyz',
+          };
+        }
+        return { ok: false, status: 404, text: async () => '' };
+      });
+      sendMessage.mockImplementation(async () =>
+        btoa(
+          JSON.stringify({
+            app: 'UEsDBA==',
+            name: 'Minter Helper',
+            logo: 'bG9nbw==',
+          })
+        )
+      );
+      store.set(sortablePinnedAppsAtom, [minterPin()] as never);
+      const openApp = renderOpenApp();
+      let opening: Promise<unknown> = Promise.resolve();
+      act(() => {
+        opening = openApp(minter, false, undefined);
+      });
+      await vi.waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(APP_DATA, expect.anything())
+      );
+
+      // Another account with the same app pinned signs in.
+      setPinnedAppsAccount('Qother');
+      const othersPins = [minterPin()];
+      store.set(sortablePinnedAppsAtom, othersPins as never);
+      await act(async () => {
+        release();
+        await opening;
+      });
+      await act(async () => {});
+
+      expect(logos.make).not.toHaveBeenCalled();
+      expect(pins()).toBe(othersPins);
+      expect(localStorage.getItem(pinnedAppsStorageKey('Qother'))).toBeNull();
+    });
+
+    it('keeps the time the pins last changed', async () => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+      savePinnedAppsFor(ACCOUNT, [minterPin()]);
+      store.set(sortablePinnedAppsAtom, [minterPin()] as never);
+      now.mockReturnValue(9_000);
+      await open();
+
+      await vi.waitFor(() =>
+        expect(storedPins()).toEqual([
+          minterPin({ logo: SMALL, logoHash: HASH }),
+        ])
+      );
+      expect(localPinnedAppsTimestamp()).toBe(1_000);
+      now.mockRestore();
+    });
+
+    it('never undoes a change another device saved, at a first sign-in', async () => {
+      // This Hub's pins, kept before another device removed Q-Mail and saved.
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+      savePinnedAppsFor(ACCOUNT, [publicPin, minterPin()]);
+      store.set(sortablePinnedAppsAtom, [publicPin, minterPin()] as never);
+      const before = recordStores(
+        emptySavedApps(),
+        { pins: [publicPin, minterPin()], data: null, order: null },
+        () => 500
+      ).apps;
+      const after = recordStores(
+        before,
+        { pins: [minterPin()], data: null, order: null },
+        () => 1_500
+      ).apps;
+      const found = {
+        settings: {
+          ...olderFieldsOf(after),
+          savedApps: toSavedAppsField(after),
+        },
+        updated: 2_000,
+      };
+      now.mockReturnValue(9_000);
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>{children}</Provider>
+      );
+      const { result } = renderHook(
+        () => ({ priv: useHandlePrivateApps(), sync: useSavedAppsSync() }),
+        { wrapper }
+      );
+
+      // The app is opened before the settings are read.
+      sendMessage.mockImplementation(async () =>
+        btoa(
+          JSON.stringify({
+            app: 'UEsDBA==',
+            name: 'Minter Helper',
+            logo: 'bG9nbw==',
+          })
+        )
+      );
+      await act(async () => {
+        await result.current.priv.openApp(minter, false, undefined);
+      });
+      await vi.waitFor(() =>
+        expect(storedPins()?.[1]?.privateAppProperties?.logoHash).toBe(HASH)
+      );
+      await act(async () => {
+        await result.current.sync.takeIn(ACCOUNT, found);
+      });
+
+      expect(pins()).toEqual([minterPin({ logo: SMALL, logoHash: HASH })]);
+      now.mockRestore();
+    });
+
+    it('is pinned made small when the app is pinned as it opens', async () => {
+      store.set(sortablePinnedAppsAtom, [] as never);
+      await open('bG9nbw==', true);
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([minterPin({ logo: SMALL, logoHash: HASH })])
+      );
+      expect(storedPins()).toEqual(pins());
+    });
   });
 });

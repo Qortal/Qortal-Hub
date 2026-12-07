@@ -46,6 +46,7 @@ i18n.init({
 
 import { userInfoAtom, balanceAtom } from '../../../atoms/global';
 import { HomeProfileCard } from '../HomeProfileCard';
+import { REDUCED_UI_ANIMATIONS_CSS } from '../reducedUiAnimations';
 
 const theme = createTheme({
   palette: {
@@ -135,6 +136,46 @@ describe('HomeProfileCard', () => {
       null
     );
     expect(screen.getByText('Account Overview')).toBeInTheDocument();
+  });
+
+  describe('Reduce UI Animations', () => {
+    const STORAGE_KEY = 'hub_ui_animations_enabled';
+    const animationsStyle = () =>
+      document.getElementById('hub-ui-animations-style');
+    const cleanUp = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      animationsStyle()?.remove();
+      delete document.documentElement.dataset.hubUiAnimations;
+    };
+
+    it('puts the reduced animations CSS on the page when the switch was left on', () => {
+      localStorage.setItem(STORAGE_KEY, 'false');
+      try {
+        renderCard(
+          { name: 'alice', address: 'QVosNNasvHkNBAQ6rCYVepY3ax8XQsyv1H' },
+          1
+        );
+
+        expect(document.documentElement.dataset.hubUiAnimations).toBe('off');
+        expect(animationsStyle()?.textContent).toBe(REDUCED_UI_ANIMATIONS_CSS);
+      } finally {
+        cleanUp();
+      }
+    });
+
+    it('leaves animations alone when the switch is off', () => {
+      try {
+        renderCard(
+          { name: 'alice', address: 'QVosNNasvHkNBAQ6rCYVepY3ax8XQsyv1H' },
+          1
+        );
+
+        expect(document.documentElement.dataset.hubUiAnimations).toBe('on');
+        expect(animationsStyle()?.textContent).toBe('');
+      } finally {
+        cleanUp();
+      }
+    });
   });
 
   it('renders without crashing when userInfo is null', () => {

@@ -1126,7 +1126,7 @@
   "thread_posts": "nuovi post di thread",
   "whats_new": {
     "close": "Chiudi le novità",
-    "closing_note": "Questo è solo l'inizio del nuovo Q-Chat. Altre esperienze sociali, strumenti per la community e perfezionamenti sono già in arrivo.",
+    "closing_note": "Altre esperienze sociali, strumenti per la community e perfezionamenti sono già in arrivo.",
     "comparison": {
       "aria_label": "Confronto tra il Q-Chat precedente e Reticulum Q-Chat",
       "body": "Il Q-Chat precedente ha stabilito la comunicazione sociale decentralizzata all'interno di Qortal. L'edizione Reticulum costruisce su quel risultato con una rete e un'interfaccia progettate per conversazioni quotidiane più rapide e interattive.",
@@ -1135,17 +1135,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Scoperta delle community",
-        "legacy": "Numero di membri e informazioni consolidate del gruppo",
-        "reticulum": "Ricerca, filtri pratici, anteprime e Group Score"
+        "legacy": "Ricerca per nome, con numero di membri e dettagli del gruppo",
+        "reticulum": "Ricerca per nome e descrizione, filtro Aperto/Privato, ordinamento e Group Score"
       },
       "live": {
         "area": "Comunicazione dal vivo",
-        "legacy": "Incentrato su una chat testuale duratura",
-        "reticulum": "Testo, menzioni, chat diretta, chiamate e voce di prossimità"
+        "legacy": "Chat testuale con risposte, reazioni e immagini",
+        "reticulum": "Testo, menzioni @here e @everyone, chiamate e voce di prossimità in QortalLand"
       },
       "organization": {
         "area": "Organizzazione",
-        "legacy": "Un gruppo generalmente incentrato su una sola conversazione",
+        "legacy": "Una chat per gruppo, più annunci e discussioni del forum",
         "reticulum": "Canali e categorie all'interno dello stesso gruppo"
       },
       "title": "Dal Q-Chat precedente a Reticulum Q-Chat",
@@ -1155,18 +1155,9 @@
         "reticulum": "Conversazioni Reticulum rapide e in tempo reale"
       }
     },
-    "gallery": {
-      "legacy_caption": "Q-Chat precedente (2022)",
-      "legacy_heart_aria": "Celebrazione del Q-Chat precedente",
-      "legacy_placeholder_aria": "Segnaposto per l'immagine del Q-Chat precedente",
-      "legacy_placeholder_text": "Immagine dell'interfaccia precedente in arrivo",
-      "reticulum_alt": "Interfaccia di Reticulum Q-Chat nel 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Celebrazione di Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Avvia chiamate individuali e di gruppo senza uscire da Q-Chat. Le chiamate di gruppo supportano fino a sette persone e iniziano in una vista compatta che puoi ingrandire quando vuoi.",
+        "description": "Avvia chiamate individuali e di gruppo senza uscire da Q-Chat. Le chiamate di gruppo accolgono fino a 15 persone e iniziano in una vista compatta che puoi ingrandire quando vuoi.",
         "title": "Chiamate che non disturbano"
       },
       "channels": {
@@ -1174,25 +1165,25 @@
         "title": "Una community, tante conversazioni"
       },
       "discovery": {
-        "description": "Il nuovo Group Score riunisce partecipazioni, attività, cronologia e dimensione della community in un unico punteggio chiaro da 0 a 100, aiutando i gruppi pubblici attivi a distinguersi nella ricerca dei gruppi e negli inviti.",
+        "description": "Il Group Score riunisce partecipazioni QORT dei membri, attività, cronologia e dimensione della community in un unico punteggio da 0 a 100, così vedi a colpo d'occhio quanti QORT detengono i membri di un gruppo e quali gruppi sono attivi, consolidati e grandi. Compare in Trova gruppi, nei link d'invito ai gruppi in chat e in Informazioni sul gruppo.",
         "title": "Scopri le community con il giusto contesto"
       },
       "expiry": {
-        "description": "Scegli per quanto tempo conservare i messaggi, da 24 ore a una settimana, oppure mantienili senza scadenza. Risposte, menzioni, allegati, modifica e strumenti di messaggio più ricchi rendono più semplice la chat di ogni giorno.",
+        "description": "Scegli per quanto tempo conservare i messaggi, da un giorno a un mese, oppure mantienili senza scadenza. Risposte, menzioni, allegati, modifica e strumenti di messaggio più ricchi rendono più semplice la chat di ogni giorno.",
         "title": "Messaggi alle tue condizioni"
       },
       "network": {
-        "description": "Q-Chat ora usa Reticulum per le conversazioni in tempo reale mantenendo al centro le identità Qortal e l'appartenenza ai gruppi. I messaggi risultano immediati, affidabili e perfettamente integrati nell'Hub.",
+        "description": "Q-Chat ora usa Reticulum per le conversazioni in tempo reale mantenendo al centro le identità Qortal e l'appartenenza ai gruppi. I messaggi sono firmati e salvati prima sul tuo dispositivo, e quelli che ti sei perso arrivano da altri membri online quando ti ricolleghi.",
         "title": "Una rete di chat più veloce"
       },
       "qortalland": {
-        "description": "Entra in un nuovo spazio sociale condiviso dove puoi incontrare altri membri, usare gli stati d'animo e la voce di prossimità e sfidare le persone a Scacchi, Dama o Qonnect Four, tutto dall'interno della tua community.",
-        "title": "Ti presentiamo QortalLand"
+        "description": "Entra in uno spazio sociale condiviso dove puoi incontrare altri membri, usare gli stati d'animo e la voce di prossimità e sfidare le persone a Scacchi, Dama o Qonnect Four, tutto dall'interno della tua community.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "In evidenza",
-    "intro_body": "Questa versione unisce l'identità della community di Qortal alla velocità di Reticulum. È un'evoluzione sostanziale di Q-Chat: più rapido da usare, più facile da organizzare e pensato per modi più ricchi di passare il tempo insieme.",
-    "intro_title": "Una nuova base per le conversazioni Qortal",
+    "intro_body": "Q-Chat unisce l'identità della community di Qortal alla rete peer-to-peer di Reticulum: i messaggi passano da Hub a Hub, senza proof-of-work né transazione sulla blockchain per ciascuno. È più rapido da usare, più facile da organizzare e pensato per modi più ricchi di passare il tempo insieme.",
+    "intro_title": "Una base per le conversazioni Qortal",
     "title": "Novità di Q-Chat",
     "version": "Versione {{version}}"
   }

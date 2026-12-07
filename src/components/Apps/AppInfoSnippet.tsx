@@ -22,6 +22,7 @@ import {
 } from '../../atoms/global';
 import { saveToLocalStorage } from './AppsNavBarDesktop';
 import { inLauncherTab, useLauncherTabId } from './launcherTabs';
+import { isAppOnNode } from './appNodeStatus';
 import { useAtom, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 
@@ -31,7 +32,7 @@ export const AppInfoSnippet = ({
   isFromCategory,
   parentStyles = {},
 }) => {
-  const isInstalled = app?.status?.status === 'READY';
+  const isInstalled = isAppOnNode(app);
   const [sortablePinnedApps, setSortablePinnedApps] = useAtom(
     sortablePinnedAppsAtom
   );
