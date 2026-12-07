@@ -7,6 +7,7 @@ import { useThemeContext } from '../Theme/ThemeContext';
 import { useTranslation } from 'react-i18next';
 import { QORTAL_PROTOCOL } from '../../constants/constants';
 import { buildPreviewUrl } from './appPreviewUrl';
+import { useAppStatusCheck } from './useAppStatusCheck';
 import {
   buildAppRenderRoot,
   isAppRenderSegment,
@@ -236,6 +237,12 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       if (nativeGuestActive && guestPreloadDocument)
         nativeViewRef.current?.send('qapp:ready', guestPreloadDocument);
     }, [nativeGuestActive, guestPreloadDocument]);
+
+    useAppStatusCheck(
+      app,
+      nativeGuestActive ? guestPreloadDocument : '',
+      isDevMode
+    );
 
     const postToApp = useCallback((message) => {
       if (nativeGuestActive) nativeViewRef.current?.send('qapp:event', message);

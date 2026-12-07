@@ -18,6 +18,8 @@ vi.mock('../../../atoms/global', async () => {
     // A tab's menu reads the pinned apps for its Pin to bookmarks.
     settingsLocalLastUpdatedAtom: atom(0),
     sortablePinnedAppsAtom: atom([]),
+    // Core's answers about apps follow the node in use.
+    selectedNodeInfoAtom: atom({ url: '', apikey: '' }),
   };
 });
 vi.mock('react-i18next', () => ({

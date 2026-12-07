@@ -72,6 +72,7 @@ import {
   userInfoAtom,
 } from '../../atoms/global';
 import { allQappsAtom, availableQappsAtom } from '../../atoms/appsAtoms';
+import { useCheckedStatusesFollowNode } from './useAppStatusCheck';
 import {
   isPinnedApp,
   pinnedAppOfTab,
@@ -271,6 +272,8 @@ export const AppsDesktop = ({
   const myAddress = userInfo?.address;
   // Apps their publishers hid stay out of the library (appHidden.ts).
   useHiddenAppsLoader(myAddress, myName);
+  // Core's answers about apps opened since are for the node in use.
+  useCheckedStatusesFollowNode();
   const [availableQapps, setAvailableQapps] = useAtom(availableQappsAtom);
   // Hidden from the library too: pins keep their details.
   const allQapps = useAtomValue(allQappsAtom);
