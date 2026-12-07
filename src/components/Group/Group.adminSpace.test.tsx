@@ -64,7 +64,17 @@ vi.mock('./groupApi', () => ({
     both: [{ name: 'Admin', address: 'QtestAddressOfTheSignedInAccount00' }],
   })),
   getGroupAdminsAddress: vi.fn(async () => []),
-  getGroupMembers: vi.fn(async () => ({})),
+  // The open group's members and roles: Group takes its admin list from them.
+  getGroupMembers: vi.fn(async () => ({
+    memberCount: 1,
+    members: [
+      {
+        member: 'QtestAddressOfTheSignedInAccount00',
+        isAdmin: true,
+        primaryName: 'Admin',
+      },
+    ],
+  })),
   getNameInfo: vi.fn(async () => ''),
   getNames: vi.fn(async () => []),
   getNamesForAdmins: vi.fn(async () => []),
@@ -198,16 +208,29 @@ let groupFiveIsOpen = true;
 /** Opens one of the account's groups from its link, then its admin section. */
 const openAdminSection = async (isOpen: boolean) => {
   groupFiveIsOpen = isOpen;
-  global.fetch = vi.fn(async (url: string) =>
-    String(url).includes(`/groups/member/${ME}`)
-      ? new Response(
-          JSON.stringify([
-            { groupId: 5, isOpen: groupFiveIsOpen },
-            { groupId: 6, isOpen: true },
-          ])
-        )
-      : new Response(JSON.stringify([]))
-  ) as unknown as typeof fetch;
+  global.fetch = vi.fn(async (url: string) => {
+    if (String(url).includes(`/groups/member/${ME}`)) {
+      return new Response(
+        JSON.stringify([
+          { groupId: 5, isOpen: groupFiveIsOpen },
+          { groupId: 6, isOpen: true },
+        ])
+      );
+    }
+    // Group 5's details, read with its members and roles.
+    if (String(url).endsWith('/groups/5')) {
+      return new Response(
+        JSON.stringify({
+          groupId: 5,
+          groupName: 'Five',
+          owner: ME,
+          isOpen: groupFiveIsOpen,
+          memberCount: 1,
+        })
+      );
+    }
+    return new Response(JSON.stringify([]));
+  }) as unknown as typeof fetch;
   const store = createStore();
   render(
     <Provider store={store}>
