@@ -372,12 +372,76 @@ describe("a join-request notification, for the group's admin", () => {
     expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
   });
 
+  it('waits to know whether Reticulum chat is on before it opens anything', async () => {
+    // Hub starts as if Reticulum chat were on until the bridge answers.
+    let answer: (enabled: boolean) => void = () => undefined;
+    const enabled = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: () => enabled,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    expect(lastProps(false)?.open).toBeFalsy();
+    await act(async () => {
+      answer(false);
+    });
+    await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+  });
+
+  it('opens nothing when another group opens before Hub knows', async () => {
+    let answer: (enabled: boolean) => void = () => undefined;
+    const enabled = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: () => enabled,
+    };
+    const store = await openFromNotification({
+      from: 6,
+      openJoinRequests: true,
+    });
+    await act(async () => {
+      executeEvent('openGroupMessage', { from: 5, channelId: 'general' });
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(5), {
+      timeout: 3_000,
+    });
+    await act(async () => {
+      answer(false);
+    });
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+    expect(lastProps(false)?.open).toBeFalsy();
+  });
+
+  it('opens the members panel for a bell clicked while QortalLand shows', async () => {
+    (window as unknown as { reticulumChat: unknown }).reticulumChat = {
+      isEnabled: async () => true,
+    };
+    const store = await openFromNotification({ from: 6, channelId: 'general' });
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+    await act(async () => {
+      screen.getAllByText('chat-header-land')[0].click();
+    });
+    manageMembers.mockClear();
+    await act(async () => {
+      executeEvent('openGroupMessage', { from: 6, openJoinRequests: true });
+    });
+    await waitFor(() => expect(lastProps(true)).toBeTruthy());
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
+  });
+
   it('ends the request when the members window closes before showing it', async () => {
     const store = await openFromNotification({
       from: 6,
       openJoinRequests: true,
     });
     await waitFor(() => expect(lastProps(false)?.open).toBe(true));
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(6);
     const setOpen = lastProps(false)?.setOpen as (open: boolean) => void;
     await act(async () => {
       setOpen(false);
