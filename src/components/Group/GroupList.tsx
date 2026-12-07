@@ -104,6 +104,12 @@ import {
   type NotificationDeliveryMethod,
 } from '../../utils/qChatNotificationSettings';
 import { AvatarPreviewModal } from '../Chat/AvatarPreviewModal';
+import {
+  createdGroupAvatarPreviewSelector,
+  groupCreationsAtom,
+  visibleGroupCreations,
+} from './groupCreation';
+import { PendingGroupCreationItem } from './PendingGroupCreationItem';
 import { getClickableAvatarSx } from '../Chat/clickableAvatarStyles';
 import {
   meshCallActiveForMemberGroup,
@@ -1093,16 +1099,6 @@ export const ReticulumChatSettingsDialog = ({
                   onChange={(_, checked) => setLegacyThreadsEnabled(checked)}
                 />
               </Box>
-              <Typography
-                sx={{
-                  color: theme.palette.error.main,
-                  fontSize: 13,
-                  lineHeight: '19px',
-                  mt: 1.5,
-                }}
-              >
-                {t('reticulum:settings.legacy.warning')}
-              </Typography>
             </>
           ) : null}
         </DialogContent>
@@ -1306,6 +1302,11 @@ const GroupListInner = ({
   const [reticulumSettingsOpen, setReticulumSettingsOpen] = useState(false);
   const [reticulumWhatsNewOpen, setReticulumWhatsNewOpen] = useState(false);
   const groups = useAtomValue(memberGroupsWithReticulumChatAtom);
+  const groupCreations = useAtomValue(groupCreationsAtom);
+  const pendingCreations = useMemo(
+    () => visibleGroupCreations(groupCreations, myAddress, groups),
+    [groupCreations, groups, myAddress]
+  );
   const groupChatHasUnread = useAtomValue(groupChatHasUnreadAtom);
   const groupsAnnHasUnread = useAtomValue(groupsAnnHasUnreadAtom);
   const muteSettingsCache = useAtomValue(notificationSettingsCacheAtom);
@@ -1578,6 +1579,13 @@ const GroupListInner = ({
                   width: '100%',
                 }}
               >
+                {pendingCreations.map((creation) => (
+                  <PendingGroupCreationItem
+                    key={creation.signature}
+                    creation={creation}
+                    railMode
+                  />
+                ))}
                 {orderedGroups.map((group: any) => (
                   <GroupItem
                     selectGroupFunc={selectGroupFunc}
@@ -1941,6 +1949,12 @@ const GroupListInner = ({
           className="group-list"
           dense={false}
         >
+          {pendingCreations.map((creation) => (
+            <PendingGroupCreationItem
+              key={creation.signature}
+              creation={creation}
+            />
+          ))}
           {orderedGroups.map((group: any) => (
             <GroupItem
               selectGroupFunc={selectGroupFunc}
@@ -2075,10 +2089,16 @@ const GroupItem = memo(
     const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
     const [isGroupTooltipOpen, setIsGroupTooltipOpen] = useState(false);
     const [isGroupContextMenuOpen, setIsGroupContextMenuOpen] = useState(false);
+    // The picture picked when this Hub created the group this session, or a
+    // newer one set with Update group since (see groupCreation.ts).
+    const createdAvatarPreview = useAtomValue(
+      createdGroupAvatarPreviewSelector(String(group?.groupId))
+    );
     const avatarUrl = useMemo(() => {
+      if (createdAvatarPreview) return createdAvatarPreview;
       if (!ownerName) return null;
       return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${group?.groupId}?async=true`;
-    }, [ownerName, group?.groupId]);
+    }, [createdAvatarPreview, ownerName, group?.groupId]);
     const isAvatarLoaded = Boolean(avatarUrl) && loadedAvatarUrl === avatarUrl;
 
     useEffect(() => {
@@ -2216,7 +2236,7 @@ const GroupItem = memo(
         theme.palette.mode === 'dark'
           ? 'rgba(7, 10, 17, 0.82)'
           : 'rgba(49, 58, 72, 0.88)';
-      const avatarNode = ownerName ? (
+      const avatarNode = avatarUrl ? (
         <Avatar
           sx={{
             backgroundColor: isAvatarLoaded
@@ -2621,7 +2641,7 @@ const GroupItem = memo(
             }}
           >
             <ListItemAvatar sx={{ minWidth: 44, marginRight: 0 }}>
-              {ownerName ? (
+              {avatarUrl ? (
                 <Avatar
                   sx={{
                     height: 40,
