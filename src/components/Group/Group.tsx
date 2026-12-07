@@ -1045,9 +1045,6 @@ export const Group = ({
   const setUnreadWelcomeEventIds = useSetAtom(unreadWelcomeEventIdsAtom);
   const unreadWelcomeEventIdsRef = useRef(setUnreadWelcomeEventIds);
   unreadWelcomeEventIdsRef.current = setUnreadWelcomeEventIds;
-  const unreadWelcomeValue = useAtomValue(unreadWelcomeEventIdsAtom);
-  const unreadWelcomeValueRef = useRef(unreadWelcomeValue);
-  unreadWelcomeValueRef.current = unreadWelcomeValue;
   const [reticulumChatEnabled, setReticulumChatEnabled] = useAtom(
     reticulumChatEnabledAtom
   );
@@ -1643,13 +1640,11 @@ export const Group = ({
       let nextMuteExpiry = Number.POSITIVE_INFINITY;
       const total = await getAppBadgeCountConsideringMute(
         summaries,
-        unreadWelcomeValueRef.current,
         async (groupId) => {
           const store = await getGroupNotificationStore(groupId);
           nextMuteExpiry = Math.min(nextMuteExpiry, getNextMuteExpiry(store));
           return store;
-        },
-        globalNotifFormRef.current
+        }
       );
       // Reading each group's settings takes a while. A later computation
       // (settings changed meanwhile), a newer refresh or a path that cleared

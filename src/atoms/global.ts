@@ -18,7 +18,6 @@ import type { P2pHealthLevel } from '../lib/p2pHealth';
 import {
   isScopeMuted,
   getGroupBadgeCountConsideringMute,
-  getWelcomeUnreadCount,
   groupHasUnreadConsideringMute,
 } from '../utils/qChatNotificationSettings';
 
@@ -994,20 +993,12 @@ export const groupChatHasMentionOrReplyAtom = atom((get) => {
   const groups = get(memberGroupsWithReticulumChatAtom);
   if (!groups?.length || !get(userInfoAtom)?.address) return false;
   const muteCache = get(notificationSettingsCacheAtom);
-  const welcomeMap = get(unreadWelcomeEventIdsAtom);
-  // Read as groupChatHasUnreadAtom reads it.
-  const globalForm = get(
-    globalNotificationFormAtom
-  ) as GlobalNotificationFormState;
   return groups.some((group: any) => {
     if (group?.groupId === '0') return false;
-    const groupId = String(group?.groupId);
     return (
       getGroupBadgeCountConsideringMute(
-        muteCache[groupId],
-        group?.reticulumChatSummary,
-        getWelcomeUnreadCount(welcomeMap, groupId),
-        globalForm
+        muteCache[String(group?.groupId)],
+        group?.reticulumChatSummary
       ) > 0
     );
   });

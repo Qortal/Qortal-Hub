@@ -1193,15 +1193,14 @@ describe('getGroupBadgeCountConsideringMute', () => {
     expect(getGroupBadgeCountConsideringMute(undefined, null)).toBe(0);
   });
 
-  it("keeps a mention of you while other members' welcome posts are unread", () => {
-    // Welcome posts are set not to notify. A welcome post is sent by the
-    // member who joined and mentions only them, so it is never an unread
-    // mention of the reader: two of them unread take nothing off.
-    const fallback: EffectiveNotificationSettings = {
-      ...DEFAULT_NOTIFICATION_SETTINGS,
+  it('keeps a mention of you with welcome posts set not to notify', () => {
+    // A welcome post is sent by the member who joined and mentions only
+    // them, so it is never an unread mention of the reader: the setting
+    // takes nothing off the number.
+    const settings: GroupNotificationStore = {
+      channels: {},
       notifyOnWelcomePosts: false,
     };
-    const settings: GroupNotificationStore = { channels: {} };
     const summary = {
       unreadCount: 3,
       mentionCount: 1,
@@ -1219,9 +1218,7 @@ describe('getGroupBadgeCountConsideringMute', () => {
         },
       ],
     };
-    expect(
-      getGroupBadgeCountConsideringMute(settings, summary, 2, fallback)
-    ).toBe(1);
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(1);
   });
 
   it('counts a reply that also mentions you once', () => {
@@ -1312,31 +1309,25 @@ describe('groupHasMentionConsideringMute', () => {
     expect(groupHasMentionConsideringMute(settings, undefined)).toBe(false);
   });
 
-  it("is true while other members' welcome posts are unread", () => {
-    const fallback: EffectiveNotificationSettings = {
-      ...DEFAULT_NOTIFICATION_SETTINGS,
+  it('is true with welcome posts set not to notify', () => {
+    const settings: GroupNotificationStore = {
+      channels: {},
       notifyOnWelcomePosts: false,
     };
-    const settings: GroupNotificationStore = { channels: {} };
     expect(
-      groupHasMentionConsideringMute(
-        settings,
-        {
-          unreadCount: 3,
-          mentionCount: 1,
-          hasUnreadMention: true,
-          channels: [
-            {
-              channelId: 'general',
-              unreadCount: 3,
-              mentionCount: 1,
-              hasUnreadMention: true,
-            },
-          ],
-        },
-        2,
-        fallback
-      )
+      groupHasMentionConsideringMute(settings, {
+        unreadCount: 3,
+        mentionCount: 1,
+        hasUnreadMention: true,
+        channels: [
+          {
+            channelId: 'general',
+            unreadCount: 3,
+            mentionCount: 1,
+            hasUnreadMention: true,
+          },
+        ],
+      })
     ).toBe(true);
   });
 });
@@ -1494,7 +1485,7 @@ describe('getAppBadgeCountConsideringMute', () => {
         stores[groupId] ?? { channels: {} }
     );
     await expect(
-      getAppBadgeCountConsideringMute(summaries, {}, loadGroupStore)
+      getAppBadgeCountConsideringMute(summaries, loadGroupStore)
     ).resolves.toBe(3);
     expect(loadGroupStore).toHaveBeenCalledTimes(3);
   });
@@ -1507,7 +1498,7 @@ describe('getAppBadgeCountConsideringMute', () => {
       }
     );
     await expect(
-      getAppBadgeCountConsideringMute(summaries, {}, loadGroupStore)
+      getAppBadgeCountConsideringMute(summaries, loadGroupStore)
     ).resolves.toBe(6);
   });
 
@@ -1521,20 +1512,18 @@ describe('getAppBadgeCountConsideringMute', () => {
           '0': { unreadCount: 1, mentionCount: 1, replyCount: 0 },
           abc: { unreadCount: 1, mentionCount: 1, replyCount: 0 },
         },
-        {},
         loadGroupStore
       )
     ).resolves.toBe(0);
     expect(loadGroupStore).not.toHaveBeenCalled();
   });
 
-  it("counts a mention of you while other members' welcome posts are unread", async () => {
-    const fallback: EffectiveNotificationSettings = {
-      ...DEFAULT_NOTIFICATION_SETTINGS,
-      notifyOnWelcomePosts: false,
-    };
+  it('counts a mention of you with welcome posts set not to notify', async () => {
     const loadGroupStore = vi.fn(
-      async (): Promise<GroupNotificationStore> => ({ channels: {} })
+      async (): Promise<GroupNotificationStore> => ({
+        channels: {},
+        notifyOnWelcomePosts: false,
+      })
     );
     await expect(
       getAppBadgeCountConsideringMute(
@@ -1554,9 +1543,7 @@ describe('getAppBadgeCountConsideringMute', () => {
             ],
           },
         },
-        { '21': new Set(['welcome-one', 'welcome-two']) },
-        loadGroupStore,
-        fallback
+        loadGroupStore
       )
     ).resolves.toBe(1);
   });

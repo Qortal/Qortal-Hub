@@ -1038,6 +1038,29 @@ export function getGroupUnreadCountConsideringMute(
 }
 
 /**
+ * A group's counts in the channels its badge reads (muted channels left out),
+ * or null when the group shows no badge: everything read, or only muted
+ * channels unread.
+ *
+ * Welcome posts take no part. A welcome post is sent by the member who joined
+ * and mentions only them, so it is never an unread mention of the user or a
+ * reply to them. The badge number, the @ marker and the activity views'
+ * mention counts all read these counts and nothing else, so they agree
+ * wherever they are shown.
+ */
+function countsOfShownBadge(
+  groupStore: GroupNotificationStore | undefined,
+  summary: any
+): ReturnType<typeof computeFilteredChannelCounts> | null {
+  const counts = computeFilteredChannelCounts(groupStore, summary);
+  const shown =
+    counts.anyUnreadMention ||
+    counts.totalMention > 0 ||
+    counts.totalUnread > 0;
+  return shown ? counts : null;
+}
+
+/**
  * The number a group's red badge shows: unread messages that mention the user
  * or reply to their messages, each counted once, in the channels that count
  * toward the badge (muted channels don't).
@@ -1046,32 +1069,13 @@ export function getGroupUnreadCountConsideringMute(
  * only those answers 0 and its badge is drawn as a dot. A group whose badge is
  * not shown at all (everything read, or only muted channels unread) answers 0
  * too, so a caller that adds these numbers up never counts a hidden badge.
- *
- * Welcome posts don't change the number: a welcome post is sent by the member
- * who joined and mentions only them, so it is never an unread mention of the
- * user.
  */
 export function getGroupBadgeCountConsideringMute(
   groupStore: GroupNotificationStore | undefined,
-  summary: any,
-  welcomeUnreadCount?: number,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  summary: any
 ): number {
-  if (
-    !groupHasUnreadConsideringMute(
-      groupStore,
-      summary,
-      welcomeUnreadCount,
-      fallback
-    )
-  ) {
-    return 0;
-  }
-  const { totalMentionOrReply } = computeFilteredChannelCounts(
-    groupStore,
-    summary
-  );
-  return Math.max(0, totalMentionOrReply);
+  const counts = countsOfShownBadge(groupStore, summary);
+  return counts ? Math.max(0, counts.totalMentionOrReply) : 0;
 }
 
 /**
@@ -1080,25 +1084,10 @@ export function getGroupBadgeCountConsideringMute(
  */
 export function groupHasMentionConsideringMute(
   groupStore: GroupNotificationStore | undefined,
-  summary: any,
-  welcomeUnreadCount?: number,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  summary: any
 ): boolean {
-  if (
-    !groupHasUnreadConsideringMute(
-      groupStore,
-      summary,
-      welcomeUnreadCount,
-      fallback
-    )
-  ) {
-    return false;
-  }
-  const { totalMention, anyUnreadMention } = computeFilteredChannelCounts(
-    groupStore,
-    summary
-  );
-  return anyUnreadMention || totalMention > 0;
+  const counts = countsOfShownBadge(groupStore, summary);
+  return !!counts && (counts.anyUnreadMention || counts.totalMention > 0);
 }
 
 /**
@@ -1109,22 +1098,10 @@ export function groupHasMentionConsideringMute(
  */
 export function getGroupMentionCountConsideringMute(
   groupStore: GroupNotificationStore | undefined,
-  summary: any,
-  welcomeUnreadCount?: number,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  summary: any
 ): number {
-  if (
-    !groupHasUnreadConsideringMute(
-      groupStore,
-      summary,
-      welcomeUnreadCount,
-      fallback
-    )
-  ) {
-    return 0;
-  }
-  const { totalMention } = computeFilteredChannelCounts(groupStore, summary);
-  return Math.max(0, Number(totalMention) || 0);
+  const counts = countsOfShownBadge(groupStore, summary);
+  return counts ? Math.max(0, Number(counts.totalMention) || 0) : 0;
 }
 
 /**
@@ -1155,9 +1132,7 @@ export function getNextMuteExpiry(
  */
 export async function getAppBadgeCountConsideringMute(
   summaries: Record<string, any>,
-  welcomeUnreadMap: WelcomeUnreadMap,
-  loadGroupStore: (groupId: number) => Promise<GroupNotificationStore>,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  loadGroupStore: (groupId: number) => Promise<GroupNotificationStore>
 ): Promise<number> {
   let total = 0;
   for (const [groupIdStr, summary] of Object.entries(summaries || {})) {
@@ -1169,12 +1144,7 @@ export async function getAppBadgeCountConsideringMute(
     } catch {
       groupStore = undefined;
     }
-    total += getGroupBadgeCountConsideringMute(
-      groupStore,
-      summary,
-      getWelcomeUnreadCount(welcomeUnreadMap, groupIdStr),
-      fallback
-    );
+    total += getGroupBadgeCountConsideringMute(groupStore, summary);
   }
   return total;
 }

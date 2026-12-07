@@ -278,9 +278,7 @@ export function ReturningUserActivityDashboard({
         // Muted channels' mentions are left out, as the rail's @ leaves them.
         const mentionCount = getGroupMentionCountConsideringMute(
           groupSettings,
-          summary,
-          0,
-          globalNotifForm
+          summary
         );
         if (newMessageCount === 0 && mentionCount === 0) return null;
         const name =

@@ -1046,12 +1046,7 @@ export const GroupsWidget = ({
           );
           // Muted channels' mentions are left out, as the rail's @ leaves them.
           const mentionCount = Math.trunc(
-            getGroupMentionCountConsideringMute(
-              groupSettings,
-              summary,
-              0,
-              globalNotifForm
-            )
+            getGroupMentionCountConsideringMute(groupSettings, summary)
           );
           if (newMessageCount === 0 && mentionCount === 0) return null;
 
@@ -1075,9 +1070,7 @@ export const GroupsWidget = ({
             isUnread: true,
             hasUnreadMention: groupHasMentionConsideringMute(
               groupSettings,
-              summary,
-              0,
-              globalNotifForm
+              summary
             ),
             mentionCount,
             newMessageCount,

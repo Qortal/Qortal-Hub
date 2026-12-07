@@ -2153,18 +2153,14 @@ const GroupItem = memo(
     // a muted channel never adds to it.
     const reticulumBadgeCount = getGroupBadgeCountConsideringMute(
       groupMuteSettings,
-      group?.reticulumChatSummary,
-      welcomeUnreadCount,
-      globalNotifForm
+      group?.reticulumChatSummary
     );
     const hasReticulumUnread = reticulumFilteredUnreadCount > 0;
     // The @ marker: an unread mention of you in the channels the number
     // counts, so the two agree (a muted channel's mention shows neither).
     const hasReticulumMention = groupHasMentionConsideringMute(
       groupMuteSettings,
-      group?.reticulumChatSummary,
-      welcomeUnreadCount,
-      globalNotifForm
+      group?.reticulumChatSummary
     );
     // `isGroupMuted` used to be computed here and never read. It also called
     // isScopeMuted + groupHasUnreadConsideringMute on every row, on every
