@@ -11,7 +11,7 @@ vi.mock('../../../App', () => ({
 }));
 
 import { selectedNodeInfoAtom } from '../../../atoms/global';
-import { LauncherAppIcon } from './LauncherTile';
+import { LauncherAppIcon, LauncherFolderIcon } from './LauncherTile';
 
 const LOGO =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -259,5 +259,60 @@ describe('LauncherAppIcon', () => {
 
     expect(getByText('lock')).toBeVisible();
     expect(container.querySelector('img')).toBeNull();
+  });
+});
+
+describe('LauncherFolderIcon', () => {
+  it('shows the Qortal logo for an app with no picture, as its tile does', () => {
+    const { container } = renderIcon(() => (
+      <LauncherFolderIcon
+        pictures={[
+          { key: 'a', appName: 'Torq' },
+          { key: 'b', appName: 'Q-Tube' },
+        ]}
+      />
+    ));
+    fireEvent.load(pictureIn(container, thumbnailOf('Q-Tube'))!);
+
+    fireEvent.error(pictureIn(container, thumbnailOf('Torq'))!);
+
+    expect(pictureIn(container, thumbnailOf('Torq'))).toBeNull();
+    expect(standIn(container)).toBeVisible();
+    expect(pictureIn(container, thumbnailOf('Q-Tube'))).toBeVisible();
+  });
+
+  it('asks again for a picture the node didn’t have at first, and shows it', () => {
+    vi.useFakeTimers();
+    const { container } = renderIcon(() => (
+      <LauncherFolderIcon pictures={[{ key: 'a', appName: 'Torq' }]} />
+    ));
+    fireEvent.error(pictureIn(container, thumbnailOf('Torq'))!);
+
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    const again = pictureIn(container, thumbnailOf('Torq', 1))!;
+    fireEvent.load(again);
+
+    expect(again).toBeVisible();
+    expect(standIn(container)).toBeUndefined();
+  });
+
+  it('shows a private app’s logo, and a lock when it has none', () => {
+    const { container } = renderIcon(() => (
+      <LauncherFolderIcon
+        pictures={[
+          { key: 'a', src: LOGO },
+          { key: 'b', src: null },
+        ]}
+      />
+    ));
+    fireEvent.load(pictureIn(container, LOGO)!);
+
+    expect(pictureIn(container, LOGO)).toBeVisible();
+    expect(
+      container.querySelector('[data-testid="LockIcon"]')
+    ).toBeInTheDocument();
+    expect(standIn(container)).toBeUndefined();
   });
 });
