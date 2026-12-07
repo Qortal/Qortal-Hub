@@ -23,8 +23,11 @@ import PaymentTransactionUntyped from './PaymentTransaction';
 import TransferAssetTransactionUntyped from './TransferAssetTransaction';
 import publicKeyToAddressUntyped from '../utils/generateWallet/publicKeyToAddress';
 import {
+  balanceToAtomic,
+  checkSignedTransactionFee,
   checkValueTransferFee,
   FeeNotApprovedError,
+  feeToAtomic,
   formatAtomicAmount,
   InvalidAmountError,
   InvalidAssetIdError,
@@ -34,8 +37,11 @@ import {
   MAX_VALUE_TRANSFER_FEE_QORT,
   parseAssetId,
   parseDecimalAmount,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   recipientDisplayLabel,
   recipientFromNameRecord,
+  TRANSFER_ASSET_TX_TYPE,
 } from './paymentSafety';
 
 const Base58 = Base58Untyped as any;
@@ -239,6 +245,124 @@ describe('parseDecimalAmount', () => {
     expect(formatAtomicAmount(BigInt(0))).toBe('0');
     expect(formatAtomicAmount(BigInt(100000000))).toBe('1');
     expect(formatAtomicAmount(BigInt(1000001))).toBe('0.01000001');
+  });
+});
+
+describe('balanceToAtomic', () => {
+  it.each([
+    ['0.00000000', BigInt(0)],
+    ['0.00000001', BigInt(1)],
+    ['3.25000000', BigInt(325000000)],
+    ['900', BigInt(90000000000)],
+    [' 2.5 ', BigInt(250000000)],
+    ['.5', BigInt(50000000)],
+    // 0.29 * 1e8 is 28999999.999999996 as a float.
+    ['0.29000000', BigInt(29000000)],
+    // No float holds these exactly, so parseDecimalAmount refuses them.
+    ['90071992.54740993', BigInt('9007199254740993')],
+    ['10000000000.00000001', BigInt('1000000000000000001')],
+    ['92233720368.54775807', BigInt('9223372036854775807')],
+    // Never rounded up to more than the account holds.
+    ['0.999999999', BigInt(99999999)],
+  ])('reads the balance %j exactly', (balance, atomic) => {
+    expect(balanceToAtomic(balance)).toBe(atomic);
+  });
+
+  it.each([
+    [undefined],
+    [null],
+    [''],
+    ['   '],
+    ['.'],
+    ['abc'],
+    ['NaN'],
+    ['Infinity'],
+    ['1e12'],
+    ['0x10'],
+    ['-1'],
+    ['+1'],
+    ['1,5'],
+    ['1.2.3'],
+    ['١٢'], // Arabic-Indic digits
+    [Number.NaN],
+    [Number.POSITIVE_INFINITY],
+    [900],
+    [{}],
+    [['900']],
+    [true],
+  ])('reads %j as nothing to spend', (balance) => {
+    expect(balanceToAtomic(balance)).toBe(BigInt(0));
+  });
+});
+
+describe('qortBalanceToAtomic', () => {
+  it.each([
+    // The text Core answers, and what it is in 1e-8 units.
+    ['0E-8', BigInt(0)],
+    ['1E-8', BigInt(1)],
+    ['0.00000100', BigInt(100)],
+    ['0.29000000', BigInt(29000000)],
+    ['3.25000000', BigInt(325000000)],
+    ['10587774.74999999', BigInt('1058777474999999')],
+    ['22517998.13685248', BigInt('2251799813685248')],
+  ])('reads the JSON number %s exactly', (body, atomic) => {
+    expect(qortBalanceToAtomic(JSON.parse(body))).toBe(atomic);
+  });
+
+  it('reads decimal text', () => {
+    expect(qortBalanceToAtomic('3.25000000')).toBe(BigInt(325000000));
+  });
+
+  it.each([
+    [undefined],
+    [null],
+    [''],
+    ['abc'],
+    ['NaN'],
+    ['0x64'],
+    [Number.NaN],
+    [Number.POSITIVE_INFINITY],
+    [-1],
+    [{}],
+    [{ error: 102 }],
+    [['100']],
+    [true],
+  ])('reads %j as nothing to spend', (balance) => {
+    expect(qortBalanceToAtomic(balance)).toBe(BigInt(0));
+  });
+});
+
+describe('feeToAtomic', () => {
+  it.each([
+    ['0.01000000', BigInt(1000000)],
+    ['0.00000001', BigInt(1)],
+    // A node may ask for no fee.
+    ['0.00000000', BigInt(0)],
+  ])('reads the fee %s', (fee, atomic) => {
+    expect(feeToAtomic(fee)).toBe(atomic);
+  });
+
+  // 'NaN' is what getFee gives for a node answer that isn't a number.
+  it.each([['NaN'], [''], ['-0.01'], [undefined], [null], [Number.NaN]])(
+    'refuses %j as an invalid fee',
+    (fee) => {
+      expect(() => feeToAtomic(fee)).toThrow(FeeNotApprovedError);
+      expect(() => feeToAtomic(fee)).toThrow(/fee_invalid/);
+    }
+  );
+});
+
+describe('qortNeededForTransfer', () => {
+  const amount = BigInt(325000000);
+  const fee = BigInt(1000000);
+
+  it('is the amount and the fee for QORT', () => {
+    expect(qortNeededForTransfer(0, amount, fee)).toBe(BigInt(326000000));
+  });
+
+  it('is only the fee for any other asset', () => {
+    expect(qortNeededForTransfer(1, amount, fee)).toBe(fee);
+    expect(qortNeededForTransfer(5, amount, fee)).toBe(fee);
   });
 });
 
@@ -519,5 +643,68 @@ describe('parseDecimalAmount and the transaction builders', () => {
       if (again?.atomic !== parsed.atomic) changed.push(parsed.text);
     }
     expect(changed.slice(0, 5)).toEqual([]);
+  });
+});
+
+describe('checkSignedTransactionFee', () => {
+  // The shape Core's /transactions/decode actually answers with: `type` is a
+  // NAME STRING and `fee` is DECIMAL text. A guard written against a numeric
+  // type and an atomic fee returns early on every real payload — that was the
+  // first version, and 5 of its 9 tests still passed.
+  it('refuses a decoded PAYMENT whose fee is above the ceiling', () => {
+    expect(() =>
+      checkSignedTransactionFee({ type: 'PAYMENT', fee: '500.00000000' })
+    ).toThrow(FeeNotApprovedError);
+  });
+
+  it('refuses a decoded TRANSFER_ASSET above the ceiling', () => {
+    expect(() =>
+      checkSignedTransactionFee({ type: 'TRANSFER_ASSET', fee: '1.00000001' })
+    ).toThrow(FeeNotApprovedError);
+  });
+
+  it('accepts a decoded PAYMENT at a normal fee', () => {
+    const tx = { type: 'PAYMENT', fee: '0.01000000' };
+    expect(checkSignedTransactionFee(tx)).toBe(tx);
+  });
+
+  it('accepts a fee exactly at the ceiling and a zero fee', () => {
+    for (const fee of ['1.00000000', '0.00000000']) {
+      const tx = { type: 'PAYMENT', fee };
+      expect(checkSignedTransactionFee(tx)).toBe(tx);
+    }
+  });
+
+  it('also accepts the numeric type the builders use', () => {
+    expect(() => checkSignedTransactionFee({ type: 2, fee: '9.00' })).toThrow(
+      FeeNotApprovedError
+    );
+    expect(checkSignedTransactionFee({ type: 2, fee: '0.01' })).toEqual({
+      type: 2,
+      fee: '0.01',
+    });
+  });
+
+  it('leaves a transaction that is not a valued transfer alone', () => {
+    for (const type of ['DEPLOY_AT', 'ISSUE_ASSET', 16, 1]) {
+      const tx = { type, fee: '999.00000000' };
+      expect(checkSignedTransactionFee(tx)).toBe(tx);
+    }
+  });
+
+  it('fails closed on a valued transaction whose fee it cannot read', () => {
+    for (const fee of ['', 'abc', '-1', undefined, null]) {
+      expect(() => checkSignedTransactionFee({ type: 'PAYMENT', fee })).toThrow(
+        FeeNotApprovedError
+      );
+    }
+  });
+
+  it('uses 12 for TRANSFER_ASSET, not the AT neighbour 21', () => {
+    // TRANSFER_ASSET is 12. If the constant drifts to 21, an AT's fee would be
+    // refused by a guard that has no business there.
+    expect(TRANSFER_ASSET_TX_TYPE).toBe(12);
+    const atTx = { type: 21, fee: '999.00000000' };
+    expect(checkSignedTransactionFee(atTx)).toBe(atTx);
   });
 });

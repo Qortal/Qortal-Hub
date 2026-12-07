@@ -40,8 +40,10 @@
   },
   "message": {
     "error": {
+      "account_changed": "Das Konto oder der Knoten hat sich geändert, bevor dies signiert wurde. Es wurde daher nicht gesendet.",
       "add_to_list": "Fehler beim Hinzufügen zur Liste",
       "app_fee_not_sent": "Die Veröffentlichung war erfolgreich, aber die App-Gebühr wurde nicht gesendet: {{ error }}",
+      "app_fee_outcome_unknown": "Die Veröffentlichung war erfolgreich, aber Hub konnte nicht feststellen, ob die App-Gebühr bezahlt wurde. Prüfen Sie das in Ihren Transaktionen.",
       "at_info": "AT-Informationen konnten nicht gefunden werden.",
       "buy_order": "Handelsauftrag konnte nicht übermittelt werden",
       "cancel_sell_order": "Fehler beim Abbrechen des Verkaufsauftrags. Versuchen Sie es erneut!",
@@ -77,6 +79,7 @@
       "gateway_retrieve_balance": "Abruf des {{ token }}-Saldos über das Gateway nicht erlaubt",
       "gateway_wallet_local_node": "{{ token }}-Wallet kann über das Gateway nicht angezeigt werden. Bitte lokalen Node verwenden.",
       "get_foreign_fee": "Fehler beim Abrufen der externen Gebühr",
+      "group_key_not_for_apps": "Dies ist der Verschlüsselungsschlüssel einer Gruppe, den Apps nicht lesen können. Stattdessen ENCRYPT_QORTAL_GROUP_DATA und DECRYPT_QORTAL_GROUP_DATA verwenden.",
       "hub_locked": "Qortal Hub ist gesperrt. Entsperren Sie es und versuchen Sie es erneut.",
       "insufficient_balance": "Ihr Asset-Saldo ist unzureichend",
       "insufficient_balance_qort": "Ihr QORT-Saldo ist unzureichend",
@@ -104,6 +107,7 @@
       "node_info": "Knoteninformationen konnten nicht abgerufen werden",
       "node_status": "Knotenstatus konnte nicht abgerufen werden",
       "only_encrypted_data": "Nur verschlüsselte Daten sind für private Dienste zulässig",
+      "payment_outcome_unknown": "Hub konnte nicht feststellen, ob diese Zahlung ausgeführt wurde. Prüfen Sie Ihre Transaktionen, bevor Sie es erneut versuchen.",
       "payments_partially_sent": "Vor diesem Fehler ausgeführte Zahlungen: {{ sent }} von {{ total }}. Prüfen Sie Ihre Transaktionen, bevor Sie es erneut versuchen. {{ error }}",
       "perform_request": "Anfrage konnte nicht ausgeführt werden",
       "poll_create": "Umfrage konnte nicht erstellt werden",

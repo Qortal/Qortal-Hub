@@ -15,8 +15,21 @@ import {
 } from '../components/Apps/launcherTabs';
 import { base64ToUint8Array } from '../qdn/encryption/group-encryption';
 import { uint8ArrayToObject } from '../encryption/encryption.ts';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import {
+  findPrivatePin,
+  makePinLogo,
+  pinLogoHash,
+  pinLogoOf,
+  withPinLogo,
+} from '../components/Apps/AppsLauncher/privateAppLogos';
+import { pinKeyOf } from '../components/Apps/AppsLauncher/savedAppsKeys';
+import type { PinnedApp } from '../utils/pinnedAppsSettings';
+import {
+  getPinnedAppsAccount,
+  savePinnedAppsFor,
+} from '../utils/pinnedAppsStorage';
 import { upsertPrivatePinnedApp } from './privatePinnedApps';
 import { privateAppPreviewUrl } from './privateAppPreview';
 
@@ -39,9 +52,41 @@ export const useHandlePrivateApps = () => {
   const [infoSnackCustom, setInfoSnackCustom] = useAtom(infoSnackGlobalAtom);
   const setSortablePinnedApps = useSetAtom(sortablePinnedAppsAtom);
   const setSettingsLocalLastUpdated = useSetAtom(settingsLocalLastUpdatedAtom);
+  const store = useStore();
   // Inside a launcher tab the app opens in its place, once it is decrypted.
   const launcherTabId = useLauncherTabId();
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
+
+  /**
+   * A pinned app shows the logo it has now, made small: a Hub that has the
+   * pin from QDN, or kept it from before, has none or an older one. Only for
+   * `address`, the account that opened it, while it is signed in, and only
+   * while the app is pinned. The pin list's time stays: its pins didn't
+   * change.
+   */
+  const refreshPinnedLogo = async (
+    address: string | null,
+    privateAppProperties,
+    base64Logo
+  ) => {
+    const hash = pinLogoHash(base64Logo);
+    if (!address || !hash || getPinnedAppsAccount() !== address) return;
+    const key = pinKeyOf({ isPrivate: true, privateAppProperties });
+    const pinned = findPrivatePin(
+      store.get(sortablePinnedAppsAtom) as PinnedApp[],
+      key
+    );
+    if (!pinned || pinLogoOf(pinned)?.hash === hash) return;
+    const source = `data:image/png;base64,${base64Logo}`;
+    // Where it can't be made small, this Hub shows it as it is.
+    const logo = (await makePinLogo(source)) ?? source;
+    if (getPinnedAppsAccount() !== address) return;
+    const pins = (store.get(sortablePinnedAppsAtom) ?? []) as PinnedApp[];
+    const next = withPinLogo(pins, key, { logo, hash });
+    if (next === pins) return;
+    store.set(sortablePinnedAppsAtom, next as never);
+    savePinnedAppsFor(address, next, localStorage, { keepTime: true });
+  };
 
   const openApp = async (
     privateAppProperties,
@@ -49,6 +94,8 @@ export const useHandlePrivateApps = () => {
     setLoadingStatePrivateApp,
     { isWanted, openTab }: OpenPrivateAppOptions = {}
   ) => {
+    // The account whose pin may get the app's logo.
+    const account = getPinnedAppsAccount();
     // Marks this call's messages, so stopping closes its own and no other.
     lastOpenId += 1;
     const sourceId = `private-app-${lastOpenId}`;
@@ -290,6 +337,11 @@ export const useHandlePrivateApps = () => {
             });
             setSettingsLocalLastUpdated(Date.now());
           }
+          void refreshPinnedLogo(
+            account,
+            privateAppProperties,
+            UintToObject?.logo
+          ).catch((error) => console.error(error));
           return true;
         }
       } catch (error) {

@@ -40,8 +40,10 @@
   },
   "message": {
     "error": {
+      "account_changed": "Konto või sõlm muutus enne allkirjastamist, seega seda ei saadetud.",
       "add_to_list": "nimekirja lisamine ebaõnnestus",
       "app_fee_not_sent": "avaldamine õnnestus, kuid rakenduse tasu ei saadetud: {{ error }}",
+      "app_fee_outcome_unknown": "avaldamine õnnestus, kuid Hub ei suutnud kindlaks teha, kas rakenduse tasu maksti. Kontrolli seda oma tehingutest.",
       "at_info": "AT-d (automaatse tehingu) teavet ei leitud.",
       "buy_order": "kauplemiskorralduse esitamine ebaõnnestus",
       "cancel_sell_order": "müügikorralduse tühistamine ebaõnnestus. Proovi uuesti!",
@@ -77,6 +79,7 @@
       "gateway_retrieve_balance": "{{ token }} saldo kättesaamine ei ole lüüsi kaudu lubatud",
       "gateway_wallet_local_node": "ei saa vaadata {{ token }} rahakotti lüüsi kaudu. Palun kasuta oma kohalikku haaret.",
       "get_foreign_fee": "viga välismaise tasu kättesaamisel",
+      "group_key_not_for_apps": "See on rühma krüpteerimisvõti, mida rakendused lugeda ei saa. Kasuta selle asemel ENCRYPT_QORTAL_GROUP_DATA ja DECRYPT_QORTAL_GROUP_DATA.",
       "hub_locked": "Qortal Hub on lukus. Ava see ja proovi uuesti.",
       "insufficient_balance": "sinu vara saldo on ebapiisav",
       "insufficient_balance_qort": "sinu QORT-saldo on ebapiisav",
@@ -104,6 +107,7 @@
       "node_info": "haarde teabe kättesaamine ebaõnnestus",
       "node_status": "haarde oleku kättesaamine ebaõnnestus",
       "only_encrypted_data": "ainult krüpteeritud andmed võivad minna privaatteenustesse",
+      "payment_outcome_unknown": "Hub ei suutnud kindlaks teha, kas see makse läks läbi. Kontrolli oma tehinguid, enne kui uuesti proovid.",
       "payments_partially_sent": "{{ total }} maksest {{ sent }} läks enne seda viga läbi. Kontrolli oma tehinguid, enne kui uuesti proovid. {{ error }}",
       "perform_request": "päringu sooritamine ebaõnnestus",
       "poll_create": "küsitluse loomine ebaõnnestus",

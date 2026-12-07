@@ -84,8 +84,17 @@ export type QortalResource = {
 /** A qortal:// link, read: what it opens. */
 export type QortalLink =
   | ({ kind: 'resource'; link: string } & QortalResource)
-  /** An app's or website's page in the library: qortal://use-app-page/… */
-  | { kind: 'page'; link: string; service: string; name: string }
+  /**
+   * An app's or website's page in the library: qortal://use-app-page/…,
+   * or a widget's, with its `identifier`.
+   */
+  | {
+      kind: 'page';
+      link: string;
+      service: string;
+      name: string;
+      identifier?: string;
+    }
   /** A group's link, to join it or to an event of its calendar. */
   | { kind: 'group'; link: string };
 

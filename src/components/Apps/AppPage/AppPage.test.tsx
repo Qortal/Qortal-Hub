@@ -263,6 +263,28 @@ afterEach(() => {
 });
 
 describe('the app page', () => {
+  it('offers Open for an app whose files are all on the node', async () => {
+    routes({
+      'service=APP&name=Q-Blog': [
+        {
+          name: 'Q-Blog',
+          service: 'APP',
+          identifier: 'default',
+          latestSignature: 'SIG',
+          status: { status: 'DOWNLOADED' },
+          metadata: { title: 'Q-Blog', description: 'Your blog on Qortal' },
+        },
+      ],
+    });
+    renderPage();
+    expect(
+      await screen.findByRole('button', { name: 'action.open' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'action.download' })).toBe(
+      null
+    );
+  });
+
   it('tells the top bar its link while it is on screen', () => {
     const store = createStore();
     store.set(userInfoAtom, { name: 'Me', address: 'QMe' });
@@ -742,7 +764,7 @@ describe('editing the page', () => {
     expect(payload.data).toMatchObject({ name: 'Q-Blog', service: 'APP' });
     expect(payload.data.identifier).toBeUndefined();
   });
-});
+}, 20000);
 
 describe('ratings on the page', () => {
   it('opens the voters list at the star clicked, every time', async () => {

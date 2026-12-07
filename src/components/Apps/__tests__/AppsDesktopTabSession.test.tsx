@@ -18,6 +18,8 @@ vi.mock('../../../atoms/global', async () => {
     // A tab's menu reads the pinned apps for its Pin to bookmarks.
     settingsLocalLastUpdatedAtom: atom(0),
     sortablePinnedAppsAtom: atom([]),
+    // Core's answers about apps follow the node in use.
+    selectedNodeInfoAtom: atom({ url: '', apikey: '' }),
   };
 });
 vi.mock('react-i18next', () => ({
@@ -73,6 +75,10 @@ vi.mock('../../Chat/MessageDisplay', () => ({
 }));
 vi.mock('../../Desktop/CustomTitleBar', () => ({ appChromeOffsetPx: '0px' }));
 vi.mock('../../Snackbar/Snackbar', () => ({ CustomizedSnackbars: () => null }));
+// The right-click menu inside apps has tests of its own.
+vi.mock('../QAppContextMenu/QAppContextMenu', () => ({
+  QAppContextMenu: () => null,
+}));
 
 import { navigationControllerAtom, userInfoAtom } from '../../../atoms/global';
 import { lightTheme } from '../../../styles/theme-light';

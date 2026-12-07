@@ -40,8 +40,10 @@
   },
   "message": {
     "error": {
+      "account_changed": "La cuenta o el nodo cambió antes de que se firmara, así que no se envió.",
       "add_to_list": "no se pudo agregar a la lista",
       "app_fee_not_sent": "la publicación se realizó, pero la tarifa de la aplicación no se envió: {{ error }}",
+      "app_fee_outcome_unknown": "la publicación se realizó, pero Hub no pudo saber si se pagó la tarifa de la aplicación. Revise sus transacciones para comprobarlo.",
       "at_info": "no se pudo encontrar la información del AT.",
       "buy_order": "no se pudo enviar la orden de intercambio",
       "cancel_sell_order": "falló al cancelar la orden de venta. ¡Inténtalo de nuevo!",
@@ -77,6 +79,7 @@
       "gateway_retrieve_balance": "no está permitido recuperar el saldo de {{ token }} a través de un gateway",
       "gateway_wallet_local_node": "no se puede ver la cartera de {{ token }} a través del gateway. Utilice su nodo local.",
       "get_foreign_fee": "error al obtener la tarifa extranjera",
+      "group_key_not_for_apps": "Esta es la clave de cifrado de un grupo, que las aplicaciones no pueden leer. Utilice ENCRYPT_QORTAL_GROUP_DATA y DECRYPT_QORTAL_GROUP_DATA en su lugar.",
       "hub_locked": "Qortal Hub está bloqueado. Desbloquéalo e inténtalo de nuevo.",
       "insufficient_balance": "su saldo de activo es insuficiente",
       "insufficient_balance_qort": "su saldo de QORT es insuficiente",
@@ -104,6 +107,7 @@
       "node_info": "no se pudo recuperar la información del nodo",
       "node_status": "no se pudo recuperar el estado del nodo",
       "only_encrypted_data": "solo se pueden usar datos cifrados en servicios privados",
+      "payment_outcome_unknown": "Hub no pudo saber si este pago se realizó. Revise sus transacciones antes de volver a intentarlo.",
       "payments_partially_sent": "pagos realizados antes de este error: {{ sent }} de {{ total }}. Revise sus transacciones antes de volver a intentarlo. {{ error }}",
       "perform_request": "no se pudo realizar la solicitud",
       "poll_create": "no se pudo crear la encuesta",

@@ -75,6 +75,29 @@ export function formatAtomicAmount(atomic: bigint): string {
 }
 
 /**
+ * Plain decimal text in 1e-8 units, digit by digit. Places beyond the eighth
+ * are dropped.
+ */
+function decimalTextToAtomic(text: string): bigint {
+  const [wholeText, fractionText = ''] = text.split('.');
+  return (
+    BigInt(wholeText || '0') * ATOMIC_PER_UNIT +
+    BigInt(fractionText.slice(0, DECIMALS).padEnd(DECIMALS, '0'))
+  );
+}
+
+/**
+ * A balance as Core answers it (decimal text) in 1e-8 units, to compare with
+ * the `atomic` of a parsed amount. Anything but plain decimal text is 0, so a
+ * balance that can't be read never funds a payment. Unlike an amount, a balance
+ * isn't signed, so it may be one the builders can't sign exactly.
+ */
+export function balanceToAtomic(balance: unknown): bigint {
+  const text = typeof balance === 'string' ? balance.trim() : '';
+  return DECIMAL_TEXT.test(text) ? decimalTextToAtomic(text) : BigInt(0);
+}
+
+/**
  * Parses an amount strictly. Strings must be plain decimals (surrounding
  * spaces are ignored); more than 8 places are rounded half-up to 8, digit by
  * digit. Numbers must be finite and are rounded as the transaction builders
@@ -97,10 +120,8 @@ export function parseDecimalAmount(
   } else if (typeof value === 'string') {
     const text = value.trim();
     if (!DECIMAL_TEXT.test(text)) throw new InvalidAmountError();
-    const [wholeText, fractionText = ''] = text.split('.');
-    atomic =
-      BigInt(wholeText || '0') * ATOMIC_PER_UNIT +
-      BigInt(fractionText.slice(0, DECIMALS).padEnd(DECIMALS, '0'));
+    atomic = decimalTextToAtomic(text);
+    const [, fractionText = ''] = text.split('.');
     // Half-up on the first dropped digit: "0.123456785" is 0.12345679.
     if (fractionText.length > DECIMALS && fractionText[DECIMALS] >= '5') {
       atomic += BigInt(1);
@@ -121,10 +142,40 @@ export function parseDecimalAmount(
   return { atomic, text: normalised, value: numeric };
 }
 
+/**
+ * The QORT balance that getBalanceInfo gives, in 1e-8 units. Core writes it as
+ * a bare number ("1E-8" for a tiny one), so it arrives as a JSON number, which
+ * `balanceToAtomic` doesn't read. It is exact up to 2^51 of the smallest unit,
+ * 22.5 million QORT. One that can't be read is 0, so it never funds a payment.
+ */
+export function qortBalanceToAtomic(balance: unknown): bigint {
+  try {
+    return parseDecimalAmount(balance, { allowZero: true }).atomic;
+  } catch {
+    return BigInt(0);
+  }
+}
+
 export class FeeNotApprovedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'FeeNotApprovedError';
+  }
+}
+
+/**
+ * A fee the node gave (decimal text) in 1e-8 units, to add to others or to an
+ * amount. Throws FeeNotApprovedError when it can't be read.
+ */
+export function feeToAtomic(fee: unknown): bigint {
+  try {
+    return parseDecimalAmount(fee, { allowZero: true }).atomic;
+  } catch {
+    throw new FeeNotApprovedError(
+      i18n.t('question:message.error.fee_invalid', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
 }
 
@@ -187,6 +238,80 @@ export function checkValueTransferFee<T>(nodeFee: T, approvedFee?: unknown): T {
   return nodeFee;
 }
 
+/** Qortal transaction types the builders use. `TransferAssetTransaction` is 12. */
+export const PAYMENT_TX_TYPE = 2;
+export const TRANSFER_ASSET_TX_TYPE = 12;
+
+/**
+ * The names `/transactions/decode` answers with for those two types. It returns
+ * `type` as a **name string** ("PAYMENT"), which is what the SIGN_TRANSACTION
+ * dialog renders — not a number.
+ */
+const VALUED_TX_TYPE_NAMES = new Set(['PAYMENT', 'TRANSFER_ASSET']);
+
+function isValuedTransaction(type: unknown): boolean {
+  if (typeof type === 'string') {
+    return VALUED_TX_TYPE_NAMES.has(type.trim().toUpperCase());
+  }
+  if (typeof type === 'number') {
+    return type === PAYMENT_TX_TYPE || type === TRANSFER_ASSET_TX_TYPE;
+  }
+  return false;
+}
+
+/**
+ * Bounds the fee of an already-built transaction that will be signed as-is.
+ *
+ * `SIGN_TRANSACTION` signs bytes the requester built, so no node quotes a fee
+ * and there is nothing to compare against an approval. Without this the only
+ * limit on a signed PAYMENT's fee was the requester's goodwill: a Q-App could
+ * have Hub sign a payment carrying 500 QORT.
+ *
+ * Two shape traps, both verified against the real payload:
+ *
+ *   - `type` is a name string ("PAYMENT"); `Number('PAYMENT')` is NaN, so a
+ *     numeric-only test silently passes everything.
+ *   - `fee` is decimal text ("0.01000000"), the same shape `getFee` produces,
+ *     not atomic units.
+ *
+ * For a valued type it fails closed: a missing or unparseable fee refuses the
+ * signature rather than passing it through. Any other type is returned as-is.
+ */
+export function checkSignedTransactionFee<
+  T extends { type?: unknown; fee?: unknown },
+>(decoded: T): T {
+  if (!isValuedTransaction(decoded?.type)) return decoded;
+  const raw = decoded?.fee;
+  if (raw === undefined || raw === null || raw === '') {
+    throw new FeeNotApprovedError(
+      i18n.t('question:message.error.fee_invalid', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  let fee: ParsedAmount;
+  try {
+    fee = parseDecimalAmount(raw, { allowZero: true });
+  } catch {
+    throw new FeeNotApprovedError(
+      i18n.t('question:message.error.fee_invalid', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  const ceiling = parseDecimalAmount(MAX_VALUE_TRANSFER_FEE_QORT);
+  if (fee.atomic > ceiling.atomic) {
+    throw new FeeNotApprovedError(
+      i18n.t('question:message.error.fee_above_limit', {
+        fee: fee.text,
+        limit: ceiling.text,
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  return decoded;
+}
+
 export class InvalidAssetIdError extends Error {
   constructor() {
     super(
@@ -211,6 +336,22 @@ export function parseAssetId(value: unknown): number {
     if (Number.isSafeInteger(id)) return id;
   }
   throw new InvalidAssetIdError();
+}
+
+/** The asset id of QORT, the asset that pays the fees. */
+const QORT_ASSET_ID = 0;
+
+/**
+ * What a transfer needs from the QORT balance, in 1e-8 units. Core takes the
+ * amount and the fee of a QORT transfer from one balance; of another asset,
+ * only the fee is QORT.
+ */
+export function qortNeededForTransfer(
+  assetId: number,
+  amountAtomic: bigint,
+  feeAtomic: bigint
+): bigint {
+  return assetId === QORT_ASSET_ID ? amountAtomic + feeAtomic : feeAtomic;
 }
 
 /** Core's limit for a registered name, in UTF-8 bytes. */

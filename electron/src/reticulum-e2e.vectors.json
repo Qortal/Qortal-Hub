@@ -1,0 +1,289 @@
+{
+  "description": "Fixed test vectors for Q-Chat end-to-end encryption (docs/qchat-encryption.md). Hex unless named otherwise; every address and ID is a made-up test value.",
+  "hkdfSalt": "qortal-rchat-e2e-v1",
+  "keyFingerprintPrefix": "qortal-rchat-key-fp-v1",
+  "hmacSha512": [
+    {
+      "name": "rfc4231-1",
+      "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "message": "4869205468657265",
+      "mac": "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
+    },
+    {
+      "name": "rfc4231-2",
+      "key": "4a656665",
+      "message": "7768617420646f2079612077616e7420666f72206e6f7468696e673f",
+      "mac": "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+    },
+    {
+      "name": "rfc4231-3",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "message": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "mac": "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb"
+    },
+    {
+      "name": "rfc4231-4",
+      "key": "0102030405060708090a0b0c0d0e0f10111213141516171819",
+      "message": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "mac": "b0ba465637458c6990e5a8c5f61d4af7e576d97ff94b872de76f8050361ee3dba91ca5c11aa25eb4d679275cc5788063a5f19741120c4f2de2adebeb10a298dd"
+    },
+    {
+      "name": "rfc4231-6",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "message": "54657374205573696e67204c6172676572205468616e20426c6f636b2d53697a65204b6579202d2048617368204b6579204669727374",
+      "mac": "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+    },
+    {
+      "name": "rfc4231-7",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "message": "5468697320697320612074657374207573696e672061206c6172676572207468616e20626c6f636b2d73697a65206b657920616e642061206c6172676572207468616e20626c6f636b2d73697a6520646174612e20546865206b6579206e6565647320746f20626520686173686564206265666f7265206265696e6720757365642062792074686520484d414320616c676f726974686d2e",
+      "mac": "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58"
+    },
+    {
+      "name": "block-size-key",
+      "key": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "message": "",
+      "mac": "b18a0aea48a91d986423d061baba29565912e83c57d166c08cb684b1faae25c848835e6e824ff49802e3b1ec949faeeb800771de4a4a4945d14658621d41b027"
+    }
+  ],
+  "hkdfSha512": [
+    {
+      "name": "rfc5869-1-inputs",
+      "ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "salt": "000102030405060708090a0b0c",
+      "info": "f0f1f2f3f4f5f6f7f8f9",
+      "length": 42,
+      "okm": "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"
+    },
+    {
+      "name": "rfc5869-2-inputs",
+      "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+      "salt": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "info": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "length": 82,
+      "okm": "ce6c97192805b346e6161e821ed165673b84f400a2b514b2fe23d84cd189ddf1b695b48cbd1c8388441137b3ce28f16aa64ba33ba466b24df6cfcb021ecff235f6a2056ce3af1de44d572097a8505d9e7a93"
+    },
+    {
+      "name": "empty-salt-and-info",
+      "ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "salt": "",
+      "info": "",
+      "length": 42,
+      "okm": "f5fa02b18298a72a8c23898a8703472c6eb179dc204c03425c970e3b164bf90fff22d04836d0e2343bac"
+    },
+    {
+      "name": "several-blocks",
+      "ikm": "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526",
+      "salt": "716f7274616c2d72636861742d6532652d7631",
+      "info": "5b227365766572616c2d626c6f636b73225d",
+      "length": 200,
+      "okm": "0ac0c99a41c6a565016937b389082d1b4bcf65893829d7557e3dec17b4eafb62fb628728cc7b550694461373c80fe4a5bc83be6aede70456b020d533230372eb5124ae15d08170b46be4c81b3c3321078bab8cfc3f002d9e2e00f0f0ff80a580357032aa7e4ef26ea933a7c1844b6199636373e4092d52bed2103013145fbab562fb3b4be3022b275c1d3d497b02fb0726336a4454ee228dd15b58758a38e780be1d966c2470f7eb1917091b6fc1fe5df6a9ae07b59be76591c314eaffc3b66af242334fc555578d"
+    },
+    {
+      "name": "qchat-salt",
+      "ikm": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "salt": "716f7274616c2d72636861742d6532652d7631",
+      "info": "5b2272636861742d646d2d636f6e762d7631222c2278225d",
+      "length": 32,
+      "okm": "664ec56057849f2658b540cbfd247609c5a0fb87954a09e021545a15dc09b8f9"
+    }
+  ],
+  "dm": {
+    "sharedSecret": "1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30",
+    "conversationId": "8b19aab221c066a6a280ce72e79b3bc542fec9a531114668a88429ed24014d9f",
+    "conversationKey": "21c331feb7f0e37d15fd9d3c4a9c004bc6498e2d1defa771bfb6c77216397200",
+    "eventInfo": {
+      "conversationId": "8b19aab221c066a6a280ce72e79b3bc542fec9a531114668a88429ed24014d9f",
+      "eventId": "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+      "senderAddress": "QTestAddressA",
+      "eventType": "message"
+    },
+    "eventKey": "759630544f2c225b1d4a8dec43750fb0d444fbf95c69849c52904224f88aac3e"
+  },
+  "group": {
+    "groupKeyMessageKey": "MTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1A=",
+    "groupKey": "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50",
+    "groupKeyFingerprint": "ee3d45b7eeefa865",
+    "adminKeyMessageKey": "cXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5A=",
+    "adminKey": "7172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90",
+    "adminKeyFingerprint": "b8bb28b771624dbe",
+    "events": [
+      {
+        "name": "group-key-uuid-channel",
+        "key": "group",
+        "info": {
+          "groupId": 1234,
+          "channelId": "ch-0b9d7e8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b",
+          "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+          "authorAddress": "QTestAddressB",
+          "eventType": "message",
+          "scope": "g"
+        },
+        "signedChannelId": "ch-0b9d7e8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b",
+        "eventKey": "0b2ed2a2dfb3adbf464c3cf9fb5c50237eac6efa1d14f1a046e4f6f823847c7a"
+      },
+      {
+        "name": "group-key-no-channel",
+        "key": "group",
+        "info": {
+          "groupId": 1234,
+          "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+          "authorAddress": "QTestAddressB",
+          "eventType": "message",
+          "scope": "g"
+        },
+        "signedChannelId": "general",
+        "eventKey": "5af4d1a7677905567ef7f03c11a8b78877e7a907c922b80b491d6fba0f0dbac3"
+      },
+      {
+        "name": "group-key-channel-normalised",
+        "key": "group",
+        "info": {
+          "groupId": 1234,
+          "channelId": "  Announcements ",
+          "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+          "authorAddress": "QTestAddressB",
+          "eventType": "edit",
+          "scope": "g"
+        },
+        "signedChannelId": "announcements",
+        "eventKey": "1416fdc4839db26687c8f99780df182fa141776f1252b762317b28062f6a24fb"
+      },
+      {
+        "name": "admin-key",
+        "key": "admin",
+        "info": {
+          "groupId": 1234,
+          "channelId": "general",
+          "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+          "authorAddress": "QTestAddressB",
+          "eventType": "message",
+          "scope": "a"
+        },
+        "signedChannelId": "general",
+        "eventKey": "a906ba29d79f691013d2735a5720d7cbdb807909ae8a7ac5a5782617461441da"
+      }
+    ],
+    "mention": {
+      "groupId": 1234,
+      "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+      "mentionKey": "3dd6011e566af64b75d2f58d70d670db4370b6788c4d05d533ef0b9b915e3981",
+      "address": "QTestAddressA",
+      "hash": "6683cc829115653769d59ccd2ab12cb3dfda33eebbae5fc48cf65541e979ad6f"
+    }
+  },
+  "envelopes": [
+    {
+      "name": "dm",
+      "scope": "d",
+      "key": "21c331feb7f0e37d15fd9d3c4a9c004bc6498e2d1defa771bfb6c77216397200",
+      "info": {
+        "conversationId": "8b19aab221c066a6a280ce72e79b3bc542fec9a531114668a88429ed24014d9f",
+        "eventId": "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+        "senderAddress": "QTestAddressA",
+        "eventType": "message"
+      },
+      "nonce": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7",
+      "plaintext": "{\"messageText\":\"Hi there, how are you?\",\"expiryDurationMs\":86400000}",
+      "expiryDurationMs": 86400000,
+      "envelope": "{\"e2e\":1,\"s\":\"d\",\"n\":\"kJGSk5SVlpeYmZqbnJ2en6ChoqOkpaan\",\"c\":\"d3BYph777J+DM6f1E44k24a9BoOesu6HA+qvvcW5igcwLZs6B3HWFWEUtZR4z650/TF09zRN5ikZOjHLHT+ZL1F5iEq8QlUT+P/dSiC5gWADsta6\",\"expiryDurationMs\":86400000}"
+    },
+    {
+      "name": "group",
+      "scope": "g",
+      "key": "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50",
+      "keyNumber": 3,
+      "info": {
+        "groupId": 1234,
+        "channelId": "ch-0b9d7e8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b",
+        "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+        "authorAddress": "QTestAddressB",
+        "eventType": "message"
+      },
+      "nonce": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7",
+      "plaintext": "{\"messageText\":\"Hello group 👋 café\",\"mentionedAddresses\":[\"QTestAddressA\"]}",
+      "expiresInMs": 2592000000,
+      "envelope": "{\"e2e\":1,\"s\":\"g\",\"kn\":3,\"kf\":\"ee3d45b7eeefa865\",\"n\":\"wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX\",\"c\":\"/iRWxowiJFbMh9YJNlKoYwHZXCxb6xH3AYdPi431ozVr9taWHLf2IpWnzumJQ2+MVv9M/AQPSkDyFz+jlSJ/n6Fz2bXSvWLnw8xlS08Uct/gJc94HbAsEGbJJ0Axfm4=\",\"expiresInMs\":2592000000}"
+    },
+    {
+      "name": "admin",
+      "scope": "a",
+      "key": "7172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90",
+      "keyNumber": 1,
+      "info": {
+        "groupId": 1234,
+        "channelId": "general",
+        "eventId": "0d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+        "authorAddress": "QTestAddressB",
+        "eventType": "message"
+      },
+      "nonce": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7",
+      "plaintext": "{\"messageText\":\"Admins only note\"}",
+      "expiryDurationMs": 604800000,
+      "expiresInMs": 2592000000,
+      "envelope": "{\"e2e\":1,\"s\":\"a\",\"kn\":1,\"kf\":\"b8bb28b771624dbe\",\"n\":\"4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3\",\"c\":\"MhQ/8qqpeOT+vCx+FPRUnd8MRoVd1DZYppjuK6Dc7K7G78df2Ys5IYI9Hp092U+hp4Y=\",\"expiryDurationMs\":604800000,\"expiresInMs\":2592000000}"
+    }
+  ],
+  "fileChunks": {
+    "fileKey": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "noncePrefix": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "nonces": [
+      {
+        "index": 0,
+        "last": false,
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000000000"
+      },
+      {
+        "index": 0,
+        "last": true,
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf8000000000000000"
+      },
+      {
+        "index": 1,
+        "last": true,
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf8000000000000001"
+      },
+      {
+        "index": 4294967301,
+        "last": false,
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000100000005"
+      },
+      {
+        "index": 9007199254740991,
+        "last": true,
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf801fffffffffffff"
+      }
+    ],
+    "chunks": [
+      {
+        "name": "single-last-chunk",
+        "index": 0,
+        "last": true,
+        "plaintext": "512d436861742066696c65206368756e6b2074657374",
+        "ciphertext": "ab0a5e6a9af6309e3a971186abfedce5b600ad79e7f87042f025680a8abe88085422507f0ffb"
+      },
+      {
+        "name": "empty-file",
+        "index": 0,
+        "last": true,
+        "plaintext": "",
+        "ciphertext": "248e81002735dc527e2b3bfd9063d66a"
+      },
+      {
+        "name": "full-first-chunk",
+        "index": 0,
+        "last": false,
+        "plaintextPattern": "(i * 7 + 3) & 255",
+        "plaintextSha512": "646ba295426d8c56eade0ae569ba9d2d2288aa198ad2d143549ff5e78a7239f205fde8a558ddf98b0e111932e4d4586b790b63dcae51644256cb8c15eba412c2",
+        "ciphertextSha512": "cbe39c0e45e4b198ec84e323dcfff6d3a5e09556c646c99c26b6d9e7f7e96df793bfe890d53c593f8d5245a32f3add0b27ff274a6fc9584b2c34792882acf3f8"
+      },
+      {
+        "name": "second-last-chunk",
+        "index": 1,
+        "last": true,
+        "plaintext": "7461696c206279746573",
+        "ciphertext": "d1566fa6c220626f38577bc1632a79d0ca228fab595354a2b34d"
+      }
+    ]
+  }
+}

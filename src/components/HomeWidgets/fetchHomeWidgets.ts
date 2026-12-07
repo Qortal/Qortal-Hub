@@ -167,3 +167,48 @@ export const clearHomeWidgetCacheForTests = () => {
   cache.clear();
   published.clear();
 };
+
+/**
+ * One widget, for a link to its page: the name's APP under exactly this
+ * identifier, when it is tagged `go-widget`. null when the name has no such
+ * resource or it isn't a widget (untagged, its publisher retired it). A read
+ * that fails, or answers with no list, throws, so it is never taken for "not
+ * a widget". Nothing is kept: the same link opened again asks again.
+ */
+export async function fetchWidgetListing(
+  baseUrl: string,
+  name: string,
+  identifier: string,
+  {
+    fetcher = (url, init) => fetch(url, init),
+    signal,
+  }: { fetcher?: Fetcher; signal?: AbortSignal } = {}
+): Promise<HomeWidgetListing | null> {
+  const params = new URLSearchParams({
+    service: 'APP',
+    name,
+    identifier,
+    exactmatchnames: 'true',
+    includemetadata: 'true',
+    excludeblocked: 'true',
+    mode: 'ALL',
+    // Every row: Core matches part of an identifier, so longer ones that
+    // contain it come back too, and the exact one may be anywhere.
+    limit: '0',
+  });
+  const response = await fetcher(
+    `${baseUrl}/arbitrary/resources/search?${params}`,
+    { signal }
+  );
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const rows = await response.json();
+  // An answer that is no list is no answer, not "no such widget".
+  if (!Array.isArray(rows)) throw new Error('Not a list');
+  const match = rows.find(
+    (row) =>
+      typeof row?.name === 'string' &&
+      row.name.trim().toLowerCase() === name.toLowerCase() &&
+      row.identifier === identifier
+  );
+  return match ? toWidgetListing(match) : null;
+}

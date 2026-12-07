@@ -7,6 +7,7 @@ import { useThemeContext } from '../Theme/ThemeContext';
 import { useTranslation } from 'react-i18next';
 import { QORTAL_PROTOCOL } from '../../constants/constants';
 import { buildPreviewUrl } from './appPreviewUrl';
+import { useAppStatusCheck } from './useAppStatusCheck';
 import {
   buildAppRenderRoot,
   isAppRenderSegment,
@@ -28,6 +29,20 @@ const pathLeavesApp = (path: unknown): boolean => {
   return hasControlCharacter(part) || hasDotSegment(part);
 };
 
+// What main ties a tab's guest to (electron/src/qapp-guest-policy.ts): the
+// node its pages come from, and for an address under /render/hash/ (a private
+// app, a preview) that build's own folder too. '' when it isn't a URL.
+const guestScope = (value: string): string => {
+  try {
+    const url = new URL(value);
+    if (url.pathname.startsWith('/render/hash/'))
+      return `${url.origin}${url.pathname.split('/').slice(0, 4).join('/')}`;
+    return url.origin;
+  } catch {
+    return '';
+  }
+};
+
 type AppViewerProps = {
   app: any;
   isDevMode: boolean;
@@ -36,14 +51,20 @@ type AppViewerProps = {
 export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
   ({ app, isDevMode }, forwardedRef) => {
     const nativeViewRef = useRef<any>(null);
-    const [nativeConfig, setNativeConfig] = useState<null | { partition: string; preload: string }>(null);
+    // `scope`: what main prepared this guest for (guestScope).
+    const [nativeConfig, setNativeConfig] = useState<null | {
+      partition: string;
+      preload: string;
+      scope: string;
+    }>(null);
     const [nativeGuestActive, setNativeGuestActive] = useState(false);
     const [nativeGuestFailed, setNativeGuestFailed] = useState(false);
     const [guestPreloadDocument, setGuestPreloadDocument] = useState('');
     const [guestAttempt, setGuestAttempt] = useState(0);
+    const [prepareRound, setPrepareRound] = useState(0);
     const guestHelloRef = useRef(false);
     const preparingRef = useRef(false);
-    const preparedInitialUrlRef = useRef('');
+    const preparedScopeRef = useRef<string | null>(null);
     useImperativeHandle(forwardedRef, () => nativeViewRef.current);
     const { path, history, changeCurrentIndex, resetHistory } =
       useQortalMessageListener(
@@ -54,7 +75,11 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         app?.identifier,
         nativeViewRef,
         nativeGuestActive,
-        guestPreloadDocument
+        guestPreloadDocument,
+        {
+          isPrivate: !!(app?.isPrivate || app?.privateAppProperties),
+          isPreview: !!app?.isPreview,
+        }
       );
 
     const [url, setUrl] = useState('');
@@ -96,13 +121,23 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       return url;
     }, [url, isDevMode]);
 
+    // A private app's own resource, so main keeps its zoom apart from the
+    // publisher's other private apps (electron/src/app-zoom.ts). A string,
+    // so the owner below keeps its identity: a new owner releases the guest.
+    const privateIdentifier =
+      !isDevMode &&
+      (app?.isPrivate || app?.privateAppProperties) &&
+      typeof app?.identifier === 'string'
+        ? app.identifier
+        : '';
     const guestOwner = useMemo(
       () => ({
         tabId: String(app?.tabId ?? ''),
         name: isDevMode ? 'devapp' : String(app?.name ?? ''),
         service: isDevMode ? 'APP' : String(app?.service ?? ''),
+        ...(privateIdentifier ? { identifier: privateIdentifier } : {}),
       }),
-      [app?.tabId, app?.name, app?.service, isDevMode]
+      [app?.tabId, app?.name, app?.service, privateIdentifier, isDevMode]
     );
 
     useEffect(() => {
@@ -111,20 +146,34 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       // URL, a refresh or a page change.
       if (!defaultUrl || !guestOwner.tabId ||
           !isAppRenderSegment(guestOwner.name) ||
-          !isAppRenderSegment(guestOwner.service) ||
-          preparingRef.current || preparedInitialUrlRef.current) return;
+          !isAppRenderSegment(guestOwner.service)) return;
+      // Main lets a guest load pages only from what its tab was prepared for.
+      // A page from another node (Hub changed nodes since, and the tab
+      // reloads) or a private app's new build needs the tab prepared again,
+      // in a new webview.
+      const scope = guestScope(defaultUrl);
+      if (preparingRef.current || preparedScopeRef.current === scope) return;
       if (!window.electronAPI?.qappGuestPrepare) {
         setNativeGuestFailed(true);
         return;
       }
       preparingRef.current = true;
-      preparedInitialUrlRef.current = defaultUrl;
-      void window.electronAPI.qappGuestPrepare(
-        guestOwner,
-        defaultUrl,
-        isDevMode
-      ).then(setNativeConfig).catch(() => setNativeGuestFailed(true));
-    }, [defaultUrl, guestOwner, isDevMode, guestAttempt]);
+      preparedScopeRef.current = scope;
+      guestHelloRef.current = false;
+      setNativeGuestActive(false);
+      setNativeGuestFailed(false);
+      setGuestPreloadDocument('');
+      setNativeConfig(null);
+      void window.electronAPI
+        .qappGuestPrepare(guestOwner, defaultUrl, isDevMode)
+        .then((config) => setNativeConfig(config ? { ...config, scope } : null))
+        .catch(() => setNativeGuestFailed(true))
+        .finally(() => {
+          preparingRef.current = false;
+          // The tab may have moved to another node meanwhile.
+          setPrepareRound((value) => value + 1);
+        });
+    }, [defaultUrl, guestOwner, isDevMode, guestAttempt, prepareRound]);
 
     const retryNativeGuest = () => {
       guestHelloRef.current = false;
@@ -133,7 +182,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       setGuestPreloadDocument('');
       if (!nativeConfig) {
         preparingRef.current = false;
-        preparedInitialUrlRef.current = '';
+        preparedScopeRef.current = null;
         setGuestAttempt((value) => value + 1);
       }
     };
@@ -143,7 +192,9 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
     }, [guestOwner]);
 
     // Failure removes the webview; Retry mounts a new element with the same
-    // config and URL, so reinstall the listeners and src after either change.
+    // config and URL, and a new prepare (another node, a private app's new
+    // build) a new element with a new config, so reinstall the listeners and
+    // src after any of these.
     useLayoutEffect(() => {
       const view = nativeViewRef.current;
       if (nativeGuestFailed || !nativeConfig || !view) return;
@@ -202,6 +253,12 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       if (nativeGuestActive && guestPreloadDocument)
         nativeViewRef.current?.send('qapp:ready', guestPreloadDocument);
     }, [nativeGuestActive, guestPreloadDocument]);
+
+    useAppStatusCheck(
+      app,
+      nativeGuestActive ? guestPreloadDocument : '',
+      isDevMode
+    );
 
     const postToApp = useCallback((message) => {
       if (nativeGuestActive) nativeViewRef.current?.send('qapp:event', message);
@@ -453,7 +510,9 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
           width: '100%',
         }}
       >
-        {nativeConfig && !nativeGuestFailed ? createElement('webview' as any, {
+        {nativeConfig &&
+        nativeConfig.scope === guestScope(defaultUrl) &&
+        !nativeGuestFailed ? createElement('webview' as any, {
             ref: nativeViewRef,
             partition: nativeConfig.partition,
             preload: nativeConfig.preload,

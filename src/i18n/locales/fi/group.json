@@ -31,6 +31,7 @@
     "scroll_bottom": "vieritä alas",
     "scroll_unread_messages": "siirry lukemattomiin viesteihin",
     "select_group": "valitse ryhmä",
+    "update_group": "update group",
     "visit_q_mintership": "vieraile Q-Mintershipissä"
   },
   "activity_dashboard": {
@@ -61,16 +62,31 @@
     "approval_single": "Yksi",
     "approval_threshold_description": "Ryhmän päätösten hyväksymiseen vaadittava ylläpitäjien osuus.",
     "approval_threshold_label": "Hyväksynnän kynnys",
+    "avatar_hint": "Valinnainen. Se julkaistaan nimelläsi heti, kun ketju vahvistaa ryhmän.",
+    "avatar_label": "Ryhmän profiilikuva",
+    "avatar_publish_failed": "Ryhmä {{group_name}} on valmis, mutta sen profiilikuvaa ei voitu julkaista ({{error}}). Voit asettaa sen kohdasta ”{{menu_item}}”: napsauta ryhmän nimeä sen kanavaluettelon yläreunassa.",
+    "avatar_publish_failed_no_update_group": "Ryhmä {{group_name}} on valmis, mutta sen profiilikuvaa ei voitu julkaista ({{error}}).",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "Luodaanko ryhmä {{group_name}} ja julkaistaanko sen profiilikuva? Ryhmä maksaa {{group_fee}} QORT ja profiilikuva {{avatar_fee}} QORT. Profiilikuva julkaistaan itsestään heti, kun ketju vahvistaa ryhmän.",
+    "created_pending": "Ryhmää {{group_name}} luodaan. Se on nyt ryhmäluettelossasi ja valmis, kun ketju vahvistaa sen, yleensä minuutin tai kahden kuluessa.",
     "creating": "Luodaan...",
     "description_create": "Valitse nimi, kuvaile ryhmäsi ja aloita.",
     "description_invites": "Tarkastele saamiasi kutsuja.",
     "description_placeholder": "Mistä tämä ryhmä kertoo?",
     "description_too_long": "Kuvaus saa olla enintään {{max}} merkkiä",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "Ryhmää {{group_name}} ei ehkä luotu: verkko hylkäsi sen tapahtuman. Jos se kuitenkin luotiin, se ilmestyy luetteloosi.",
+    "failed_tooltip": "Ryhmää {{group_name}} ei luotu: verkko hylkäsi sen tapahtuman.",
     "max_delay_label": "Suurin hyväksynnän viive",
     "min_delay_label": "Pienin hyväksynnän viive",
     "modes_aria": "Ryhmän hallintatilat",
     "name_hint": "Käytä selkeää ja tunnistettavaa nimeä.",
-    "name_placeholder": "esim. Qortal-kehittäjät"
+    "name_placeholder": "esim. Qortal-kehittäjät",
+    "pending_status": "luodaan… odottaa ketjua",
+    "pending_tooltip": "{{group_name}}: luodaan… Se on valmis, kun ketju vahvistaa sen, yleensä minuutin tai kahden kuluessa.",
+    "ready_message": "Ryhmä {{group_name}} on valmis.",
+    "remove_failed": "poista luettelosta",
+    "updating": "Updating..."
   },
   "admin_space": {
     "ask_description": "This key encrypts content visible only to admins.",
@@ -209,13 +225,22 @@
     "create_category": "Luo kategoria",
     "create_channel": "Luo kanava",
     "hidden_users": "Piilotetut käyttäjät",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "Kutsulinkki kopioitu",
     "invite_link_copy_failed": "Kutsulinkin kopiointi epäonnistui",
     "leave_group": "Poistu ryhmästä",
+    "mark_all_groups_read": "mark all groups as read",
     "mark_all_read": "Merkitse kaikki luetuksi",
     "mark_as_read": "Merkitse luetuksi",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "Mykistä push-ilmoitukset",
-    "unmute_push_notifications": "Poista push-ilmoitusten mykistys"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "notification settings",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "Poista push-ilmoitusten mykistys",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "Tilin yleiskatsaus",
@@ -832,7 +857,6 @@
     },
     "success": {
       "group_ban": "jäsen estettiin onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
-      "group_creation": "ryhmä luotu onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
       "group_creation_label": "ryhmä {{group_name}} luotu: onnistui!",
       "group_creation_name": "ryhmä {{group_name}} luotu: odottaa vahvistusta",
       "group_invite": "{{invitee}} kutsuttu onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
@@ -848,6 +872,9 @@
       "group_member_admin": "jäsen asetettu ylläpitäjäksi onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
       "group_promotion": "mainos julkaistu onnistuneesti. Sen näkymisessä voi kestää muutaman minuutin",
       "group_remove_member": "jäseneltä poistettu ylläpitäjän oikeudet onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "kutsu peruutettu onnistuneesti. Muutosten näkyminen voi kestää muutaman minuutin",
       "invitation_request": "liittymispyyntö hyväksytty: odottaa vahvistusta",
       "loading_threads": "ladataan ketjuja... odota hetki.",
@@ -890,6 +917,26 @@
     "try_again": "Yritä uudelleen",
     "unencrypted": "Salaamaton",
     "verification_failed": "Vahvistus epäonnistui"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "all messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "none",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "notify on replies",
+    "notify_on_welcome_posts": "notify on welcome posts",
+    "only_mentions": "only @mentions",
+    "suppress_everyone_here": "suppress @everyone and @here"
   },
   "onboarding": {
     "action": {
@@ -1079,7 +1126,7 @@
   "thread_posts": "uudet ketjun julkaisut",
   "whats_new": {
     "close": "Sulje uutuudet",
-    "closing_note": "Tämä on uuden Q-Chatin alku. Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
+    "closing_note": "Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
     "comparison": {
       "aria_label": "Vanhan Q-Chatin ja Reticulum Q-Chatin vertailu",
       "body": "Vanha Q-Chat loi hajautetun sosiaalisen viestinnän Qortalin sisälle. Reticulum-versio rakentaa tuon saavutuksen päälle verkon ja käyttöliittymän, jotka on suunniteltu nopeampaan ja vuorovaikutteisempaan päivittäiseen keskusteluun.",
@@ -1088,17 +1135,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Yhteisöjen löytäminen",
-        "legacy": "Jäsenmäärä ja vakiintuneet ryhmätiedot",
-        "reticulum": "Haku, käytännölliset suodattimet, esikatselut ja Group Score"
+        "legacy": "Haku nimen perusteella, jäsenmäärä ja ryhmän tiedot",
+        "reticulum": "Haku nimen ja kuvauksen perusteella, Avoin/Yksityinen-suodatin, lajittelu ja Group Score"
       },
       "live": {
         "area": "Reaaliaikainen viestintä",
-        "legacy": "Keskittyy pysyvään tekstikeskusteluun",
-        "reticulum": "Teksti, maininnat, yksityiskeskustelu, puhelut ja lähiääni"
+        "legacy": "Tekstikeskustelu vastauksineen, reaktioineen ja kuvineen",
+        "reticulum": "Teksti, @here- ja @everyone-maininnat, puhelut ja lähiääni QortalLandissa"
       },
       "organization": {
         "area": "Organisointi",
-        "legacy": "Ryhmä, joka keskittyy yleensä yhteen keskusteluun",
+        "legacy": "Yksi keskustelu ryhmää kohden sekä tiedotteet ja foorumiketjut",
         "reticulum": "Kanavat ja kategoriat saman ryhmän sisällä"
       },
       "title": "Vanhasta Q-Chatista Reticulum Q-Chatiin",
@@ -1108,18 +1155,9 @@
         "reticulum": "Nopeat, reaaliaikaiset Reticulum-keskustelut"
       }
     },
-    "gallery": {
-      "legacy_caption": "Vanha Q-Chat (2022)",
-      "legacy_heart_aria": "Vanhan Q-Chatin juhlistaminen",
-      "legacy_placeholder_aria": "Vanhan Q-Chatin kuvan paikkamerkki",
-      "legacy_placeholder_text": "Vanhan käyttöliittymän kuva tulossa pian",
-      "reticulum_alt": "Reticulum Q-Chatin käyttöliittymä vuonna 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Reticulum Q-Chatin juhlistaminen"
-    },
     "highlights": {
       "calls": {
-        "description": "Aloita kahdenkeskisiä ja ryhmäpuheluita poistumatta Q-Chatista. Ryhmäpuheluihin mahtuu jopa seitsemän henkilöä, ja ne alkavat kompaktissa näkymässä, jonka voi laajentaa milloin tahansa.",
+        "description": "Aloita kahdenkeskisiä ja ryhmäpuheluita poistumatta Q-Chatista. Ryhmäpuheluihin mahtuu jopa 15 henkilöä, ja ne alkavat kompaktissa näkymässä, jonka voi laajentaa milloin tahansa.",
         "title": "Puhelut, jotka eivät ole tiellä"
       },
       "channels": {
@@ -1127,25 +1165,25 @@
         "title": "Yksi yhteisö, monta keskustelua"
       },
       "discovery": {
-        "description": "Uusi Group Score kokoaa omistukset, aktiivisuuden, historian ja yhteisön koon yhdeksi selkeäksi pistemääräksi välillä 0–100 ja auttaa aktiivisia julkisia ryhmiä erottumaan ryhmähaussa ja kutsuissa.",
+        "description": "Group Score kokoaa jäsenten QORT-omistukset, aktiivisuuden, historian ja yhteisön koon yhdeksi pistemääräksi välillä 0–100, jotta näet yhdellä silmäyksellä, paljonko QORTia ryhmän jäsenillä on ja mitkä ryhmät ovat aktiivisia, vakiintuneita ja suuria. Se näkyy Etsi ryhmiä -näkymässä, chatissa jaetuissa ryhmän kutsulinkeissä ja Tietoja ryhmästä -näkymässä.",
         "title": "Löydä yhteisöt taustatietojen kanssa"
       },
       "expiry": {
-        "description": "Valitse, kuinka kauan viestit säilyvät, 24 tunnista viikkoon, tai säilytä ne ilman vanhenemista. Vastaukset, maininnat, liitteet, muokkaus ja monipuolisemmat viestityökalut helpottavat arjen keskustelua.",
+        "description": "Valitse, kuinka kauan viestit säilyvät, yhdestä päivästä kuukauteen, tai säilytä ne ilman vanhenemista. Vastaukset, maininnat, liitteet, muokkaus ja monipuolisemmat viestityökalut helpottavat arjen keskustelua.",
         "title": "Viestit sinun ehdoillasi"
       },
       "network": {
-        "description": "Q-Chat käyttää nyt Reticulumia reaaliaikaisiin keskusteluihin pitäen Qortal-identiteetit ja ryhmäjäsenyyden keskiössä. Viestit tuntuvat välittömiltä, luotettavilta ja Hubiin kuuluvilta.",
+        "description": "Q-Chat käyttää nyt Reticulumia reaaliaikaisiin keskusteluihin pitäen Qortal-identiteetit ja ryhmäjäsenyyden keskiössä. Viestit allekirjoitetaan ja tallennetaan ensin laitteellesi, ja väliin jääneet viestit tulevat muilta verkossa olevilta jäseniltä, kun yhdistät uudelleen.",
         "title": "Nopeampi keskusteluverkko"
       },
       "qortalland": {
-        "description": "Astu uuteen jaettuun sosiaaliseen tilaan, jossa voit tavata muita jäseniä, käyttää tunnelmia ja lähiääntä sekä haastaa muita shakkiin, tammeen tai Qonnect Fouriin, kaiken oman yhteisösi sisältä.",
-        "title": "Esittelyssä QortalLand"
+        "description": "Astu jaettuun sosiaaliseen tilaan, jossa voit tavata muita jäseniä, käyttää mielialoja ja lähiääntä sekä haastaa muita shakkiin, tammeen tai Qonnect Fouriin, kaiken oman yhteisösi sisältä.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Kohokohdat",
-    "intro_body": "Tämä julkaisu yhdistää Qortalin yhteisöidentiteetin Reticulumin nopeuteen. Se on merkittävä kehitysaskel Q-Chatille: nopeampi käyttää, helpompi järjestää ja rakennettu monipuolisempaan yhdessäoloon.",
-    "intro_title": "Uusi perusta Qortal-keskusteluille",
+    "intro_body": "Q-Chat yhdistää Qortalin yhteisöidentiteetin Reticulumin vertaisverkkoon: viestit kulkevat Hubista Hubiin ilman, että jokainen viesti vaatii työtodisteen tai lohkoketjutapahtuman. Se on nopeampi käyttää, helpompi järjestää ja rakennettu monipuolisempaan yhdessäoloon.",
+    "intro_title": "Perusta Qortal-keskusteluille",
     "title": "Mitä uutta Q-Chatissa",
     "version": "Versio {{version}}"
   }

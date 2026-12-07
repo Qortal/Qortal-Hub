@@ -46,6 +46,7 @@ import Underline from '@tiptap/extension-underline';
 import { WrapperUserAction } from '../WrapperUserAction';
 import ReplyIcon from '@mui/icons-material/Reply';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import { ReactionPicker } from '../ReactionPicker';
 import KeyOffIcon from '@mui/icons-material/KeyOff';
 import EditIcon from '@mui/icons-material/Edit';
@@ -103,6 +104,11 @@ import { CustomStyledMenu } from '../ContextMenu';
 import FormatQuoteRoundedIcon from '@mui/icons-material/FormatQuoteRounded';
 import { ReticulumRoleBadge } from './ReticulumRoleBadge';
 import { createReticulumImageRequestGate } from './reticulumImageRequestGate';
+import {
+  copyChatImageToClipboard,
+  noteClipboardCopy,
+} from './chatImageClipboard';
+import { executeEvent } from '../../utils/events';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
 
@@ -421,7 +427,7 @@ export const MessageItemComponent = ({
   const [nowMs, setNowMs] = useState(Date.now());
   const [expiryClockMs, setExpiryClockMs] = useState(Date.now());
   const [reticulumMessageMenuPosition, setReticulumMessageMenuPosition] =
-    useState<{ mouseX: number; mouseY: number } | null>(null);
+    useState<{ mouseX: number; mouseY: number; onImage: boolean } | null>(null);
   const signedGroupWelcomeSystem =
     message?.qchatSystem?.type === 'group-welcome'
       ? message.qchatSystem
@@ -911,30 +917,44 @@ export const MessageItemComponent = ({
     setReticulumImageDownloadIssue(null);
     setResourceReloadNonce((value) => value + 1);
   }, [reticulumImageRequestKey]);
+  // A resource image's URL is asked for again before it is read, as the one
+  // the message shows may no longer be served. When none comes back, the
+  // image is loaded again and nothing is read. When an edit removed or
+  // replaced the picture meanwhile, the answer is for a picture the message
+  // no longer has, so it is neither shown nor read.
+  const getFreshReticulumImageSrc = useCallback(async (): Promise<
+    string | null
+  > => {
+    let imageSrc = displayImageUrl;
+    if (
+      imageResourceId &&
+      localResourceImageUrl?.startsWith('qortal-reticulum-resource:')
+    ) {
+      const refreshed = await window.reticulumResources
+        ?.getUrl?.(imageResourceId)
+        .catch(() => null);
+      if (imageResourceManifestRef.current?.fileHash !== imageResourceId) {
+        return null;
+      }
+      if (!refreshed?.success || !refreshed.url) {
+        setLocalResourceImageUrl(null);
+        setResourceReloadNonce((value) => value + 1);
+        return null;
+      }
+      imageSrc = refreshed.url;
+      setLocalResourceImageUrl(refreshed.url);
+    }
+    return imageSrc || null;
+  }, [displayImageUrl, imageResourceId, localResourceImageUrl]);
   const openReticulumImageViewer = useCallback(
     async (containerElement: HTMLElement | null) => {
-      let viewerSrc = displayImageUrl;
-      if (
-        imageResourceId &&
-        localResourceImageUrl?.startsWith('qortal-reticulum-resource:')
-      ) {
-        const refreshed = await window.reticulumResources
-          ?.getUrl?.(imageResourceId)
-          .catch(() => null);
-        if (!refreshed?.success || !refreshed.url) {
-          setLocalResourceImageUrl(null);
-          setResourceReloadNonce((value) => value + 1);
-          return;
-        }
-        viewerSrc = refreshed.url;
-        setLocalResourceImageUrl(refreshed.url);
-      }
+      const viewerSrc = await getFreshReticulumImageSrc();
       if (!viewerSrc) return;
       setReticulumImageViewerContainer(containerElement);
       setReticulumImageViewerSrc(viewerSrc);
       setIsReticulumImageViewerOpen(true);
     },
-    [displayImageUrl, imageResourceId, localResourceImageUrl]
+    [getFreshReticulumImageSrc]
   );
   const [fileResourceStatus, setFileResourceStatus] = useState<
     'idle' | 'downloading' | 'ready' | 'saving' | 'error'
@@ -2009,8 +2029,31 @@ export const MessageItemComponent = ({
       .replace(/&nbsp;/g, ' ')
       .trim();
     if (!text || !navigator.clipboard?.writeText) return;
+    noteClipboardCopy();
     await navigator.clipboard.writeText(text);
   }, [message]);
+  const copyReticulumImage = useCallback(async () => {
+    let copied = false;
+    try {
+      // False when another copy was made meanwhile: that one stays on the
+      // clipboard, and no note is shown.
+      if (!(await copyChatImageToClipboard(getFreshReticulumImageSrc, t))) {
+        return;
+      }
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    executeEvent('openGlobalSnackBar', {
+      message: t(
+        copied
+          ? 'reticulum:image_viewer.copied'
+          : 'reticulum:image_viewer.copy_failed',
+        { postProcess: 'capitalizeFirstChar' }
+      ),
+      type: copied ? 'success' : 'error',
+    });
+  }, [getFreshReticulumImageSrc, t]);
   const [isOwnReticulumMessageHovered, setIsOwnReticulumMessageHovered] =
     useState(false);
 
@@ -2219,9 +2262,13 @@ export const MessageItemComponent = ({
               ? (event) => {
                   event.preventDefault();
                   event.stopPropagation();
+                  const target = event.target as Element | null;
                   setReticulumMessageMenuPosition({
                     mouseX: event.clientX + 2,
                     mouseY: event.clientY - 6,
+                    onImage: Boolean(
+                      target?.closest?.('[data-reticulum-message-image]')
+                    ),
                   });
                 }
               : undefined
@@ -2812,7 +2859,6 @@ export const MessageItemComponent = ({
                   marginLeft: '2px',
                   height:
                     !reticulumChatEnabled && isRepliedToMe ? '72px' : undefined,
-                  maxHeight: reticulumChatEnabled ? '92px' : '72px',
                   minHeight: reticulumChatEnabled ? '72px' : undefined,
                   minWidth: reticulumChatEnabled ? 'min(540px, 100%)' : 0,
                   maxWidth: '100%',
@@ -2989,7 +3035,6 @@ export const MessageItemComponent = ({
                     marginBottom: '6px',
                     marginLeft: '2px',
                     height: isRepliedToMe ? '72px' : undefined,
-                    maxHeight: '72px',
                     minWidth: 0,
                     overflow: 'hidden',
                     padding: '4px 0 4px 10px',
@@ -3307,6 +3352,7 @@ export const MessageItemComponent = ({
                 >
                   <Box
                     component="img"
+                    data-reticulum-message-image="true"
                     src={displayImageUrl}
                     alt={reticulumImageFileName}
                     loading="lazy"
@@ -4514,6 +4560,23 @@ export const MessageItemComponent = ({
             width: '100%',
           }}
         >
+          {reticulumMessageMenuPosition?.onImage && canOpenReticulumImage && (
+            <MenuItem
+              onClick={() => {
+                setReticulumMessageMenuPosition(null);
+                void copyReticulumImage();
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: '32px' }}>
+                <ImageRoundedIcon fontSize="small" />
+              </ListItemIcon>
+              <Typography variant="inherit" sx={{ fontSize: '14px' }}>
+                {t('reticulum:image_viewer.copy', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
+              </Typography>
+            </MenuItem>
+          )}
           <MenuItem
             onClick={() => {
               setReticulumMessageMenuPosition(null);
@@ -4540,6 +4603,7 @@ export const MessageItemComponent = ({
               Reply Message
             </Typography>
           </MenuItem>
+
           {isOwnReticulumEditable && (
             <MenuItem
               onClick={() => {
@@ -4761,7 +4825,6 @@ export const ReplyPreview = ({
         cursor: 'pointer',
         display: 'flex',
         marginTop: '8px',
-        maxHeight: '72px',
         overflow: 'hidden',
         width: '100%',
       }}

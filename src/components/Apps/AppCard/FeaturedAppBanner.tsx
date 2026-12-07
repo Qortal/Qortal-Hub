@@ -37,6 +37,7 @@ import {
 import { AppIconTile, DetailsButton, OpenAppButton } from './libraryCardParts';
 import { LibraryRatingSummary } from './LibraryRatingSummary';
 import { inLauncherTab, useLauncherTabId } from '../launcherTabs';
+import { isAppOnNode } from '../appNodeStatus';
 
 /** A mouse drag shorter than this is still a click. */
 const DRAG_THRESHOLD_PX = 6;
@@ -75,10 +76,13 @@ function featuredAppsAreEqual(
   const b = next.featuredApps;
   if (!a || !b || a.length !== b.length) return false;
   const keyOf = next.getKey;
+  // The same cards, each with the same button (Open or Download).
   return a.every((app: any, i: number) =>
     keyOf
       ? keyOf(b[i]) === keyOf(app)
-      : b[i]?.name === app?.name && b[i]?.service === app?.service
+      : b[i]?.name === app?.name &&
+        b[i]?.service === app?.service &&
+        isAppOnNode(b[i]) === isAppOnNode(app)
   );
 }
 
@@ -186,7 +190,7 @@ const FeaturedCard = ({
         <OpenAppButton
           describedBy={titleId}
           fullWidth
-          installed={app?.status?.status === 'READY'}
+          installed={isAppOnNode(app)}
           onClick={(event) => onOpen(app, event)}
         />
       )}

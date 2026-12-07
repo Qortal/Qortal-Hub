@@ -14,7 +14,9 @@ import {
 // publish. Same factories as the other get.ts tests (see ./common.ts), with
 // the real Base58 and SHA-256 for the address checks, and an i18n stub that
 // keeps the parameters so the dialog text can be checked. The tests of names
-// with invisible characters use the real resolveRecipient from background.ts.
+// with invisible characters use the real resolveRecipient from background.ts,
+// and those of the balances use its real getBalanceInfo and
+// getAssetBalanceInfo.
 
 // src/test/setup.ts stubs asmcrypto out.
 vi.mock('asmcrypto.js/asmcrypto.all.js', async (importOriginal) =>
@@ -105,6 +107,7 @@ vi.mock('../../chatComputePow.worker.js?worker', () => ({
   },
 }));
 
+import { SecureStoragePlugin } from '@evva/capacitor-secure-storage-plugin';
 import enAuth from '../../i18n/locales/en/auth.json';
 import enCore from '../../i18n/locales/en/core.json';
 import enQuestion from '../../i18n/locales/en/question.json';
@@ -112,6 +115,7 @@ import { capitalizeFirstChar } from '../../i18n/processors';
 import Base58Untyped from '../../encryption/Base58';
 import publicKeyToAddressUntyped from '../../utils/generateWallet/publicKeyToAddress';
 import {
+  deployAt,
   multiPaymentWithPrivateData,
   payAppFeeAfterPublish,
   publishMultipleQDNResources,
@@ -119,7 +123,7 @@ import {
   sendCoin,
   transferAssetRequest,
 } from '../get';
-import { isRunningGateway } from '../qortal-requests';
+import { hasSessionPermission, isRunningGateway } from '../qortal-requests';
 import { sendLocalForeignCoin } from '../foreign-coin-send';
 import {
   createEndpoint,
@@ -147,6 +151,7 @@ import {
   checkValueTransferFee,
   parseDecimalAmount,
 } from '../../transactions/paymentSafety';
+import { serializeQortalRequestError } from '../qortal-request-errors';
 
 const Base58 = Base58Untyped as any;
 const publicKeyToAddress = publicKeyToAddressUntyped as any;
@@ -168,11 +173,17 @@ const OPENED_APP = { name: 'Opened-App', service: 'APP', tabId: 4 };
 type Background = typeof import('../../background/background');
 /** The real resolveRecipient; the module mock above stands in for it. */
 let realResolveRecipient: Background['resolveRecipient'];
+/** The real balance reads, for the tests that run them against a node. */
+let realGetBalanceInfo: Background['getBalanceInfo'];
+let realGetAssetBalanceInfo: Background['getAssetBalanceInfo'];
 
 beforeAll(async () => {
-  realResolveRecipient = (
-    await vi.importActual<Background>('../../background/background')
-  ).resolveRecipient;
+  const background = await vi.importActual<Background>(
+    '../../background/background'
+  );
+  realResolveRecipient = background.resolveRecipient;
+  realGetBalanceInfo = background.getBalanceInfo;
+  realGetAssetBalanceInfo = background.getAssetBalanceInfo;
 });
 
 /** Answers every approval request and records what it showed. */
@@ -230,6 +241,107 @@ function stubNodeWithNamesOf(owner: string) {
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
+
+/** Stores Account-S's wallet, which the real balance reads look up. */
+function storeWallet() {
+  const storage = vi.mocked(SecureStoragePlugin.get);
+  const emptyStorage = storage.getMockImplementation();
+  storage.mockImplementation(async ({ key }) => ({
+    value:
+      key === 'walletInfo' ? btoa(JSON.stringify({ address0: ACCOUNT_S })) : '',
+  }));
+  onTestFinished(() => {
+    if (emptyStorage) storage.mockImplementation(emptyStorage);
+  });
+}
+
+/**
+ * A node that answers `body` to /assets/balances, read by the real
+ * getAssetBalanceInfo for the signed-in account.
+ */
+function stubAssetBalances(body: unknown) {
+  vi.mocked(getAssetBalanceInfo).mockImplementation(realGetAssetBalanceInfo);
+  storeWallet();
+  const fetchMock = vi.fn(async (url: string) => {
+    if (!String(url).includes('/assets/balances?')) {
+      throw new Error(`unexpected request ${url}`);
+    }
+    const json = async () => body;
+    const text = async () => JSON.stringify(body);
+    return { ok: true, status: 200, json, text, clone: () => ({ json, text }) };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+/** One row of /assets/balances, as Core writes it: a balance in decimal text. */
+const assetBalanceRow = (balance: unknown) => ({
+  address: ACCOUNT_S,
+  assetId: 5,
+  balance,
+  assetName: 'TESTASSET',
+});
+
+/** Answers of /assets/balances that hold no balance Hub can read. */
+const unreadableAssetBalances: [string, unknown][] = [
+  ['no row, as Core answers for an asset never held', []],
+  ['a row without a balance', [assetBalanceRow(undefined)]],
+  ['null', [assetBalanceRow(null)]],
+  ['empty text', [assetBalanceRow('')]],
+  ['text that is not a number', [assetBalanceRow('abc')]],
+  ['NaN', [assetBalanceRow('NaN')]],
+  ['Infinity', [assetBalanceRow('Infinity')]],
+  ['scientific notation', [assetBalanceRow('1e12')]],
+  ['a negative balance', [assetBalanceRow('-100.00000000')]],
+  ['an error object', { error: 601, message: 'invalid asset ID' }],
+  ['null for the whole list', null],
+];
+
+/**
+ * A node that answers the signed-in account's balances, read by the real
+ * getBalanceInfo and getAssetBalanceInfo. `qortBody` is the plain text of
+ * /addresses/balance, a decimal number. /assets/balances gives the same QORT
+ * balance for asset 0 as decimal text, and `asset` for any other asset.
+ */
+function stubNodeBalances(qortBody: string, asset = '10000.00000000') {
+  vi.mocked(getBalanceInfo).mockImplementation(realGetBalanceInfo);
+  vi.mocked(getAssetBalanceInfo).mockImplementation(realGetAssetBalanceInfo);
+  storeWallet();
+  const fetchMock = vi.fn(async (url: string) => {
+    const { pathname, searchParams } = new URL(String(url), 'http://node');
+    let body: string;
+    if (pathname === `/addresses/balance/${ACCOUNT_S}`) {
+      body = qortBody;
+    } else if (
+      pathname === '/assets/balances' &&
+      searchParams.get('address') === ACCOUNT_S
+    ) {
+      const isQort = searchParams.get('assetid') === '0';
+      body = JSON.stringify([
+        isQort
+          ? { ...assetBalanceRow(qortBody), assetId: 0, assetName: 'QORT' }
+          : assetBalanceRow(asset),
+      ]);
+    } else {
+      throw new Error(`unexpected request ${url}`);
+    }
+    return { ok: true, status: 200, json: async () => JSON.parse(body) };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+}
+
+/** Bodies of /addresses/balance that hold no balance Hub can read. */
+const unreadableQortBalances: [string, string][] = [
+  ['an error object', '{"error":102,"message":"invalid address"}'],
+  ['text that is not a number', '"abc"'],
+  ['NaN', '"NaN"'],
+  ['Infinity', '"Infinity"'],
+  ['a hexadecimal number', '"0x64"'],
+  ['a list', '["100.00000000"]'],
+  ['true', 'true'],
+  ['null', 'null'],
+  ['a negative balance', '-100.00000000'],
+];
 
 const nameLookups = (fetchMock: ReturnType<typeof stubNodeWithNamesOf>) =>
   fetchMock.mock.calls
@@ -291,7 +403,8 @@ beforeEach(() => {
   vi.mocked(sendQortFee).mockResolvedValue(FEE as unknown as number);
   vi.mocked(getFee).mockResolvedValue({ timestamp: 1, fee: FEE });
   vi.mocked(getBalanceInfo).mockResolvedValue(100);
-  vi.mocked(getAssetBalanceInfo).mockResolvedValue(100);
+  // Decimal text, as Core answers /assets/balances: 10000 units.
+  vi.mocked(getAssetBalanceInfo).mockResolvedValue('10000.00000000');
   vi.mocked(getAssetInfo).mockResolvedValue({ name: 'TESTASSET' });
   vi.mocked(resolveRecipient).mockImplementation(async (value: unknown) => {
     if (value === 'Recipient B')
@@ -314,7 +427,7 @@ describe('SEND_COIN with QORT', () => {
     stubBalance(100);
     const payloads = answerPrompts({ accepted: true });
     vi.mocked(sendCoinFunc).mockResolvedValue({
-      res: { success: true, data: { signature: 'SIG' } },
+      res: { success: true, outcome: 'sent', data: { signature: 'SIG' } },
       validApi: null,
     });
 
@@ -342,7 +455,7 @@ describe('SEND_COIN with QORT', () => {
     stubBalance(100);
     const payloads = answerPrompts({ accepted: true });
     vi.mocked(sendCoinFunc).mockResolvedValue({
-      res: { success: true, data: { signature: 'SIG' } },
+      res: { success: true, outcome: 'sent', data: { signature: 'SIG' } },
       validApi: null,
     });
 
@@ -384,7 +497,7 @@ describe('SEND_COIN with QORT', () => {
     stubBalance(100);
     const payloads = answerPrompts({ accepted: true });
     vi.mocked(sendCoinFunc).mockResolvedValue({
-      res: { success: true, data: { signature: 'SIG' } },
+      res: { success: true, outcome: 'sent', data: { signature: 'SIG' } },
       validApi: null,
     });
     const amount = 0.1 + 0.2; // 0.30000000000000004
@@ -437,6 +550,60 @@ describe('SEND_COIN with QORT', () => {
     ).rejects.toThrow('question:message.error.fee_above_limit');
     expect(payloads).toHaveLength(0);
     expect(sendCoinFunc).not.toHaveBeenCalled();
+  });
+
+  // background.ts sendCoin reports `sent` only when the node's answer
+  // carries the payment's signature.
+  it("rejects with the node's reason when it refuses the payment", async () => {
+    stubBalance(100);
+    answerPrompts({ accepted: true });
+    vi.mocked(sendCoinFunc).mockResolvedValue({
+      res: {
+        success: false,
+        outcome: 'refused',
+        data: {
+          error: 312,
+          message: 'transaction invalid: insufficient balance (NO_BALANCE)',
+        },
+      },
+      validApi: null,
+    });
+    const error = await sendCoin(
+      { coin: 'QORT', amount: '1', recipient: ACCOUNT_A },
+      false,
+      OPENED_APP
+    ).catch((rejected) => rejected);
+    expect(error).toBeInstanceOf(Error);
+    expect(serializeQortalRequestError(error)).toEqual({
+      error: 'transaction invalid: insufficient balance (NO_BALANCE)',
+      message: 'transaction invalid: insufficient balance (NO_BALANCE)',
+    });
+  });
+
+  it('rejects with PAYMENT_OUTCOME_UNKNOWN when the answer does not say whether the payment went through', async () => {
+    stubBalance(100);
+    answerPrompts({ accepted: true });
+    vi.mocked(sendCoinFunc).mockResolvedValue({
+      res: {
+        success: false,
+        outcome: 'unknown',
+        data: '<html><body><h1>502 Bad Gateway</h1></body></html>',
+      },
+      validApi: null,
+    });
+    const error = await sendCoin(
+      { coin: 'QORT', amount: '1', recipient: ACCOUNT_A },
+      false,
+      OPENED_APP
+    ).catch((rejected) => rejected);
+    expect(error).toBeInstanceOf(Error);
+    // What the Q-App gets back (qortal-requests.ts serializes it).
+    expect(serializeQortalRequestError(error)).toEqual({
+      error: 'PAYMENT_OUTCOME_UNKNOWN',
+      code: 'PAYMENT_OUTCOME_UNKNOWN',
+      message: 'question:message.error.payment_outcome_unknown',
+    });
+    expect(sendCoinFunc).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a foreign coin "send max" request as it was', async () => {
@@ -502,7 +669,7 @@ describe('TRANSFER_ASSET', () => {
 
   it('transfers 100000000 units, an amount the builder signs exactly', async () => {
     const payloads = answerPrompts({ accepted: true });
-    vi.mocked(getAssetBalanceInfo).mockResolvedValue(1e10);
+    vi.mocked(getAssetBalanceInfo).mockResolvedValue('10000000000.00000000');
     vi.mocked(transferAsset).mockResolvedValue({ signature: 'SIG' });
 
     await expect(
@@ -537,6 +704,149 @@ describe('TRANSFER_ASSET', () => {
     expect(transferAsset).not.toHaveBeenCalled();
   });
 
+  // [the amount, the balance, whether it funds the amount]
+  const transferBalances: [string, string, boolean][] = [
+    ['2.5', '2.50000000', true],
+    ['2.5', '900.00000000', true],
+    ['2.5', '2.49999999', false],
+    ['2.5', '0.00000000', false],
+    ['0.00000001', '0.00000001', true],
+    ['0.00000002', '0.00000001', false],
+    // Above 2^53 of the smallest unit, where a float no longer holds each one.
+    ['100000000.1', '100000000.10000001', true],
+    ['100000000.1', '100000000.09999999', false],
+  ];
+
+  it.each(transferBalances)(
+    'reads an amount of %s against a balance of %s to the last digit',
+    async (amount, balance, funded) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubAssetBalances([assetBalanceRow(balance)]);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'SIG' });
+      const outcome = await transferAssetRequest(
+        { amount, assetId: 5, recipient: 'Recipient B' },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        funded
+          ? { signature: 'SIG' }
+          : 'question:message.error.insufficient_balance'
+      );
+      expect(payloads).toHaveLength(funded ? 1 : 0);
+      expect(transferAsset).toHaveBeenCalledTimes(funded ? 1 : 0);
+    }
+  );
+
+  it.each(unreadableAssetBalances)(
+    'is refused when the asset balance cannot be read, before asking: %s',
+    async (_label, body) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubAssetBalances(body);
+
+      await expect(
+        transferAssetRequest(
+          { amount: '2.5', assetId: 5, recipient: 'Recipient B' },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance$/);
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+    }
+  );
+
+  // Core takes the amount and the 0.01 fee of a QORT transfer from one balance.
+  // [the amount, the QORT balance, whether it funds both]
+  const qortTransferBalances: [string, string, boolean][] = [
+    ['2.5', '2.51000000', true],
+    ['2.5', '900.00000000', true],
+    ['2.5', '2.50999999', false],
+    // Each on its own is funded, both together are not.
+    ['2.5', '2.50000000', false],
+    ['2.5', '2.49999999', false],
+    ['2.5', '0.00999999', false],
+    // As floats, 0.28 * 1e8 is more than 28000000.
+    ['0.28', '0.29000000', true],
+    ['0.28', '0.28999999', false],
+    // Close to the whole QORT supply.
+    ['10587774.74', '10587774.75000000', true],
+    ['10587774.74000001', '10587774.75000000', false],
+  ];
+
+  it.each(qortTransferBalances)(
+    'reads %s QORT and its fee against a balance of %s to the last digit',
+    async (amount, balance, funded) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(balance);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'SIG' });
+      const outcome = await transferAssetRequest(
+        { amount, assetId: '0', recipient: 'Recipient B' },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        funded
+          ? { signature: 'SIG' }
+          : 'question:message.error.insufficient_balance_qort'
+      );
+      expect(payloads).toHaveLength(funded ? 1 : 0);
+      expect(transferAsset).toHaveBeenCalledTimes(funded ? 1 : 0);
+    }
+  );
+
+  // Of another asset, only the fee comes from the QORT balance.
+  // [the QORT balance, the asset balance, the refusal, if any]
+  const otherAssetBalances: [string, string, string | null][] = [
+    ['0.01000000', '2.50000000', null],
+    ['0.00999999', '2.50000000', 'insufficient_balance_qort'],
+    ['0.01000000', '2.49999999', 'insufficient_balance'],
+    // Core writes a balance this small in scientific notation.
+    ['1E-8', '2.50000000', 'insufficient_balance_qort'],
+  ];
+
+  it.each(otherAssetBalances)(
+    'checks only the fee against %s QORT, and 2.5 of another asset against %s',
+    async (qort, asset, refusal) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(qort, asset);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'SIG' });
+      const outcome = await transferAssetRequest(
+        { amount: '2.5', assetId: 5, recipient: 'Recipient B' },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        refusal ? `question:message.error.${refusal}` : { signature: 'SIG' }
+      );
+      expect(payloads).toHaveLength(refusal ? 0 : 1);
+      expect(transferAsset).toHaveBeenCalledTimes(refusal ? 0 : 1);
+    }
+  );
+
+  it.each(unreadableQortBalances)(
+    'is refused when the QORT balance cannot be read, before asking: %s',
+    async (_label, body) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(body);
+
+      await expect(
+        transferAssetRequest(
+          { amount: '2.5', assetId: 5, recipient: 'Recipient B' },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance_qort$/);
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+    }
+  );
+
   it('never shows a recipient that does not resolve', async () => {
     const payloads = answerPrompts({ accepted: true });
     vi.mocked(resolveRecipient).mockRejectedValueOnce(
@@ -551,6 +861,47 @@ describe('TRANSFER_ASSET', () => {
     ).rejects.toThrow('question:message.error.invalid_receiver');
     expect(payloads).toHaveLength(0);
     expect(transferAsset).not.toHaveBeenCalled();
+  });
+
+  it('accepts a send that spends the balance exactly, plus its fee', async () => {
+    // 0.28 + 0.01 fee against exactly 0.29 QORT. The old check scaled the
+    // balance through toFixed(0) but left `Number(amount) * 1e8` unrounded, so
+    // the sum came out one float ulp over the balance and the send was refused
+    // as insufficient.
+    stubBalance('0.29000000');
+    vi.mocked(sendQortFee).mockResolvedValue('0.01000000');
+    vi.mocked(sendCoinFunc).mockResolvedValue({
+      res: { success: true, outcome: 'sent', data: { signature: 'SIG' } },
+      validApi: null,
+    });
+    const payloads = answerPrompts({ accepted: true });
+
+    await sendCoin(
+      { coin: 'QORT', amount: '0.28', destinationAddress: ACCOUNT_C },
+      false,
+      OPENED_APP
+    );
+
+    expect(payloads).toHaveLength(1);
+    expect(sendCoinFunc).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses a send one unit past the balance', async () => {
+    // The boundary above must not have been loosened into "never refuse".
+    stubBalance('0.29000000');
+    vi.mocked(sendQortFee).mockResolvedValue('0.01000000');
+    const payloads = answerPrompts({ accepted: true });
+
+    await expect(
+      sendCoin(
+        { coin: 'QORT', amount: '0.29', destinationAddress: ACCOUNT_C },
+        false,
+        OPENED_APP
+      )
+    ).rejects.toThrow('question:message.error.insufficient_funds');
+
+    expect(payloads).toHaveLength(0);
+    expect(sendCoinFunc).not.toHaveBeenCalled();
   });
 
   it('refuses a node fee above the ceiling before asking', async () => {
@@ -569,6 +920,34 @@ describe('TRANSFER_ASSET', () => {
 });
 
 // ── MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA ───────────────────────────────────
+
+describe('DEPLOY_AT amount', () => {
+  it('parses the amount before showing it, so the box shows what the AT is funded with', async () => {
+    // The dialog renders `amount` verbatim, while DeployAtTransaction does
+    // Math.round(rAmount * 1e8). Passing the raw request value let '1e3' read as
+    // "1e3 QORT" in the box the user ticks, then fund the AT with 1000 QORT.
+    vi.mocked(getFee).mockResolvedValue({ timestamp: 1, fee: FEE });
+    const payloads = answerPrompts({ accepted: false });
+
+    await expect(
+      deployAt(
+        {
+          name: 'at',
+          description: 'd',
+          tags: 't',
+          creationBytes: 'BYTES',
+          amount: '1e3',
+          assetId: 0,
+          type: 'CODE',
+        },
+        false,
+        OPENED_APP
+      )
+    ).rejects.toThrow(/invalid_amount/i);
+
+    expect(payloads).toHaveLength(0);
+  });
+});
 
 describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
   const request = {
@@ -658,7 +1037,9 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
       parseDecimalAmount(amount);
       return { signature: 'PAY' };
     });
-    vi.mocked(getAssetBalanceInfo).mockResolvedValue(1e10);
+    // This case is about a large amount surviving the round trip, so the balance
+    // must fund it.
+    vi.mocked(getAssetBalanceInfo).mockResolvedValue('200000000.00000000');
     const large = {
       ...request,
       assetId: 5,
@@ -691,6 +1072,279 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
       })}`
     );
     expect(transferAsset).toHaveBeenCalledTimes(2);
+  });
+
+  // The request totals 3.25 units (1 + 2.25).
+  it.each(['0.00000000', '1.00000000', '3.00000000', '3.24999999'])(
+    'refuses a multi-payment an asset balance of %s cannot fund, before asking',
+    async (balance) => {
+      const payloads = answerPrompts({ accepted: true });
+      const fetchMock = stubAssetBalances([assetBalanceRow(balance)]);
+
+      await expect(
+        multiPaymentWithPrivateData(
+          { ...request, assetId: 5 },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance$/);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toContain(
+        `/assets/balances?address=${ACCOUNT_S}&assetid=5&`
+      );
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['3.25000000', '3.25000001', '900.00000000'])(
+    'sends a multi-payment an asset balance of %s funds',
+    async (balance) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubAssetBalances([assetBalanceRow(balance)]);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+
+      await expect(
+        multiPaymentWithPrivateData(
+          { ...request, assetId: 5 },
+          false,
+          OPENED_APP
+        )
+      ).resolves.toEqual(['PAY', 'PUBLISH_SIG', 'PAY', 'PUBLISH_SIG']);
+
+      expect(payloads).toHaveLength(1);
+      expect(transferAsset).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  // [the two amounts, the balance, whether it funds them]
+  const fractionalBalances: [string, string, string, boolean][] = [
+    ['0.00000001', '0.00000001', '0.00000002', true],
+    ['0.00000001', '0.00000001', '0.00000001', false],
+    // As floats, 0.1 + 0.2 is more than 0.3.
+    ['0.1', '0.2', '0.30000000', true],
+    ['0.1', '0.2', '0.29999999', false],
+    // Above 2^53 of the smallest unit, where a float no longer holds each one.
+    ['90071992', '0.54740993', '90071992.54740993', true],
+    ['90071992', '0.54740994', '90071992.54740993', false],
+    ['10000000000', '0.00000001', '10000000000.00000001', true],
+    ['10000000000', '0.00000001', '10000000000.00000000', false],
+  ];
+
+  it.each(fractionalBalances)(
+    'reads %s + %s against a balance of %s to the last digit',
+    async (first, second, balance, funded) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubAssetBalances([assetBalanceRow(balance)]);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+      const outcome = await multiPaymentWithPrivateData(
+        {
+          assetId: 5,
+          payments: [
+            { recipient: 'Recipient B', amount: first },
+            { recipient: 'Recipient D', amount: second },
+          ],
+          additionalArbitraryTxsWithoutPayment: [
+            { service: 'DOCUMENT_PRIVATE', identifier: 'all', base64: 'Qw==' },
+          ],
+        },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        funded
+          ? ['PAY', 'PAY', 'PUBLISH_SIG']
+          : 'question:message.error.insufficient_balance'
+      );
+      expect(payloads).toHaveLength(funded ? 1 : 0);
+      expect(transferAsset).toHaveBeenCalledTimes(funded ? 2 : 0);
+    }
+  );
+
+  it.each(unreadableAssetBalances)(
+    'refuses a multi-payment when the asset balance cannot be read, before asking: %s',
+    async (_label, body) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubAssetBalances(body);
+
+      await expect(
+        multiPaymentWithPrivateData(
+          { ...request, assetId: 5 },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance$/);
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+    }
+  );
+
+  // Two transfers and two publishes at 0.01 each: 3.25 + 0.04 QORT, which Core
+  // takes from one balance.
+  it.each([
+    // Funds the amounts and the fees on their own, but not together.
+    '3.25000000',
+    // Funds the amounts and the fees of the transfers only.
+    '3.27000000',
+    '3.28999999',
+    '3.24999999',
+    '0.03999999',
+  ])(
+    'refuses a QORT multi-payment a balance of %s cannot fund with its fees, before asking',
+    async (balance) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(balance);
+
+      await expect(
+        multiPaymentWithPrivateData(request, false, OPENED_APP)
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance_qort$/);
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+      expect(publishData).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['3.29000000', '3.29000001', '900.00000000'])(
+    'sends a QORT multi-payment a balance of %s funds with its fees',
+    async (balance) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(balance);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+
+      await expect(
+        multiPaymentWithPrivateData(request, false, OPENED_APP)
+      ).resolves.toEqual(['PAY', 'PUBLISH_SIG', 'PAY', 'PUBLISH_SIG']);
+
+      expect(payloads).toHaveLength(1);
+      expect(String(payloads[0].fee)).toBe('0.04');
+      expect(transferAsset).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  // [the QORT balance, whether it funds the amounts and five fees]
+  const balancesWithOneMorePublish: [string, boolean][] = [
+    ['3.30000000', true],
+    ['3.29999999', false],
+  ];
+
+  it.each(balancesWithOneMorePublish)(
+    'counts the fee of data published without a payment against %s QORT',
+    async (balance, funded) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(balance);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+      const outcome = await multiPaymentWithPrivateData(
+        {
+          ...request,
+          additionalArbitraryTxsWithoutPayment: [
+            { service: 'DOCUMENT_PRIVATE', identifier: 'all', base64: 'Qw==' },
+          ],
+        },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        funded
+          ? ['PAY', 'PUBLISH_SIG', 'PAY', 'PUBLISH_SIG', 'PUBLISH_SIG']
+          : 'question:message.error.insufficient_balance_qort'
+      );
+      expect(payloads).toHaveLength(funded ? 1 : 0);
+      expect(transferAsset).toHaveBeenCalledTimes(funded ? 2 : 0);
+    }
+  );
+
+  // Of another asset, only the four fees come from the QORT balance.
+  // [the QORT balance, the asset balance, the refusal, if any]
+  const otherAssetBalances: [string, string, string | null][] = [
+    ['0.04000000', '3.25000000', null],
+    ['0.03999999', '3.25000000', 'insufficient_balance_qort'],
+    ['0.04000000', '3.24999999', 'insufficient_balance'],
+    // Core writes a balance this small in scientific notation.
+    ['1E-8', '3.25000000', 'insufficient_balance_qort'],
+  ];
+
+  it.each(otherAssetBalances)(
+    'checks only the fees against %s QORT, and 3.25 of another asset against %s',
+    async (qort, asset, refusal) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(qort, asset);
+      vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+      const outcome = await multiPaymentWithPrivateData(
+        { ...request, assetId: 5 },
+        false,
+        OPENED_APP
+      ).catch((error: Error) => error.message);
+
+      expect(outcome).toEqual(
+        refusal
+          ? `question:message.error.${refusal}`
+          : ['PAY', 'PUBLISH_SIG', 'PAY', 'PUBLISH_SIG']
+      );
+      expect(payloads).toHaveLength(refusal ? 0 : 1);
+      expect(transferAsset).toHaveBeenCalledTimes(refusal ? 0 : 2);
+    }
+  );
+
+  it('adds six fees up to exactly 0.06 QORT, shows that and takes a balance that holds it', async () => {
+    // As floats, six times 0.01 is 0.060000000000000005.
+    const payloads = answerPrompts({ accepted: true });
+    stubNodeBalances('0.06000000', '4.25000000');
+    vi.mocked(transferAsset).mockResolvedValue({ signature: 'PAY' });
+
+    await expect(
+      multiPaymentWithPrivateData(
+        {
+          assetId: 5,
+          payments: [...request.payments, request.payments[0]],
+        },
+        false,
+        OPENED_APP
+      )
+    ).resolves.toHaveLength(6);
+
+    expect(payloads).toHaveLength(1);
+    expect(String(payloads[0].fee)).toBe('0.06');
+    expect(transferAsset).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(unreadableQortBalances)(
+    'refuses a multi-payment when the QORT balance cannot be read, before asking: %s',
+    async (_label, body) => {
+      const payloads = answerPrompts({ accepted: true });
+      stubNodeBalances(body);
+
+      await expect(
+        multiPaymentWithPrivateData(
+          { ...request, assetId: 5 },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow(/^question:message\.error\.insufficient_balance_qort$/);
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses a publish fee it cannot read before asking', async () => {
+    // What getFee gives for a node answer that isn't a number.
+    const payloads = answerPrompts({ accepted: true });
+    vi.mocked(getFee).mockImplementation(async (txType) => ({
+      timestamp: 1,
+      fee: txType === 'ARBITRARY' ? 'NaN' : FEE,
+    }));
+
+    await expect(
+      multiPaymentWithPrivateData(request, false, OPENED_APP)
+    ).rejects.toThrow(/^question:message\.error\.fee_invalid$/);
+
+    expect(payloads).toHaveLength(0);
+    expect(transferAsset).not.toHaveBeenCalled();
   });
 
   it('passes the first failure through when nothing was sent', async () => {
@@ -817,6 +1471,30 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
     );
   });
 
+  it('names an AT recipient as an invalid recipient, not a missing public key', async () => {
+    // A MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA encrypts to the recipient's public
+    // key, and an AT has none. The recipient gate accepted the AT address and the
+    // very next line threw a public-key error, so the user was told their
+    // recipient had a key problem rather than that an AT cannot receive a
+    // private payment.
+    const payloads = answerPrompts({ accepted: true });
+    const atAddress = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+    await expect(
+      multiPaymentWithPrivateData(
+        {
+          ...request,
+          payments: [{ ...request.payments[0], recipient: atAddress }],
+        },
+        false,
+        OPENED_APP
+      )
+    ).rejects.toThrow(/invalid_receiver|recipient/i);
+
+    expect(payloads).toHaveLength(0);
+    expect(transferAsset).not.toHaveBeenCalled();
+  });
+
   it('refuses an asset id it cannot read before asking', async () => {
     const payloads = answerPrompts({ accepted: true });
     await expect(
@@ -864,7 +1542,7 @@ describe('app fee after a publish', () => {
 
   it('pays with the fee the dialog showed and says nothing when it goes through', async () => {
     vi.mocked(sendCoinFunc).mockResolvedValue({
-      res: { success: true, data: {} },
+      res: { success: true, outcome: 'sent', data: {} },
       validApi: null,
     });
     await expect(payAppFeeAfterPublish(payment)).resolves.toBeUndefined();
@@ -892,7 +1570,11 @@ describe('app fee after a publish', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     onTestFinished(() => warn.mockRestore());
     vi.mocked(sendCoinFunc).mockResolvedValue({
-      res: { success: false, data: { error: 2, message: 'NO_BALANCE' } },
+      res: {
+        success: false,
+        outcome: 'refused',
+        data: { error: 2, message: 'NO_BALANCE' },
+      },
       validApi: null,
     });
     await expect(payAppFeeAfterPublish(payment)).resolves.toBeUndefined();
@@ -903,6 +1585,29 @@ describe('app fee after a publish', () => {
         message: `question:message.error.app_fee_not_sent ${JSON.stringify({
           error: 'NO_BALANCE',
         })}`,
+      })
+    );
+  });
+
+  it('tells the user to check their transactions when the answer does not say whether the fee was paid', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    vi.mocked(sendCoinFunc).mockResolvedValue({
+      res: {
+        success: false,
+        outcome: 'unknown',
+        data: '<html><body><h1>502 Bad Gateway</h1></body></html>',
+      },
+      validApi: null,
+    });
+    await expect(payAppFeeAfterPublish(payment)).resolves.toBeUndefined();
+    expect(sendCoinFunc).toHaveBeenCalledTimes(1);
+    expect(executeEvent).toHaveBeenCalledTimes(1);
+    expect(executeEvent).toHaveBeenCalledWith(
+      'openGlobalSnackBar',
+      expect.objectContaining({
+        type: 'warning',
+        message: 'question:message.error.app_fee_outcome_unknown',
       })
     );
   });
@@ -975,7 +1680,7 @@ describe('app fee after a publish', () => {
       vi.mocked(getAllUserNames).mockResolvedValue(['Publisher']);
       vi.mocked(publishData).mockResolvedValue({ signature: 'PUBLISH_SIG' });
       vi.mocked(sendCoinFunc).mockResolvedValue({
-        res: { success: true, data: {} },
+        res: { success: true, outcome: 'sent', data: {} },
         validApi: null,
       });
     });
@@ -1064,6 +1769,66 @@ describe('app fee after a publish', () => {
           publish({ appFee: '1.5', appFeeRecipient: 'Recipient B' })
         );
         expect(payloads[0].appFee).toBe('1.51');
+        expect(publishData).toHaveBeenCalledTimes(1);
+        expect(sendCoinFunc).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(publishes)(
+      '%s passes the fee it showed to publishData, so signing uses it',
+      async (_kind, publish) => {
+        // Without `feeAmount` publishData re-reads the ARBITRARY fee at signing
+        // time and the amount the user approved is discarded. `?fee=` takes
+        // atomic units, and getFee answers decimal text, so the value passed
+        // must be the atomic form of FEE ('0.01000000' -> 1000000).
+        const payloads = answerPrompts({ accepted: true });
+
+        await withFakeTimers(() => publish({}));
+
+        expect(payloads).toHaveLength(1);
+        expect(publishData).toHaveBeenCalledWith(
+          expect.objectContaining({ feeAmount: 1000000 })
+        );
+      }
+    );
+
+    it.each(publishes)(
+      '%s still shows the app fee when the tab already holds the publish grant',
+      async (_kind, publish) => {
+        // A session grant covers the publish. It does not cover the app fee,
+        // which is a separate amount of QORT leaving the wallet that the user
+        // has never been shown. Skipping the dialog on a grant meant the fee was
+        // never displayed AND `checkbox1` stayed false, so the branch that pays
+        // the app fee was skipped too: the app was silently never paid.
+        vi.mocked(hasSessionPermission).mockReturnValue(true);
+        const payloads = answerPrompts({ accepted: true, checkbox1: true });
+
+        await withFakeTimers(() =>
+          publish({ appFee: '1.50', appFeeRecipient: 'Recipient B' })
+        );
+
+        expect(payloads).toHaveLength(1);
+        expect(payloads[0].appFee).toBe('1.51');
+        expect(payloads[0].confirmCheckbox).toBe(true);
+        expect(sendCoinFunc).toHaveBeenCalledTimes(1);
+        expect(sendCoinFunc).toHaveBeenCalledWith(
+          { amount: 1.5, receiver: ACCOUNT_A, approvedFee: FEE },
+          true
+        );
+      }
+    );
+
+    it.each(publishes)(
+      '%s still skips the dialog on a grant when there is no app fee',
+      async (_kind, publish) => {
+        // The grant is still honoured for a plain publish: nothing leaves the
+        // wallet, so there is nothing new to show.
+        vi.mocked(hasSessionPermission).mockReturnValue(true);
+        const payloads = answerPrompts({ accepted: true });
+
+        await withFakeTimers(() => publish({}));
+
+        expect(payloads).toHaveLength(0);
         expect(publishData).toHaveBeenCalledTimes(1);
         expect(sendCoinFunc).not.toHaveBeenCalled();
       }
