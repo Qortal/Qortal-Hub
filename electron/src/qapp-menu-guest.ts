@@ -78,7 +78,14 @@ const AVATAR_PATH = /^\/arbitrary\/THUMBNAIL\/([^/]+)\/qortal_avatar$/;
  * that name is looked for in: the row, card or header holding both.
  */
 const NAME_HOLDERS = 4;
-/** Pictures read at most for their names (a long feed has many). */
+/**
+ * Pictures read at most for their names (a long feed has many), counted
+ * over the whole way out: each element further out reads the pictures of
+ * the one inside it again (not those in a shadow root it holds). Past it,
+ * they give no name: the search has
+ * reached a part of the page with many pictures, such as a feed or a list
+ * of people, where a match could be anyone's, and further out holds more.
+ */
 const MAX_AVATARS_READ = 500;
 /**
  * Where a person's picture goes even when none is loaded (the letter shown

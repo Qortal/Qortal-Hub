@@ -1396,6 +1396,8 @@ export class QAppContextMenus {
           )) === true
         );
       case 'lookUp': {
+        // params (with foundName and srcURL) and info are the ones this menu
+        // was built from, kept with it: the same name as the item's label.
         const lookUp = lookUpFor(params, info);
         return lookUp ? { lookUp } : false;
       }
