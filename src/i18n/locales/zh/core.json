@@ -719,6 +719,10 @@
   "close_quit_completely": "完全退出",
   "close_window_behavior": "关闭窗口时",
   "comment_other": "评论",
+  "composer": {
+    "draft": "草稿",
+    "draft_unsent": "未发送的草稿"
+  },
   "contact_other": "联系人",
   "core": {
     "block_height": "块高度",
@@ -910,6 +914,7 @@
       "decrypt_app": "无法解密私人应用程序'",
       "download_image": "无法下载图像。请单击“刷新”按钮，请稍后再试",
       "download_private_app": "无法下载私人应用",
+      "edit_message_too_long": "已编辑的消息无法拆分。此消息为 {{size}} 字节，上限为 {{maximum}} 字节。",
       "encrypt_app": "无法加密应用程序。应用未发布'",
       "fetch_app": "无法获取应用",
       "fetch_publish": "无法获取发布",
@@ -924,6 +929,8 @@
       "invalid_signature": "无效的签名",
       "invalid_theme_format": "无效的主题格式",
       "invalid_zip": "无效拉链",
+      "long_message_too_many_parts": "此消息太长，即使拆分为 {{maximum}} 条消息也无法发送。",
+      "long_message_unsplittable": "此消息的某一部分无法拆分到足以发送的大小。",
       "message_loading": "错误加载消息。",
       "message_size": "消息大小为 {{ size }} 字节，最大 {{ maximum }} 字节",
       "minting_account_add": "无法添加薄荷帐户",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "链接已复制到剪贴板。",
       "loading": "加载中...",
+      "long_message_split": "长消息：将分为 {{count}} 条消息发送。",
       "mentioned": "提及",
       "message_with_image": "此消息已经有一个图像",
       "minimal_qort_balance": "账户中至少拥有 {{ quantity }} QORT，可让您以接近即时的速度发送聊天消息。",

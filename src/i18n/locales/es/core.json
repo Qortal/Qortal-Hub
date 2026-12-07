@@ -719,6 +719,10 @@
   "close_quit_completely": "Salir completamente",
   "close_window_behavior": "Al cerrar la ventana",
   "comment_other": "comentario",
+  "composer": {
+    "draft": "borrador",
+    "draft_unsent": "borrador sin enviar"
+  },
   "contact_other": "contactos",
   "core": {
     "block_height": "altura de bloque",
@@ -910,6 +914,7 @@
       "decrypt_app": "No se puede descifrar la aplicación privada '",
       "download_image": "No se puede descargar la imagen. Vuelva a intentarlo más tarde haciendo clic en el botón Actualizar",
       "download_private_app": "No se puede descargar la aplicación privada",
+      "edit_message_too_long": "Los mensajes editados no se pueden dividir. Este tiene {{size}} bytes de un máximo de {{maximum}}.",
       "encrypt_app": "No se puede cifrar la aplicación. Aplicación no publicada '",
       "fetch_app": "Incapaz de buscar la aplicación",
       "fetch_publish": "Incapaz de buscar publicar",
@@ -924,6 +929,8 @@
       "invalid_signature": "firma no válida",
       "invalid_theme_format": "formato de tema no válido",
       "invalid_zip": "zip no válido",
+      "long_message_too_many_parts": "Este mensaje es demasiado largo para enviarlo, incluso dividido en {{maximum}} mensajes.",
+      "long_message_unsplittable": "Una parte de este mensaje no se puede dividir lo suficiente para enviarla.",
       "message_loading": "Error de carga de mensaje.",
       "message_size": "tu mensaje tiene {{ size }} bytes de un máximo de {{ maximum }} bytes",
       "minting_account_add": "No se puede agregar una cuenta de menta",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "enlace copiado al portapapeles.",
       "loading": "Cargando...",
+      "long_message_split": "Mensaje largo: se enviará en {{count}} mensajes.",
       "mentioned": "mencionado",
       "message_with_image": "Este mensaje ya tiene una imagen",
       "minimal_qort_balance": "Tener al menos {{ quantity }} QORT en tu saldo te permite enviar mensajes de chat a una velocidad casi instantánea.",

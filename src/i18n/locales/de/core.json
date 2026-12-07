@@ -719,6 +719,10 @@
   "close_quit_completely": "Vollständig beenden",
   "close_window_behavior": "Beim Schließen des Fensters",
   "comment_other": "Kommentare",
+  "composer": {
+    "draft": "Entwurf",
+    "draft_unsent": "nicht gesendeter Entwurf"
+  },
   "contact_other": "Kontakte",
   "core": {
     "block_height": "Blockhöhe",
@@ -910,6 +914,7 @@
       "decrypt_app": "Private App kann nicht entschlüsseln '",
       "download_image": "Image kann nicht heruntergeladen werden. Bitte versuchen Sie es später erneut, indem Sie auf die Schaltfläche Aktualisieren klicken",
       "download_private_app": "Private App kann nicht heruntergeladen werden",
+      "edit_message_too_long": "Bearbeitete Nachrichten können nicht aufgeteilt werden. Diese hat {{size}} Bytes bei einem Maximum von {{maximum}}.",
       "encrypt_app": "App kann nicht verschlüsseln. App nicht veröffentlicht '",
       "fetch_app": "App kann nicht abrufen",
       "fetch_publish": "Veröffentlichung kann nicht abrufen",
@@ -924,6 +929,8 @@
       "invalid_signature": "Ungültige Signatur",
       "invalid_theme_format": "Ungültiges Themenformat",
       "invalid_zip": "Ungültiges Reißverschluss",
+      "long_message_too_many_parts": "Diese Nachricht ist zu lang zum Senden, selbst aufgeteilt in {{maximum}} Nachrichten.",
+      "long_message_unsplittable": "Ein Teil dieser Nachricht lässt sich nicht klein genug aufteilen, um gesendet zu werden.",
       "message_loading": "Fehlerladelademeldung.",
       "message_size": "Ihre Nachricht hat {{ size }} Bytes, maximal erlaubt sind {{ maximum }} Bytes.",
       "minting_account_add": "Es kann kein Münzkonto hinzufügen",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "link in die zwischenablage kopiert.",
       "loading": "Laden...",
+      "long_message_split": "Lange Nachricht: Sie wird als {{count}} Nachrichten gesendet.",
       "mentioned": "erwähnt",
       "message_with_image": "Diese Nachricht hat bereits ein Bild",
       "minimal_qort_balance": "Wenn du mindestens {{ quantity }} QORT auf deinem Guthaben hast, kannst du Chatnachrichten nahezu in Echtzeit senden.",

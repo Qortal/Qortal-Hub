@@ -719,6 +719,10 @@
   "close_quit_completely": "Lopeta täysin",
   "close_window_behavior": "Kun ikkuna suljetaan",
   "comment_other": "kommentit",
+  "composer": {
+    "draft": "luonnos",
+    "draft_unsent": "lähettämätön luonnos"
+  },
   "contact_other": "yhteystiedot",
   "core": {
     "block_height": "lohkon korkeus",
@@ -910,6 +914,7 @@
       "decrypt_app": "sovelluksen salauksen purku epäonnistui",
       "download_image": "kuvan lataaminen epäonnistui. Yritä myöhemmin uudelleen Päivitä-painikkeella",
       "download_private_app": "yksityisen sovelluksen lataaminen epäonnistui",
+      "edit_message_too_long": "Muokattuja viestejä ei voi jakaa. Tämä on {{size}} tavua, enintään {{maximum}}.",
       "encrypt_app": "sovelluksen salaaminen epäonnistui",
       "fetch_app": "sovelluksen hakeminen epäonnistui",
       "fetch_publish": "julkaisun hakeminen epäonnistui",
@@ -924,6 +929,8 @@
       "invalid_signature": "virheellinen allekirjoitus",
       "invalid_theme_format": "virheellinen teeman muoto",
       "invalid_zip": "virheellinen zip-tiedosto",
+      "long_message_too_many_parts": "Tämä viesti on liian pitkä lähetettäväksi, vaikka se jaettaisiin {{maximum}} viestiin.",
+      "long_message_unsplittable": "Osaa tästä viestistä ei voi jakaa tarpeeksi pieneksi lähetettäväksi.",
       "message_loading": "viestin latausvirhe",
       "message_size": "viestisi koko on {{ size }} tavua (maksimi {{ maximum }})",
       "minting_account_add": "minttaustilin lisääminen epäonnistui",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "linkki kopioitu leikepöydälle.",
       "loading": "Ladataan...",
+      "long_message_split": "Pitkä viesti: se lähetetään {{count}} viestinä.",
       "mentioned": "mainittu",
       "message_with_image": "tässä viestissä on jo kuva",
       "minimal_qort_balance": "Vähintään {{ quantity }} QORTin saldo mahdollistaa chat-viestien lähettämisen lähes välittömästi.",

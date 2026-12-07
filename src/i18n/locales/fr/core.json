@@ -719,6 +719,10 @@
   "close_quit_completely": "Quitter complètement",
   "close_window_behavior": "Lors de la fermeture de la fenêtre",
   "comment_other": "commentaires",
+  "composer": {
+    "draft": "brouillon",
+    "draft_unsent": "brouillon non envoyé"
+  },
   "contact_other": "contacts",
   "core": {
     "block_height": "hauteur de blocage",
@@ -910,6 +914,7 @@
       "decrypt_app": "Impossible de décrypter l'application privée '",
       "download_image": "Impossible de télécharger l'image. Veuillez réessayer plus tard en cliquant sur le bouton Actualiser",
       "download_private_app": "Impossible de télécharger l'application privée",
+      "edit_message_too_long": "Les messages modifiés ne peuvent pas être divisés. Celui-ci fait {{size}} octets sur un maximum de {{maximum}}.",
       "encrypt_app": "Impossible de crypter l'application. Application non publiée '",
       "fetch_app": "Impossible de récupérer l'application",
       "fetch_publish": "Impossible de récupérer la publication",
@@ -924,6 +929,8 @@
       "invalid_signature": "signature non valide",
       "invalid_theme_format": "format de thème non valide",
       "invalid_zip": "zip non valide",
+      "long_message_too_many_parts": "Ce message est trop long pour être envoyé, même divisé en {{maximum}} messages.",
+      "long_message_unsplittable": "Une partie de ce message ne peut pas être divisée assez finement pour être envoyée.",
       "message_loading": "Message de chargement d'erreur.",
       "message_size": "votre message fait {{ size }} octets pour un maximum de {{ maximum }} octets",
       "minting_account_add": "Impossible d'ajouter un compte de pénitence",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "lien copié dans le presse-papiers.",
       "loading": "Chargement...",
+      "long_message_split": "Message long : il sera envoyé en {{count}} messages.",
       "mentioned": "mentionné",
       "message_with_image": "Ce message a déjà une image",
       "minimal_qort_balance": "Avoir au moins {{ quantity }} QORT sur votre solde vous permet d’envoyer des messages de chat à une vitesse quasi instantanée.",

@@ -719,6 +719,10 @@
   "close_quit_completely": "Sair completamente",
   "close_window_behavior": "Ao fechar a janela",
   "comment_other": "comentarios",
+  "composer": {
+    "draft": "rascunho",
+    "draft_unsent": "rascunho não enviado"
+  },
   "contact_other": "contatos",
   "core": {
     "block_height": "altura do bloco",
@@ -910,6 +914,7 @@
       "decrypt_app": "não foi possível descriptografar o aplicativo privado",
       "download_image": "não foi possível baixar a IMAGEM. Por favor, tente novamente mais tarde clicando no botão de atualizar",
       "download_private_app": "não foi possível baixar o aplicativo privado",
+      "edit_message_too_long": "Mensagens editadas não podem ser divididas. Esta tem {{size}} bytes de um máximo de {{maximum}}.",
       "encrypt_app": "não foi possível criptografar o aplicativo. Aplicativo não publicado",
       "fetch_app": "não foi possível buscar o aplicativo",
       "fetch_publish": "não foi possível buscar a publicação",
@@ -924,6 +929,8 @@
       "invalid_signature": "assinatura inválida",
       "invalid_theme_format": "formato de tema inválido",
       "invalid_zip": "arquivo ZIP inválido",
+      "long_message_too_many_parts": "Esta mensagem é longa demais para ser enviada, mesmo dividida em {{maximum}} mensagens.",
+      "long_message_unsplittable": "Uma parte desta mensagem não pode ser dividida o suficiente para ser enviada.",
       "message_loading": "erro ao carregar a mensagem.",
       "message_size": "o tamanho da sua mensagem é de {{ size }} bytes, de um máximo de {{ maximum }}",
       "minting_account_add": "não foi possível adicionar a conta de cunhagem",
@@ -980,6 +987,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "ligação copiada para a área de transferência.",
       "loading": "A carregar...",
+      "long_message_split": "Mensagem longa: será enviada em {{count}} mensagens.",
       "mentioned": "mencionado",
       "message_with_image": "esta mensagem já possui uma imagem",
       "minimal_qort_balance": "Ter pelo menos {{ quantity }} QORT no seu saldo permite enviar mensagens de chat a uma velocidade quase instantânea.",

@@ -49,6 +49,7 @@ import MarkChatUnreadIcon from '@mui/icons-material/MarkChatUnread';
 import LockIcon from '@mui/icons-material/Lock';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import { CustomButton } from '../../styles/App-styles';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import PersonOffIcon from '@mui/icons-material/PersonOff';
@@ -129,6 +130,9 @@ import {
 } from './SortGroupsSubmenu';
 import { QChatWhatsNewDialog } from './QChatWhatsNewDialog';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
+import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import { groupIdsWithDrafts } from '../../utils/chatDrafts';
+import { DraftBadge } from '../Chat/DraftBadge';
 import {
   ReticulumUnreadCountBadge,
   RETICULUM_NOTIFICATION_RED,
@@ -1308,6 +1312,12 @@ const GroupListInner = ({
   const muteSettingsCache = useAtomValue(notificationSettingsCacheAtom);
   useAtomValue(muteExpiryTickAtom);
   const railMode = Boolean(reticulumChatEnabled);
+  const draftKeys = useChatDraftKeys(myAddress);
+  // A draft in any of a group's channels marks the group.
+  const draftGroupIds = useMemo(
+    () => groupIdsWithDrafts(draftKeys),
+    [draftKeys]
+  );
   const [manualGroupOrder, setManualGroupOrder] = useState<string[]>(
     readReticulumGroupOrder
   );
@@ -1590,6 +1600,7 @@ const GroupListInner = ({
                     selectedGroupId={selectedGroup?.groupId ?? null}
                     getUserSettings={getUserSettings}
                     myAddress={myAddress}
+                    hasDraft={draftGroupIds.has(String(group.groupId))}
                     reticulumChatEnabled={reticulumChatEnabled}
                     railMode
                     desktopSideView={desktopSideView}
@@ -1952,6 +1963,7 @@ const GroupListInner = ({
               selectedGroupId={selectedGroup?.groupId ?? null}
               getUserSettings={getUserSettings}
               myAddress={myAddress}
+              hasDraft={draftGroupIds.has(String(group.groupId))}
               reticulumChatEnabled={reticulumChatEnabled}
               desktopSideView={desktopSideView}
             />
@@ -2023,6 +2035,8 @@ interface GroupItemProps {
   selectedGroupId: string | null;
   getUserSettings: () => Promise<any>;
   myAddress: string;
+  /** One of the group's chats holds an unsent draft (utils/chatDrafts). */
+  hasDraft?: boolean;
   reticulumChatEnabled?: boolean;
   railMode?: boolean;
   desktopSideView: string;
@@ -2036,6 +2050,7 @@ const GroupItem = memo(
     selectedGroupId,
     getUserSettings,
     myAddress,
+    hasDraft = false,
     reticulumChatEnabled = false,
     railMode = false,
     desktopSideView,
@@ -2202,6 +2217,11 @@ const GroupItem = memo(
       group?.groupType === 'CLOSED';
     const isOpenGroup = !isClosedGroup;
 
+    const groupName =
+      group.groupId === '0'
+        ? t('group:groups_widget.group_general')
+        : group.groupName;
+
     if (railMode) {
       // Reuse the already-translated keys rather than hardcoded English, the
       // same way GroupsWidget reads them.
@@ -2304,6 +2324,7 @@ const GroupItem = memo(
               >
                 {groupLabel}
               </Typography>
+              {hasDraft && <DraftBadge fontSize={11} />}
             </Box>
           }
           slotProps={{
@@ -2469,6 +2490,26 @@ const GroupItem = memo(
                       }}
                     />
                   )}
+
+                {hasDraft && (
+                  <EditRoundedIcon
+                    titleAccess={t('core:composer.draft_unsent', {
+                      postProcess: 'capitalizeFirstChar',
+                    })}
+                    sx={{
+                      backgroundColor: theme.palette.background.surface,
+                      borderRadius: '50%',
+                      boxSizing: 'content-box',
+                      color: 'warning.main',
+                      fontSize: 12,
+                      left: 0,
+                      padding: '2px',
+                      position: 'absolute',
+                      top: 0,
+                      zIndex: 2,
+                    }}
+                  />
+                )}
 
                 {!reticulumChatEnabled &&
                   announcement &&
@@ -2645,9 +2686,32 @@ const GroupItem = memo(
 
             <ListItemText
               primary={
-                group.groupId === '0'
-                  ? t('group:groups_widget.group_general')
-                  : group.groupName
+                hasDraft ? (
+                  <Box
+                    component="span"
+                    sx={{
+                      alignItems: 'center',
+                      display: 'flex',
+                      gap: '6px',
+                      minWidth: 0,
+                    }}
+                  >
+                    <Box
+                      component="span"
+                      sx={{
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {groupName}
+                    </Box>
+                    <DraftBadge />
+                  </Box>
+                ) : (
+                  groupName
+                )
               }
               secondary={
                 !group?.timestamp
