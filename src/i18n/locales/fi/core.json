@@ -2134,6 +2134,8 @@
   "widgets": {
     "add_to_home": "lisää etusivulle",
     "added_to_home": "{{title}} on nyt etusivulla.",
+    "link_failed": "solmusi ei vastannut, joten tämän widgetin sivua ei voi vielä näyttää.",
+    "link_loading": "haetaan tätä widgetiä…",
     "on_home": "etusivulla",
     "qdn_resource": "QDN-resurssi",
     "remove_from_home": "poista etusivulta",

@@ -2134,6 +2134,8 @@
   "widgets": {
     "add_to_home": "aggiungi alla Home",
     "added_to_home": "{{title}} ora è nella Home.",
+    "link_failed": "il tuo nodo non ha risposto, quindi la pagina di questo widget non può ancora essere mostrata.",
+    "link_loading": "ricerca di questo widget…",
     "on_home": "nella Home",
     "qdn_resource": "risorsa QDN",
     "remove_from_home": "rimuovi dalla Home",

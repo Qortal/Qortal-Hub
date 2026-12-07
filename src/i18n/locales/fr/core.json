@@ -2134,6 +2134,8 @@
   "widgets": {
     "add_to_home": "ajouter à l’accueil",
     "added_to_home": "{{title}} est maintenant sur l’accueil.",
+    "link_failed": "votre nœud n’a pas répondu, la page de ce widget ne peut donc pas encore s’afficher.",
+    "link_loading": "recherche de ce widget…",
     "on_home": "sur l’accueil",
     "qdn_resource": "ressource QDN",
     "remove_from_home": "retirer de l’accueil",

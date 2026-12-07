@@ -2134,6 +2134,8 @@
   "widgets": {
     "add_to_home": "lisa avalehele",
     "added_to_home": "{{title}} on nüüd avalehel.",
+    "link_failed": "sinu sõlm ei vastanud, seega selle vidina lehte ei saa veel näidata.",
+    "link_loading": "otsin seda vidinat…",
     "on_home": "avalehel",
     "qdn_resource": "QDN-i ressurss",
     "remove_from_home": "eemalda avalehelt",

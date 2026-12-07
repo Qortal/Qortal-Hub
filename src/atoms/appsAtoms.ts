@@ -112,13 +112,18 @@ export const availableQappsAtom = atom(
  */
 export const allQappsAtom = atom((get) => get(libraryQappsWithStatusAtom));
 
-type ShownAppPage = { service: string; name: string } | null;
+type ShownAppPage = {
+  service: string;
+  name: string;
+  /** A widget's page: its APP identifier. */
+  identifier?: string | null;
+} | null;
 
 /**
- * The Q-App or website whose page is on screen, if any. While it shows, the
- * top bar shows the page's own link (qortal://use-app-page/…). The `null as`
- * keeps it writable for TypeScript: without strictNullChecks, a plain null
- * would match atom's read-only overload.
+ * The Q-App, website or widget whose page is on screen, if any. While it
+ * shows, the top bar shows the page's own link (qortal://use-app-page/…).
+ * The `null as` keeps it writable for TypeScript: without strictNullChecks, a
+ * plain null would match atom's read-only overload.
  */
 export const shownAppPageAtom = atom<ShownAppPage>(null as ShownAppPage);
 

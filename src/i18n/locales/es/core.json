@@ -2134,6 +2134,8 @@
   "widgets": {
     "add_to_home": "agregar a Inicio",
     "added_to_home": "{{title}} ya está en Inicio.",
+    "link_failed": "tu nodo no respondió, así que la página de este widget aún no se puede mostrar.",
+    "link_loading": "buscando este widget…",
     "on_home": "en Inicio",
     "qdn_resource": "recurso de QDN",
     "remove_from_home": "quitar de Inicio",
