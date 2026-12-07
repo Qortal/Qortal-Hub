@@ -119,6 +119,9 @@ const RETICULUM_DM_ALLOWED_EXPIRY_MS = new Set([
   RETICULUM_DM_DEFAULT_EXPIRY_MS,
 ]);
 const RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES = 32;
+// How long a read receipt is remembered, counted from the newest of its channel.
+const RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+
 const RETICULUM_CHAT_VISIBLE_EVENT_SQL =
   "(expires_at IS NULL OR expires_at > CAST(strftime('%s','now') AS INTEGER) * 1000)";
 
@@ -1737,6 +1740,14 @@ export class ReticulumChatDatabase {
   private stmtGetReadAuthorCoverage: Statement;
   private stmtGetReadCoverageReceipt: Statement;
   private stmtUpsertReadAuthorCoverage: Statement;
+  private stmtGetReadReceiptTimestamp: Statement;
+  private stmtGetReadReceipt: Statement;
+  private stmtInsertReadReceipt: Statement;
+  private stmtUpsertDescribedReadReceipt: Statement;
+  private stmtDeleteReadReceiptsOfDevice: Statement;
+  private stmtPruneReadReceipts: Statement;
+  private stmtHasReadCoverageDevice: Statement;
+  private stmtInsertReadCoverageDevice: Statement;
   private stmtGetLocalAuthorCoverageUpTo: Statement;
   private stmtGetLocalAuthorCoverageAtArrival: Statement;
   private stmtUpsertWatermarkLocalReadAt: Statement;
@@ -2342,6 +2353,52 @@ export class ReticulumChatDatabase {
         covered_seq = MAX(covered_seq, excluded.covered_seq),
         updated_at = excluded.updated_at,
         signed_at = MAX(signed_at, excluded.signed_at)
+    `);
+    this.stmtGetReadReceiptTimestamp = this.db.prepare(`
+      SELECT MAX(covered_timestamp) AS covered_timestamp
+      FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+    `);
+    this.stmtGetReadReceipt = this.db.prepare(`
+      SELECT covered_timestamp
+      FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ? AND signed_at = ?
+    `);
+    this.stmtInsertReadReceipt = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO NOTHING
+    `);
+    this.stmtUpsertDescribedReadReceipt = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, '', 0)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO UPDATE SET
+        covered_timestamp = 0
+      WHERE covered_timestamp > 0
+    `);
+    this.stmtDeleteReadReceiptsOfDevice = this.db.prepare(`
+      DELETE FROM reticulum_chat_read_receipts
+      WHERE address = ? AND source_peer = ? AND covered_timestamp > 0
+    `);
+    // The plus keeps SQLite on the primary key, where signed_at bounds the range.
+    this.stmtPruneReadReceipts = this.db.prepare(`
+      DELETE FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+        AND signed_at < ? AND +covered_timestamp < ?
+    `);
+    this.stmtHasReadCoverageDevice = this.db.prepare(`
+      SELECT 1 AS found
+      FROM reticulum_chat_read_coverage_devices
+      WHERE address = ? AND source_peer = ?
+    `);
+    this.stmtInsertReadCoverageDevice = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_coverage_devices (address, source_peer)
+      VALUES (?, ?)
+      ON CONFLICT(address, source_peer) DO NOTHING
     `);
     this.stmtGetLocalAuthorCoverageUpTo = this.db.prepare(`
       SELECT author_address, author_stream_id, MAX(author_seq) AS covered_seq
@@ -11647,6 +11704,7 @@ export class ReticulumChatDatabase {
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     remoteAuthorCoverage: ReadonlyMap<string, number> = new Map(),
     arrivalBoundary?: ReticulumChatReadBoundary,
+    receiptTimestamp = 0,
     countedEventIds?: Set<string>
   ): number {
     const myMentionHash = hashReticulumChatMentionAddress(myAddress);
@@ -11688,6 +11746,7 @@ export class ReticulumChatDatabase {
       ) {
         continue;
       }
+      if (timestamp <= receiptTimestamp) continue;
       if (useArrival) {
         if (Number(row.stored_at || 0) <= arrivalBoundary!.readMoment) continue;
       } else if (timestamp <= watermark) {
@@ -11735,7 +11794,7 @@ export class ReticulumChatDatabase {
     activeSilencedAuthors: ReadonlySet<string>,
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     recentMessageEvents: readonly ReticulumChatEvent[],
-    isCoveredByRemoteAuthorRead?: (event: ReticulumChatEvent) => boolean,
+    isCoveredByRemoteRead?: (event: ReticulumChatEvent) => boolean,
     arrivalBoundary?: ReticulumChatReadBoundary,
     countedEventIds?: Set<string>
   ): number {
@@ -11783,9 +11842,9 @@ export class ReticulumChatDatabase {
       // The reply projection carries no author_seq, so the event is resolved to
       // test per-author coverage. Gated on coverage being present, which is only
       // true after a remote read, so the common path does no extra work.
-      if (isCoveredByRemoteAuthorRead) {
+      if (isCoveredByRemoteRead) {
         const resolved = this.getEvent(row.root_event_id);
-        if (resolved && isCoveredByRemoteAuthorRead(resolved)) continue;
+        if (resolved && isCoveredByRemoteRead(resolved)) continue;
       }
       replyEventIds.add(row.root_event_id);
     }
@@ -11797,7 +11856,7 @@ export class ReticulumChatDatabase {
       if (
         replyEventIds.has(event.eventId) ||
         !event.replyToEventId ||
-        (isCoveredByRemoteAuthorRead?.(event) ?? false) ||
+        (isCoveredByRemoteRead?.(event) ?? false) ||
         event.authorAddress === myAddress ||
         activeSilencedAuthors.has(event.authorAddress) ||
         event.timestamp <=
@@ -12001,6 +12060,16 @@ export class ReticulumChatDatabase {
       const coveredSeq = remoteAuthorCoverage.get(key);
       return coveredSeq !== undefined && coveredSeq >= event.authorSeq;
     };
+    // Reads of a device that sends no coverage. Unlike the scalar above, this is
+    // never the timestamp of a read that per-author rows describe, so it holds
+    // next to them and in arrival mode.
+    const receiptTimestamp = this.getReadReceiptTimestamp(
+      groupId,
+      normalizedChannelId,
+      myAddress
+    );
+    const isCoveredByRemoteRead = (event: ReticulumChatEvent): boolean =>
+      event.timestamp <= receiptTimestamp || isCoveredByRemoteAuthorRead(event);
     // A watermark ahead of the local clock can only come from another sender's
     // fast clock: the reader cannot have read a message stamped in their own
     // future. When that has happened, comparing sender timestamps is no longer
@@ -12037,7 +12106,7 @@ export class ReticulumChatDatabase {
             // would not be enough, because a remote watermark ahead of the local
             // clock switches the channel into arrival mode and the late message
             // would still read as unread.
-            if (isCoveredByRemoteAuthorRead(event)) return false;
+            if (isCoveredByRemoteRead(event)) return false;
             // Sender-time scalar, used only when this channel has no per-author
             // coverage at all. Once any coverage exists the scalar is ignored,
             // because the two coexist: the receipt still writes the scalar for
@@ -12081,7 +12150,7 @@ export class ReticulumChatDatabase {
             activeSilencedAuthors,
             ignoredThroughByAuthor,
             events,
-            isCoveredByRemoteAuthorRead,
+            isCoveredByRemoteRead,
             arrivalBoundary,
             mentionOrReplyEventIds
           )
@@ -12098,6 +12167,7 @@ export class ReticulumChatDatabase {
             ignoredThroughByAuthor,
             remoteAuthorCoverage,
             arrivalBoundary,
+            receiptTimestamp,
             mentionOrReplyEventIds
           )
         : 0;
@@ -12134,7 +12204,7 @@ export class ReticulumChatDatabase {
         // A remote read on another device cleared this mention, matched per
         // author so a fast-clocked author's read cannot cover another author's
         // later mention.
-        isCoveredByRemoteAuthorRead(event) ||
+        isCoveredByRemoteRead(event) ||
         (arrivalBoundary
           ? this.eventArrivalOrder(event) <= arrivalBoundary.readMoment
           : event.timestamp <= senderTimeBoundary) ||
@@ -12155,7 +12225,7 @@ export class ReticulumChatDatabase {
       rootEventId: string
     ) => {
       if (
-        isCoveredByRemoteAuthorRead(event) ||
+        isCoveredByRemoteRead(event) ||
         (arrivalBoundary
           ? this.eventArrivalOrder(event) <= arrivalBoundary.readMoment
           : event.timestamp <= senderTimeBoundary) ||
@@ -12257,6 +12327,7 @@ export class ReticulumChatDatabase {
       }
       for (const [rootEventId, event] of effectiveTargetEvents) {
         if (
+          !isCoveredByRemoteRead(event) &&
           mentionTargetAppliesTo(
             event,
             myAddress,
@@ -12272,6 +12343,7 @@ export class ReticulumChatDatabase {
       }
     }
     if (myAddress && !suppressUnreadState) {
+      const mentionBoundary = Math.max(senderTimeBoundary, receiptTimestamp);
       for (const [rootEventId, mentions] of this.memoryMentions.entries()) {
         for (const mention of mentions) {
           if (
@@ -12279,7 +12351,8 @@ export class ReticulumChatDatabase {
             mention.channelId === normalizedChannelId &&
             mention.mentionedAddress === myAddress &&
             mention.authorAddress !== myAddress &&
-            (arrivalBoundary ? true : mention.timestamp > senderTimeBoundary) &&
+            mention.timestamp >
+              (arrivalBoundary ? receiptTimestamp : mentionBoundary) &&
             !activeSilencedAuthors.has(mention.authorAddress) &&
             mention.timestamp >
               (ignoredThroughByAuthor.get(mention.authorAddress) ?? 0) &&
@@ -12684,6 +12757,106 @@ export class ReticulumChatDatabase {
   }
 
   /**
+   * Records a receipt that was signed here, or whose coverage has landed.
+   * Another device passing it on is not taken for a read of that device.
+   */
+  recordDescribedReadReceipt(
+    groupId: number,
+    channelId: string,
+    address: string,
+    signedAt: number
+  ): void {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const recorded = this.stmtUpsertDescribedReadReceipt.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt
+    ).changes;
+    if (recorded === 0) return;
+    this.stmtPruneReadReceipts.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt - RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS,
+      1
+    );
+  }
+
+  /** Whether a receipt was signed here, or its own coverage has landed. */
+  isReadReceiptDescribed(
+    groupId: number,
+    channelId: string,
+    address: string,
+    signedAt: number
+  ): boolean {
+    const row = this.stmtGetReadReceipt.get(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      address,
+      signedAt
+    ) as { covered_timestamp?: number } | undefined;
+    return !!row && Number(row.covered_timestamp) === 0;
+  }
+
+  /**
+   * Applies a receipt from a device that sends no coverage. Returns whether it
+   * is a read this device did not know.
+   *
+   * Not subject to `upsertDeviceReadState`: that keeps one receipt per channel,
+   * and the one it keeps need not cover what this one does.
+   */
+  applyReadReceiptWithoutCoverage(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address: string,
+    signedAt: number,
+    sourcePeer: string
+  ): boolean {
+    if (
+      !sourcePeer ||
+      this.stmtHasReadCoverageDevice.get(address, sourcePeer)
+    ) {
+      return false;
+    }
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const inserted = this.stmtInsertReadReceipt.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt,
+      sourcePeer,
+      upToTimestamp
+    ).changes;
+    if (inserted === 0) return false;
+    this.stmtPruneReadReceipts.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt - RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS,
+      upToTimestamp
+    );
+    this.invalidateChatSummaryCache(groupId, normalizedChannelId, address);
+    return true;
+  }
+
+  /** Sender time up to which a device that sends no coverage has read, or 0. */
+  getReadReceiptTimestamp(
+    groupId: number,
+    channelId: string,
+    address: string
+  ): number {
+    const row = this.stmtGetReadReceiptTimestamp.get(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      address
+    ) as { covered_timestamp?: number } | undefined;
+    const stored = Number(row?.covered_timestamp);
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  }
+
+  /**
    * Records per-author coverage for a read performed on another device.
    *
    * Monotonic per author and stream: the upsert keeps the larger seq, so a
@@ -12699,7 +12872,8 @@ export class ReticulumChatDatabase {
       coveredSeq: number;
     }>,
     address = '',
-    signedAt = 0
+    signedAt = 0,
+    sourcePeer = ''
   ): number {
     if (!Number.isInteger(groupId) || groupId <= 0) return 0;
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
@@ -12734,6 +12908,27 @@ export class ReticulumChatDatabase {
           rowSignedAt
         );
         applied += 1;
+      }
+      if (applied === 0 || rowSignedAt === 0 || !sourcePeer) return;
+      this.recordDescribedReadReceipt(
+        groupId,
+        normalizedChannelId,
+        normalizedAddress,
+        rowSignedAt
+      );
+      const firstCoverage = this.stmtInsertReadCoverageDevice.run(
+        normalizedAddress,
+        sourcePeer
+      ).changes;
+      if (firstCoverage > 0) {
+        // What this device sent before need not be a read without coverage.
+        // One that is comes back with the device that signed it.
+        this.stmtDeleteReadReceiptsOfDevice.run(normalizedAddress, sourcePeer);
+        this.invalidateChatSummaryCache(
+          undefined,
+          undefined,
+          normalizedAddress
+        );
       }
     });
     write();
@@ -12810,6 +13005,51 @@ export class ReticulumChatDatabase {
       covered_seq?: number;
     }>;
     return this.mapLocalCoverageRows(rows);
+  }
+
+  /**
+   * Everything this device knows the account to have read: its own reads, the
+   * coverage other devices sent, and the reads of devices that send none, as far
+   * as a sender time can describe those.
+   */
+  getKnownAuthorCoverage(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address = ''
+  ): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    coveredSeq: number;
+  }> {
+    const seqByAuthor = this.getReadAuthorCoverage(groupId, channelId, address);
+    const rows = this.stmtGetLocalAuthorCoverageUpTo.all(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      this.getReadReceiptTimestamp(groupId, channelId, address)
+    ) as ReadonlyArray<{
+      author_address?: string;
+      author_stream_id?: string;
+      covered_seq?: number;
+    }>;
+    for (const entry of [
+      ...this.getLocalAuthorCoverageUpTo(
+        groupId,
+        channelId,
+        upToTimestamp,
+        address
+      ),
+      ...this.mapLocalCoverageRows(rows),
+    ]) {
+      const key = `${entry.authorAddress}|${entry.authorStreamId}`;
+      if ((seqByAuthor.get(key) ?? 0) < entry.coveredSeq) {
+        seqByAuthor.set(key, entry.coveredSeq);
+      }
+    }
+    return [...seqByAuthor].map(([key, coveredSeq]) => {
+      const [authorAddress, authorStreamId] = key.split('|');
+      return { authorAddress, authorStreamId, coveredSeq };
+    });
   }
 
   /** Shared row mapping for the two local-coverage queries. */
@@ -12924,6 +13164,14 @@ export class ReticulumChatDatabase {
     const timestamp = Number(event?.timestamp);
     if (!Number.isFinite(timestamp) || timestamp <= 0) return false;
     if (timestamp <= this.getReadWatermark(groupId, channelId, address)) {
+      return true;
+    }
+    // The watermark is clamped to what is stored here, so a message that lands
+    // after the receipt covering it is above it.
+    if (
+      timestamp <=
+      this.getReadReceiptTimestamp(groupId, channelId, normalizedAddress)
+    ) {
       return true;
     }
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
@@ -14325,6 +14573,92 @@ export class ReticulumChatDatabase {
     );
   }
 
+  private initReadReceiptSchema(): void {
+    const known = this.tableColumns('reticulum_chat_read_receipts').size > 0;
+    this.db.exec(`
+      -- Devices of this account that have sent per-author coverage. Hub 3.0.x
+      -- sends none, and its receipts carry a sender timestamp only.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_coverage_devices (
+        address TEXT NOT NULL,
+        source_peer TEXT NOT NULL,
+        PRIMARY KEY (address, source_peer)
+      );
+      -- Read receipts of this account, one row each. A device that sends no
+      -- coverage also passes on the receipts of those that do, and signed_at is
+      -- what tells such a receipt from one of its own.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_receipts (
+        group_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL DEFAULT 'general',
+        address TEXT NOT NULL DEFAULT '',
+        signed_at INTEGER NOT NULL,
+        -- The device that sent it, for a receipt without coverage.
+        source_peer TEXT NOT NULL DEFAULT '',
+        -- Sender time that a receipt without coverage read up to. 0 for a
+        -- receipt signed here and for one whose coverage has landed.
+        covered_timestamp INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, channel_id, address, signed_at)
+      );
+      CREATE INDEX IF NOT EXISTS idx_rchat_read_receipts_covered
+        ON reticulum_chat_read_receipts
+          (group_id, channel_id, address, covered_timestamp);
+    `);
+    if (known) return;
+    // A Hub that ran before this table knows receipts already: those signed
+    // here and those whose coverage landed. A device that sends no coverage
+    // passes them on again after the update, and that is no read of its own.
+    // Only the newest receipt of each channel is left, and the newest of each
+    // author's coverage. The newest can also be a read of such a device, which
+    // then counts as it did before the update until that device reads again.
+    const rows = [
+      ...this.db
+        .prepare(
+          `
+          SELECT group_id, channel_id, owner_address AS address, signed_at
+          FROM rchat_device_read_state
+          WHERE scope_type = 'group'
+        `
+        )
+        .all(),
+      ...this.db
+        .prepare(
+          `
+          SELECT DISTINCT group_id, channel_id, address, signed_at
+          FROM reticulum_chat_read_author_coverage
+          WHERE signed_at > 0
+        `
+        )
+        .all(),
+    ] as Array<{
+      group_id?: number;
+      channel_id?: string | null;
+      address?: string;
+      signed_at?: number;
+    }>;
+    const insert = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, '', 0)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO NOTHING
+    `);
+    const write = this.db.transaction(() => {
+      for (const row of rows) {
+        const groupId = Number(row.group_id);
+        const address = String(row.address || '').trim();
+        const signedAt = Number(row.signed_at);
+        if (!Number.isInteger(groupId) || groupId <= 0 || !address) continue;
+        if (!Number.isSafeInteger(signedAt) || signedAt <= 0) continue;
+        insert.run(
+          groupId,
+          normalizeReticulumChatChannelId(row.channel_id),
+          address,
+          signedAt
+        );
+      }
+    });
+    write();
+  }
+
   private migrateReadWatermarkRemoteCoverageSchema(): void {
     this.ensureColumn(
       'reticulum_chat_read_watermarks',
@@ -14488,6 +14822,7 @@ export class ReticulumChatDatabase {
         name: 'read-author-coverage-receipt',
         run: () => this.migrateReadAuthorCoverageReceiptSchema(),
       },
+      { name: 'read-receipts', run: () => this.initReadReceiptSchema() },
       { name: 'message-expiry', run: () => this.migrateExpirySchema() },
       {
         name: 'dynamic-channel-expiry-policy',

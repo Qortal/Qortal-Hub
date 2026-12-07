@@ -10,6 +10,7 @@ import {
 import { executeEvent } from '../../../utils/events';
 import { saveToLocalStorage } from '../AppsNavBarDesktop';
 import { inLauncherTab, useLauncherTabId } from '../launcherTabs';
+import { isAppOnNode } from '../appNodeStatus';
 import type { LibraryView } from '../AppsLibrary/libraryView';
 import { LibraryAppRow, LibraryAppTile } from './LibraryAppItem';
 
@@ -40,7 +41,7 @@ const AppCardEnhancedInner = ({
   const theme = useTheme();
   const { t } = useTranslation(['core']);
   const launcherTabId = useLauncherTabId();
-  const isInstalled = app?.status?.status === 'READY';
+  const isInstalled = isAppOnNode(app);
 
   const pinnedKey = useMemo(
     () => `${app?.service ?? ''}${PINNED_KEY_SEP}${app?.name ?? ''}`,

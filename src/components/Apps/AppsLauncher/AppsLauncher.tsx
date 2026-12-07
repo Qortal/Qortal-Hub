@@ -24,6 +24,11 @@ import {
   type PinnedApp,
   removeBrokenPinnedApps,
 } from '../../../utils/pinnedAppsSettings';
+import {
+  findPinnedPrivateApp,
+  isPrivateAppBookmark,
+  privateAppOfBookmark,
+} from '../AppBookmarks/privateAppBookmarks';
 import { AppsLibraryContainer, AppsWidthLimiter } from '../Apps-styles';
 import type { AppsLibraryTabValue } from '../AppsLibrary';
 import { libraryMuted } from '../AppsLibrary/libraryStyles';
@@ -209,29 +214,31 @@ const AppsLauncherPage = ({
         postProcess: 'capitalizeFirstChar',
       });
       const results: SavedResult[] = [];
+      /** A pinned private app as a result: its tile, opened decrypted. */
+      const privateResult = (app: PinnedApp, label: string): SavedResult => ({
+        key: getPinnedAppKey(app),
+        label,
+        tile: (
+          <LauncherPinTile
+            app={app}
+            key={getPinnedAppKey(app)}
+            onOpened={clearQuery}
+          />
+        ),
+        // A private app is downloaded and decrypted before it opens.
+        open: () => {
+          openPrivateApp(app.privateAppProperties, false, undefined)
+            .then((opened) => {
+              if (opened) clearQuery();
+            })
+            .catch((error) => console.error(error));
+        },
+      });
       for (const app of removeBrokenPinnedApps(pinnedApps as PinnedApp[])) {
         if (!app.isPrivate) continue;
         const label = launcherPinLabel(app, privateLabel);
         if (!launcherLabelMatches(label, text)) continue;
-        results.push({
-          key: getPinnedAppKey(app),
-          label,
-          tile: (
-            <LauncherPinTile
-              app={app}
-              key={getPinnedAppKey(app)}
-              onOpened={clearQuery}
-            />
-          ),
-          // A private app is downloaded and decrypted before it opens.
-          open: () => {
-            openPrivateApp(app.privateAppProperties, false, undefined)
-              .then((opened) => {
-                if (opened) clearQuery();
-              })
-              .catch((error) => console.error(error));
-          },
-        });
+        results.push(privateResult(app, label));
       }
       for (const bookmark of bookmarks?.bookmarks ?? []) {
         const label = bookmark.name || bookmark.appName;
@@ -243,6 +250,43 @@ const AppsLauncherPage = ({
         }
         const appKey = `${bookmark.service}-${bookmark.appName}`.toLowerCase();
         if (isAppStartBookmark(bookmark) && foundKeys.has(appKey)) continue;
+        if (isPrivateAppBookmark(bookmark)) {
+          // A pinned private app is found as itself, once, also by the name
+          // its bookmark was given.
+          const pinned = findPinnedPrivateApp(
+            pinnedApps as PinnedApp[],
+            bookmark
+          );
+          if (pinned) {
+            const key = getPinnedAppKey(pinned);
+            if (!results.some((result) => result.key === key)) {
+              results.push(
+                privateResult(pinned, launcherPinLabel(pinned, privateLabel))
+              );
+            }
+            continue;
+          }
+          const app = privateAppOfBookmark(bookmark);
+          results.push({
+            key: `bookmark-${bookmark.id}`,
+            label,
+            tile: (
+              <LauncherBookmarkTile
+                bookmark={bookmark}
+                key={`bookmark-${bookmark.id}`}
+                onOpened={clearQuery}
+              />
+            ),
+            open: () => {
+              openPrivateApp(app.privateAppProperties, false, undefined)
+                .then((opened) => {
+                  if (opened) clearQuery();
+                })
+                .catch((error) => console.error(error));
+            },
+          });
+          continue;
+        }
         results.push({
           key: `bookmark-${bookmark.id}`,
           label,

@@ -384,6 +384,46 @@ describe('a bookmark folder in the bar', () => {
     );
   });
 
+  it('opens a private app in it decrypted, with its logo, not as a page', async () => {
+    openPrivateApp.mockResolvedValue(true);
+    const properties = {
+      name: 'Publisher',
+      service: 'DOCUMENT',
+      identifier: 'helper',
+      groupId: 5,
+      appName: 'Team notes',
+      logo: 'data:image/png;base64,bG9nbw==',
+    };
+    const { user } = await show({
+      folders: [folder('f1', 'Tools')],
+      bookmarks: [
+        {
+          ...bookmark('p1', 'Team notes', {
+            appName: 'Publisher',
+            folderId: 'f1',
+          }),
+          service: 'DOCUMENT',
+          identifier: 'helper',
+          privateApp: { groupId: 5 },
+        },
+      ],
+      pins: [{ isPrivate: true, privateAppProperties: properties }],
+    });
+    await waitFor(() => expect(itemNames()).toEqual(['Tools']));
+    await user.click(itemOf('Tools'));
+    const list = await screen.findByRole('menu', { name: 'Tools' });
+    const row = within(list).getByRole('menuitem', { name: /Team notes/ });
+    expect(row.querySelector('img')?.getAttribute('src')).toBe(properties.logo);
+    expect(row).toHaveTextContent('core:app_private');
+
+    await user.click(row);
+
+    await waitFor(() =>
+      expect(openPrivateApp).toHaveBeenCalledWith(properties, false, undefined)
+    );
+    expect(executeEvent).not.toHaveBeenCalledWith('addTab', expect.anything());
+  });
+
   it('says when there is nothing in it', async () => {
     const { user } = await show({ folders: [folder('f1', 'Empty')] });
     await waitFor(() => expect(itemNames()).toEqual(['Empty']));

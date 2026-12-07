@@ -40,6 +40,12 @@ reviews are kept per widget (name and identifier), see `docs/app-pages.md`.
 `WEBSITE` resources are never widgets; publish the widget page as an `APP`.
 Blocked names are left out by the node.
 
+To send people to your widget, link its page:
+`qortal://use-app-page/APP/<name>?identifier=<identifier>` (e.g.
+`qortal://use-app-page/APP/Torq?identifier=go-widget-news`). It opens the
+widget's page in the library, with **Add to Home**; a Q-App can open it with
+`OPEN_NEW_TAB`. See `docs/app-pages.md`.
+
 The Hub's own publish form does this too: pick **Widget** beside Q-App and
 Website, give it an ID (published as `go-widget-<ID>`), and it adds the tag.
 It lists the name's widgets to update one, and its (i) has the short version
