@@ -10,6 +10,8 @@
  * main checks it.
  */
 import {
+  MAX_LINK,
+  MAX_MEDIA_SRC,
   QAPP_MENU_GUEST_KEY,
   type QAppElementBox,
   type QAppElementInfo,
@@ -31,17 +33,10 @@ export const MAX_COPIED_ELEMENTS = 2_000;
 /** A picture or video frame bigger than 4K is copied smaller. */
 const MAX_FRAME_PIXELS = 3840 * 2160;
 /**
- * A picture's or video's address longer than this (a big data: one) isn't
- * handed over.
- */
-const MAX_MEDIA_SRC = 1_000_000;
-/**
  * A picture or video under the element right-clicked counts when it fills
  * at least this much of the nearest element holding both (see sameFrame).
  */
 const FRAME_SHARE = 0.5;
-/** A link longer than this isn't one. */
-const MAX_LINK = 4_096;
 /**
  * Where apps put a link on an element that isn't an <a>: Hub's own
  * data-qortal-link (Subscreen uses it), data-qortal-href (SubWire's links
