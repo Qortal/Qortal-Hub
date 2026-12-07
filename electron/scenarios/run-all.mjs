@@ -4,7 +4,8 @@
  *
  * Each scenario runs in its own process, because scenarios install process-wide
  * state (temp databases, worker pools) and one failure must not take the rest
- * with it. Exit code is 1 if any scenario failed, 0 if all passed.
+ * with it. Exit code is 1 if any scenario failed, 0 if all passed or were
+ * skipped (a scenario that needs `QCHAT_LEGACY_BUILD` when it is unset).
  *
  * Usage:
  *   node electron/scenarios/run-all.mjs
@@ -70,16 +71,17 @@ function runScenario(name) {
       resolve({ name, ok: false, summary: 'spawn failed' })
     );
     child.on('exit', (code) => {
-      // The scenario's own last line already starts with PASS/FAIL, so store it
-      // without the verdict to avoid "PASS  PASS  name: ...".
+      // The scenario's own last line already starts with PASS/FAIL/SKIP, so
+      // store it without the verdict to avoid "PASS  PASS  name: ...".
       const summaryLine = out
         .split('\n')
         .reverse()
-        .find((line) => /^\s*(PASS|FAIL)\s+\S+:/.test(line));
+        .find((line) => /^\s*(PASS|FAIL|SKIP)\s+\S+:/.test(line));
       const summary = summaryLine
-        ? summaryLine.trim().replace(/^(PASS|FAIL)\s+/, '')
+        ? summaryLine.trim().replace(/^(PASS|FAIL|SKIP)\s+/, '')
         : `exit ${code}`;
-      resolve({ name, ok: code === 0, summary });
+      const skipped = code === 0 && /^\s*SKIP\s/.test(summaryLine ?? '');
+      resolve({ name, ok: code === 0, skipped, summary });
     });
   });
 }
@@ -105,9 +107,15 @@ for (const name of selected) {
   results.push({ ...result, knownFailure });
 }
 
+function labelFor(result) {
+  if (result.skipped) return 'SKIP';
+  if (result.ok) return 'PASS';
+  return result.knownFailure ? 'KNOWN' : 'FAIL';
+}
+
 console.log('\n--- scenarios ---');
 for (const result of results) {
-  const label = result.ok ? 'PASS' : result.knownFailure ? 'KNOWN' : 'FAIL';
+  const label = labelFor(result);
   console.log(`${label.padEnd(5)} ${result.summary || result.name}`);
   if (!result.ok && result.knownFailure) {
     console.log(`      known failure: ${result.knownFailure}`);
@@ -116,11 +124,13 @@ for (const result of results) {
 
 const failed = results.filter((result) => !result.ok && !result.knownFailure);
 const known = results.filter((result) => !result.ok && result.knownFailure);
-const passed = results.length - failed.length - known.length;
+const skipped = results.filter((result) => result.skipped);
+const passed = results.length - failed.length - known.length - skipped.length;
 
 console.log(
-  `\n${passed}/${results.length} scenarios passed` +
-    (known.length ? `, ${known.length} known failure(s)` : '')
+  `\n${passed}/${results.length - skipped.length} scenarios passed` +
+    (known.length ? `, ${known.length} known failure(s)` : '') +
+    (skipped.length ? `, ${skipped.length} skipped` : '')
 );
 
 if (fatalKnownFailures && known.length > 0) {
