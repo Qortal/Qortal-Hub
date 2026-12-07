@@ -159,8 +159,11 @@ decisions. The keyboard reaches it, and screen readers read it.
   owner without one, such as Core's null account, the owner of MINTER and the
   dev group), at
   `/arbitrary/THUMBNAIL/<name>/qortal_group_avatar_<groupId>?async=true`, each
-  part encoded, as Hub shows it elsewhere. Nothing else is read for it, and the
-  picture is loaded only once the card nears the screen. Until the picture has
+  part encoded, as Hub shows it elsewhere. For a group owned by the null
+  account, the name is that of the newest copy a current admin published, as
+  in Hub's group list (see `docs/group-avatars.md`); nothing else is read for
+  any other card. Both are read, and the picture is loaded, only once the card
+  nears the screen. Until the picture has
   loaded, and for good when there is no name or the picture fails, the card
   shows the group's initial (a groups icon for a name with none): never a
   broken image. A failed picture isn't tried again while its card stays on

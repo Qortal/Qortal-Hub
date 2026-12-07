@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useResetAtom } from 'jotai/utils';
 import { clearMemberGroupsPolling } from '../subscriptions/useInitializeMySubscriptions';
+import { forgetGroupAvatarSearches } from '../components/Group/groupAvatarName';
 import {
   addressInfoControllerAtom,
   blobControllerAtom,
@@ -10,6 +11,7 @@ import {
   fullScreenAtom,
   globalDownloadsAtom,
   groupAnnouncementsAtom,
+  groupAvatarAdminNamesAtom,
   groupChatTimestampsAtom,
   groupInvitesCacheAtom,
   groupsOwnerNamesAtom,
@@ -89,6 +91,9 @@ export function useAppReset() {
     [setLastPaymentSeenTimestamp]
   );
   const resetGroupsOwnerNamesAtom = useResetAtom(groupsOwnerNamesAtom);
+  const resetGroupAvatarAdminNamesAtom = useResetAtom(
+    groupAvatarAdminNamesAtom
+  );
   const resetGroupAnnouncementsAtom = useResetAtom(groupAnnouncementsAtom);
   const resetGroupChatTimestampsAtom = useResetAtom(groupChatTimestampsAtom);
   const resetReticulumChatSummariesAtom = useResetAtom(
@@ -173,6 +178,8 @@ export function useAppReset() {
     resetGroupPropertiesAtom();
     resetLastPaymentSeenTimestampAtom();
     resetGroupsOwnerNamesAtom();
+    resetGroupAvatarAdminNamesAtom();
+    forgetGroupAvatarSearches();
     resetGroupAnnouncementsAtom();
     resetGroupChatTimestampsAtom();
     resetReticulumChatSummariesAtom();
@@ -224,6 +231,7 @@ export function useAppReset() {
     resetGroupPropertiesAtom,
     resetLastPaymentSeenTimestampAtom,
     resetGroupsOwnerNamesAtom,
+    resetGroupAvatarAdminNamesAtom,
     resetGroupAnnouncementsAtom,
     resetGroupChatTimestampsAtom,
     resetReticulumChatSummariesAtom,

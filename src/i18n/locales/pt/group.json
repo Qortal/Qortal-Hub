@@ -107,6 +107,11 @@
     "dashboard": "1. Painel de Aplicativos",
     "navigation": "2. Navegação de Aplicativos"
   },
+  "avatar_admin": {
+    "check_failed": "não foi possível verificar os administradores do grupo, por isso nada foi publicado. Tente novamente.",
+    "not_allowed": "somente os administradores de um grupo sem proprietário podem alterar o avatar dele.",
+    "note": "Este grupo não tem proprietário, então seus administradores definem o avatar dele. O Hub mostra o avatar mais recente publicado por um administrador atual."
+  },
   "block_delay": {
     "maximum": "maximo atraso de Bloco",
     "minimum": "minimo atraso de Bloco"

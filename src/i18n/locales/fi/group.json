@@ -107,6 +107,11 @@
     "dashboard": "1. Sovellusten hallintapaneeli",
     "navigation": "2. Sovellusten navigointi"
   },
+  "avatar_admin": {
+    "check_failed": "ryhmän ylläpitäjiä ei voitu tarkistaa, joten mitään ei julkaistu. Yritä uudelleen.",
+    "not_allowed": "vain omistajattoman ryhmän ylläpitäjät voivat vaihtaa sen profiilikuvan.",
+    "note": "Tällä ryhmällä ei ole omistajaa, joten sen ylläpitäjät asettavat sen profiilikuvan. Hub näyttää uusimman profiilikuvan, jonka nykyinen ylläpitäjä on julkaissut."
+  },
   "block_delay": {
     "maximum": "enimmäislohkon viive",
     "minimum": "vähimmäislohkon viive"

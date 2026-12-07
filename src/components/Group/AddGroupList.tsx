@@ -47,6 +47,7 @@ import {
   useReticulumGroupScoreSnapshot,
 } from './reticulumGroupScore';
 import { GroupScoreBadge } from './ReticulumGroupLevel';
+import { useGroupAvatarNames } from './useGroupAvatarNames';
 import {
   comparePinnedTopGroups,
   isPinnedTopGroup,
@@ -353,6 +354,20 @@ export const AddGroupList = ({
     };
   }, [avatarEligibleGroupIds, groups]);
 
+  const avatarSubjects = useMemo(
+    () =>
+      groups
+        .filter((group) => avatarEligibleGroupIds.has(String(group?.groupId)))
+        .map((group) => ({
+          groupId: group?.groupId,
+          owner: group?.owner,
+          ownerName:
+            groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName,
+        })),
+    [avatarEligibleGroupIds, groupOwnerNames, groups]
+  );
+  const avatarNames = useGroupAvatarNames(avatarSubjects);
+
   const handleChange = (event) => {
     setInputValue(event.target.value);
   };
@@ -618,11 +633,13 @@ export const AddGroupList = ({
     const pinnedGroup = isPinnedTopGroup(sortMode, group);
     const membershipUnavailable = joinedGroup || pendingGroup;
     const groupScore = groupScoreSnapshot.groups[String(group?.groupId)];
-    const ownerName =
-      groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName;
-    const showRemoteAvatar = Boolean(ownerName);
+    const avatarName =
+      avatarNames[String(group?.groupId)] ||
+      groupOwnerNames[String(group?.groupId)] ||
+      group?.ownerPrimaryName;
+    const showRemoteAvatar = Boolean(avatarName);
     const avatarUrl = showRemoteAvatar
-      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${group.groupId}?async=true`
+      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${group.groupId}?async=true`
       : undefined;
     return (
       <div key={key} style={style}>

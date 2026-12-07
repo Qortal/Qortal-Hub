@@ -25,6 +25,7 @@ import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { WrapperUserAction } from '../WrapperUserAction';
 import { getNameInfo } from './groupApi';
 import { GroupScoreBadge } from './ReticulumGroupLevel';
+import { useGroupAvatarName } from './useGroupAvatarNames';
 import {
   getCommunityLevel,
   getLegacyLevel,
@@ -154,9 +155,10 @@ export const ReticulumGroupAboutModal = () => {
     data?.groupType === 0 ||
     data?.groupType === 'OPEN';
   const groupScore = useReticulumGroupScore(groupId);
+  const avatarName = useGroupAvatarName(groupId, ownerAddress, ownerName);
   const avatarUrl =
-    ownerName && groupId
-      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
+    avatarName && groupId
+      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
       : undefined;
 
   const measureDescription = useCallback(() => {

@@ -129,6 +129,14 @@ export const muteExpiryTickAtom = atom(0);
  */
 export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
+/**
+ * For groups owned by the null account: the name whose picture is the group's
+ * avatar ('' for none), per group id, with the node and time of the answer.
+ * Filled by `useGroupAvatarNames`.
+ */
+export const groupAvatarAdminNamesAtom = atomWithReset<
+  Record<string, { name: string; base: string; at: number }>
+>({});
 export const groupsPropertiesAtom = atomWithReset({});
 export const hasSettingsChangedAtom = atomWithReset(false);
 export const isDisabledEditorEnterAtom = atomWithReset(false);

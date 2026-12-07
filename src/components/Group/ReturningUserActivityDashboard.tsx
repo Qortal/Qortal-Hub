@@ -15,8 +15,10 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { useGroupAvatarNames } from './useGroupAvatarNames';
 import { getBaseApiReact } from '../../App';
 import {
+  groupsPropertiesAtom,
   groupsOwnerNamesAtom,
   notificationSettingsCacheAtom,
   globalNotificationFormAtom,
@@ -37,6 +39,7 @@ type ActivityGroup = {
   groupId: string | number;
   groupName?: string;
   name?: string;
+  owner?: string;
   reticulumChatSummary?: {
     unreadCount?: number;
     mentionCount?: number;
@@ -252,6 +255,21 @@ export function ReturningUserActivityDashboard({
 
   useEffect(() => subscribeToReticulumGroupOrder(setManualGroupOrder), []);
 
+  const groupsProperties = useAtomValue(groupsPropertiesAtom) as Record<
+    string,
+    { owner?: string } | undefined
+  >;
+  const groupAvatarSubjects = useMemo(
+    () =>
+      (groups || []).map((group) => ({
+        groupId: group?.groupId,
+        owner: groupsProperties[String(group?.groupId)]?.owner ?? group?.owner,
+        ownerName: ownerNames[String(group?.groupId)] ?? null,
+      })),
+    [groups, groupsProperties, ownerNames]
+  );
+  const avatarNames = useGroupAvatarNames(groupAvatarSubjects);
+
   const activityGroups = useMemo(() => {
     return orderReticulumGroups(groups || [], manualGroupOrder)
       .map((group): NormalizedActivityGroup | null => {
@@ -274,10 +292,10 @@ export function ReturningUserActivityDashboard({
           group?.groupName ||
           group?.name ||
           t('group:activity_dashboard.group_fallback_name', { groupId });
-        const ownerName = ownerNames[groupId];
+        const avatarName = avatarNames[groupId];
         return {
-          avatarUrl: ownerName
-            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
+          avatarUrl: avatarName
+            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
             : undefined,
           group,
           groupId,
@@ -287,7 +305,7 @@ export function ReturningUserActivityDashboard({
         };
       })
       .filter((group): group is NormalizedActivityGroup => Boolean(group));
-  }, [groups, manualGroupOrder, ownerNames, t]);
+  }, [avatarNames, groups, manualGroupOrder, t]);
 
   const hasMore = activityGroups.length > initialVisibleCount;
   const visibleGroups = expanded

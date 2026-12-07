@@ -77,6 +77,7 @@ import {
 } from '../Group/reticulumGroupRail';
 import { QAppWidgetContainer } from './QAppWidgetContainer';
 import { homeWindowWiderThan } from '../Group/HomeDesktop/homeWindows';
+import { useGroupAvatarNames } from '../Group/useGroupAvatarNames';
 import type { WidgetDisplayMode } from './DashboardWidgetFrame';
 
 /** From this width of its Home window, three columns and side-by-side rows. */
@@ -316,11 +317,11 @@ const buildJoinRequestItems = (
   );
 
 const getGroupAvatarUrl = (
-  ownerName: string | null,
+  avatarName: string | null,
   groupId: string | number
 ) =>
-  ownerName
-    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${groupId}?async=true`
+  avatarName
+    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
     : null;
 
 const normalizeSnippet = (value: unknown, fallback: string) => {
@@ -869,7 +870,7 @@ export const GroupsWidget = ({
   >;
   const groupsProperties = useAtomValue(groupsPropertiesAtom) as Record<
     string,
-    { isOpen?: boolean } | undefined
+    { isOpen?: boolean; owner?: string } | undefined
   >;
   const groupChatTimestamps = useAtomValue(groupChatTimestampsAtom) as Record<
     string,
@@ -879,6 +880,16 @@ export const GroupsWidget = ({
     string,
     number | undefined
   >;
+  const groupAvatarSubjects = useMemo(
+    () =>
+      (memberGroups ?? []).map((group: any) => ({
+        groupId: group?.groupId,
+        owner: groupsProperties[String(group?.groupId)]?.owner ?? group?.owner,
+        ownerName: ownerNamesByGroupId?.[String(group?.groupId)] ?? null,
+      })),
+    [groupsProperties, memberGroups, ownerNamesByGroupId]
+  );
+  const avatarNamesByGroupId = useGroupAvatarNames(groupAvatarSubjects);
   const userInfo = useAtomValue(userInfoAtom);
   const [groupInvitesCache, setGroupInvitesCache] = useAtom(
     groupInvitesCacheAtom
@@ -1050,10 +1061,10 @@ export const GroupsWidget = ({
                 : 0;
           const groupName =
             group?.groupName || t('groups_widget.group_named', { id: groupId });
-          const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
+          const avatarName = avatarNamesByGroupId[groupId] ?? null;
 
           return {
-            avatarUrl: getGroupAvatarUrl(ownerName, groupId),
+            avatarUrl: getGroupAvatarUrl(avatarName, groupId),
             groupId,
             groupName,
             id: `reticulum:${groupId}`,
@@ -1115,10 +1126,10 @@ export const GroupsWidget = ({
             ((!timestampEnterData[groupId] &&
               Date.now() - timestamp < 900000) ||
               (timestampEnterData[groupId] ?? 0) < timestamp));
-        const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
+        const avatarName = avatarNamesByGroupId[groupId] ?? null;
 
         return {
-          avatarUrl: getGroupAvatarUrl(ownerName, groupId),
+          avatarUrl: getGroupAvatarUrl(avatarName, groupId),
           groupId,
           groupName,
           id: `${groupId}:${timestamp}:${group.sender ?? 'unknown'}`,
@@ -1138,12 +1149,12 @@ export const GroupsWidget = ({
       .sort(sortGroupNotificationItems)
       .slice(0, GROUP_NOTIFICATION_PREVIEW_LIMIT);
   }, [
+    avatarNamesByGroupId,
     currentAddress,
     groupChatTimestamps,
     groupsProperties,
     manualGroupOrder,
     memberGroups,
-    ownerNamesByGroupId,
     reticulumChatEnabled,
     t,
     timestampEnterData,

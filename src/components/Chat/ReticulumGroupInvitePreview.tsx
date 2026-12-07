@@ -27,6 +27,7 @@ import { memberGroupsAtom } from '../../atoms/global';
 import { getReticulumGroupMetadata } from '../Group/ReticulumGroupAbout';
 import { getNameInfo } from '../Group/groupApi';
 import { GroupScoreBadge } from '../Group/ReticulumGroupLevel';
+import { useGroupAvatarName } from '../Group/useGroupAvatarNames';
 import {
   getReticulumGroupScoreColor,
   useReticulumGroupScore,
@@ -215,8 +216,9 @@ function InviteCard({ groupId }: { groupId: string }) {
   const groupScoreColor = groupScore
     ? getReticulumGroupScoreColor(groupScore.score)
     : 'rgba(151,161,178,0.38)';
-  const avatarUrl = ownerName
-    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
+  const avatarName = useGroupAvatarName(groupId, group?.owner, ownerName);
+  const avatarUrl = avatarName
+    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
     : undefined;
 
   const updateActionState = useCallback(

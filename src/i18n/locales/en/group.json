@@ -107,6 +107,11 @@
     "dashboard": "1. Apps Dashboard",
     "navigation": "2. Apps Navigation"
   },
+  "avatar_admin": {
+    "check_failed": "couldn't check the group's admins, so nothing was published. Please try again.",
+    "not_allowed": "only admins of a group without an owner can change its avatar.",
+    "note": "This group has no owner, so its admins set its avatar. Hub shows the newest avatar a current admin published."
+  },
   "block_delay": {
     "maximum": "maximum Block delay",
     "minimum": "minimum Block delay"

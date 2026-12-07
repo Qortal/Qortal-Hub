@@ -42,6 +42,8 @@ import { HubsIcon } from '../../assets/Icons/HubsIcon';
 import { MessagingIcon } from '../../assets/Icons/MessagingIcon';
 import { ContextMenu } from '../ContextMenu';
 import { prefetchReticulumGroupAboutMetadata } from './ReticulumGroupAbout';
+import { isNullOwner } from './groupAvatarName';
+import { useGroupAvatarName } from './useGroupAvatarNames';
 import { getBaseApiReact } from '../../App';
 import { formatEmailDate } from './qmailUtils';
 import CampaignIcon from '@mui/icons-material/Campaign';
@@ -2070,6 +2072,12 @@ const GroupItem = memo(
       groupAnnouncementSelector(group?.groupId)
     );
     const groupProperty = useAtomValue(groupPropertySelector(group?.groupId));
+    const avatarOwner = groupProperty?.owner ?? group?.owner;
+    const avatarName = useGroupAvatarName(
+      group?.groupId,
+      avatarOwner,
+      ownerName
+    );
     const groupChatTimestamp = useAtomValue(
       groupChatTimestampSelector(group?.groupId)
     );
@@ -2094,11 +2102,16 @@ const GroupItem = memo(
     const createdAvatarPreview = useAtomValue(
       createdGroupAvatarPreviewSelector(String(group?.groupId))
     );
+    // A group handed to the null account shows its admins' picture: the one
+    // picked at Create no longer has the last word (groupAvatarName.ts).
+    const shownCreatedPreview = isNullOwner(avatarOwner)
+      ? null
+      : createdAvatarPreview;
     const avatarUrl = useMemo(() => {
-      if (createdAvatarPreview) return createdAvatarPreview;
-      if (!ownerName) return null;
-      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${group?.groupId}?async=true`;
-    }, [createdAvatarPreview, ownerName, group?.groupId]);
+      if (shownCreatedPreview) return shownCreatedPreview;
+      if (!avatarName) return null;
+      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${group?.groupId}?async=true`;
+    }, [shownCreatedPreview, avatarName, group?.groupId]);
     const isAvatarLoaded = Boolean(avatarUrl) && loadedAvatarUrl === avatarUrl;
 
     useEffect(() => {

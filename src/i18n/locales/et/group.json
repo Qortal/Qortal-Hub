@@ -107,6 +107,11 @@
     "dashboard": "1. Rakenduste juhtpaneel",
     "navigation": "2. Rakenduste navigeerimine"
   },
+  "avatar_admin": {
+    "check_failed": "rühma administraatoreid ei õnnestunud kontrollida, seega midagi ei avaldatud. Palun proovi uuesti.",
+    "not_allowed": "omanikuta rühma avatari saavad muuta ainult selle administraatorid.",
+    "note": "Sellel rühmal pole omanikku, seega määravad selle avatari administraatorid. Hub näitab uusimat avatari, mille praegune administraator on avaldanud."
+  },
   "block_delay": {
     "maximum": "maksimaalne ploki viivitus",
     "minimum": "minimaalne ploki viivitus"

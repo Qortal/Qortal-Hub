@@ -107,6 +107,11 @@
     "dashboard": "1. App-Dashboard",
     "navigation": "2. App-Navigation"
   },
+  "avatar_admin": {
+    "check_failed": "Die Admins der Gruppe konnten nicht geprüft werden, daher wurde nichts veröffentlicht. Bitte versuche es erneut.",
+    "not_allowed": "Nur Admins einer Gruppe ohne Eigentümer können ihren Avatar ändern.",
+    "note": "Diese Gruppe hat keinen Eigentümer, daher setzen ihre Admins den Avatar. Hub zeigt den neuesten Avatar, den ein aktueller Admin veröffentlicht hat."
+  },
   "block_delay": {
     "maximum": "Maximale Blockverzögerung",
     "minimum": "Minimale Blockverzögerung"

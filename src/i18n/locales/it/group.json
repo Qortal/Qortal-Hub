@@ -107,6 +107,11 @@
     "dashboard": "1. Dashboard delle app",
     "navigation": "2. Navigazione delle app"
   },
+  "avatar_admin": {
+    "check_failed": "non è stato possibile verificare gli amministratori del gruppo, quindi non è stato pubblicato nulla. Riprova.",
+    "not_allowed": "solo gli amministratori di un gruppo senza proprietario possono cambiarne l'avatar.",
+    "note": "Questo gruppo non ha un proprietario, quindi sono i suoi amministratori a impostarne l'avatar. Hub mostra l'avatar più recente pubblicato da un amministratore attuale."
+  },
   "block_delay": {
     "maximum": "ritardo massimo del blocco",
     "minimum": "ritardo del blocco minimo"
