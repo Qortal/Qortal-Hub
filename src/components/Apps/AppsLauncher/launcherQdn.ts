@@ -8,6 +8,7 @@ import {
   getBookmarkKey,
   normalizeBookmarkPath,
 } from '../AppBookmarks/bookmarkStorage';
+import { isPrivateAppBookmark } from '../AppBookmarks/privateAppBookmarks';
 import { folderItemKey } from './launcherItems';
 
 /**
@@ -73,13 +74,19 @@ const savedBookmarkOf = (bookmark: SavedBookmark): SavedBookmark => ({
   updatedAt: bookmark.updatedAt,
 });
 
-/** The bookmarks as they go into the settings. */
+/**
+ * The bookmarks as they go into the settings. A private app's bookmarks stay
+ * out: Hubs and GO versions that read this field would open one as a page.
+ * The app stays pinned, so they show it in the row.
+ */
 export const toSavedBookmarks = (
   data: AppBookmarksForAddress
 ): SavedBookmarks => ({
   version: SAVED_BOOKMARKS_VERSION,
   folders: data.folders.map(savedFolderOf),
-  bookmarks: data.bookmarks.map(savedBookmarkOf),
+  bookmarks: data.bookmarks
+    .filter((bookmark) => !isPrivateAppBookmark(bookmark))
+    .map(savedBookmarkOf),
 });
 
 /** Saved bookmarks as the bookmarks menu keeps them. */
