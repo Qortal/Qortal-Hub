@@ -40,6 +40,12 @@ one fee.
       }
     ]
   },
+  "privateAppLogos": {
+    "DOCUMENT|publisher|app-id": {
+      "logo": "data:image/webp;base64,UklGR…",
+      "hash": "9f2c…"
+    }
+  },
   "homeLayout": {},
   "sidePanel": {}
 }
@@ -164,6 +170,34 @@ one fee.
   it with this device's clock, as #368 does, to choose between QDN's pin list
   and its own.
 
+## Private apps' logos
+
+- A private app's logo is inside the encrypted app, so a Hub that hasn't
+  opened the app has nothing to show for its pin. The pin keeps a small copy
+  of it (`privateAppProperties.logo`: WebP, or PNG, at most 96 px on its
+  longer side) with the SHA-256 of the app's own logo (`logoHash`).
+- Opening a pinned private app from anywhere gives its pin the logo the app
+  has, when the pin has none or one with another hash: only for the account
+  that opened it, while it is signed in.
+- `privateAppLogos` carries those copies, keyed as pins are (see Keys): `logo`
+  is a data URL of at most 16,384 characters, `hash` 64 hex characters, at
+  most 100 of them. A save writes one for each private app it pins: this
+  device's, else the one QDN's copy carries as last read or saved here. A
+  logo kept from before logos were made small is made small then.
+- At sign-in and before a save, each private app pinned without a logo here
+  gets the one QDN's copy carries; after a pin list is taken in (QDN's pin
+  list has no logos), the pins get back the logos they showed. Revert does
+  the same for the private apps it pins again. A logo here stays: opening the
+  app is what changes it.
+- Logos aren't records: they have no time, a logo alone is never a change
+  to save, and a pin's logo never makes it differ from QDN's. Giving a pin a
+  logo leaves the time its pin list last changed here as it was. Logos go to
+  QDN with the next save. Clients that don't know the field save without
+  it; the logos stay on the devices that have them and go back with their
+  next save.
+- Code: `src/components/Apps/AppsLauncher/privateAppLogos.ts`, and the
+  take-in, save and Revert in `savedAppsSync.ts`.
+
 ## Hubs and GO that don't know `savedApps`
 
 - Hub 3.0.3 writes `{ sortablePinnedApps }` only, with each private app as
@@ -195,6 +229,9 @@ one fee.
   Revert goes back to and changes are measured against; whether it holds
   folders and bookmarks; what it keeps that QDN's copy has no record of, and
   the private apps it holds as `{}`; and when this device last saw QDN's copy.
+- `ext_private_app_logos_qdn:<address>`: the logos QDN's copy carries, as
+  last read or saved here, with that copy's time. A copy older than that one
+  doesn't replace them.
 - Revert puts back that copy. When no copy read or saved here held folders and
   bookmarks (Hub 3.0.3 saves the pin list alone), it puts back the pins only:
   this device's folders and bookmarks stay as they are.

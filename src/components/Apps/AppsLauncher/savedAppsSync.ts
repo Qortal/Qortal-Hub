@@ -27,6 +27,19 @@ import { type LauncherView, loadLauncherView } from './launcherItems';
 import { loadLauncherSyncMark, saveLauncherSyncMark } from './launcherQdn';
 import { applySavedLauncher, type LauncherSyncStores } from './launcherQdnSync';
 import {
+  findPrivatePin,
+  loadQdnLogos,
+  logosForSave,
+  logosOfPins,
+  makePinLogo,
+  pinLogoOf,
+  readSavedLogos,
+  saveQdnLogos,
+  type SavedLogos,
+  withPinLogo,
+  withSavedLogos,
+} from './privateAppLogos';
+import {
   changesFromOlderFields,
   deriveLauncher,
   dropExpiredItems,
@@ -227,7 +240,15 @@ export const saveSavedAppsBase = (
 export type SavedAppsStores = {
   /** The pin list in use and when it changed here, or null for another account's. */
   readPins: (address: string) => { pins: PinnedApp[]; time: number } | null;
-  writePins: (address: string, pins: PinnedApp[]) => void;
+  /**
+   * Keeps the pin list. With `keepTime` the time it changed here stays: the
+   * change (a private app's logo) isn't one to the pins.
+   */
+  writePins: (
+    address: string,
+    pins: PinnedApp[],
+    options?: { keepTime?: boolean }
+  ) => void;
   /** Whether this device keeps bookmarks at all (the desktop app does). */
   keepsBookmarks: boolean;
   /** The bookmarks, or null when they can't be read. */
@@ -743,6 +764,98 @@ export async function savedAppsForSave(
 }
 
 /**
+ * Gives each private app pinned without a logo here the one in `shown` (the
+ * logos the pins showed before a pin list was taken in), else the one QDN's
+ * copy carries, as last read or saved here. Pins stay what they are
+ * otherwise, so this is never a change to save.
+ */
+export function fillPinLogosFromQdn(
+  address: string,
+  stores: SavedAppsStores,
+  shown: SavedLogos = {}
+): void {
+  if (!stores.isCurrent(address)) return;
+  const pins = stores.readPins(address);
+  if (!pins) return;
+  const filled = withSavedLogos(pins.pins, {
+    ...(loadQdnLogos(address)?.logos ?? {}),
+    ...shown,
+  });
+  if (filled !== pins.pins) {
+    stores.writePins(address, filled, { keepTime: true });
+  }
+}
+
+/**
+ * The private apps' logos an account's settings carry: kept as QDN's when
+ * the copy is newer than the one last read here (a node that is behind may
+ * answer with an older one), then given to the pins without one.
+ */
+export function takeInPrivateAppLogos(
+  address: string,
+  found: FoundSettings,
+  stores: SavedAppsStores,
+  shown: SavedLogos = {}
+): void {
+  if (!stores.isCurrent(address)) return;
+  const known = loadQdnLogos(address);
+  if (!known || known.updated === null || found.updated > known.updated) {
+    saveQdnLogos(address, {
+      updated: found.updated,
+      logos: readSavedLogos(found.settings),
+    });
+  }
+  fillPinLogosFromQdn(address, stores, shown);
+}
+
+/**
+ * The private apps' logos a save of `apps` carries: this device's, and
+ * QDN's for a pin that has none here. A logo kept too big to save is made
+ * small, on the pin too.
+ */
+export async function privateAppLogosForSave(
+  address: string,
+  apps: SavedApps,
+  stores: SavedAppsStores,
+  makeLogo: (source: string) => Promise<string | null> = makePinLogo
+): Promise<SavedLogos> {
+  const pins = stores.readPins(address);
+  if (!pins) return {};
+  const result = await logosForSave(
+    deriveLauncher(apps).pins,
+    pins.pins,
+    makeLogo,
+    loadQdnLogos(address)?.logos ?? {}
+  );
+  if (result.pins === pins.pins) return result.logos;
+  // The pins as they are now, each still showing a logo too big to save
+  // given its small one.
+  const now = stores.readPins(address);
+  if (!now) return result.logos;
+  let next = now.pins;
+  for (const [key, logo] of Object.entries(result.logos)) {
+    const pin = findPrivatePin(now.pins, key);
+    if (pin?.privateAppProperties?.logo && !pinLogoOf(pin)) {
+      next = withPinLogo(next, key, logo);
+    }
+  }
+  if (next !== now.pins) stores.writePins(address, next, { keepTime: true });
+  return result.logos;
+}
+
+/** After a save: the logos it published are what QDN's copy carries. */
+export function markPrivateAppLogosPublished(
+  address: string,
+  logos: SavedLogos
+): void {
+  // The copy's time stays the one read before, as for saved apps.
+  saveQdnLogos(address, {
+    updated: loadQdnLogos(address)?.updated ?? null,
+    logos,
+  });
+}
+
+/**
  * After a save: what was published is what QDN holds. Its time stays the one
  * of the copy read before, so that copy, while QDN still shows it, isn't read
  * again; the saved one is read once when QDN shows it.
@@ -828,10 +941,10 @@ export const liveSavedAppsStores = (
             time: localPinnedAppsTimestamp(),
           }
         : null,
-    writePins: (address, pins) => {
+    writePins: (address, pins, options) => {
       if (getPinnedAppsAccount() !== address) return;
       store.set(sortablePinnedAppsAtom, pins as never);
-      savePinnedAppsFor(address, pins);
+      savePinnedAppsFor(address, pins, localStorage, options);
     },
     keepsBookmarks,
     readBookmarks: async (address) => {
@@ -891,9 +1004,17 @@ export const useSavedAppsSync = () => {
 
   const takeIn = useCallback(
     async (address: string, found: FoundSettings | null) => {
-      const base = await oneAtATime(() =>
-        takeInSavedApps(address, found, stores)
-      );
+      const base = await oneAtATime(async () => {
+        // A pin list taken from QDN has no logos: the pins keep theirs.
+        const shown = logosOfPins(stores.readPins(address)?.pins);
+        const taken = await takeInSavedApps(address, found, stores);
+        if (taken && found) {
+          takeInPrivateAppLogos(address, found, stores, shown);
+        } else if (taken) {
+          fillPinLogosFromQdn(address, stores, shown);
+        }
+        return taken;
+      });
       show(address, base);
       return base;
     },
@@ -901,20 +1022,37 @@ export const useSavedAppsSync = () => {
   );
 
   const forSave = useCallback(
-    (address: string) => oneAtATime(() => savedAppsForSave(address, stores)),
+    (address: string) =>
+      oneAtATime(async () => {
+        const prepared = await savedAppsForSave(address, stores);
+        if (!prepared) return null;
+        const logos = await privateAppLogosForSave(
+          address,
+          prepared.apps,
+          stores
+        );
+        return { ...prepared, logos };
+      }),
     [stores]
   );
 
   const markPublished = useCallback(
-    (address: string, apps: SavedApps) =>
+    (address: string, apps: SavedApps, logos?: SavedLogos) =>
       oneAtATime(async () => {
+        if (logos) markPrivateAppLogosPublished(address, logos);
         show(address, markSavedAppsPublished(address, apps, stores));
       }),
     [show, stores]
   );
 
   const revert = useCallback(
-    (address: string) => oneAtATime(() => revertSavedApps(address, stores)),
+    (address: string) =>
+      oneAtATime(async () => {
+        const reverted = await revertSavedApps(address, stores);
+        // A private app pinned again has the logo QDN's copy carries.
+        if (reverted === 'reverted') fillPinLogosFromQdn(address, stores);
+        return reverted;
+      }),
     [stores]
   );
 
