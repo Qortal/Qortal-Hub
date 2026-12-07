@@ -122,6 +122,19 @@ const RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES = 32;
 // How long a read receipt is remembered, counted from the newest of its channel.
 const RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
+/**
+ * `signedAt` of read coverage that goes with no receipt. A Hub sends what it
+ * knows the account has read this way when it passes on a receipt it cannot
+ * describe, or when it holds a read of a device that sends no coverage
+ * (Hub 3.0.x). Bound to a receipt, the other Hub would take it for the whole
+ * of that read.
+ *
+ * Above 0, because `verifyReticulumChatReadCoverageWire` refuses 0 or less.
+ * Below the `signedAt` of every real receipt, a time in milliseconds, so
+ * `hasAuthorCoverageFromReceipt` never takes it for a receipt's own coverage.
+ */
+export const RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT = 1;
+
 const RETICULUM_CHAT_VISIBLE_EVENT_SQL =
   "(expires_at IS NULL OR expires_at > CAST(strftime('%s','now') AS INTEGER) * 1000)";
 
@@ -12711,6 +12724,9 @@ export class ReticulumChatDatabase {
     // `>=` because a later receipt's coverage also proves this read reached us;
     // coverage is monotonic per author, so a newer set cannot be missing an
     // older one's entries.
+    // Coverage that goes with no receipt lifts `stored` no higher than
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+    // `signedAt`, so it never answers for a receipt.
     return stored >= receiptSignedAt;
   }
 
@@ -12840,6 +12856,8 @@ export class ReticulumChatDatabase {
     // The receipt these entries belong to. Stored so a later receipt can ask
     // whether ITS coverage landed instead of treating any coverage in the
     // channel as its own — see `hasAuthorCoverageFromReceipt`.
+    // Coverage that goes with no receipt has
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` instead.
     const receiptSignedAt = Math.floor(Number(signedAt));
     const rowSignedAt =
       Number.isFinite(receiptSignedAt) && receiptSignedAt > 0
@@ -12868,6 +12886,11 @@ export class ReticulumChatDatabase {
         applied += 1;
       }
       if (applied === 0 || rowSignedAt === 0 || !sourcePeer) return;
+      // For coverage that goes with no receipt, this records a row under
+      // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+      // `signedAt`. `getReadReceiptTimestamp` skips it, as its
+      // covered_timestamp is 0, and the next receipt recorded for the channel
+      // prunes it.
       this.recordDescribedReadReceipt(
         groupId,
         normalizedChannelId,
@@ -14164,7 +14187,9 @@ export class ReticulumChatDatabase {
         -- The signedAt of the receipt that produced these rows. It is what lets
         -- a receipt decide whether its OWN coverage has landed, so a read from a
         -- device that does not send coverage is no longer ignored merely because
-        -- some other receipt once did. 0 for rows written before the column.
+        -- some other receipt once did. 0 for rows written before the column,
+        -- and RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT for coverage that
+        -- came with no receipt.
         signed_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (group_id, channel_id, address, author_address, author_stream_id)
       );
