@@ -3,6 +3,12 @@ import type {
   AppBookmarkFolder,
   AppBookmarksForAddress,
 } from '../AppBookmarks/bookmarkTypes';
+import {
+  isPrivateAppBookmark,
+  privateAppBookmarkTarget,
+  privateAppKeyOfBookmark,
+  privateAppKeyOfPin,
+} from '../AppBookmarks/privateAppBookmarks';
 import type { LauncherPin } from './launcherPins';
 
 /**
@@ -13,7 +19,9 @@ import type { LauncherPin } from './launcherPins';
  * and the folders and bookmarks stay in the bookmarks store, the one the
  * bookmarks menu uses. An app dragged into a folder gets a bookmark in that
  * folder and stays pinned, so the pin list saved on QDN keeps every app. It
- * then shows in the folder instead of the row. Only where the folders and
+ * then shows in the folder instead of the row. A public app's bookmark is of
+ * its start page; a private app's is of itself, with what decrypts it
+ * (`privateAppBookmarks.ts`). Only where the folders and
  * bookmarks stand among the pinned apps, and which folders are open, is
  * remembered apart, on this device: the view.
  */
@@ -73,6 +81,15 @@ export const isAppStartBookmark = (bookmark: AppBookmark) =>
 const appKeyOfBookmark = (bookmark: AppBookmark) =>
   `${bookmark.service}-${bookmark.appName}`.toLowerCase();
 
+/**
+ * Whether a pinned app can go into a folder: a public app always; a private
+ * app when its resource and group are known, as its bookmark needs them to
+ * find and open it.
+ */
+export const canBeInFolder = (pin: LauncherPin) =>
+  !pin.app.isPrivate ||
+  !!privateAppBookmarkTarget(pin.app.privateAppProperties);
+
 const validFolderId = (bookmark: AppBookmark, folderIds: Set<string>) =>
   bookmark.folderId && folderIds.has(bookmark.folderId)
     ? bookmark.folderId
@@ -82,7 +99,8 @@ const validFolderId = (bookmark: AppBookmark, folderIds: Set<string>) =>
  * The tiles in order.
  *
  * - A pinned app whose start page is bookmarked in a folder shows there, not
- *   in the row. Bookmarked outside a folder, only the pinned app shows.
+ *   in the row. Bookmarked outside a folder, only the pinned app shows. A
+ *   private app's bookmark of itself counts as its start page.
  * - The pinned apps keep the order of the pin list. Folders and bookmarks
  *   stay after the pinned app they were last placed behind; new ones come
  *   last.
@@ -99,17 +117,26 @@ export function buildLauncherItems(
   const folderIds = new Set(folders.map((folder) => folder.id));
 
   const publicPins = new Map<string, LauncherPin>();
+  const privatePins = new Map<string, LauncherPin>();
   for (const pin of pins) {
-    if (!pin.app.isPrivate) publicPins.set(pin.key.toLowerCase(), pin);
+    if (pin.app.isPrivate) privatePins.set(privateAppKeyOfPin(pin.app), pin);
+    else publicPins.set(pin.key.toLowerCase(), pin);
   }
+  /** The pinned app a bookmark stands for, if any. */
+  const pinOf = (bookmark: AppBookmark) => {
+    if (isPrivateAppBookmark(bookmark)) {
+      return privatePins.get(privateAppKeyOfBookmark(bookmark)) ?? null;
+    }
+    return isAppStartBookmark(bookmark)
+      ? (publicPins.get(appKeyOfBookmark(bookmark)) ?? null)
+      : null;
+  };
 
   const childrenOf = new Map<string, LauncherBookmarkItem[]>();
   const rowBookmarks: LauncherBookmarkItem[] = [];
   const pinsInFolders = new Set<string>();
   for (const bookmark of bookmarks) {
-    const pin = isAppStartBookmark(bookmark)
-      ? (publicPins.get(appKeyOfBookmark(bookmark)) ?? null)
-      : null;
+    const pin = pinOf(bookmark);
     const item: LauncherBookmarkItem = {
       type: 'bookmark',
       key: bookmarkItemKey(bookmark.id),
@@ -187,8 +214,12 @@ export type LauncherChangeContext = {
   view: LauncherView | null | undefined;
   /** The folder to make when one tile is dropped onto another. */
   newFolder: { id: string; name: string };
-  /** A bookmark of a pinned app's start page, for an app that enters a folder. */
-  makeBookmark: (pin: LauncherPin) => AppBookmark;
+  /**
+   * The bookmark of a pinned app, for an app that enters a folder: of a
+   * public app's start page, or of a private app itself. Null when none can
+   * be made.
+   */
+  makeBookmark: (pin: LauncherPin) => AppBookmark | null;
   now: number;
 };
 
@@ -312,31 +343,39 @@ const folderById = (tree: Tree, folderId: string) =>
   );
 
 /**
- * A tile as it goes into a folder. A pinned app goes in as a bookmark of its
- * start page; a private app cannot be bookmarked, so it stays in the row.
+ * A tile as it goes into a folder. A pinned app goes in as its bookmark: of
+ * its start page, or of a private app itself. A private app whose bookmark
+ * could not find it again stays in the row.
  */
 const forFolder = (
   item: Leaf,
   context: LauncherChangeContext
 ): LauncherBookmarkItem | null => {
   if (item.type === 'bookmark') return item;
-  if (item.pin.app.isPrivate) return null;
+  const { pin } = item;
+  if (!canBeInFolder(pin)) return null;
   const folderIds = new Set(
     (context.data?.folders ?? []).map((folder) => folder.id)
   );
-  // The app's start page may be bookmarked already, outside a folder.
+  const isOfPin = pin.app.isPrivate
+    ? (bookmark: AppBookmark) =>
+        isPrivateAppBookmark(bookmark) &&
+        privateAppKeyOfBookmark(bookmark) === privateAppKeyOfPin(pin.app)
+    : (bookmark: AppBookmark) =>
+        !isPrivateAppBookmark(bookmark) &&
+        isAppStartBookmark(bookmark) &&
+        appKeyOfBookmark(bookmark) === pin.key.toLowerCase();
+  // The app may be bookmarked already, outside a folder.
   const existing = (context.data?.bookmarks ?? []).find(
-    (bookmark) =>
-      isAppStartBookmark(bookmark) &&
-      appKeyOfBookmark(bookmark) === item.pin.key.toLowerCase() &&
-      !validFolderId(bookmark, folderIds)
+    (bookmark) => isOfPin(bookmark) && !validFolderId(bookmark, folderIds)
   );
-  const bookmark = existing ?? context.makeBookmark(item.pin);
+  const bookmark = existing ?? context.makeBookmark(pin);
+  if (!bookmark) return null;
   return {
     type: 'bookmark',
     key: bookmarkItemKey(bookmark.id),
     bookmark,
-    pin: item.pin,
+    pin,
   };
 };
 
@@ -375,8 +414,8 @@ const finish = (
 
 /**
  * Moves the dragged tile to where it was dropped. Returns null when the drop
- * changes nothing or is not possible: a folder cannot go into a folder, and a
- * private app cannot go into one.
+ * changes nothing or is not possible: a folder cannot go into a folder, nor
+ * an app that can't be in one (`canBeInFolder`).
  */
 export function applyLauncherDrop(
   items: LauncherItem[],

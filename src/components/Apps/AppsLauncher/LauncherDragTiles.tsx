@@ -93,7 +93,7 @@ type TileButtonProps = {
 interface SortableTileProps {
   id: string;
   folderId: string | null;
-  /** A private app: it has no bookmark, so it cannot go into a folder. */
+  /** A tile that cannot be in a folder (`canBeInFolder`). */
   staysInRow?: boolean;
   mark: DropMark;
   children: (buttonProps: TileButtonProps) => ReactNode;
