@@ -6,6 +6,11 @@ import {
   type HiddenApps,
   withoutHiddenApps,
 } from '../components/Apps/AppPage/appHidden';
+import {
+  checkedAppStatusesAtom,
+  isAppOnNode,
+  withCheckedStatuses,
+} from '../components/Apps/appNodeStatus';
 
 // Types
 export type SortOption =
@@ -27,6 +32,15 @@ export const appSearchQueryAtom = atomWithReset<string>('');
 
 /** Every published Q-App and website (default resources), as listed. */
 const libraryQappsAtom = atom<any[]>([]);
+
+/**
+ * The list with Core's newer status for the apps opened since: the list's
+ * own is a copy Core saves when asked and reloads every 30 minutes
+ * (appNodeStatus.ts).
+ */
+const libraryQappsWithStatusAtom = atom((get) =>
+  withCheckedStatuses(get(libraryQappsAtom), get(checkedAppStatusesAtom))
+);
 
 /**
  * The apps their publishers hid from the library (appHidden.ts), and the
@@ -81,7 +95,7 @@ export const hideHiddenAppsAtom = atom(
  */
 export const availableQappsAtom = atom(
   (get) => {
-    const apps = get(libraryQappsAtom);
+    const apps = get(libraryQappsWithStatusAtom);
     if (!get(hideHiddenAppsAtom)) return apps;
     const { hidden, ownNames } = get(hiddenAppsAtom);
     return withoutHiddenApps(apps, hidden, ownNames);
@@ -96,15 +110,20 @@ export const availableQappsAtom = atom(
  * (an exact name typed in the top bar, a widget's app, a pin's details). The
  * lists people browse read availableQappsAtom.
  */
-export const allQappsAtom = atom((get) => get(libraryQappsAtom));
+export const allQappsAtom = atom((get) => get(libraryQappsWithStatusAtom));
 
-type ShownAppPage = { service: string; name: string } | null;
+type ShownAppPage = {
+  service: string;
+  name: string;
+  /** A widget's page: its APP identifier. */
+  identifier?: string | null;
+} | null;
 
 /**
- * The Q-App or website whose page is on screen, if any. While it shows, the
- * top bar shows the page's own link (qortal://use-app-page/…). The `null as`
- * keeps it writable for TypeScript: without strictNullChecks, a plain null
- * would match atom's read-only overload.
+ * The Q-App, website or widget whose page is on screen, if any. While it
+ * shows, the top bar shows the page's own link (qortal://use-app-page/…).
+ * The `null as` keeps it writable for TypeScript: without strictNullChecks, a
+ * plain null would match atom's read-only overload.
  */
 export const shownAppPageAtom = atom<ShownAppPage>(null as ShownAppPage);
 
@@ -170,7 +189,7 @@ export const filterAndSortApps = (
   // Filter by status
   if (status !== 'all') {
     filtered = filtered.filter((app) => {
-      const isInstalled = app?.status?.status === 'READY';
+      const isInstalled = isAppOnNode(app);
       return status === 'installed' ? isInstalled : !isInstalled;
     });
   }

@@ -241,3 +241,18 @@ describe('ReticulumChatSettingsDialog — Notifications section', () => {
     );
   });
 });
+
+describe('ReticulumChatSettingsDialog — Threads section', () => {
+  it('shows the Threads switch without a notice that Threads will be removed', () => {
+    const { store } = renderDialog();
+    fireEvent.click(screen.getByText('reticulum:settings.nav.threads'));
+
+    const threadsSwitch = screen.getByRole('checkbox', {
+      name: 'reticulum:settings.legacy.toggle.aria',
+    });
+    expect(screen.queryByText('reticulum:settings.legacy.warning')).toBeNull();
+
+    fireEvent.click(threadsSwitch);
+    expect(store.get(reticulumLegacyThreadsEnabledAtom as any)).toBe(true);
+  });
+});

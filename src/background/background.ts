@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { mergeChatPayloadUnderTransaction } from '../utils/chatPayloadMerge';
 import '../qortal/qortal-requests.ts';
 import { getNotificationOsPushDisabled } from '../qortal/qortal-requests';
 import { NOTIFICATION_DISPLAY_DURATION_MS } from '../constants/notificationConstants';
@@ -156,6 +157,7 @@ import {
   storeData,
 } from '../utils/chromeStorage';
 import TradeBotRespondRequest from '../transactions/TradeBotRespondRequest';
+import { noteSentTransaction } from '../transactions/sentTransactions';
 
 export let groupSecretkeys = {};
 
@@ -709,7 +711,14 @@ export async function getBalanceInfo() {
   return data;
 }
 
-export async function getAssetBalanceInfo(assetId: number) {
+/**
+ * The account's balance of an asset, as Core writes it: decimal text such as
+ * "12.50000000". `undefined` when the account never held the asset. Compare it
+ * with `balanceToAtomic`, which reads it without rounding.
+ */
+export async function getAssetBalanceInfo(
+  assetId: number
+): Promise<string | undefined> {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
@@ -720,7 +729,7 @@ export async function getAssetBalanceInfo(assetId: number) {
 
   if (!response?.ok) throw new Error('Cannot fetch asset balance');
   const data = await response.json();
-  return +data?.[0]?.balance;
+  return data?.[0]?.balance;
 }
 
 export async function getAssetInfo(assetId: number) {
@@ -818,9 +827,9 @@ export const processTransactionVersion2 = async (body: any) => {
     //   throw new Error(`HTTP error! Status: ${response.status}`);
     // }
 
+    let json;
     try {
-      const json = await response.clone().json();
-      return json;
+      json = await response.clone().json();
     } catch (jsonError) {
       try {
         const text = await response.text();
@@ -829,6 +838,9 @@ export const processTransactionVersion2 = async (body: any) => {
         throw new Error(`Failed to parse response as both JSON and text.`);
       }
     }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(json);
+    return json;
   } catch (error) {
     console.error('Error processing transaction:', error);
     throw error; // Re-throw the error after logging it
@@ -1538,8 +1550,6 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     );
     return [];
   }
-  let holdMessages = [];
-
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
   const uint8PrivateKey = Base58.decode(parsedData.privateKey);
@@ -1548,6 +1558,11 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     privateKey: uint8PrivateKey,
     publicKey: uint8PublicKey,
   };
+  return decryptDirectMessages(messages, keyPair, senderPublicKey);
+}
+
+export function decryptDirectMessages(messages, keyPair, senderPublicKey) {
+  const holdMessages = [];
   for (const message of messages) {
     try {
       const decodedMessage = decryptChatMessage(
@@ -1557,7 +1572,10 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
         message.reference
       );
       const parsedMessage = JSON.parse(decodedMessage);
-      holdMessages.push({ ...message, ...parsedMessage });
+      // The transaction's own sender, name, time and signature always win.
+      holdMessages.push(
+        mergeChatPayloadUnderTransaction(message, parsedMessage)
+      );
     } catch (error) {
       console.error(error);
     }
