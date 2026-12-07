@@ -21,20 +21,20 @@
  * Still NOT covered: per-channel mute storage and the OS presentation itself.
  */
 
-const NOTIFICATION_PLAN_PATH = new URL(
+const NOTIFICATION_PLAN_URL = new URL(
   '../../src/components/Group/reticulumNotificationPlan.ts',
   import.meta.url
-).pathname;
+).href;
 
-const NOTIFICATION_POLICY_PATH = new URL(
+const NOTIFICATION_POLICY_URL = new URL(
   '../../src/components/Group/reticulumNotificationPrecedence.ts',
   import.meta.url
-).pathname;
+).href;
 
-const MENTION_TITLE_PATH = new URL(
+const MENTION_TITLE_URL = new URL(
   '../../src/components/Group/reticulumMentionNotificationTitle.ts',
   import.meta.url
-).pathname;
+).href;
 
 /** The event names `Group.tsx` emits and `WebsocketNotifications` listens for. */
 export const NOTIFICATION_EVENT_BY_KIND = {
@@ -53,7 +53,7 @@ let cachedPlanModule = null;
  */
 export async function loadNotificationPlan() {
   if (cachedPlanModule) return cachedPlanModule;
-  cachedPlanModule = await import(NOTIFICATION_PLAN_PATH);
+  cachedPlanModule = await import(NOTIFICATION_PLAN_URL);
   if (typeof cachedPlanModule.planReticulumNotifications !== 'function') {
     throw new Error(
       `reticulumNotificationPlan.ts no longer exports planReticulumNotifications`
@@ -74,7 +74,7 @@ let cachedPolicyModule = null;
  */
 export async function loadNotificationPolicy() {
   if (cachedPolicyModule) return cachedPolicyModule;
-  cachedPolicyModule = await import(NOTIFICATION_POLICY_PATH);
+  cachedPolicyModule = await import(NOTIFICATION_POLICY_URL);
   if (typeof cachedPolicyModule.OsNotificationClaims !== 'function') {
     throw new Error(
       `reticulumNotificationPrecedence.ts no longer exports OsNotificationClaims`
@@ -97,7 +97,7 @@ let cachedMentionTitleModule = null;
  */
 export async function loadMentionTitle() {
   if (cachedMentionTitleModule) return cachedMentionTitleModule;
-  cachedMentionTitleModule = await import(MENTION_TITLE_PATH);
+  cachedMentionTitleModule = await import(MENTION_TITLE_URL);
   if (typeof cachedMentionTitleModule.mentionBroadcastScope !== 'function') {
     throw new Error(
       `reticulumMentionNotificationTitle.ts no longer exports mentionBroadcastScope`

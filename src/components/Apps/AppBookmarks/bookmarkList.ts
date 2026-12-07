@@ -1,5 +1,7 @@
+import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
 import type { FolderPicture } from '../AppsLauncher/LauncherTile';
 import type { AppBookmark, AppBookmarkFolder } from './bookmarkTypes';
+import { isPrivateAppBookmark } from './privateAppBookmarks';
 
 /**
  * What the bookmarks menu shows: the rows of a folder, what each row says
@@ -9,14 +11,25 @@ import type { AppBookmark, AppBookmarkFolder } from './bookmarkTypes';
 /** Above how many items the menu offers to search. */
 export const BOOKMARK_SEARCH_FROM = 7;
 
-/** The small pictures on a folder's row: the apps of what is inside. */
+/**
+ * The small pictures on a folder's row: the apps of what is inside. A private
+ * app shows its logo, from `privateAppOf`, or a lock.
+ */
 export const folderPictures = (
   folder: AppBookmarkFolder,
-  bookmarks: AppBookmark[]
+  bookmarks: AppBookmark[],
+  privateAppOf?: (bookmark: AppBookmark) => PinnedApp | null
 ): FolderPicture[] =>
   bookmarks
     .filter((bookmark) => bookmark.folderId === folder.id)
-    .map((bookmark) => ({ key: bookmark.id, appName: bookmark.appName }));
+    .map((bookmark) =>
+      isPrivateAppBookmark(bookmark)
+        ? {
+            key: bookmark.id,
+            src: privateAppOf?.(bookmark)?.privateAppProperties?.logo ?? null,
+          }
+        : { key: bookmark.id, appName: bookmark.appName }
+    );
 
 export const bookmarksInFolder = (
   bookmarks: AppBookmark[],
@@ -27,12 +40,17 @@ export const bookmarksInFolder = (
  * The line under a bookmark's name: where it goes, rather than its whole
  * address. The app's name, and the page inside it when the bookmark is not
  * the app's start page. A bookmark named after its app says what it is
- * instead of saying the name twice.
+ * instead of saying the name twice, and a private app's says that it is one.
  */
 export function bookmarkSubtitle(
-  bookmark: Pick<AppBookmark, 'appName' | 'name' | 'path' | 'service'>,
-  labelOfService: (service: string) => string
+  bookmark: Pick<
+    AppBookmark,
+    'appName' | 'name' | 'path' | 'privateApp' | 'service'
+  >,
+  labelOfService: (service: string) => string,
+  privateAppLabel: string
 ): string {
+  if (isPrivateAppBookmark(bookmark)) return privateAppLabel;
   const path = (bookmark.path || '').trim();
   const appName = (bookmark.appName || '').trim();
   if (path) return appName ? `${appName} · ${path}` : path;
