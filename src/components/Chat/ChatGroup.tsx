@@ -196,11 +196,8 @@ import {
   type ReticulumDiscussionFile,
 } from './ReticulumDiscussionDialog';
 import { fileToBase64 } from '../../utils/fileReading';
-import {
-  getGroupAdminsAddress,
-  getGroupMembers,
-  getPrimaryNamesForAddresses,
-} from '../Group/groupApi';
+import { getPrimaryNamesForAddresses } from '../Group/groupApi';
+import type { OpenGroupRoles } from '../Group/useOpenGroupRoles';
 import {
   compressReticulumImageFile,
   convertReticulumGifFile,
@@ -562,7 +559,6 @@ const Q_MANAGER_MIN_HEIGHT = 560;
 const Q_MANAGER_HEADER_HEIGHT = 40;
 const RETICULUM_INLINE_IMAGE_THRESHOLD_BYTES = 1_000_000;
 const RETICULUM_TYPING_IDLE_STOP_MS = 5_000;
-const RETICULUM_MEMBER_REFRESH_MS = 60_000;
 const RETICULUM_CALENDAR_SYSTEM_RANGE_MS = 365 * 24 * 60 * 60 * 1000;
 const RETICULUM_CALENDAR_TEN_MINUTES_MS = 10 * 60 * 1000;
 const RETICULUM_CALENDAR_TIMER_MAX_DELAY_MS = 2_147_000_000;
@@ -1471,6 +1467,8 @@ export const ChatGroup = ({
   getSecretKey,
   myAddress,
   adminsWithNames = [],
+  // The open group's members and roles, read and kept current by Group.
+  groupRoles = null as OpenGroupRoles | null,
   isReticulumChannelAdmin = false,
   reticulumChannelAccessReady = false,
   hide,
@@ -3416,158 +3414,53 @@ export const ChatGroup = ({
       setReticulumMemberRolesReady(false);
       return;
     }
-    let cancelled = false;
-    setReticulumMemberDataGroupId(null);
-    setReticulumMemberRolesReady(false);
-    void getGroupMembers(groupId)
-      .then(async (data) => {
-        if (cancelled) return;
-        const [adminAddresses, groupDetails] = await Promise.all([
-          getGroupAdminsAddress(groupId).catch(() => []),
-          fetch(`${getBaseApiReact()}/groups/${groupId}`)
-            .then((response) => (response.ok ? response.json() : null))
-            .catch(() => null),
-        ]);
-        if (cancelled) return;
-        const adminAddressSet = new Set(adminAddresses);
-        const ownerAddress =
-          typeof groupDetails?.owner === 'string' ? groupDetails.owner : '';
-        const ownerName =
-          typeof groupDetails?.ownerPrimaryName === 'string'
-            ? groupDetails.ownerPrimaryName.trim()
-            : '';
-        const privilegedRoles: Record<string, 'owner' | 'admin'> = {};
-        if (ownerAddress) {
-          privilegedRoles[ownerAddress] = 'owner';
-        }
-        for (const adminAddress of adminAddressSet) {
-          const normalizedAdminAddress =
-            typeof adminAddress === 'string' ? adminAddress.trim() : '';
-          if (
-            normalizedAdminAddress &&
-            normalizedAdminAddress !== ownerAddress
-          ) {
-            privilegedRoles[normalizedAdminAddress] = 'admin';
-          }
-        }
-        const membersWithNames = Array.isArray(data?.members)
-          ? data.members
-              .map((member: any) => ({
-                address:
-                  typeof member?.member === 'string'
-                    ? member.member.trim()
-                    : '',
-                name:
-                  typeof member?.primaryName === 'string'
-                    ? member.primaryName.trim()
-                    : '',
-                joined: Number.isFinite(Number(member?.joined))
-                  ? Number(member.joined)
-                  : undefined,
-                role:
-                  member?.member === ownerAddress
-                    ? ('owner' as const)
-                    : member?.isAdmin || adminAddressSet.has(member?.member)
-                      ? ('admin' as const)
-                      : undefined,
-              }))
-              .filter((member) => member.address)
-          : [];
-        setReticulumGroupOwnerName(ownerName);
-        setReticulumPrivilegedMemberRolesByAddress(privilegedRoles);
-        setGroupMentionMembers(membersWithNames);
-        setReticulumMemberDataGroupId(groupId);
-        setReticulumMemberRolesReady(true);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          console.error('Failed to load group members for mentions:', error);
-          setGroupMentionMembers([]);
-          setReticulumGroupOwnerName('');
-          setReticulumMemberDataGroupId(null);
-          setReticulumPrivilegedMemberRolesByAddress({});
-          setReticulumMemberRolesReady(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedGroup]);
-
-  useEffect(() => {
-    const groupId = Number(selectedGroup);
-    if (!reticulumChatEnabled || !Number.isInteger(groupId) || groupId <= 0) {
+    // Group reads the members and roles when the group opens and keeps them
+    // current while it stays open; a change (a new admin, a demotion) comes
+    // here as a new answer. Until this group's answer is there (its read can
+    // fail), nothing of the last group's is shown.
+    if (groupRoles?.groupId !== groupId) {
+      setGroupMentionMembers([]);
+      setReticulumGroupOwnerName('');
+      setReticulumMemberDataGroupId(null);
+      setReticulumPrivilegedMemberRolesByAddress({});
+      setReticulumMemberRolesReady(false);
       return;
     }
-    let cancelled = false;
-    let refreshInFlight = false;
-    const refreshMembers = async () => {
-      if (
-        cancelled ||
-        refreshInFlight ||
-        document.visibilityState === 'hidden'
-      ) {
-        return;
-      }
-      refreshInFlight = true;
-      try {
-        const data = await getGroupMembers(groupId);
-        if (cancelled || !Array.isArray(data?.members)) return;
-        setGroupMentionMembers((current) => {
-          const currentByAddress = new Map(
-            current.map((member) => [member.address, member])
-          );
-          const next = data.members
-            .map((member: any) => {
-              const address =
-                typeof member?.member === 'string' ? member.member.trim() : '';
-              const previous = currentByAddress.get(address);
-              return {
-                address,
-                name:
-                  typeof member?.primaryName === 'string'
-                    ? member.primaryName.trim()
-                    : previous?.name || '',
-                joined: Number.isFinite(Number(member?.joined))
-                  ? Number(member.joined)
-                  : previous?.joined,
-                role: previous?.role,
-              };
-            })
-            .filter((member) => member.address);
-          const unchanged =
-            next.length === current.length &&
-            next.every((member, index) => {
-              const previous = current[index];
-              return (
-                previous?.address === member.address &&
-                previous?.name === member.name &&
-                previous?.joined === member.joined &&
-                previous?.role === member.role
-              );
-            });
-          return unchanged ? current : next;
-        });
-      } catch (error) {
-        console.error('Failed to refresh Reticulum group members:', error);
-      } finally {
-        refreshInFlight = false;
-      }
+    const ownerAddress = groupRoles.group.owner;
+    const ownerName =
+      typeof groupRoles.group.ownerPrimaryName === 'string'
+        ? groupRoles.group.ownerPrimaryName.trim()
+        : '';
+    const membersWithNames = groupRoles.members
+      .map((member) => ({
+        address: typeof member?.member === 'string' ? member.member.trim() : '',
+        name:
+          typeof member?.primaryName === 'string'
+            ? member.primaryName.trim()
+            : '',
+        joined: Number.isFinite(Number(member?.joined))
+          ? Number(member.joined)
+          : undefined,
+        role:
+          member?.member === ownerAddress
+            ? ('owner' as const)
+            : member?.isAdmin
+              ? ('admin' as const)
+              : undefined,
+      }))
+      .filter((member) => member.address);
+    const privilegedRoles: Record<string, 'owner' | 'admin'> = {
+      [ownerAddress]: 'owner',
     };
-    const interval = window.setInterval(
-      () => void refreshMembers(),
-      RETICULUM_MEMBER_REFRESH_MS
-    );
-    const refreshOnVisible = () => {
-      if (document.visibilityState === 'visible') void refreshMembers();
-    };
-    document.addEventListener('visibilitychange', refreshOnVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', refreshOnVisible);
-    };
-  }, [reticulumChatEnabled, selectedGroup]);
+    for (const member of membersWithNames) {
+      if (member.role === 'admin') privilegedRoles[member.address] = 'admin';
+    }
+    setReticulumGroupOwnerName(ownerName);
+    setReticulumPrivilegedMemberRolesByAddress(privilegedRoles);
+    setGroupMentionMembers(membersWithNames);
+    setReticulumMemberDataGroupId(groupId);
+    setReticulumMemberRolesReady(true);
+  }, [groupRoles, selectedGroup]);
 
   const reticulumMemberRolesReadyForSelectedGroup =
     reticulumMemberRolesReady &&
