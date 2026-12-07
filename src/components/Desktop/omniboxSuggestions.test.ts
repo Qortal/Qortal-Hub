@@ -280,6 +280,27 @@ describe('buildOmniboxOptions', () => {
       ).toEqual(['tabs:t1', 'library:secret']);
     });
 
+    it('list a private app put in a folder once, as itself, never its bookmark', () => {
+      const pin = {
+        isPrivate: true,
+        isPreview: true,
+        privateAppProperties: { ...privateApp, groupId: 5 },
+      };
+      // The bookmark a launcher folder keeps for it: no page to go to.
+      const inFolder = bookmark('p1', 'Secret Notes', 'Alice', '', {
+        folderId: 'f1',
+        identifier: 'notes-1',
+        privateApp: { groupId: 5 },
+        service: 'DOCUMENT',
+      });
+      expect(
+        build('secret', { bookmarks: [inFolder], pinnedApps: [pin] })
+      ).toEqual(['saved:pin:Secret Notes', 'library:secret']);
+      expect(build('secret', { bookmarks: [inFolder] })).toEqual([
+        'library:secret',
+      ]);
+    });
+
     it('take the title from the library, and skip broken pins', () => {
       expect(
         build('builder', {

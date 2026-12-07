@@ -5,6 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createStore, Provider } from 'jotai';
 
 const executeEvent = vi.fn();
+const openPrivateApp = vi.fn();
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -32,6 +33,10 @@ vi.mock('../../Chat/MessageDisplay', () => ({
   },
 }));
 
+vi.mock('../../../hooks/useHandlePrivateApps', () => ({
+  useHandlePrivateApps: () => ({ openApp: openPrivateApp }),
+}));
+
 vi.mock('../../../utils/events', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../utils/events')>();
   return {
@@ -40,6 +45,7 @@ vi.mock('../../../utils/events', async (importOriginal) => {
   };
 });
 
+import { sortablePinnedAppsAtom } from '../../../atoms/global';
 import { darkTheme } from '../../../styles/theme-dark';
 import { AppBookmarksButton } from './AppBookmarksButton';
 import {
@@ -47,7 +53,11 @@ import {
   APP_BOOKMARKS_STORAGE_KEY,
   saveBookmarksForAddress,
 } from './bookmarkStorage';
-import type { AppBookmark, AppBookmarkFolder } from './bookmarkTypes';
+import type {
+  AppBookmark,
+  AppBookmarkFolder,
+  BookmarkableAppTab,
+} from './bookmarkTypes';
 
 const ADDRESS = 'Qaddress';
 const OPEN_MENU = 'core:bookmarks.title';
@@ -100,13 +110,54 @@ const giveStore = (folders: AppBookmarkFolder[], bookmarks: AppBookmark[]) => {
   return kept;
 };
 
-const show = async (folders: AppBookmarkFolder[], bookmarks: AppBookmark[]) => {
+/** A private app, pinned with what decrypts it and its logo. */
+const helperProperties = {
+  name: 'Publisher',
+  service: 'DOCUMENT',
+  identifier: 'helper',
+  groupId: 5,
+  appName: 'Team notes',
+};
+const helperPin = {
+  isPrivate: true,
+  isPreview: true,
+  privateAppProperties: {
+    ...helperProperties,
+    logo: 'data:image/png;base64,bG9nbw==',
+  },
+};
+
+/** The private app's bookmark, as a launcher folder holds it. */
+const helperBookmark = (folderId: string | null = null): AppBookmark => ({
+  id: 'p1',
+  name: 'Team notes',
+  service: 'DOCUMENT',
+  appName: 'Publisher',
+  identifier: 'helper',
+  path: '',
+  link: 'qortal://DOCUMENT/Publisher?identifier=helper',
+  folderId,
+  createdAt: 1,
+  updatedAt: 1,
+  privateApp: { groupId: 5 },
+});
+
+const show = async (
+  folders: AppBookmarkFolder[],
+  bookmarks: AppBookmark[],
+  {
+    pinned = [],
+    selectedTab = null,
+  }: { pinned?: unknown[]; selectedTab?: BookmarkableAppTab | null } = {}
+) => {
   const kept = giveStore(folders, bookmarks);
   const user = userEvent.setup();
+  const store = createStore();
+  store.set(sortablePinnedAppsAtom, pinned as never);
   render(
-    <Provider store={createStore()}>
+    <Provider store={store}>
       <ThemeProvider theme={darkTheme}>
-        <AppBookmarksButton address={ADDRESS} selectedTab={null} />
+        <AppBookmarksButton address={ADDRESS} selectedTab={selectedTab} />
       </ThemeProvider>
     </Provider>
   );
@@ -119,9 +170,20 @@ const show = async (folders: AppBookmarkFolder[], bookmarks: AppBookmark[]) => {
 const rowOf = (name: string) =>
   screen.getByText(name).closest('button') as HTMLElement;
 
+/** What the store holds for the account now. */
+const storedBookmarks = (kept: Map<string, unknown>) =>
+  (
+    kept.get(APP_BOOKMARKS_STORAGE_KEY) as Record<
+      string,
+      { bookmarks: AppBookmark[] }
+    >
+  )[ADDRESS].bookmarks;
+
 beforeEach(() => {
   localStorage.clear();
   executeEvent.mockReset();
+  openPrivateApp.mockReset();
+  openPrivateApp.mockResolvedValue(true);
 });
 
 describe('the bookmarks menu', () => {
@@ -175,6 +237,143 @@ describe('the bookmarks menu', () => {
         path: 'playlists',
       },
     });
+  });
+
+  it('opens a private app’s bookmark decrypted, with its logo, not as a page', async () => {
+    const { user } = await show([], [helperBookmark()], {
+      pinned: [helperPin],
+    });
+
+    const row = rowOf('Team notes');
+    expect(row.querySelector('img')?.getAttribute('src')).toBe(
+      helperPin.privateAppProperties.logo
+    );
+    expect(within(row).getByText('core:app_private')).toBeVisible();
+
+    await user.click(row);
+
+    expect(openPrivateApp).toHaveBeenCalledWith(
+      helperPin.privateAppProperties,
+      false,
+      undefined
+    );
+    expect(executeEvent).not.toHaveBeenCalledWith('addTab', expect.anything());
+    await waitFor(() =>
+      expect(executeEvent).toHaveBeenCalledWith('open-apps-mode', {})
+    );
+  });
+
+  it('opens a private app that isn’t pinned from what its bookmark keeps', async () => {
+    const { user } = await show([], [helperBookmark()]);
+
+    await user.click(rowOf('Team notes'));
+
+    expect(openPrivateApp).toHaveBeenCalledWith(
+      helperProperties,
+      false,
+      undefined
+    );
+  });
+
+  it('renames a private app’s bookmark with no link to edit, and keeps what decrypts it', async () => {
+    const { kept, user } = await show([], [helperBookmark()]);
+
+    await user.click(
+      within(rowOf('Team notes')).getByRole('button', { name: MORE })
+    );
+    await user.click(
+      screen.getByRole('menuitem', { name: 'core:bookmarks.edit' })
+    );
+    expect(screen.queryByText('core:bookmarks.qortal_link')).toBeNull();
+    const nameField = screen.getByDisplayValue('Team notes');
+    await user.clear(nameField);
+    await user.type(nameField, 'Helper');
+    await user.click(screen.getByRole('button', { name: 'core:action.save' }));
+
+    await waitFor(() =>
+      expect(storedBookmarks(kept)).toEqual([
+        expect.objectContaining({
+          id: 'p1',
+          name: 'Helper',
+          service: 'DOCUMENT',
+          appName: 'Publisher',
+          identifier: 'helper',
+          path: '',
+          privateApp: { groupId: 5 },
+        }),
+      ])
+    );
+  });
+
+  it('bookmarks a private app’s tab as the private app, not its page', async () => {
+    const { kept, user } = await show([], [], {
+      selectedTab: {
+        tabId: 't1',
+        isPrivate: true,
+        name: 'Publisher',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        path: 'settings',
+        privateAppProperties: helperProperties,
+      },
+    });
+
+    // The tab isn't bookmarked yet: the menu starts adding it.
+    expect(screen.queryByText('core:bookmarks.qortal_link')).toBeNull();
+    await user.type(
+      screen.getByPlaceholderText('core:bookmarks.bookmark_name_placeholder'),
+      'Helper'
+    );
+    await user.click(screen.getByRole('button', { name: 'core:action.save' }));
+
+    await waitFor(() =>
+      expect(storedBookmarks(kept)).toEqual([
+        expect.objectContaining({
+          name: 'Helper',
+          service: 'DOCUMENT',
+          appName: 'Publisher',
+          identifier: 'helper',
+          path: '',
+          privateApp: { groupId: 5 },
+        }),
+      ])
+    );
+  });
+
+  it('bookmarks a private app’s tab beside a page of its resource bookmarked before', async () => {
+    // Bookmarked from the app's tab by a Hub before this one: a page.
+    const page: AppBookmark = {
+      ...helperBookmark(),
+      id: 'b1',
+      name: 'Old page',
+      privateApp: undefined,
+    };
+    const { kept, user } = await show([], [page], {
+      selectedTab: {
+        tabId: 't1',
+        isPrivate: true,
+        name: 'Publisher',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        privateAppProperties: helperProperties,
+      },
+    });
+
+    // The app itself isn't bookmarked yet: the menu starts adding it.
+    await user.type(
+      screen.getByPlaceholderText('core:bookmarks.bookmark_name_placeholder'),
+      'Helper'
+    );
+    await user.click(screen.getByRole('button', { name: 'core:action.save' }));
+
+    await waitFor(() =>
+      expect(
+        storedBookmarks(kept).map((entry) => [entry.id, !!entry.privateApp])
+      ).toEqual([
+        ['b1', false],
+        [expect.any(String), true],
+      ])
+    );
   });
 
   it('offers no search for a short list', async () => {
