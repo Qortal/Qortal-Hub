@@ -244,4 +244,39 @@ describe('ListOfMembers: the owner changing a member', () => {
       screen.queryByRole('button', { name: 'group:action.kick_member' })
     ).toBeNull();
   });
+
+  it('closes the open actions when the account stops being the owner', () => {
+    const store = createStore();
+    const list = (isOwner: boolean) => (
+      <Provider store={store}>
+        <ListOfMembers
+          members={membersWith([])}
+          groupId={GROUP}
+          setInfoSnack={() => undefined}
+          setOpenSnack={() => undefined}
+          isAdmin
+          isOwner={isOwner}
+          show={show}
+          ownerAddress={OWNER}
+        />
+      </Provider>
+    );
+    const view = render(list(true));
+    openActionsFor(BEA);
+    expect(
+      screen.getByRole('button', { name: 'group:action.kick_member' })
+    ).toBeInTheDocument();
+
+    // Group's next read: Core shows that the account handed the group over.
+    view.rerender(list(false));
+    expect(
+      screen.queryByRole('button', { name: 'group:action.kick_member' })
+    ).toBeNull();
+
+    // It owns the group again: the actions don't open by themselves.
+    view.rerender(list(true));
+    expect(
+      screen.queryByRole('button', { name: 'group:action.kick_member' })
+    ).toBeNull();
+  });
 });
