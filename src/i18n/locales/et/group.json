@@ -62,18 +62,30 @@
     "approval_single": "Üks",
     "approval_threshold_description": "Grupi otsuste kinnitamiseks vajalik administraatorite osakaal.",
     "approval_threshold_label": "Kinnitamise lävi",
+    "avatar_hint": "Valikuline. See avaldatakse sinu nime all kohe, kui ahel rühma kinnitab.",
+    "avatar_label": "Rühma avatar",
+    "avatar_publish_failed": "Rühm {{group_name}} on valmis, kuid selle avatari ei õnnestunud avaldada ({{error}}). Saad selle määrata valikuga „{{menu_item}}“: klõpsa rühma nimel selle kanalite loendi ülaosas.",
+    "avatar_publish_failed_no_update_group": "Rühm {{group_name}} on valmis, kuid selle avatari ei õnnestunud avaldada ({{error}}).",
     "button_update": "Update Group",
+    "confirm_with_avatar": "Kas luua rühm {{group_name}} ja avaldada selle avatar? Rühm maksab {{group_fee}} QORT ja avatar {{avatar_fee}} QORT. Avatar avaldatakse ise kohe, kui ahel rühma kinnitab.",
+    "created_pending": "Rühma {{group_name}} luuakse. See on nüüd sinu rühmade loendis ja on valmis, kui ahel selle kinnitab, tavaliselt minuti või kahe jooksul.",
     "creating": "Loomine...",
     "description_create": "Vali nimi, kirjelda oma gruppi ja alusta.",
     "description_invites": "Vaata üle saadud kutsed.",
     "description_placeholder": "Millest see grupp räägib?",
     "description_too_long": "Kirjeldus ei tohi olla pikem kui {{max}} tähemärki",
     "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "Rühma {{group_name}} ei pruugi olla loodud: võrk loobus selle tehingust. Kui see siiski loodi, ilmub see teie loendisse.",
+    "failed_tooltip": "Rühma {{group_name}} ei loodud: võrk loobus selle tehingust.",
     "max_delay_label": "Suurim kinnitamise viivitus",
     "min_delay_label": "Vähim kinnitamise viivitus",
     "modes_aria": "Grupi haldusrežiimid",
     "name_hint": "Kasuta selget ja äratuntavat nime.",
     "name_placeholder": "nt Qortali arendajad",
+    "pending_status": "luuakse… ootab ahelat",
+    "pending_tooltip": "{{group_name}}: luuakse… See on valmis, kui ahel selle kinnitab, tavaliselt minuti või kahe jooksul.",
+    "ready_message": "Rühm {{group_name}} on valmis.",
+    "remove_failed": "eemalda loendist",
     "updating": "Updating..."
   },
   "admin_space": {
@@ -842,7 +854,6 @@
     },
     "success": {
       "group_ban": "liikmele rühma juurdepääsu keelamine õnnestus. Muutuste levimine võib võtta paar minutit",
-      "group_creation": "rühma loomine õnnestus. Muutuste levimine võib võtta paar minutit",
       "group_creation_label": "rühma {{group_name}} loomine: õnnestus!",
       "group_creation_name": "rühma {{group_name}} loomine: ootan kinnitust",
       "group_invite": "kutsumine {{invitee}} õnnestus. Muutuste levimine võib võtta paar minutit",
@@ -1112,7 +1123,7 @@
   "thread_posts": "uued teemapostitused",
   "whats_new": {
     "close": "Sulge uudised",
-    "closing_note": "See on uue Q-Chati algus. Rohkem sotsiaalseid kogemusi, kogukonnatööriistu ja täiustusi on juba tulekul.",
+    "closing_note": "Rohkem sotsiaalseid kogemusi, kogukonnatööriistu ja täiustusi on juba tulekul.",
     "comparison": {
       "aria_label": "Vana Q-Chati ja Reticulum Q-Chati võrdlus",
       "body": "Vana Q-Chat rajas Qortali sees detsentraliseeritud sotsiaalse suhtluse. Reticulumi väljaanne ehitab sellele saavutusele võrgu ja liidese, mis on loodud kiiremaks ja interaktiivsemaks igapäevaseks vestluseks.",
@@ -1121,17 +1132,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Kogukondade avastamine",
-        "legacy": "Liikmete arv ja väljakujunenud grupiteave",
-        "reticulum": "Otsing, praktilised filtrid, eelvaated ja Group Score"
+        "legacy": "Otsing nime järgi, liikmete arv ja grupi üksikasjad",
+        "reticulum": "Otsing nime ja kirjelduse järgi, filter Avatud/Privaatne, sortimine ja Group Score"
       },
       "live": {
         "area": "Reaalajas suhtlus",
-        "legacy": "Keskendunud püsivale tekstivestlusele",
-        "reticulum": "Tekst, mainimised, otsevestlus, kõned ja lähedusel põhinev hääl"
+        "legacy": "Tekstivestlus vastuste, reaktsioonide ja piltidega",
+        "reticulum": "Tekst, @here ja @everyone mainimised, kõned ja lähedusel põhinev hääl QortalLandis"
       },
       "organization": {
         "area": "Korraldus",
-        "legacy": "Grupp, mis keskendub tavaliselt ühele vestlusele",
+        "legacy": "Üks vestlus grupi kohta, lisaks teadaanded ja foorumilõimed",
         "reticulum": "Kanalid ja kategooriad sama grupi sees"
       },
       "title": "Vanast Q-Chatist Reticulum Q-Chatini",
@@ -1141,18 +1152,9 @@
         "reticulum": "Kiired reaalajas Reticulumi vestlused"
       }
     },
-    "gallery": {
-      "legacy_caption": "Vana Q-Chat (2022)",
-      "legacy_heart_aria": "Vana Q-Chati tähistamine",
-      "legacy_placeholder_aria": "Vana Q-Chati pildi kohatäide",
-      "legacy_placeholder_text": "Vana liidese pilt tuleb varsti",
-      "reticulum_alt": "Reticulum Q-Chati liides aastal 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Reticulum Q-Chati tähistamine"
-    },
     "highlights": {
       "calls": {
-        "description": "Alusta kahekesi ja grupikõnesid Q-Chatist lahkumata. Grupikõned toetavad kuni seitset inimest ja algavad kompaktses vaates, mida saad igal ajal suurendada.",
+        "description": "Alusta kahekõnesid ja grupikõnesid Q-Chatist lahkumata. Grupikõnedes saab osaleda kuni 15 inimest ja need algavad kompaktses vaates, mida saad igal ajal suurendada.",
         "title": "Kõned, mis ei sega"
       },
       "channels": {
@@ -1160,25 +1162,25 @@
         "title": "Üks kogukond, palju vestlusi"
       },
       "discovery": {
-        "description": "Uus Group Score koondab osalused, aktiivsuse, ajaloo ja kogukonna suuruse üheks selgeks skooriks vahemikus 0–100, aidates aktiivsetel avalikel gruppidel gruppide otsingus ja kutsetes silma paista.",
+        "description": "Group Score koondab liikmete QORT-i osalused, aktiivsuse, ajaloo ja kogukonna suuruse üheks skooriks vahemikus 0–100, et näeksid ühe pilguga, kui palju QORT-i grupi liikmetel on ja millised grupid on aktiivsed, väljakujunenud ja suured. See on näha vaates Otsi gruppe, vestluses jagatud grupikutse linkidel ja vaates Rühma teave.",
         "title": "Avasta kogukondi koos kontekstiga"
       },
       "expiry": {
-        "description": "Vali, kui kaua sõnumid alles jäävad, 24 tunnist ühe nädalani, või hoia neid aegumiseta. Vastused, mainimised, manused, muutmine ja rikkalikumad sõnumitööriistad teevad igapäevase vestluse lihtsamaks.",
+        "description": "Vali, kui kaua sõnumid alles jäävad, ühest päevast ühe kuuni, või hoia neid aegumiseta. Vastused, mainimised, manused, muutmine ja rikkalikumad sõnumitööriistad teevad igapäevase vestluse lihtsamaks.",
         "title": "Sõnumid sinu tingimustel"
       },
       "network": {
-        "description": "Q-Chat kasutab nüüd reaalajas vestlusteks Reticulumi, hoides keskmes Qortali identiteedid ja grupiliikmesuse. Sõnumid tunduvad kohesed, usaldusväärsed ja Hubi sees omal kohal.",
+        "description": "Q-Chat kasutab nüüd reaalajas vestlusteks Reticulumi, hoides keskmes Qortali identiteedid ja grupiliikmesuse. Sõnumid allkirjastatakse ja salvestatakse esmalt sinu seadmesse ning vahelejäänud sõnumid jõuavad sinuni teistelt võrgus olevatelt liikmetelt, kui uuesti ühendud.",
         "title": "Kiirem vestlusvõrk"
       },
       "qortalland": {
-        "description": "Astu uude jagatud sotsiaalsesse ruumi, kus saad kohtuda teiste liikmetega, kasutada meeleolusid ja lähedusel põhinevat häält ning kutsuda inimesi malet, kabet või Qonnect Fouri mängima, kõike seda oma kogukonna seest.",
-        "title": "Tutvustame QortalLandi"
+        "description": "Astu jagatud sotsiaalsesse ruumi, kus saad kohtuda teiste liikmetega, kasutada meeleolusid ja lähedusel põhinevat häält ning kutsuda inimesi malet, kabet või Qonnect Fouri mängima, kõike seda oma kogukonna seest.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Esiletõstetud",
-    "intro_body": "See versioon ühendab Qortali kogukonna identiteedi Reticulumi kiirusega. See on Q-Chati oluline edasiarendus: kiirem kasutada, lihtsam korraldada ja loodud rikkalikumaks koos veedetud ajaks.",
-    "intro_title": "Uus alus Qortali vestlustele",
+    "intro_body": "Q-Chat ühendab Qortali kogukonna identiteedi Reticulumi partnervõrguga: sõnumid liiguvad Hubist Hubi, ilma et iga sõnum vajaks töötõendit või plokiahela tehingut. See on kiirem kasutada, lihtsam korraldada ja loodud rikkalikumaks koos veedetud ajaks.",
+    "intro_title": "Alus Qortali vestlustele",
     "title": "Mis on Q-Chatis uut",
     "version": "Versioon {{version}}"
   }
