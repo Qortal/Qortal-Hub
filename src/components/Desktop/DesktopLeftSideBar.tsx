@@ -11,11 +11,13 @@ import {
 } from '@mui/material';
 import { useAtomValue, useSetAtom } from 'jotai';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -183,6 +185,37 @@ const DevModeIcon = ({
       <circle cx="12" cy="20.5" r={dotRadius} fill={color} />
     </svg>
   );
+};
+
+/**
+ * The node's card stays inside the window, a little off its edges. One array
+ * for good: a new one would make its popper anew on every render.
+ */
+const INFO_CARD_MODIFIERS = [
+  { name: 'preventOverflow', options: { padding: 8 } },
+];
+
+/**
+ * Asks for the card to be placed again whenever its content's size changes.
+ * The node's information loads after the card opens: placed at its first
+ * size only, a card by a logo near the bottom runs past the window's edge.
+ */
+const PlacedAsItGrows = ({
+  children,
+  place,
+}: {
+  children: ReactNode;
+  place: () => void;
+}) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => place());
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [place]);
+  return <div ref={ref}>{children}</div>;
 };
 
 const SidebarItem = ({
@@ -359,6 +392,16 @@ export const DesktopSideBar = ({
   const shown = alwaysOpen || isVisible || isEditorOpen;
   const [selectedAppsTab, setSelectedAppsTab] = useState<any>(null);
   const [isInfoActive, setIsInfoActive] = useState(false);
+  // The node's card shuts for good when the Node Manager opens or the panel
+  // hides. Else it comes back once the window closes, beside a panel that's
+  // gone: its own Open button leaves with it, so it hears no pointer leave.
+  useEffect(() => {
+    if (isNodeManagerOpen || !shown) setIsInfoActive(false);
+  }, [isNodeManagerOpen, shown]);
+  const infoPopper = useRef<{ update: () => unknown } | null>(null);
+  const placeInfo = useCallback(() => {
+    void infoPopper.current?.update();
+  }, []);
   const [isDraggingNudge, setIsDraggingNudge] = useState(false);
   // The buttons, a bit smaller or bigger, and the panel's width with them.
   const buttonSize = panel.buttonSize;
@@ -748,16 +791,29 @@ export const DesktopSideBar = ({
             enterNextDelay={0}
             key="info"
             onClose={() => setIsInfoActive(false)}
-            onOpen={() => setIsInfoActive(true)}
+            onOpen={() => {
+              // Not while the Node Manager is open: closing, it gives the
+              // logo its focus back just before it says it has closed. Nor
+              // for a hidden panel, whose logo the keyboard can still reach.
+              if (shown && !isNodeManagerOpen) setIsInfoActive(true);
+            }}
             // Never over the Node Manager itself.
             open={isInfoActive && !isNodeManagerOpen}
             placement="right"
-            slotProps={{ tooltip: { sx: coreInfoSurfaceSx(theme) } }}
+            slotProps={{
+              popper: {
+                modifiers: INFO_CARD_MODIFIERS,
+                popperRef: infoPopper as never,
+              },
+              tooltip: { sx: coreInfoSurfaceSx(theme) },
+            }}
             title={
-              <CoreSyncStatus
-                onOpenNodeManager={() => runSidebarAction(openNodeManager)}
-                panelOnly
-              />
+              <PlacedAsItGrows place={placeInfo}>
+                <CoreSyncStatus
+                  onOpenNodeManager={() => runSidebarAction(openNodeManager)}
+                  panelOnly
+                />
+              </PlacedAsItGrows>
             }
           >
             <Box>
