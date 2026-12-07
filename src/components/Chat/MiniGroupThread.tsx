@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { mergeChatPayloadUnderTransaction } from '../../utils/chatPayloadMerge';
 import {
   Avatar,
   Box,
@@ -261,11 +262,12 @@ export function MiniGroupThread({
         (item: any) => !isExtMsg(item?.data)
       );
       const decodedUI = decodeBase64ForUIChatMessages(filterUIMessages);
-      const combined = (decrypted || []).map((item: any, i: number) => ({
-        ...(decodedUI[i] || {}),
-        ...item,
-        ...(item?.decryptedData || {}),
-      }));
+      const combined = (decrypted || []).map((item: any, i: number) =>
+        mergeChatPayloadUnderTransaction(
+          { ...(decodedUI[i] || {}), ...item },
+          item?.decryptedData
+        )
+      );
       processWithNewMessages(combined, groupId);
       const formatted = combined
         .filter((item: any) => !item?.chatReference)
@@ -442,11 +444,12 @@ export function MiniGroupThread({
           (item: any) => !isExtMsg(item?.data)
         );
         const decodedUI = decodeBase64ForUIChatMessages(filterUIMessages);
-        const combined = (decrypted || []).map((item: any, i: number) => ({
-          ...(decodedUI[i] || {}),
-          ...item,
-          ...(item?.decryptedData || {}),
-        }));
+        const combined = (decrypted || []).map((item: any, i: number) =>
+          mergeChatPayloadUnderTransaction(
+            { ...(decodedUI[i] || {}), ...item },
+            item?.decryptedData
+          )
+        );
         processWithNewMessages(combined, groupId ?? '');
         setChatReferences((prev) => mergeGroupChatReferences(combined, prev));
         const formatted = combined
