@@ -157,6 +157,7 @@ import {
 import { useWebsocketStatus } from './useWebsocketStatus';
 import { useNotificationSettingsCache } from '../../hooks/useNotificationSettingsCache';
 import { useBumpNewlyJoinedGroups } from '../../hooks/useBumpNewlyJoinedGroups';
+import { useGroupCreationWatcher } from '../../hooks/useGroupCreationWatcher';
 import { DirectsSidebar } from './DirectsSidebar';
 import { GlobalChatWidget } from './GlobalChatWidget';
 import { openQChatTab, QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
@@ -921,6 +922,7 @@ export const Group = ({
 }: GroupProps) => {
   useNotificationSettingsCache();
   useBumpNewlyJoinedGroups();
+  useGroupCreationWatcher(myAddress);
   const [desktopSideView, setDesktopSideView] = useState('groups');
   const [chatWidgetClosed, setChatWidgetClosed] = useAtom(chatWidgetClosedAtom);
   const [lastQappViewMode, setLastQappViewMode] = useState('apps');
