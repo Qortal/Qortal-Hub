@@ -110,7 +110,6 @@ import {
   qortalGroupVoiceCallMinimizedAtom,
   qortalGroupCallPrimaryNamesAtom,
   dmFriendsByAddressAtom,
-  unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
   muteExpiryTickAtom,
 } from '../../atoms/global';
@@ -125,10 +124,6 @@ import {
   getNextMuteExpiry,
   isScopeMuted,
   NOTIFICATION_SETTINGS_UPDATED_EVENT,
-  addWelcomeUnreadEventId,
-  removeWelcomeUnreadEventId,
-  clearWelcomeUnreadForGroup,
-  reconcileWelcomeUnreadForGroup,
 } from '../../utils/qChatNotificationSettings';
 import { resolveChannelReadWatermarkFromSummaries } from '../../utils/qChatReadWatermark';
 import { planReticulumNotifications } from './reticulumNotificationPlan';
@@ -1042,9 +1037,6 @@ export const Group = ({
   const reticulumChatSummaries = useAtomValue(reticulumChatSummariesAtom);
   const reticulumChatSummariesRef = useRef(reticulumChatSummaries);
   reticulumChatSummariesRef.current = reticulumChatSummaries;
-  const setUnreadWelcomeEventIds = useSetAtom(unreadWelcomeEventIdsAtom);
-  const unreadWelcomeEventIdsRef = useRef(setUnreadWelcomeEventIds);
-  unreadWelcomeEventIdsRef.current = setUnreadWelcomeEventIds;
   const [reticulumChatEnabled, setReticulumChatEnabled] = useAtom(
     reticulumChatEnabledAtom
   );
@@ -1714,32 +1706,6 @@ export const Group = ({
           {} as Record<string, any>
         );
         setReticulumChatSummaries(next);
-        unreadWelcomeEventIdsRef.current((prev) => {
-          let updated = prev;
-          for (const [groupIdStr, summary] of Object.entries(next)) {
-            const unreadCount = Number((summary as any)?.unreadCount ?? 0);
-            const mentionCount = Number((summary as any)?.mentionCount ?? 0);
-            if (
-              unreadCount === 0 &&
-              mentionCount === 0 &&
-              updated[groupIdStr]
-            ) {
-              updated = clearWelcomeUnreadForGroup(updated, groupIdStr);
-              continue;
-            }
-            // A group can hold no more unread welcome posts than it has unread
-            // messages. The set is otherwise only cleared when a group reaches
-            // zero, so a welcome post read on another device — or read before
-            // this bookkeeping existed — leaves an entry behind and the set
-            // grows past the truth until it erases the group's real unread.
-            updated = reconcileWelcomeUnreadForGroup(
-              updated,
-              groupIdStr,
-              unreadCount + mentionCount
-            );
-          }
-          return updated;
-        });
         syncReticulumMentionNotifications(next);
         appBadgeSourceRef.current = {
           sequence: reticulumSummariesRefreshSequenceRef.current,
@@ -2852,13 +2818,6 @@ export const Group = ({
         if (event.targetEventId) {
           await window.reticulumChat?.deleteSearchText?.(event.targetEventId);
           await window.reticulumChat?.deleteMentions?.(event.targetEventId);
-          unreadWelcomeEventIdsRef.current((prev) =>
-            removeWelcomeUnreadEventId(
-              prev,
-              Number(event.groupId),
-              event.targetEventId
-            )
-          );
           noteProcessedReticulumBackgroundEvent(event.eventId);
           scheduleReticulumChatSummariesRefresh();
           executeEvent('q-chat-delete-notification', {
@@ -3100,11 +3059,6 @@ export const Group = ({
         await window.reticulumChat?.replaceMentions?.(
           targetEventId,
           mentionedAddresses
-        );
-      }
-      if (isWelcomePost && event.eventId) {
-        unreadWelcomeEventIdsRef.current((prev) =>
-          addWelcomeUnreadEventId(prev, groupId, event.eventId)
         );
       }
       // Exactly one notification per post, most specific kind wins:
