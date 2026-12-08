@@ -997,7 +997,7 @@
       "dm_from_friend": "ein Freund",
       "dm_not_encrypted_tooltip": "Nicht verschlüsselt: gesendet, bevor diese Unterhaltung verschlüsselt wurde, oder aus einer App, die Nachrichten nicht verschlüsselt.",
       "dm_outbox_cancel": "Die Nachrichten abbrechen, die auf diesen Schlüssel warten",
-      "dm_outbox_explained": "Deine Nachrichten werden verschlüsselt gesendet, sobald er bekannt ist, solange dieser Chat geöffnet ist. Sie werden nie unverschlüsselt gesendet. Wartend: {{count}}",
+      "dm_outbox_explained": "Deine Nachrichten werden verschlüsselt gesendet, sobald er bekannt ist, solange dieser Chat geöffnet ist. Sie werden nie unverschlüsselt gesendet. Wenn du diesen Chat schließt, werden sie verworfen. Wartend: {{count}}",
       "dm_outbox_waiting": "Warte auf den Schlüssel von {{name}}.",
       "dm_sent_you": "{{ senderName }} hat dir eine DM geschickt",
       "downloading": "Herunterladen",

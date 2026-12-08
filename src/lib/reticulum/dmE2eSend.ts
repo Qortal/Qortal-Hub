@@ -1,13 +1,15 @@
 import type { QchatE2eDmSendMode } from '../../constants/featureFlags';
+import {
+  RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES,
+  RETICULUM_DM_E2E_READY_WINDOW_MS,
+} from '../../../electron/src/reticulum-chat-shared';
 
 /** How far back a peer's author streams count (docs/qchat-encryption.md). */
-export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export { RETICULUM_DM_E2E_READY_WINDOW_MS };
 
-/**
- * The largest DM payload main takes, envelope included
- * (RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES in electron/src/reticulum-chat-db.ts).
- */
-export const RETICULUM_DM_PAYLOAD_MAX_BYTES = 32 * 1024;
+/** The largest DM payload main takes, envelope included. */
+export const RETICULUM_DM_PAYLOAD_MAX_BYTES =
+  RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES;
 
 export type ReticulumDirectE2eStream = {
   streamId: string;

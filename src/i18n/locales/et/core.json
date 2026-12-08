@@ -997,7 +997,7 @@
       "dm_from_friend": "sõber",
       "dm_not_encrypted_tooltip": "Pole krüpteeritud: saadetud enne, kui see vestlus krüpteeritud sai, või rakendusest, mis sõnumeid ei krüpteeri.",
       "dm_outbox_cancel": "Tühista seda võtit ootavad sõnumid",
-      "dm_outbox_explained": "Sinu sõnumid saadetakse krüpteeritult kohe, kui see on teada, kuni see vestlus on avatud. Neid ei saadeta kunagi krüpteerimata. Ootel: {{count}}",
+      "dm_outbox_explained": "Sinu sõnumid saadetakse krüpteeritult kohe, kui see on teada, kuni see vestlus on avatud. Neid ei saadeta kunagi krüpteerimata. Kui selle vestluse sulged, need tühistatakse. Ootel: {{count}}",
       "dm_outbox_waiting": "Ootan kasutaja {{name}} võtit.",
       "dm_sent_you": "{{ senderName }} saatis sulle otsesõnumi",
       "downloading": "allalaadimine",

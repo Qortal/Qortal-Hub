@@ -153,6 +153,10 @@ import type {
   ReticulumChatWorkerTask,
   SerializedReticulumChatDigestState,
 } from './reticulum-chat.worker';
+import {
+  RETICULUM_DM_E2E_READY_WINDOW_MS,
+  RETICULUM_DM_E2E_REQUIRED_ERROR,
+} from './reticulum-chat-shared';
 
 const RETICULUM_CHAT_TRACE = process.env.QORTAL_RNS_LOCAL_TRACE === '1';
 
@@ -4712,11 +4716,7 @@ export function isAcceptableDirectPayloadEnvelope(payload: string): boolean {
   return parseE2eEnvelope(payload)?.s === 'd';
 }
 
-/** publishDirectEvent's error for a plain event in a conversation that encrypts. */
-export const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
-
-/** How far back a peer's author streams count for DM readiness. */
-export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export { RETICULUM_DM_E2E_REQUIRED_ERROR, RETICULUM_DM_E2E_READY_WINDOW_MS };
 
 /**
  * Whether an author stream can read encrypted DMs, from the payloads of its

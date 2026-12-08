@@ -116,6 +116,7 @@ import { executeEvent } from '../../utils/events';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
 import { useMessageSentAs } from './sentAsName';
+import type { ReticulumDmChatMessage } from '../../hooks/useReticulumDirectChat';
 import { isAppRenderSegment } from '../Apps/appRenderUrl';
 
 const QCHAT_FILE_TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
@@ -876,8 +877,9 @@ export const MessageItemComponent = ({
     'reticulum',
   ]);
   // A plain DM in a conversation that encrypts (set by useReticulumDirectChat
-  // after the payload's own fields), or the legacy group mark.
-  const markFields = message as unknown as Record<string, unknown> | null;
+  // after the payload's own fields), or the legacy group mark. The `message`
+  // prop is typed as a string, so its fields are read through the DM type.
+  const markFields = message as unknown as ReticulumDmChatMessage | null;
   const isNotEncryptedDirect =
     markFields?.reticulumDirect === true &&
     markFields?.reticulumNotEncrypted === true;

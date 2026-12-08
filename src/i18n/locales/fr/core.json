@@ -997,7 +997,7 @@
       "dm_from_friend": "un ami",
       "dm_not_encrypted_tooltip": "Non chiffré : envoyé avant que cette conversation soit chiffrée, ou depuis une application qui ne chiffre pas les messages.",
       "dm_outbox_cancel": "Annuler les messages qui attendent cette clé",
-      "dm_outbox_explained": "Vos messages sont envoyés chiffrés dès qu'elle est connue, tant que cette discussion est ouverte. Ils ne sont jamais envoyés en clair. En attente : {{count}}",
+      "dm_outbox_explained": "Vos messages sont envoyés chiffrés dès qu'elle est connue, tant que cette discussion est ouverte. Ils ne sont jamais envoyés en clair. Si vous fermez cette discussion, ils sont abandonnés. En attente : {{count}}",
       "dm_outbox_waiting": "En attente de la clé de {{name}}.",
       "dm_sent_you": "{{ senderName }} vous a envoyé un message privé",
       "downloading": "téléchargement",

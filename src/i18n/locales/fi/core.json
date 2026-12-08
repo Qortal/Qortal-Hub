@@ -997,7 +997,7 @@
       "dm_from_friend": "kaveri",
       "dm_not_encrypted_tooltip": "Ei salattu: lähetetty ennen kuin tämä keskustelu salattiin, tai sovelluksesta, joka ei salaa viestejä.",
       "dm_outbox_cancel": "Peruuta tätä avainta odottavat viestit",
-      "dm_outbox_explained": "Viestisi lähetetään salattuina heti kun se tunnetaan, niin kauan kuin tämä keskustelu on auki. Niitä ei koskaan lähetetä salaamattomina. Odottaa: {{count}}",
+      "dm_outbox_explained": "Viestisi lähetetään salattuina heti kun se tunnetaan, niin kauan kuin tämä keskustelu on auki. Niitä ei koskaan lähetetä salaamattomina. Jos suljet tämän keskustelun, ne hylätään. Odottaa: {{count}}",
       "dm_outbox_waiting": "Odotetaan käyttäjän {{name}} avainta.",
       "dm_sent_you": "{{ senderName }} lähetti sinulle yksityisviestin",
       "downloading": "ladataan",

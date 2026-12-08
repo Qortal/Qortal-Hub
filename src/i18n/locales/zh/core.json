@@ -997,7 +997,7 @@
       "dm_from_friend": "一位好友",
       "dm_not_encrypted_tooltip": "未加密：在此对话开始加密之前发送，或来自不加密消息的应用。",
       "dm_outbox_cancel": "取消等待此密钥的消息",
-      "dm_outbox_explained": "在此聊天打开期间，一旦得知密钥，你的消息就会加密发送。绝不会以未加密方式发送。等待中：{{count}}",
+      "dm_outbox_explained": "在此聊天打开期间，一旦得知密钥，你的消息就会加密发送。绝不会以未加密方式发送。关闭此聊天后，这些消息将被丢弃。等待中：{{count}}",
       "dm_outbox_waiting": "正在等待{{name}}的密钥。",
       "dm_sent_you": "{{ senderName }}给你发了一条私信",
       "downloading": "下载",

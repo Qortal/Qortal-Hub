@@ -997,7 +997,7 @@
       "dm_from_friend": "un amico",
       "dm_not_encrypted_tooltip": "Non crittografato: inviato prima che questa conversazione fosse crittografata, o da un'app che non crittografa i messaggi.",
       "dm_outbox_cancel": "Annulla i messaggi in attesa di questa chiave",
-      "dm_outbox_explained": "I tuoi messaggi vengono inviati crittografati appena è nota, finché questa chat è aperta. Non vengono mai inviati in chiaro. In attesa: {{count}}",
+      "dm_outbox_explained": "I tuoi messaggi vengono inviati crittografati appena è nota, finché questa chat è aperta. Non vengono mai inviati in chiaro. Se chiudi questa chat, vengono scartati. In attesa: {{count}}",
       "dm_outbox_waiting": "In attesa della chiave di {{name}}.",
       "dm_sent_you": "{{ senderName }} ti ha inviato un messaggio diretto",
       "downloading": "download",

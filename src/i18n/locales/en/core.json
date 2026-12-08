@@ -997,7 +997,7 @@
       "dm_from_friend": "a friend",
       "dm_not_encrypted_tooltip": "Not encrypted: sent before this conversation was encrypted, or from an app that doesn't encrypt messages.",
       "dm_outbox_cancel": "Cancel the messages waiting for this key",
-      "dm_outbox_explained": "Your messages are sent encrypted once it's known, while this chat is open. They're never sent unencrypted. Waiting: {{count}}",
+      "dm_outbox_explained": "Your messages are sent encrypted once it's known, while this chat is open. They're never sent unencrypted. If you close this chat, they're dropped. Waiting: {{count}}",
       "dm_outbox_waiting": "Waiting for {{name}}'s key.",
       "dm_sent_you": "{{ senderName }} sent you a DM",
       "downloading": "downloading",

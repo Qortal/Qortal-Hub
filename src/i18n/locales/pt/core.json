@@ -997,7 +997,7 @@
       "dm_from_friend": "um amigo",
       "dm_not_encrypted_tooltip": "Não criptografado: enviado antes de esta conversa ser criptografada, ou de um app que não criptografa mensagens.",
       "dm_outbox_cancel": "Cancelar as mensagens que aguardam esta chave",
-      "dm_outbox_explained": "Suas mensagens são enviadas criptografadas assim que ela for conhecida, enquanto este chat estiver aberto. Nunca são enviadas sem criptografia. Aguardando: {{count}}",
+      "dm_outbox_explained": "Suas mensagens são enviadas criptografadas assim que ela for conhecida, enquanto este chat estiver aberto. Nunca são enviadas sem criptografia. Se você fechar este chat, elas serão descartadas. Aguardando: {{count}}",
       "dm_outbox_waiting": "Aguardando a chave de {{name}}.",
       "dm_sent_you": "{{ senderName }} enviou-lhe uma mensagem direta",
       "downloading": "baixando",
