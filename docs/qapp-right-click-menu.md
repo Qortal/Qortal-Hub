@@ -82,6 +82,14 @@ list of people. A place for a person's picture with none loaded in it (the
 letter shown instead, in MUI's `Avatar` or an element with `data-avatar`)
 ends the search: further out are other people's rows.
 
+What comes after the text with words of its own, such as an app's card in a
+post below its author's name, or the replies, has its own pictures, which
+don't end the search. Torq puts the author's picture four elements out from
+the name, a card's three. Past such content only a name that is the whole
+text counts (an author's name, a label), never a word in a sentence. A name
+of the card's written there ("Just made Qrisp" above Qrisp's card) is taken
+when no picture further out has the whole text as its name.
+
 Text alone isn't taken for a name: most short words are registered names on
 Qortal (Home, Reply, Share, Music, Like…), so a menu that asked the node
 about every word would offer "Look up" on nearly every button. A name the app

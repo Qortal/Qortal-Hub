@@ -11,7 +11,6 @@ import {
   notificationSeenInAppKeysAtom,
   filterSeenInAppKeysByRules,
   reticulumChatEnabledAtom,
-  unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
 } from '../../atoms/global';
 import {
@@ -39,7 +38,6 @@ import {
   getNotificationDeliveryMethod,
   isScopeMuted,
   shouldSuppressForMutedChannel,
-  getWelcomeUnreadCount,
   type EffectiveNotificationSettings,
 } from '../../utils/qChatNotificationSettings';
 import {
@@ -199,9 +197,6 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
   const setCustomSubscriptions = useSetAtom(customWebsocketSubscriptionsAtom);
   const seenInAppKeys = useAtomValue(notificationSeenInAppKeysAtom);
   const setSeenInAppKeys = useSetAtom(notificationSeenInAppKeysAtom);
-  const welcomeUnreadMap = useAtomValue(unreadWelcomeEventIdsAtom);
-  const welcomeUnreadMapRef = useRef(welcomeUnreadMap);
-  welcomeUnreadMapRef.current = welcomeUnreadMap;
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const globalNotifFormRef = useRef(globalNotifForm);
   globalNotifFormRef.current = globalNotifForm;
@@ -789,18 +784,10 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
             Number(notification?.data?.groupId) === groupId
         );
         if (isUnreadCountSync) {
-          let mentionCount = Math.max(0, Number(detail?.mentionCount) || 0);
-          if (
-            mentionCount > 0 &&
-            (groupStore?.notifyOnWelcomePosts ??
-              globalNotifFormRef.current.notifyOnWelcomePosts) === false
-          ) {
-            const welcomeCount = getWelcomeUnreadCount(
-              welcomeUnreadMapRef.current,
-              groupId
-            );
-            mentionCount = Math.max(0, mentionCount - welcomeCount);
-          }
+          // Main's count of the group's unread messages that mention you, as
+          // it is. Welcome posts take no part: one is sent by the member who
+          // joined and mentions only them.
+          const mentionCount = Math.max(0, Number(detail?.mentionCount) || 0);
           if (mentionCount === 0) {
             return trimmed.filter(
               (notification) =>

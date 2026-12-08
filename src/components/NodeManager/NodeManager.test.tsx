@@ -678,13 +678,15 @@ describe('NodeManager', () => {
     expect(
       await screen.findByText("You're on a public node", {}, SWITCHED)
     ).toBeInTheDocument();
+    // Change node went with Node control: focus moves to the section shown.
+    // React does that, and lifts the menu's aria-hidden from the window, in
+    // effects that a busy PC runs after the new sections show.
+    await waitFor(() => expect(nav('Overview')).toHaveFocus(), SWITCHED);
     expect(store.get(selectedNodeInfoAtom)?.url).toBe(
       'https://ext-node.qortal.link'
     );
     expect(screen.queryByRole('button', { name: 'Node control' })).toBeNull();
     expect(nav('Overview')).toHaveAttribute('aria-current', 'page');
-    // Change node went with Node control: focus is on the section shown.
-    expect(nav('Overview')).toHaveFocus();
 
     fireEvent.click(
       card('public').getByRole('button', { name: 'Change node' })
@@ -703,12 +705,13 @@ describe('NodeManager', () => {
         ).toBeNull(),
       SWITCHED
     );
+    // The menu went with the public node's card: the same effects again.
+    await waitFor(() => expect(nav('Overview')).toHaveFocus(), SWITCHED);
     expect(store.get(selectedNodeInfoAtom)).toEqual({
       apikey: 'local-key',
       url: NODE,
     });
     expect(nav('Overview')).toHaveAttribute('aria-current', 'page');
-    expect(nav('Overview')).toHaveFocus();
     expect(nav('Node control')).not.toHaveAttribute('aria-current');
     expect(screen.queryByRole('button', { name: 'Restart node' })).toBeNull();
   }, 15_000);

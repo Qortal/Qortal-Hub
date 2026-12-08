@@ -25,6 +25,7 @@ import qortalLogoTitleMinting from '../../assets/sidebar/qortal-logo-title-minti
 import { WalletIcon } from '../../assets/Icons/WalletIcon';
 import { coreInfoSurfaceSx } from './coreInfoSurface';
 import { NodeStateLogo } from './NodeStateLogo';
+import { PlacedAsItGrows, type PopperInstance } from './PlacedAsItGrows';
 import { useNodeState } from './nodeState';
 import {
   nodeManagerOpenAtom,
@@ -37,14 +38,6 @@ const CoreSyncStatus = lazy(() =>
     default: module.CoreSyncStatus,
   }))
 );
-
-/** Calls `onMount` once it shows: after what loads with it, in Suspense. */
-const WhenShown = ({ onMount }: { onMount: () => void }) => {
-  useEffect(() => {
-    onMount();
-  }, [onMount]);
-  return null;
-};
 
 const TITLE_BAR_HEIGHT = 32;
 export const APP_NAV_BAR_HEIGHT = 48;
@@ -162,11 +155,7 @@ export function CustomTitleBar(props?: {
     setIsNodeInfoOpen(false);
     openNodeManager();
   }, []);
-  // The information loads the first time it opens: it's placed again then.
-  const nodeInfoPopper = useRef<{ update: () => unknown } | null>(null);
-  const placeNodeInfo = useCallback(() => {
-    void nodeInfoPopper.current?.update();
-  }, []);
+  const nodeInfoPopper = useRef<PopperInstance | null>(null);
 
   const isMac = platform === 'darwin';
 
@@ -449,18 +438,20 @@ export function CustomTitleBar(props?: {
       open={isNodeInfoOpen && !isNodeManagerOpen}
       placement="bottom"
       slotProps={{
-        popper: { popperRef: nodeInfoPopper as never },
+        popper: { popperRef: nodeInfoPopper },
         tooltip: { sx: coreInfoSurfaceSx(theme) },
       }}
       title={
-        // The same information as the side panel's logo on hover.
-        <Suspense fallback={null}>
-          <CoreSyncStatus
-            onOpenNodeManager={openNodeManagerFromTitle}
-            panelOnly
-          />
-          <WhenShown onMount={placeNodeInfo} />
-        </Suspense>
+        // The same information as the side panel's logo on hover. It loads
+        // the first time it opens: the card is placed again as it comes in.
+        <PlacedAsItGrows popper={nodeInfoPopper}>
+          <Suspense fallback={null}>
+            <CoreSyncStatus
+              onOpenNodeManager={openNodeManagerFromTitle}
+              panelOnly
+            />
+          </Suspense>
+        </PlacedAsItGrows>
       }
     >
       <ButtonBase
