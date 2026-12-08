@@ -24,10 +24,7 @@ import {
   selectedNodeInfoAtom,
 } from '../../atoms/global';
 import { appLockedAtom, isHubLocked } from '../../atoms/presence';
-import {
-  EXT_NODE_QORTAL_LINK,
-  HTTPS_EXT_NODE_QORTAL_LINK,
-} from '../../constants/constants';
+import { HTTPS_EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 import {
   executeEvent,
   subscribeToEvent,
@@ -40,6 +37,7 @@ import { nodeStateFor } from '../Desktop/nodeState';
 import mintingWatermark from '../../assets/minting/blue-grey-menu-button2-1.png';
 import { DataSection, type DataFocus } from './DataSection';
 import { cleanFollowName } from './followedNames';
+import { isPublicNode } from './nodeAdmin';
 import { NodeControlSection } from './NodeControlSection';
 import {
   quietSurfaceSx,
@@ -138,7 +136,7 @@ export const NodeManager = ({
   const status = useAtomValue(nodeInfosAtom) as NodeStatus;
   const setOpenCoreSetup = useSetAtom(isOpenCoreSetup);
   const nodeBase = selectedNode?.url || HTTPS_EXT_NODE_QORTAL_LINK;
-  const isPublic = nodeBase.includes(EXT_NODE_QORTAL_LINK);
+  const isPublic = isPublicNode(nodeBase);
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
   // Only a status from this node counts: none until it sends one.
   const nodeStatus = statusFromNode(status, nodeBase);
