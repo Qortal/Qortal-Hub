@@ -19,17 +19,19 @@ import {
   getHideMutedChannels,
   setHideMutedChannels,
   groupHasUnreadConsideringMute,
+  getAppBadgeCountConsideringMute,
+  getGroupBadgeCountConsideringMute,
+  getGroupMentionCountConsideringMute,
   getGroupUnreadCountConsideringMute,
+  getNextMuteExpiry,
+  groupHasMentionConsideringMute,
   needsNotificationMigration,
   migrateNotificationSettings,
   addWelcomeUnreadEventId,
   removeWelcomeUnreadEventId,
   clearWelcomeUnreadForGroup,
   getWelcomeUnreadCount,
-  getEffectiveUnreadCount,
   reconcileWelcomeUnreadForGroup,
-  resolveEffectiveWelcomeUnread,
-  shouldShowMentionBadge,
   DEFAULT_NOTIFICATION_SETTINGS,
   GLOBAL_SETTINGS_KEY,
   type EffectiveNotificationSettings,
@@ -1048,6 +1050,491 @@ describe('getGroupUnreadCountConsideringMute', () => {
   });
 });
 
+// The number inside a group's red badge counts only what is meant for the
+// user: mentions of them and replies to their messages. Anything else unread
+// shows the badge as a dot.
+describe('getGroupBadgeCountConsideringMute', () => {
+  it('is 0 for plain unread messages, so the badge shows as a dot', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 37,
+      mentionCount: 0,
+      replyCount: 0,
+      channels: [
+        { channelId: 'general', unreadCount: 30, mentionCount: 0 },
+        { channelId: 'random', unreadCount: 7, mentionCount: 0 },
+      ],
+    };
+    expect(groupHasUnreadConsideringMute(settings, summary)).toBe(true);
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(0);
+  });
+
+  it('adds up mentions and replies across the channels', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 12,
+      mentionCount: 2,
+      replyCount: 3,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 10,
+          mentionCount: 2,
+          replyCount: 1,
+        },
+        {
+          channelId: 'random',
+          unreadCount: 2,
+          mentionCount: 0,
+          replyCount: 2,
+        },
+      ],
+    };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(5);
+  });
+
+  it('leaves out the mentions and replies of a muted channel', () => {
+    const settings: GroupNotificationStore = {
+      channels: { random: { mutedUntil: null } },
+    };
+    const summary = {
+      unreadCount: 11,
+      mentionCount: 4,
+      replyCount: 3,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 5,
+          mentionCount: 0,
+          replyCount: 1,
+        },
+        {
+          channelId: 'random',
+          unreadCount: 6,
+          mentionCount: 4,
+          replyCount: 2,
+        },
+      ],
+    };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(1);
+  });
+
+  it('is 0 when every channel with something unread is muted', () => {
+    const settings: GroupNotificationStore = {
+      channels: { general: { mutedUntil: null } },
+    };
+    const summary = {
+      unreadCount: 6,
+      mentionCount: 4,
+      replyCount: 2,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 6,
+          mentionCount: 4,
+          replyCount: 2,
+        },
+      ],
+    };
+    expect(groupHasUnreadConsideringMute(settings, summary)).toBe(false);
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(0);
+  });
+
+  it('uses the group totals when there is no per-channel breakdown', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = { unreadCount: 9, mentionCount: 1, replyCount: 2 };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(3);
+  });
+
+  it('is 0 for a group-wide mute with no per-channel breakdown', () => {
+    const settings: GroupNotificationStore = {
+      channels: {
+        general: { mutedUntil: null },
+        random: { mutedUntil: null },
+      },
+    };
+    const summary = { unreadCount: 9, mentionCount: 1, replyCount: 2 };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(0);
+  });
+
+  it('is 0 for a group whose badge is not shown, so the app badge never counts it', () => {
+    // Reply and unread counts are taken on different clocks, so a summary can
+    // hold a reply count while nothing is unread; the rail shows no badge then.
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 0,
+      mentionCount: 0,
+      replyCount: 2,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 0,
+          mentionCount: 0,
+          replyCount: 2,
+        },
+      ],
+    };
+    expect(groupHasUnreadConsideringMute(settings, summary)).toBe(false);
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(0);
+  });
+
+  it('is 0 with nothing unread or no summary', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    expect(
+      getGroupBadgeCountConsideringMute(settings, {
+        unreadCount: 0,
+        mentionCount: 0,
+        replyCount: 0,
+      })
+    ).toBe(0);
+    expect(getGroupBadgeCountConsideringMute(settings, undefined)).toBe(0);
+    expect(getGroupBadgeCountConsideringMute(undefined, null)).toBe(0);
+  });
+
+  it('numbers only the mention among three unread messages', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 3,
+      mentionCount: 1,
+      replyCount: 0,
+      mentionOrReplyCount: 1,
+      hasUnreadMention: true,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 3,
+          mentionCount: 1,
+          replyCount: 0,
+          mentionOrReplyCount: 1,
+          hasUnreadMention: true,
+        },
+      ],
+    };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(1);
+  });
+
+  it('counts a reply that also mentions you once', () => {
+    // Main counts that message in both mentionCount and replyCount, and once
+    // in mentionOrReplyCount.
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 1,
+      mentionCount: 1,
+      replyCount: 1,
+      mentionOrReplyCount: 1,
+      hasUnreadMention: true,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 1,
+          mentionCount: 1,
+          replyCount: 1,
+          mentionOrReplyCount: 1,
+          hasUnreadMention: true,
+        },
+      ],
+    };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(1);
+  });
+
+  it('adds mentions and replies when a summary has no mentionOrReplyCount', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    const summary = {
+      unreadCount: 3,
+      mentionCount: 1,
+      replyCount: 1,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 3,
+          mentionCount: 1,
+          replyCount: 1,
+        },
+      ],
+    };
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(2);
+  });
+});
+
+describe('groupHasMentionConsideringMute', () => {
+  const withMention = (mutedNews: boolean) => ({
+    settings: {
+      channels: mutedNews ? { news: { mutedUntil: null } } : {},
+    } as GroupNotificationStore,
+    summary: {
+      unreadCount: 3,
+      mentionCount: 1,
+      replyCount: 0,
+      hasUnreadMention: true,
+      channels: [
+        { channelId: 'general', unreadCount: 2, mentionCount: 0 },
+        {
+          channelId: 'news',
+          unreadCount: 1,
+          mentionCount: 1,
+          hasUnreadMention: true,
+        },
+      ],
+    },
+  });
+
+  it('is true for a mention in a channel that counts', () => {
+    const { settings, summary } = withMention(false);
+    expect(groupHasMentionConsideringMute(settings, summary)).toBe(true);
+  });
+
+  it('is false for a mention in a muted channel, as the number leaves it out', () => {
+    const { settings, summary } = withMention(true);
+    expect(groupHasMentionConsideringMute(settings, summary)).toBe(false);
+    expect(getGroupBadgeCountConsideringMute(settings, summary)).toBe(0);
+  });
+
+  it('is false without a mention or a shown badge', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    expect(
+      groupHasMentionConsideringMute(settings, {
+        unreadCount: 4,
+        mentionCount: 0,
+        replyCount: 2,
+      })
+    ).toBe(false);
+    expect(groupHasMentionConsideringMute(settings, undefined)).toBe(false);
+  });
+
+  it('is true for a mention among other unread messages', () => {
+    const settings: GroupNotificationStore = { channels: {} };
+    expect(
+      groupHasMentionConsideringMute(settings, {
+        unreadCount: 3,
+        mentionCount: 1,
+        hasUnreadMention: true,
+        channels: [
+          {
+            channelId: 'general',
+            unreadCount: 3,
+            mentionCount: 1,
+            hasUnreadMention: true,
+          },
+        ],
+      })
+    ).toBe(true);
+  });
+});
+
+describe('getGroupMentionCountConsideringMute', () => {
+  const summary = {
+    unreadCount: 6,
+    mentionCount: 3,
+    replyCount: 1,
+    hasUnreadMention: true,
+    channels: [
+      {
+        channelId: 'general',
+        unreadCount: 3,
+        mentionCount: 1,
+        replyCount: 1,
+        hasUnreadMention: true,
+      },
+      {
+        channelId: 'news',
+        unreadCount: 3,
+        mentionCount: 2,
+        hasUnreadMention: true,
+      },
+    ],
+  };
+
+  it("counts every channel's mentions when nothing is muted", () => {
+    expect(getGroupMentionCountConsideringMute({ channels: {} }, summary)).toBe(
+      3
+    );
+  });
+
+  it("leaves a muted channel's mentions out", () => {
+    const settings: GroupNotificationStore = {
+      channels: { news: { mutedUntil: null } },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(1);
+  });
+
+  it('counts them again once a timed mute has run out', () => {
+    const settings: GroupNotificationStore = {
+      channels: { news: { mutedUntil: Date.now() - 1_000 } },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(3);
+  });
+
+  it('is 0 when the only mentions are in muted channels', () => {
+    const settings: GroupNotificationStore = {
+      channels: {
+        general: { mutedUntil: null },
+        news: { mutedUntil: null },
+      },
+    };
+    expect(getGroupMentionCountConsideringMute(settings, summary)).toBe(0);
+    expect(getGroupMentionCountConsideringMute(settings, undefined)).toBe(0);
+  });
+
+  it('agrees with the @ marker', () => {
+    for (const settings of [
+      { channels: {} },
+      { channels: { news: { mutedUntil: null } } },
+      { channels: { general: { mutedUntil: null } } },
+      {
+        channels: {
+          general: { mutedUntil: null },
+          news: { mutedUntil: null },
+        },
+      },
+    ] as GroupNotificationStore[]) {
+      expect(getGroupMentionCountConsideringMute(settings, summary) > 0).toBe(
+        groupHasMentionConsideringMute(settings, summary)
+      );
+    }
+  });
+});
+
+describe('getNextMuteExpiry', () => {
+  const now = 1_000_000;
+
+  it('is when the first timed mute that is still on runs out', () => {
+    expect(
+      getNextMuteExpiry(
+        {
+          channels: {
+            general: { mutedUntil: now + 5_000 },
+            news: { mutedUntil: now + 2_000 },
+            random: { mutedUntil: now - 1 },
+          },
+        },
+        now
+      )
+    ).toBe(now + 2_000);
+  });
+
+  it('is Infinity without a timed mute that is still on', () => {
+    expect(
+      getNextMuteExpiry(
+        {
+          channels: {
+            general: { mutedUntil: null },
+            news: { mutedUntil: 0 },
+            random: { mutedUntil: now },
+            offTopic: { notifyOnReplies: false },
+          },
+        },
+        now
+      )
+    ).toBe(Number.POSITIVE_INFINITY);
+    expect(getNextMuteExpiry(undefined, now)).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe('getAppBadgeCountConsideringMute', () => {
+  const summaries = {
+    // Plain unread only: adds nothing.
+    '11': {
+      unreadCount: 40,
+      mentionCount: 0,
+      replyCount: 0,
+      channels: [{ channelId: 'general', unreadCount: 40, mentionCount: 0 }],
+    },
+    // Mentions and replies: counted.
+    '12': {
+      unreadCount: 8,
+      mentionCount: 2,
+      replyCount: 1,
+      channels: [
+        {
+          channelId: 'general',
+          unreadCount: 8,
+          mentionCount: 2,
+          replyCount: 1,
+        },
+      ],
+    },
+    // A muted channel's mention: not counted.
+    '13': {
+      unreadCount: 5,
+      mentionCount: 3,
+      replyCount: 0,
+      channels: [
+        { channelId: 'general', unreadCount: 2, mentionCount: 0 },
+        { channelId: 'news', unreadCount: 3, mentionCount: 3 },
+      ],
+    },
+  };
+  const stores: Record<number, GroupNotificationStore> = {
+    13: { channels: { news: { mutedUntil: null } } },
+  };
+
+  it('adds up the numbers the group badges show', async () => {
+    const loadGroupStore = vi.fn(
+      async (groupId: number): Promise<GroupNotificationStore> =>
+        stores[groupId] ?? { channels: {} }
+    );
+    await expect(
+      getAppBadgeCountConsideringMute(summaries, loadGroupStore)
+    ).resolves.toBe(3);
+    expect(loadGroupStore).toHaveBeenCalledTimes(3);
+  });
+
+  it('counts a group whose settings fail to load as not muted', async () => {
+    const loadGroupStore = vi.fn(
+      async (groupId: number): Promise<GroupNotificationStore> => {
+        if (groupId === 13) throw new Error('settings unavailable');
+        return { channels: {} };
+      }
+    );
+    await expect(
+      getAppBadgeCountConsideringMute(summaries, loadGroupStore)
+    ).resolves.toBe(6);
+  });
+
+  it('skips entries that are not group ids', async () => {
+    const loadGroupStore = vi.fn(
+      async (): Promise<GroupNotificationStore> => ({ channels: {} })
+    );
+    await expect(
+      getAppBadgeCountConsideringMute(
+        {
+          '0': { unreadCount: 1, mentionCount: 1, replyCount: 0 },
+          abc: { unreadCount: 1, mentionCount: 1, replyCount: 0 },
+        },
+        loadGroupStore
+      )
+    ).resolves.toBe(0);
+    expect(loadGroupStore).not.toHaveBeenCalled();
+  });
+
+  it("counts a group's mention, not its other unread messages", async () => {
+    const loadGroupStore = vi.fn(
+      async (): Promise<GroupNotificationStore> => ({ channels: {} })
+    );
+    await expect(
+      getAppBadgeCountConsideringMute(
+        {
+          '21': {
+            unreadCount: 3,
+            mentionCount: 1,
+            replyCount: 0,
+            mentionOrReplyCount: 1,
+            channels: [
+              {
+                channelId: 'general',
+                unreadCount: 3,
+                mentionCount: 1,
+                mentionOrReplyCount: 1,
+              },
+            ],
+          },
+        },
+        loadGroupStore
+      )
+    ).resolves.toBe(1);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Migration
 // ---------------------------------------------------------------------------
@@ -1308,22 +1795,6 @@ describe('welcome unread helpers', () => {
     expect(getWelcomeUnreadCount(undefined, '1')).toBe(0);
   });
 
-  it('getEffectiveUnreadCount subtracts welcome count when suppressed', () => {
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 5, mentionCount: 2 }, false, 3)
-    ).toBe(4);
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 5, mentionCount: 2 }, true, 3)
-    ).toBe(7);
-  });
-
-  it('getEffectiveUnreadCount ignores a welcome count larger than the total', () => {
-    // A stale set must not be able to subtract real unread away.
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 3, mentionCount: 0 }, false, 9)
-    ).toBe(3);
-  });
-
   it('reconcileWelcomeUnreadForGroup drops entries beyond the unread total', () => {
     const map = {
       '1': new Set(['a', 'b', 'c', 'd', 'e']),
@@ -1350,155 +1821,5 @@ describe('welcome unread helpers', () => {
   it('reconcileWelcomeUnreadForGroup ignores unknown groups', () => {
     const map = { '1': new Set(['a']) };
     expect(reconcileWelcomeUnreadForGroup(map, '2', 0)).toBe(map);
-  });
-});
-
-describe('welcome subtraction is bounded by real unread', () => {
-  const fallback: EffectiveNotificationSettings = {
-    ...DEFAULT_NOTIFICATION_SETTINGS,
-    notifyOnWelcomePosts: false,
-  };
-  const groupStore: GroupNotificationStore = { channels: {} };
-  const summary = {
-    unreadCount: 3,
-    mentionCount: 0,
-    channels: [{ channelId: 'general', unreadCount: 3, mentionCount: 0 }],
-  };
-
-  it('groupHasUnreadConsideringMute ignores an inflated welcome count', () => {
-    expect(
-      groupHasUnreadConsideringMute(groupStore, summary, 9, fallback)
-    ).toBe(true);
-  });
-
-  it('getGroupUnreadCountConsideringMute ignores an inflated welcome count', () => {
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 9, fallback)
-    ).toBe(3);
-  });
-
-  it('does not subtract a welcome count equal to the unread total', () => {
-    // Equal counts are ambiguous: the set cannot be told apart from one that
-    // has absorbed already-read welcome posts, which would cancel a real
-    // message. Erring toward showing the dot, so the group still reports unread.
-    expect(
-      groupHasUnreadConsideringMute(groupStore, summary, 3, fallback)
-    ).toBe(true);
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 3, fallback)
-    ).toBe(3);
-  });
-
-  it('still subtracts a welcome count below the unread total', () => {
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 1, fallback)
-    ).toBe(2);
-  });
-});
-
-describe('resolveEffectiveWelcomeUnread', () => {
-  // A welcome post counts as unread until read, but it must never mask a real
-  // @mention. GroupList hand-rolled `mentionCount - welcomeUnreadCount > 0`,
-  // which with one stale welcome id from another device computes `1 - 1 > 0`
-  // — false — and the mention badge vanished. This clamp is the codebase's
-  // answer and GroupList should use it.
-  it('returns 0 when there is no welcome unread', () => {
-    expect(resolveEffectiveWelcomeUnread(0, 3)).toBe(0);
-    expect(resolveEffectiveWelcomeUnread(undefined, 3)).toBe(0);
-  });
-
-  it('returns 0 rather than subtracting when the welcome set covers everything', () => {
-    // The old arithmetic subtracted here and killed a genuine mention.
-    expect(resolveEffectiveWelcomeUnread(1, 1)).toBe(0);
-    expect(resolveEffectiveWelcomeUnread(5, 2)).toBe(0);
-  });
-
-  it('subtracts when the welcome set is genuinely below the total', () => {
-    expect(resolveEffectiveWelcomeUnread(2, 5)).toBe(2);
-  });
-
-  it('never returns a negative number', () => {
-    expect(resolveEffectiveWelcomeUnread(-3, 5)).toBe(0);
-  });
-});
-
-describe('shouldShowMentionBadge', () => {
-  // The decision GroupList's rail row makes. It has to use the same clamp as the
-  // rest of the codebase: hand-rolled subtraction of the welcome count is wrong
-  // at the boundary, where one stale welcome id from another device makes
-  // `1 - 1 > 0` false and a real @mention badge disappears.
-  const noWelcome = 0;
-
-  it('shows for a real mention when welcome posts notify', () => {
-    expect(
-      shouldShowMentionBadge({
-        hasUnreadMention: true,
-        mentionCount: 1,
-        notifyOnWelcomePosts: true,
-        welcomeUnreadCount: noWelcome,
-        unreadCount: 1,
-      })
-    ).toBe(true);
-  });
-
-  it('shows a real mention even when a stale welcome id covers the total', () => {
-    // The defect: mentionCount 1, unreadCount 1, one welcome id -> hand-rolled
-    // `1 - 1 > 0` is false, so the mention badge vanished. The clamp answers 0,
-    // nothing is subtracted, and the mention survives.
-    expect(
-      shouldShowMentionBadge({
-        hasUnreadMention: true,
-        mentionCount: 1,
-        notifyOnWelcomePosts: false,
-        welcomeUnreadCount: 1,
-        unreadCount: 1,
-      })
-    ).toBe(true);
-  });
-
-  it('hides when the mention is inside the welcome set and welcome posts are muted', () => {
-    // A welcome id is set below the total unread, so it is unambiguous: the
-    // clamp subtracts it, the single mention is that welcome post, and the user
-    // asked not to be told about welcome posts.
-    expect(
-      shouldShowMentionBadge({
-        hasUnreadMention: true,
-        mentionCount: 1,
-        notifyOnWelcomePosts: false,
-        welcomeUnreadCount: 1,
-        unreadCount: 3,
-      })
-    ).toBe(false);
-  });
-
-  it('still shows when the welcome set covers everything, because that reading is ambiguous', () => {
-    // welcomeCount >= totalUnread cannot be told apart from a stale welcome id
-    // masking a real mention, so the clamp subtracts nothing and the badge
-    // shows. Erring the other way is the bug this function exists to prevent.
-    expect(
-      shouldShowMentionBadge({
-        hasUnreadMention: true,
-        mentionCount: 1,
-        notifyOnWelcomePosts: false,
-        welcomeUnreadCount: 2,
-        unreadCount: 2,
-      })
-    ).toBe(true);
-  });
-
-  it('is false with no mention at all', () => {
-    expect(
-      shouldShowMentionBadge({
-        hasUnreadMention: false,
-        mentionCount: 0,
-        notifyOnWelcomePosts: true,
-        welcomeUnreadCount: noWelcome,
-        unreadCount: 3,
-      })
-    ).toBe(false);
-  });
-
-  it('tolerates missing fields', () => {
-    expect(shouldShowMentionBadge({})).toBe(false);
   });
 });

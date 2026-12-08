@@ -785,6 +785,9 @@
     "offline": "võrgust väljas",
     "park": "park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "ei saa saata sõnumit ilma juurdepääsuta sinu nimele",
@@ -795,6 +798,7 @@
       "group_promotion": "reklaami avaldamine ebaõnnestus. Palun proovi uuesti",
       "group_secret_key": "rühma salavõtit ei saa kätte",
       "name_required": "palun anna nimi",
+      "no_admin_names": "selle rühma ühelgi administraatoril pole registreeritud nime, seega pole rühmal võtmefaili",
       "notify_admins": "proovi teavitada administraatorit allolevast administraatorite nimekirjast:",
       "qortals_required": "sõnumi saatmiseks vajad sa vähemalt {{ quantity }} QORT-i",
       "thread_id": "ei suuda teema ID-d leida",
@@ -909,6 +913,10 @@
     "open_failed": "Operatsioonisüsteem ei suutnud seda faili avada.",
     "open_file": "Ava fail",
     "quick_reactions": "Kiirreaktsioonid",
+    "reactors": {
+      "more": "ja veel {{number}}",
+      "you": "Sina"
+    },
     "replied_to_deleted": "Vastas kustutatud sõnumile",
     "replying_to_you": "Vastab sulle",
     "try_again": "Proovi uuesti",

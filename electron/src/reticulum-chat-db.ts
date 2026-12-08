@@ -122,6 +122,19 @@ const RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES = 32;
 // How long a read receipt is remembered, counted from the newest of its channel.
 const RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
+/**
+ * `signedAt` of read coverage that goes with no receipt. A Hub sends what it
+ * knows the account has read this way when it passes on a receipt it cannot
+ * describe, or when it holds a read of a device that sends no coverage
+ * (Hub 3.0.x). Bound to a receipt, the other Hub would take it for the whole
+ * of that read.
+ *
+ * Above 0, because `verifyReticulumChatReadCoverageWire` refuses 0 or less.
+ * Below the `signedAt` of every real receipt, a time in milliseconds, so
+ * `hasAuthorCoverageFromReceipt` never takes it for a receipt's own coverage.
+ */
+export const RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT = 1;
+
 const RETICULUM_CHAT_VISIBLE_EVENT_SQL =
   "(expires_at IS NULL OR expires_at > CAST(strftime('%s','now') AS INTEGER) * 1000)";
 
@@ -355,6 +368,11 @@ export type ReticulumChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /**
+   * Unread messages that mention the reader or reply to them, each counted
+   * once: a reply that also mentions them is one message, not two.
+   */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   readThroughTimestamp: number;
@@ -366,6 +384,8 @@ export type ReticulumGroupChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /** The channels' mentionOrReplyCount, added up. */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   channels: ReticulumChatSummary[];
@@ -11473,6 +11493,10 @@ export class ReticulumChatDatabase {
         (total, summary) => total + summary.mentionCount,
         0
       );
+      const mentionOrReplyCount = chatNotificationSummaries.reduce(
+        (total, summary) => total + summary.mentionOrReplyCount,
+        0
+      );
 
       summaries.push({
         groupId,
@@ -11480,6 +11504,7 @@ export class ReticulumChatDatabase {
         unreadCount,
         replyCount,
         mentionCount,
+        mentionOrReplyCount,
         hasUnreadMention: mentionCount > 0,
         updatedAt: lastChannel.updatedAt,
         channels: channelSummaries.sort((a, b) => b.updatedAt - a.updatedAt),
@@ -11692,7 +11717,8 @@ export class ReticulumChatDatabase {
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     remoteAuthorCoverage: ReadonlyMap<string, number> = new Map(),
     arrivalBoundary?: ReticulumChatReadBoundary,
-    receiptTimestamp = 0
+    receiptTimestamp = 0,
+    countedEventIds?: Set<string>
   ): number {
     const myMentionHash = hashReticulumChatMentionAddress(myAddress);
     // As in `countUnreadReplies`: when the watermark is ahead of this device's
@@ -11709,6 +11735,7 @@ export class ReticulumChatDatabase {
       `%${myMentionHash}%`,
       now
     ) as Array<{
+      event_id?: string;
       author_address?: string;
       encrypted_payload?: string;
       mention_address_hashes?: string;
@@ -11766,6 +11793,7 @@ export class ReticulumChatDatabase {
         continue;
       }
       count += 1;
+      if (row.event_id) countedEventIds?.add(String(row.event_id));
     }
     return count;
   }
@@ -11780,7 +11808,8 @@ export class ReticulumChatDatabase {
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
     recentMessageEvents: readonly ReticulumChatEvent[],
     isCoveredByRemoteRead?: (event: ReticulumChatEvent) => boolean,
-    arrivalBoundary?: ReticulumChatReadBoundary
+    arrivalBoundary?: ReticulumChatReadBoundary,
+    countedEventIds?: Set<string>
   ): number {
     if (!myAddress) return 0;
     // `created_at` is the sender's clock. When the watermark sits ahead of this
@@ -11867,6 +11896,7 @@ export class ReticulumChatDatabase {
       }
       replyEventIds.add(event.eventId);
     }
+    replyEventIds.forEach((eventId) => countedEventIds?.add(eventId));
     return replyEventIds.size;
   }
 
@@ -12118,6 +12148,10 @@ export class ReticulumChatDatabase {
       remoteAuthorCoverage.size === 0
         ? Math.max(watermark, remoteCoverage)
         : watermark;
+    // The root of every message counted as mentioning the reader or replying
+    // to them, so a reply that also mentions them is one in
+    // mentionOrReplyCount.
+    const mentionOrReplyEventIds = new Set<string>();
     const replyCount =
       myAddress && !suppressUnreadState
         ? this.countUnreadReplies(
@@ -12130,7 +12164,8 @@ export class ReticulumChatDatabase {
             ignoredThroughByAuthor,
             events,
             isCoveredByRemoteRead,
-            arrivalBoundary
+            arrivalBoundary,
+            mentionOrReplyEventIds
           )
         : 0;
     const mentionCount =
@@ -12145,7 +12180,8 @@ export class ReticulumChatDatabase {
             ignoredThroughByAuthor,
             remoteAuthorCoverage,
             arrivalBoundary,
-            receiptTimestamp
+            receiptTimestamp,
+            mentionOrReplyEventIds
           )
         : 0;
     let memoryMentionCount = 0;
@@ -12171,7 +12207,10 @@ export class ReticulumChatDatabase {
         effectiveMentionEvents.delete(event.targetEventId);
       }
     }
-    const countEventMentionHash = (event: ReticulumChatEvent) => {
+    const countEventMentionHash = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
         !myMentionHash ||
         event.authorAddress === myAddress ||
@@ -12192,8 +12231,12 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
-    const countEventMentionTarget = (event: ReticulumChatEvent) => {
+    const countEventMentionTarget = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
         isCoveredByRemoteRead(event) ||
         (arrivalBoundary
@@ -12216,9 +12259,10 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
     if (!suppressUnreadState) {
-      for (const event of effectiveMentionEvents.values()) {
+      for (const [rootEventId, event] of effectiveMentionEvents) {
         const hasPrivilegedTarget =
           sanitizeMentionTargets(event.mentionTargets).some(
             (target) => target.type === 'everyone' || target.type === 'here'
@@ -12231,9 +12275,9 @@ export class ReticulumChatDatabase {
             .includes(myMentionHash) &&
           (!hasPrivilegedTarget || privilegedMentionAuthorized)
         ) {
-          countEventMentionHash(event);
+          countEventMentionHash(event, rootEventId);
         } else {
-          countEventMentionTarget(event);
+          countEventMentionTarget(event, rootEventId);
         }
       }
     }
@@ -12294,7 +12338,7 @@ export class ReticulumChatDatabase {
         }
         collectTargetCandidate(event);
       }
-      for (const event of effectiveTargetEvents.values()) {
+      for (const [rootEventId, event] of effectiveTargetEvents) {
         if (
           !isCoveredByRemoteRead(event) &&
           mentionTargetAppliesTo(
@@ -12307,6 +12351,7 @@ export class ReticulumChatDatabase {
           )
         ) {
           eventMentionTargetCount += 1;
+          mentionOrReplyEventIds.add(rootEventId);
         }
       }
     }
@@ -12350,6 +12395,7 @@ export class ReticulumChatDatabase {
               }
             }
             memoryMentionCount += 1;
+            mentionOrReplyEventIds.add(rootEventId);
           }
         }
       }
@@ -12359,6 +12405,14 @@ export class ReticulumChatDatabase {
       memoryMentionCount,
       eventMentionHashCount,
       eventMentionTargetCount
+    );
+    // Every mention source above and the reply counter add the root of what
+    // they counted, so a reply that also mentions the reader is one message.
+    // Never below either count.
+    const mentionOrReplyCount = Math.max(
+      mentionOrReplyEventIds.size,
+      totalMentionCount,
+      replyCount
     );
     // A message edit can add a mention after the original message timestamp.
     // Keep this boundary separate from updatedAt/lastEvent so read state can
@@ -12380,6 +12434,7 @@ export class ReticulumChatDatabase {
       unreadCount,
       replyCount,
       mentionCount: totalMentionCount,
+      mentionOrReplyCount,
       hasUnreadMention: totalMentionCount > 0,
       updatedAt: lastEvent.timestamp,
       readThroughTimestamp,
@@ -12711,6 +12766,9 @@ export class ReticulumChatDatabase {
     // `>=` because a later receipt's coverage also proves this read reached us;
     // coverage is monotonic per author, so a newer set cannot be missing an
     // older one's entries.
+    // Coverage that goes with no receipt lifts `stored` no higher than
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+    // `signedAt`, so it never answers for a receipt.
     return stored >= receiptSignedAt;
   }
 
@@ -12840,6 +12898,8 @@ export class ReticulumChatDatabase {
     // The receipt these entries belong to. Stored so a later receipt can ask
     // whether ITS coverage landed instead of treating any coverage in the
     // channel as its own — see `hasAuthorCoverageFromReceipt`.
+    // Coverage that goes with no receipt has
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` instead.
     const receiptSignedAt = Math.floor(Number(signedAt));
     const rowSignedAt =
       Number.isFinite(receiptSignedAt) && receiptSignedAt > 0
@@ -12868,6 +12928,11 @@ export class ReticulumChatDatabase {
         applied += 1;
       }
       if (applied === 0 || rowSignedAt === 0 || !sourcePeer) return;
+      // For coverage that goes with no receipt, this records a row under
+      // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+      // `signedAt`. `getReadReceiptTimestamp` skips it, as its
+      // covered_timestamp is 0, and the next receipt recorded for the channel
+      // prunes it.
       this.recordDescribedReadReceipt(
         groupId,
         normalizedChannelId,
@@ -14164,7 +14229,9 @@ export class ReticulumChatDatabase {
         -- The signedAt of the receipt that produced these rows. It is what lets
         -- a receipt decide whether its OWN coverage has landed, so a read from a
         -- device that does not send coverage is no longer ignored merely because
-        -- some other receipt once did. 0 for rows written before the column.
+        -- some other receipt once did. 0 for rows written before the column,
+        -- and RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT for coverage that
+        -- came with no receipt.
         signed_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (group_id, channel_id, address, author_address, author_stream_id)
       );

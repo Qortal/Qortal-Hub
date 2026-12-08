@@ -12,6 +12,7 @@ import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
 import {
+  GROUP_MESSAGE_LIMIT_WARNING,
   MAX_SIZE_MESSAGE,
   MAX_SPLIT_MESSAGE_PARTS,
 } from '../../constants/constants';
@@ -425,5 +426,28 @@ describe('ReticulumDiscussionDialog long replies', () => {
     );
     expect(log).toHaveLength(0);
     expect(composer.editor.isEmpty).toBe(false);
+  });
+
+  it('shows the size only once the reply is over GROUP_MESSAGE_LIMIT_WARNING bytes', async () => {
+    await renderDialog({ log: [] });
+    const docOf = (letters: number) =>
+      doc(paragraph(text('a'.repeat(letters))));
+    const typeOfSize = (size: number) => {
+      typeIntoComposer(
+        docOf(1 + size - reticulumDiscussionPayloadSize(docOf(1)))
+      );
+      expect(reticulumDiscussionPayloadSize(composer.editor.getJSON())).toBe(
+        size
+      );
+    };
+    const sizeLine = () => screen.queryByText(/bytes out of a maximum of/);
+
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING + 1);
+    expect(sizeLine()).toHaveTextContent(
+      `Your message size is of ${GROUP_MESSAGE_LIMIT_WARNING + 1} bytes out of a maximum of ${MAX_SIZE_MESSAGE}`
+    );
+
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING);
+    expect(sizeLine()).toBeNull();
   });
 });

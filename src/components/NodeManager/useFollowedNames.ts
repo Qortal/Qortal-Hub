@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { atom, useAtom, useAtomValue } from 'jotai';
 import { selectedNodeInfoAtom } from '../../atoms/global';
+import { HTTPS_EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 import {
-  EXT_NODE_QORTAL_LINK,
-  HTTPS_EXT_NODE_QORTAL_LINK,
-} from '../../constants/constants';
-import { NodeAdminError, type NodeAdminFailure } from './nodeAdmin';
+  isPublicNode,
+  NodeAdminError,
+  type NodeAdminFailure,
+} from './nodeAdmin';
 import {
   cleanFollowName,
   entriesFor,
@@ -20,7 +21,7 @@ import {
 export const useNodeInUse = () => {
   const selected = useAtomValue(selectedNodeInfoAtom);
   const nodeBase = selected?.url || HTTPS_EXT_NODE_QORTAL_LINK;
-  return { isPublic: nodeBase.includes(EXT_NODE_QORTAL_LINK), nodeBase };
+  return { isPublic: isPublicNode(nodeBase), nodeBase };
 };
 
 /**

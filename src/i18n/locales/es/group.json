@@ -785,6 +785,9 @@
     "offline": "sin conexión",
     "park": "parque"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "no se puede enviar un mensaje sin acceso a tu nombre",
@@ -795,6 +798,7 @@
       "group_promotion": "error al publicar la promoción. Inténtalo de nuevo",
       "group_secret_key": "no se puede obtener la clave secreta del grupo",
       "name_required": "por favor proporciona un nombre",
+      "no_admin_names": "ningún administrador de este grupo tiene un nombre registrado, así que no tiene archivo de claves",
       "notify_admins": "intenta notificar a un administrador de la lista a continuación:",
       "qortals_required": "necesitas al menos {{ quantity }} QORT para enviar un mensaje",
       "thread_id": "no se pudo encontrar el ID del hilo",
@@ -909,6 +913,10 @@
     "open_failed": "El sistema operativo no pudo abrir este archivo.",
     "open_file": "Abrir archivo",
     "quick_reactions": "Reacciones rápidas",
+    "reactors": {
+      "more": "y {{number}} más",
+      "you": "Tú"
+    },
     "replied_to_deleted": "Respondió a un mensaje eliminado",
     "replying_to_you": "Te está respondiendo",
     "try_again": "Inténtalo de nuevo",

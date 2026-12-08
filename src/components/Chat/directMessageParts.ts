@@ -15,6 +15,7 @@ import {
   utf8ByteLength,
 } from '../../utils/chat/splitLongMessage';
 import type { MessageSplitError } from './MessageSizeLimitLip';
+import { sentAsNameBytes } from './sentAsName';
 
 // What a DM carries beyond its HTML (the message JSON fields, the encryption
 // MAC), as the composer has always counted it.
@@ -23,6 +24,15 @@ const DIRECT_MESSAGE_ENVELOPE_BYTES = 200;
 /** A DM's size as the composer counts it: its HTML as a JSON string + envelope. */
 export const directMessageHtmlSize = (html: string): number =>
   utf8ByteLength(JSON.stringify(html)) + DIRECT_MESSAGE_ENVELOPE_BYTES;
+
+/**
+ * The most each message of a text sent as `sentAs` may take, as the send
+ * plans it and the line under the composer counts it. The name's bytes
+ * (sentAsNameBytes) come on top of the envelope: a reply's first message
+ * has no room left in it.
+ */
+export const directMessagePartMaximum = (sentAs: { asName?: string }): number =>
+  MAX_SIZE_MESSAGE - sentAsNameBytes(sentAs);
 
 /** One message of a composer send; `doc` is set on the parts of a split. */
 export type DirectMessagePart = { doc?: ChatDocNode; html: string };
@@ -83,7 +93,8 @@ export type DirectMessagePartPayload = {
  * The sendChatDirect fields of each message of one composer send. The first
  * carries the reply, the images and file attachments (and an edit's original
  * data); the later parts of a split text are plain text. Each gets its own
- * specialId, so the queue shows it as a message of its own.
+ * specialId, so the queue shows it as a message of its own, and each carries
+ * the name it is sent as (`sentAs`, sentAsName.ts).
  */
 export const buildDirectMessagePartPayloads = ({
   texts,
@@ -93,6 +104,7 @@ export const buildDirectMessagePartPayloads = ({
   repliedTo,
   images = [],
   attachments = [],
+  sentAs = {},
 }: {
   texts: string[];
   createSpecialId: () => string;
@@ -101,6 +113,7 @@ export const buildDirectMessagePartPayloads = ({
   repliedTo?: string;
   images?: unknown[];
   attachments?: unknown[];
+  sentAs?: { asName?: string };
 }): DirectMessagePartPayload[] =>
   texts.map((messageText, index) => {
     const first = index === 0;
@@ -113,6 +126,7 @@ export const buildDirectMessagePartPayloads = ({
         type: isEdit ? 'edit' : '',
         ...(first && images.length > 0 ? { images } : {}),
         ...(first && attachments.length > 0 ? { attachments } : {}),
+        ...sentAs,
       },
     };
   });

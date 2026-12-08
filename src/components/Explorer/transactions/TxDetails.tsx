@@ -28,19 +28,11 @@ import { useExplorer } from '../ExplorerContext';
 import { ExplorerAvatar } from '../ExplorerSearchField';
 import { cap, mutedText, tileSx } from '../parts';
 import { useExchangeName } from '../useExplorerAccess';
-import { marker, splitMarked } from './sentenceText';
+import { approvalText, marker, splitMarked } from './sentenceText';
 import { SlotView, TxSentence, useAccountName } from './TxSentence';
 
 /** Rows shown before "Show all". */
 export const TX_LIST_CAP = 20;
-
-const APPROVAL_WORDS = new Set([
-  'PENDING',
-  'APPROVED',
-  'REJECTED',
-  'EXPIRED',
-  'INVALID',
-]);
 
 const SLOT_KINDS = new Set<TxSlot['kind']>([
   'account',
@@ -96,13 +88,7 @@ function FieldValue({ value }: { value: TxFieldValue }) {
     case 'word':
       return <>{t(`explorer:tx.value.${value.key}`, cap)}</>;
     case 'approval':
-      return (
-        <>
-          {APPROVAL_WORDS.has(value.key)
-            ? t(`explorer:tx.approval.${value.key.toLowerCase()}`, cap)
-            : value.key}
-        </>
-      );
+      return <>{approvalText(value.key, t, true)}</>;
     case 'raw':
       return (
         <Box

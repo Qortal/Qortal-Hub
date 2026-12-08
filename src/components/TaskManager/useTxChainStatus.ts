@@ -13,7 +13,10 @@ export const TIP_POLL_SLOW_AFTER_MS = 10 * 60_000;
 export const TIP_POLL_SLOW_MS = 20_000;
 /** …and after this long, no more: Hub's own task of each stands. */
 export const TIP_POLL_STOP_AFTER_MS = 60 * 60_000;
-/** A height or block read the node doesn't answer in this long is dropped. */
+/**
+ * A read the node doesn't answer in this long is dropped: a transaction's,
+ * the height or a block.
+ */
 export const CHAIN_READ_TIMEOUT_MS = 15_000;
 /** How many block arrivals the clock offset is taken from. */
 const OFFSET_SAMPLES = 5;
@@ -31,17 +34,17 @@ export type ChainMode = 'open' | 'watch' | 'off';
 const inBlock = (read: ChainRead | undefined) =>
   read?.state === 'found' && Boolean(read.tx.blockHeight);
 
-/** A signal that aborts with `signal`, or after `ms`. */
-function timedSignal(signal: AbortSignal, ms: number) {
+/** A signal that aborts with `signal`, when there is one, or after `ms`. */
+export function timedSignal(signal: AbortSignal | undefined, ms: number) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = window.setTimeout(stop, ms);
-  signal.addEventListener('abort', stop, { once: true });
+  signal?.addEventListener('abort', stop, { once: true });
   return {
     signal: controller.signal,
     done: () => {
       window.clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
+      signal?.removeEventListener('abort', stop);
     },
   };
 }
@@ -53,10 +56,11 @@ function timedSignal(signal: AbortSignal, ms: number) {
  * read again.
  *
  * Each read stands on its own: one the node is slow to answer doesn't hold
- * up the others or the height, and isn't asked again until it answers. A
- * failed read keeps what an earlier read found, and is tried again on the
- * next round or on `refresh`. Answers that come after reading stopped or the
- * list changed are dropped.
+ * up the others or the height, and isn't asked again until it answers or is
+ * dropped (`CHAIN_READ_TIMEOUT_MS`), which makes it a failed read. A failed
+ * read keeps what an earlier read found, and is tried again on the next
+ * round or on `refresh`. Answers that come after reading stopped or the list
+ * changed are dropped.
  *
  * With nothing read any more (`off`), only the reads of transactions in a
  * block stay, and the last block is forgotten: the others would go stale, so
@@ -117,11 +121,12 @@ export function useTxChainStatus(signatures: string[], mode: ChainMode) {
 
     const readOne = async (signature: string) => {
       reading.add(signature);
+      const timed = timedSignal(signal, CHAIN_READ_TIMEOUT_MS);
       try {
         const answer = await readTransaction(
           getBaseApiReact(),
           signature,
-          signal
+          timed.signal
         );
         if (signal.aborted) return;
         readAt.current.set(signature, Date.now());
@@ -131,6 +136,7 @@ export function useTxChainStatus(signatures: string[], mode: ChainMode) {
             : { ...current, [signature]: answer }
         );
       } finally {
+        timed.done();
         reading.delete(signature);
       }
     };

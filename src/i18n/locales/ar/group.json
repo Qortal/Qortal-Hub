@@ -785,6 +785,9 @@
     "offline": "غير متصل",
     "park": "الحديقة"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "مش هتقدر ترسل رسالة من غير ما يكون عندك حق استخدام اسمك",
@@ -795,6 +798,7 @@
       "group_promotion": "غلط في نشر الترويجة، حاول تاني",
       "group_secret_key": "مش قادر اجيب المفتاح السري للجروب",
       "name_required": "مطلوب اسم",
+      "no_admin_names": "مفيش أدمن في الجروب ده عنده اسم مسجل، فمفيش ملف مفاتيح للجروب",
       "notify_admins": "حاول توصل لأدمن من قائمة الأدمنز دي:",
       "qortals_required": "محتاج على الأقل {{ quantity }}  عشان ترسل رسالة عملة كورتال",
       "thread_id": "مش قادر ألاقي رقم الموضوع",
@@ -909,6 +913,10 @@
     "open_failed": "تعذّر على نظام التشغيل فتح هذا الملف.",
     "open_file": "فتح الملف",
     "quick_reactions": "تفاعلات سريعة",
+    "reactors": {
+      "more": "و{{number}} آخرون",
+      "you": "أنت"
+    },
     "replied_to_deleted": "ردّ على رسالة محذوفة",
     "replying_to_you": "يردّ عليك",
     "try_again": "حاول مرة أخرى",

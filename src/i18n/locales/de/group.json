@@ -785,6 +785,9 @@
     "offline": "offline",
     "park": "Park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "Nachricht kann nicht gesendet werden ohne Zugriff auf deinen Namen",
@@ -795,6 +798,7 @@
       "group_promotion": "Fehler beim Veröffentlichen der Promotion. Bitte erneut versuchen",
       "group_secret_key": "Gruppenschlüssel kann nicht abgerufen werden",
       "name_required": "Bitte gib einen Namen an",
+      "no_admin_names": "kein Admin dieser Gruppe hat einen registrierten Namen, daher hat sie keine Schlüsseldatei",
       "notify_admins": "Benachrichtige einen Admin aus der Liste unten:",
       "qortals_required": "Du brauchst mindestens {{ quantity }} QORT, um eine Nachricht zu senden",
       "thread_id": "Thread-ID nicht gefunden",
@@ -909,6 +913,10 @@
     "open_failed": "Das Betriebssystem konnte diese Datei nicht öffnen.",
     "open_file": "Datei öffnen",
     "quick_reactions": "Schnellreaktionen",
+    "reactors": {
+      "more": "und {{number}} weitere",
+      "you": "Du"
+    },
     "replied_to_deleted": "Hat auf eine gelöschte Nachricht geantwortet",
     "replying_to_you": "Antwortet dir",
     "try_again": "Erneut versuchen",
