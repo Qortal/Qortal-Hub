@@ -937,6 +937,8 @@ describe('Reticulum chat key notice', () => {
     );
   });
 
+  // Over a thousand leased accounts take about 3 s on a fast PC, and more
+  // than vitest's default 5 s on a busy CI runner.
   it("keeps this account's other Hubs for an admin-key notice when more accounts are leased than it checks", async () => {
     const admin = createIdentity();
     const now = Date.now();
@@ -980,7 +982,7 @@ describe('Reticulum chat key notice', () => {
     expect(new Set(strangerChecks).size).toBe(
       RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS - 1
     );
-  });
+  }, 60_000);
 
   it('sends an admin-key notice straight to admins only', async () => {
     const admin = createIdentity();
