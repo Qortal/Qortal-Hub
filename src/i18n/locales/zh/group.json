@@ -109,6 +109,11 @@
     "dashboard": "1. 应用仪表盘",
     "navigation": "2. 应用导航"
   },
+  "avatar_admin": {
+    "check_failed": "无法核实群组管理员，因此没有发布任何内容。请重试。",
+    "not_allowed": "只有无所有者群组的管理员才能更改其头像。",
+    "note": "此群组没有所有者，因此由管理员设置头像。Hub 显示现任管理员发布的最新头像。"
+  },
   "block_delay": {
     "maximum": "最大区块延迟",
     "minimum": "最小区块延迟"
