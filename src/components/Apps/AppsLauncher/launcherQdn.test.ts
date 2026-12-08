@@ -83,6 +83,26 @@ describe('what the settings hold', () => {
     });
   });
 
+  it('leaves out a private app’s bookmark, which those who read it would open as a page', () => {
+    const saved = toSavedBookmarks(
+      data(
+        [folder('f1', 'Tools')],
+        [
+          bookmark('b1', 'Q-Tube', 'f1'),
+          {
+            ...bookmark('p1', 'Publisher', 'f1'),
+            service: 'DOCUMENT',
+            identifier: 'tool-1',
+            privateApp: { groupId: 12 },
+          },
+        ]
+      )
+    );
+
+    expect(saved.folders).toHaveLength(1);
+    expect(saved.bookmarks.map((entry) => entry.id)).toEqual(['b1']);
+  });
+
   it('is the settings fields the launcher adds', () => {
     const launcher = savedOf([folder('f1', 'Media')], [], ['folder:f1']);
 

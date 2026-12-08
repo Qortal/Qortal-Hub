@@ -22,6 +22,7 @@ import {
   quitterDashboardFeedCacheAtom,
   userInfoAtom,
 } from '../../atoms/global';
+import { useAccountShownName } from '../../hooks/useAccountNames';
 import type { WidgetDisplayMode } from './DashboardWidgetFrame';
 import {
   QAppWidgetContainer,
@@ -202,10 +203,12 @@ export const QuitterFeedWidget = ({
   const userInfo = useAtomValue(userInfoAtom);
   const [feedCache, setFeedCache] = useAtom(quitterDashboardFeedCacheAtom);
   const isCompact = displayMode === 'compact';
-  const currentUserName =
-    typeof userInfo?.name === 'string' && userInfo.name.trim().length > 0
-      ? userInfo.name.trim()
-      : null;
+  // Torq follows and hides for the name chosen in the account panel.
+  const shownName = useAccountShownName();
+  const currentUserName = shownName || null;
+  // The composer is the account's: a draft stays when it switches names.
+  const composerAccount =
+    currentUserName != null ? (userInfo?.address ?? null) : null;
   const feedModeStorageKey = useMemo(() => {
     const addr =
       typeof userInfo?.address === 'string' &&
@@ -238,7 +241,7 @@ export const QuitterFeedWidget = ({
   const isUpdateCheckInFlightRef = useRef(false);
   const feedKey = `${feedMode}:${currentUserName ?? ''}`;
   const isComposing =
-    currentUserName != null && composerOpenFor === currentUserName;
+    composerAccount != null && composerOpenFor === composerAccount;
 
   const cacheMatches = feedCache?.feedKey === feedKey;
   const feedItems = cacheMatches ? feedCache.items : NO_FEED_ITEMS;
@@ -898,9 +901,9 @@ export const QuitterFeedWidget = ({
 
   const handleComposerOpenChange = useCallback(
     (open: boolean) => {
-      setComposerOpenFor(open ? currentUserName : null);
+      setComposerOpenFor(open ? composerAccount : null);
     },
-    [currentUserName]
+    [composerAccount]
   );
 
   const handlePostPublished = useCallback(() => {
@@ -1059,7 +1062,7 @@ export const QuitterFeedWidget = ({
             }}
           >
             <TorqComposer
-              key={currentUserName ?? ''}
+              key={composerAccount ?? ''}
               open={isComposing}
               onOpenChange={handleComposerOpenChange}
               onPublished={handlePostPublished}

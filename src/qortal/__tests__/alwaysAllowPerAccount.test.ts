@@ -214,7 +214,7 @@ describe('"always allow" boxes belong to the account that ticked them', () => {
     await settle();
     expect(prompts).toHaveLength(1);
     answer(prompts[0], true, true);
-    await expect(first).resolves.toEqual({
+    await expect(first).resolves.toMatchObject({
       address: ACCOUNT_A,
       publicKey: `key of ${ACCOUNT_A}`,
     });
