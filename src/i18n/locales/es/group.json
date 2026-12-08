@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Clave secreta del grupo (GSK)",
+    "public_group_note": "Este grupo es público, así que sus mensajes no se cifran y Q-Chat no necesita clave secreta del grupo ni clave secreta de administradores. Las Q-Apps aún pueden usarlas para sus propios datos.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer."
+    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer.",
+    "qapp_keys_toggle": "Claves para Q-Apps"
   },
   "advanced_options": "opciones avanzadas",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Panel de aplicaciones",
     "navigation": "2. Navegación de aplicaciones"
+  },
+  "avatar_admin": {
+    "check_failed": "no se pudieron comprobar los administradores del grupo, así que no se publicó nada. Inténtalo de nuevo.",
+    "not_allowed": "solo los administradores de un grupo sin propietario pueden cambiar su avatar.",
+    "note": "Este grupo no tiene propietario, así que sus administradores establecen su avatar. Hub muestra el avatar más reciente que haya publicado un administrador actual."
   },
   "block_delay": {
     "maximum": "retraso máximo de bloque",
@@ -464,6 +471,9 @@
     "unavailable": "No disponible",
     "unblock": "Desbloquear",
     "using_node": "Nodo usado",
+    "video_publisher_module": "Publicador de vídeos",
+    "video_publisher_module_desc": "Convierte vídeos en MP4 que se reproducen en cualquier Q-App y publícalos de una vez en Q-Tube, Subscreen, Torq o Q-Share, o guárdalos.",
+    "video_publisher_module_subtitle": "Convierte vídeos para cualquier Q-App y publícalos de una vez.",
     "wallet_activity": "Actividad de la wallet",
     "wallet_activity_module_desc": "Muestra los pagos recientes de la cuenta en Inicio.",
     "wallet_activity_relative_days_ago_one": "Hace {{count}} día",
@@ -590,7 +600,6 @@
     "member": "miembro",
     "member_number": "número de miembros",
     "member_other": "miembros",
-    "messaging": "mensajería",
     "name": "nombre del grupo",
     "no_groups_found": "no se encontraron grupos",
     "open": "abierto (público)",
@@ -776,8 +785,6 @@
   "join_requests": "solicitudes de unión",
   "last_message": "último mensaje",
   "last_message_date": "último mensaje: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Tú",
   "latest_mails": "últimos Q-Mails",
   "member_category": {
     "admins": "administradores",

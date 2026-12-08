@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Секретный ключ группы (GSK)",
+    "public_group_note": "Эта группа публичная, поэтому её сообщения не шифруются, и Q-Chat не нужен ни секретный ключ группы, ни секретный ключ администраторов. Q-App по-прежнему могут использовать их для своих данных.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Секретный ключ опубликован. Он может появиться через несколько минут."
+    "published": "Секретный ключ опубликован. Он может появиться через несколько минут.",
+    "qapp_keys_toggle": "Ключи для Q-App"
   },
   "advanced_options": "расширенные настройки",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Панель приложений",
     "navigation": "2. Навигация по приложениям"
+  },
+  "avatar_admin": {
+    "check_failed": "не удалось проверить администраторов группы, поэтому ничего не опубликовано. Попробуйте ещё раз.",
+    "not_allowed": "изменить аватар группы без владельца могут только её администраторы.",
+    "note": "У этой группы нет владельца, поэтому её аватар устанавливают администраторы. Hub показывает самый новый аватар, опубликованный действующим администратором."
   },
   "block_delay": {
     "maximum": "максимальная задержка блока",
@@ -464,6 +471,9 @@
     "unavailable": "Недоступно",
     "unblock": "Разблокировать",
     "using_node": "Используемый узел",
+    "video_publisher_module": "Публикация видео",
+    "video_publisher_module_desc": "Конвертируйте видео в MP4, которые воспроизводятся в любом Q-App, и публикуйте их за один раз в Q-Tube, Subscreen, Torq или Q-Share — или сохраняйте.",
+    "video_publisher_module_subtitle": "Конвертируйте видео для любого Q-App и публикуйте за один раз.",
     "wallet_activity": "Активность кошелька",
     "wallet_activity_module_desc": "Показывать последние платежи аккаунта на главной странице.",
     "wallet_activity_relative_days_ago_one": "{{count}} день назад",
@@ -590,7 +600,6 @@
     "member": "член",
     "member_number": "количество участников",
     "member_other": "члены",
-    "messaging": "сообщения",
     "name": "название группы",
     "no_groups_found": "группы не найдены",
     "open": "открытая (публичная)",
@@ -776,8 +785,6 @@
   "join_requests": "запросы на вступление",
   "last_message": "последнее сообщение",
   "last_message_date": "последнее сообщение: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Вы",
   "latest_mails": "последние Q-сообщения",
   "member_category": {
     "admins": "администраторы",

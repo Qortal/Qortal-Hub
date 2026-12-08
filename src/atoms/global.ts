@@ -130,6 +130,14 @@ export const muteExpiryTickAtom = atom(0);
  */
 export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
+/**
+ * For groups owned by the null account: the name whose picture is the group's
+ * avatar ('' for none), per group id, with the node and time of the answer.
+ * Filled by `useGroupAvatarNames`.
+ */
+export const groupAvatarAdminNamesAtom = atomWithReset<
+  Record<string, { name: string; base: string; at: number }>
+>({});
 export const groupsPropertiesAtom = atomWithReset({});
 export const hasSettingsChangedAtom = atomWithReset(false);
 export const isDisabledEditorEnterAtom = atomWithReset(false);
@@ -301,24 +309,11 @@ export const qWalletsWorkspaceFullScreenAtom = atomWithStorage<boolean>(
   false
 );
 
-/** Persisted: true = chat widget is closed (hidden). Reopen via right sidebar. */
-export const chatWidgetClosedAtom = atomWithStorage<boolean>(
-  'qortal_chat_widget_closed',
-  false
-);
-
 export const disableDevLogsAtom = atomWithStorage<boolean>(
   'qortal_disable_dev_logs',
   true,
   electronStorage as any
 );
-
-/** Persisted: global chat widget position and size. Saved only on drag/resize end. */
-export const globalChatWidgetBoundsAtom = atomWithStorage<{
-  x: number;
-  width: number;
-  height: number;
-} | null>('qortal_chat_widget_bounds', null, undefined, { getOnInit: true });
 
 /** Persisted: group chat Q-Manager popup size. */
 export const groupQManagerPopupSizeAtom = atomWithStorage<{
