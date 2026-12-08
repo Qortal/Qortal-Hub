@@ -264,6 +264,20 @@ describe('reticulum chat: opening payloads in main', () => {
     ).toEqual(dm);
   });
 
+  it('gives no fields at all for something that is not an event object', () => {
+    for (const junk of [
+      null,
+      undefined,
+      'event',
+      42,
+      true,
+      [{ eventId: 'x' }],
+    ]) {
+      expect(pickWireFields(junk)).toEqual({});
+      expect(pickDirectWireFields(junk)).toEqual({});
+    }
+  });
+
   it('drops local fields from what the renderer publishes', async () => {
     const { manager } = makeManager();
     const author = identity();

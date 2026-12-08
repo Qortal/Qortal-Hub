@@ -1217,12 +1217,9 @@ declare global {
       }>;
       /**
        * Projects a stored channel or category settings event. Main reads the
-       * settings from its own copy of the event; `payload` is ignored.
+       * settings from its own copy of the event.
        */
-      applyChannelMetadata: (
-        eventId: string,
-        payload?: unknown
-      ) => Promise<{ success: boolean }>;
+      applyChannelMetadata: (eventId: string) => Promise<{ success: boolean }>;
       getSyncState: (groupId: number) => Promise<Record<string, number>>;
       getSummaries: (myAddress?: string) => Promise<unknown[]>;
       search: (

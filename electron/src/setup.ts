@@ -6848,12 +6848,13 @@ ipcMain.handle(
 
 ipcMain.handle(
   'reticulumChat:applyChannelMetadata',
-  async (_event, eventId: string, payload: unknown) => {
+  async (_event, eventId: string) => {
+    // Main reads the settings from its own stored copy of the event.
     if (typeof eventId !== 'string' || !eventId) return { success: false };
     const manager = getReticulumChatManager();
     const applied = manager
-      ? await manager.applyChannelMetadataEvent(eventId, payload)
-      : await applyReticulumChatChannelMetadataInDb(eventId, payload);
+      ? await manager.applyChannelMetadataEvent(eventId)
+      : await applyReticulumChatChannelMetadataInDb(eventId);
     return { success: applied };
   }
 );

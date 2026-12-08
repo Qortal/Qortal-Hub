@@ -2495,11 +2495,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload?: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<
@@ -3686,11 +3685,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload?: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<
