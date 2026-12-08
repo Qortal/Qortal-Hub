@@ -590,7 +590,6 @@
     "member": "Mitglied",
     "member_number": "Anzahl der Mitglieder",
     "member_other": "Mitglieder",
-    "messaging": "Nachrichten",
     "name": "Gruppenname",
     "no_groups_found": "Keine Gruppen gefunden",
     "open": "offen (öffentlich)",
@@ -776,8 +775,6 @@
   "join_requests": "Beitrittsanfragen",
   "last_message": "Letzte Nachricht",
   "last_message_date": "Letzte Nachricht: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Du",
   "latest_mails": "Neueste Q-Mails",
   "member_category": {
     "admins": "Administratoren",

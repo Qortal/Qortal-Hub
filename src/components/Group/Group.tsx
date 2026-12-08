@@ -65,7 +65,6 @@ import {
   getNameInfo,
   getPublishesFromAdmins,
 } from './groupApi';
-import { isAdminKeyFile, isNoAdminNames } from './adminKeyFiles';
 import { timeDifferenceForNotificationChats } from './groupConstants';
 import { decryptResource } from './groupDataPublishes';
 import { requestQueueMemberNames } from './groupQueues';
@@ -88,7 +87,6 @@ import { AppBudgetNotices } from '../AppBudgets/AppBudgetNotices';
 import { AdminSpace } from '../Chat/AdminSpace';
 import {
   addressInfoControllerAtom,
-  chatWidgetClosedAtom,
   enabledDevModeAtom,
   groupAnnouncementsAtom,
   groupChatTimestampsAtom,
@@ -170,7 +168,6 @@ import { useNotificationSettingsCache } from '../../hooks/useNotificationSetting
 import { useBumpNewlyJoinedGroups } from '../../hooks/useBumpNewlyJoinedGroups';
 import { useGroupCreationWatcher } from '../../hooks/useGroupCreationWatcher';
 import { DirectsSidebar } from './DirectsSidebar';
-import { GlobalChatWidget } from './GlobalChatWidget';
 import { openQChatTab, QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
 import {
   drainPendingNotificationNav,
@@ -935,7 +932,6 @@ export const Group = ({
   useBumpNewlyJoinedGroups();
   useGroupCreationWatcher(myAddress);
   const [desktopSideView, setDesktopSideView] = useState('groups');
-  const [chatWidgetClosed, setChatWidgetClosed] = useAtom(chatWidgetClosedAtom);
   const [lastQappViewMode, setLastQappViewMode] = useState('apps');
   const [secretKey, setSecretKey] = useState(null);
   const [secretKeyPublishDate, setSecretKeyPublishDate] = useState(null);
@@ -2709,86 +2705,6 @@ export const Group = ({
       setSecretKeyPublishDate,
       reticulumChatEnabled,
     ]
-  );
-
-  /** Fetch secret key for an arbitrary group (e.g. for widget). Same flow as full chat: try cache, then network; cache on success; retry on decrypt failure. */
-  const getSecretKeyForGroup = useCallback(
-    async (group: { groupId: string } | null): Promise<any> => {
-      if (!group?.groupId) return null;
-      const groupIdStr = String(group.groupId);
-      try {
-        // 1. Try cached key (same as full chat when it would use storage),
-        // if an admin it was searched with published it
-        const cached: any = await window
-          .sendMessage('getGroupDataSingle', { groupId: groupIdStr })
-          .catch(() => null);
-        if (
-          cached?.secretKeyData &&
-          !cached?.error &&
-          isAdminKeyFile(cached.secretKeyResource, cached.admins?.names)
-        ) {
-          try {
-            const decryptedKey: any = await decryptResource(
-              cached.secretKeyData,
-              null
-            );
-            const dataint8Array = base64ToUint8Array(decryptedKey.data);
-            const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
-            if (validateSecretKey(decryptedKeyToObject))
-              return decryptedKeyToObject;
-          } catch {
-            // Cached key invalid or decrypt failed, fall through to fetch
-          }
-        }
-
-        // 2. Fetch from network (same as full getSecretKey)
-        const groupIdNum = Number(group.groupId);
-        const { names, addresses, both } = await getGroupAdmins(groupIdNum);
-        if (!names?.length) return null;
-        const publish = await getPublishesFromAdmins(names, groupIdStr);
-        if (isNoAdminNames(publish)) return null;
-        if (publish === false) {
-          return new Promise((resolve) => {
-            setTimeout(
-              () => resolve(getSecretKeyForGroup(group)),
-              TIME_MINUTES_2_IN_MILLISECONDS
-            );
-          });
-        }
-        const res = await fetch(
-          `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${publish.name}/${publish.identifier}?encoding=base64&rebuild=true`
-        );
-        const data = await res.text();
-        const decryptedKey: any = await decryptResource(data, null);
-        const dataint8Array = base64ToUint8Array(decryptedKey.data);
-        const decryptedKeyToObject = uint8ArrayToObject(dataint8Array);
-        if (!validateSecretKey(decryptedKeyToObject)) return null;
-
-        // 3. Cache for next time (same as full chat setGroupData)
-        window
-          .sendMessage('setGroupData', {
-            groupId: groupIdStr,
-            secretKeyData: data,
-            secretKeyResource: publish,
-            admins: { names, addresses, both },
-          })
-          .catch(() => {});
-
-        return decryptedKeyToObject;
-      } catch (e) {
-        if (e === 'Unable to decrypt data') {
-          return new Promise((resolve) => {
-            setTimeout(
-              () => resolve(getSecretKeyForGroup(group)),
-              TIME_MINUTES_2_IN_MILLISECONDS
-            );
-          });
-        }
-        console.error(e);
-        return null;
-      }
-    },
-    []
   );
 
   const getReticulumMentionNameMap = useCallback(
@@ -6094,24 +6010,6 @@ export const Group = ({
           info={loadingGroupsSnackbarInfo}
         />
         <WalletsAppWrapper />
-
-        {!chatWidgetClosed && (
-          <GlobalChatWidget
-            directs={displayDirects}
-            getUserAvatarUrl={getUserAvatarUrl}
-            directChatHasUnread={directChatHasUnread}
-            timestampEnterData={timestampEnterData}
-            timeDifferenceForNotificationChats={
-              timeDifferenceForNotificationChats
-            }
-            myAddress={myAddress}
-            directAvatarLoaded={directAvatarLoaded}
-            setDirectAvatarLoaded={setDirectAvatarLoaded}
-            getTimestampEnterChat={getTimestampEnterChat}
-            getSecretKeyForGroup={getSecretKeyForGroup}
-            onClose={() => setChatWidgetClosed(true)}
-          />
-        )}
       </RootBox>
       <HubOnboardingTour
         closeGroupDiscovery={closeOnboardingGroupDiscovery}
