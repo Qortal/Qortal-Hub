@@ -7,10 +7,19 @@ const CORE_READ_TIMEOUT_MS = 10_000;
 export const shortAddress = (address: string) =>
   address.length > 14 ? `${address.slice(0, 7)}…${address.slice(-5)}` : address;
 
-/** One Core read; throws on a failed answer or after 10 seconds. */
-export async function readCore(path: string): Promise<unknown> {
+/**
+ * One Core read; throws on a failed answer, after 10 seconds, or once
+ * `signal` aborts (the view that asked went away).
+ */
+export async function readCore(
+  path: string,
+  signal?: AbortSignal
+): Promise<unknown> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CORE_READ_TIMEOUT_MS);
+  const stop = () => controller.abort();
+  const timeout = setTimeout(stop, CORE_READ_TIMEOUT_MS);
+  if (signal?.aborted) stop();
+  signal?.addEventListener('abort', stop);
   try {
     const response = await fetch(`${getBaseApiReact()}${path}`, {
       signal: controller.signal,
@@ -19,6 +28,7 @@ export async function readCore(path: string): Promise<unknown> {
     return await response.json();
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', stop);
   }
 }
 

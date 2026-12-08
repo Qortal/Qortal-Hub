@@ -106,4 +106,77 @@ describe("the members panel's join requests, from a notification", () => {
     await act(async () => undefined);
     expect(screen.queryByTestId('join-requests')).toBeNull();
   });
+
+  it("names its Join Requests tab in Hub's language", async () => {
+    render(panel({}));
+    await act(async () => undefined);
+    expect(
+      screen.getByRole('tab', { name: 'group:join_requests' })
+    ).toBeTruthy();
+  });
+
+  it('leaves a public group on its member list', async () => {
+    store.set(joinRequestsOpenGroupIdAtom, 7);
+    render(panel({ isPrivate: false }));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('join-requests')).toBeNull();
+    expect(screen.getByTestId('members-list')).toBeTruthy();
+  });
+});
+
+// With Reticulum chat off, Group opens the members window instead: no
+// Reticulum panel, and no isPrivate.
+const membersWindow = (props: Record<string, unknown>) => (
+  <Provider store={store}>
+    <ManageMembers
+      open
+      setOpen={() => undefined}
+      selectedGroup={{ groupId: 7 }}
+      isAdmin
+      isOwner={false}
+      {...(props as any)}
+    />
+  </Provider>
+);
+
+describe("the members window's join requests, with Reticulum chat off", () => {
+  it('opens them from a notification, once', async () => {
+    store.set(joinRequestsOpenGroupIdAtom, 7);
+    render(membersWindow({}));
+    await act(async () => undefined);
+    expect(screen.getByTestId('join-requests').textContent).toBe('7');
+    expect(
+      screen
+        .getByRole('tab', { name: 'group:join_requests' })
+        .getAttribute('aria-selected')
+    ).toBe('true');
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('waits for the group and for its owner or admins to be known', async () => {
+    store.set(joinRequestsOpenGroupIdAtom, 7);
+    const { rerender } = render(
+      membersWindow({ selectedGroup: null, isAdmin: false })
+    );
+    await act(async () => undefined);
+    rerender(membersWindow({ isAdmin: false }));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('join-requests')).toBeNull();
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBe(7);
+    rerender(membersWindow({ isAdmin: false, isOwner: true }));
+    await act(async () => undefined);
+    expect(screen.getByTestId('join-requests').textContent).toBe('7');
+    expect(store.get(joinRequestsOpenGroupIdAtom)).toBeNull();
+  });
+
+  it('keeps its Join Requests tab when an admin clicks it', async () => {
+    render(membersWindow({}));
+    await act(async () => undefined);
+    expect(screen.getByTestId('members-list')).toBeTruthy();
+    await act(async () => {
+      screen.getByRole('tab', { name: 'group:join_requests' }).click();
+    });
+    expect(screen.getByTestId('join-requests').textContent).toBe('7');
+    expect(screen.queryByTestId('members-list')).toBeNull();
+  });
 });

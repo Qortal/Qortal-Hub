@@ -1048,6 +1048,13 @@ export const Group = ({
   );
   const [reticulumLandMembersPanelOpen, setReticulumLandMembersPanelOpen] =
     useState(false);
+  // A join-request notification whose members panel or window is not open
+  // yet: it opens once Hub knows whether Reticulum chat is on.
+  const [joinRequestsOpenPending, setJoinRequestsOpenPending] = useState(false);
+  // Until the bridge answers, the Reticulum chat flag says on whatever the
+  // setting is.
+  const [reticulumChatEnabledKnown, setReticulumChatEnabledKnown] =
+    useState(false);
   const [reticulumSearchOverlayOpen, setReticulumSearchOverlayOpen] =
     useState(false);
   const [reticulumJoinRequestCount, setReticulumJoinRequestCount] = useState(0);
@@ -1133,6 +1140,7 @@ export const Group = ({
       if (!globallyEnabled) {
         reticulumSummariesRefreshSequenceRef.current += 1;
         setReticulumChatEnabled(false);
+        setReticulumChatEnabledKnown(true);
         setReticulumChatSummaries({});
         setReticulumDirectSummaries({});
         void window.reticulumChat?.updateMentionBadge?.(0);
@@ -1143,6 +1151,7 @@ export const Group = ({
         (await window.reticulumChat?.isEnabled?.()) === true;
       if (!cancelled && sequence === applySequence) {
         setReticulumChatEnabled(chatEnabled);
+        setReticulumChatEnabledKnown(true);
       }
     };
 
@@ -1761,6 +1770,7 @@ export const Group = ({
         const enabled = await window.reticulumChat?.isEnabled?.();
         if (refreshWasSuperseded()) return true;
         setReticulumChatEnabled(enabled === true);
+        setReticulumChatEnabledKnown(true);
         if (!enabled) {
           setReticulumChatSummaries({});
           void window.reticulumChat?.updateMentionBadge?.(0);
@@ -2242,6 +2252,7 @@ export const Group = ({
       const enabled = (await window.reticulumChat?.isEnabled?.()) === true;
       if (cancelled) return;
       setReticulumChatEnabled(enabled);
+      setReticulumChatEnabledKnown(true);
       if (!enabled || !myAddress) {
         setReticulumDirectSummaries({});
         return;
@@ -4489,12 +4500,10 @@ export const Group = ({
         memberGroupsRef.current?.find(isTheGroup) ??
         memberGroupsAtomRef.current?.find(isTheGroup);
       if (e.detail?.openJoinRequests === true && findGroup) {
-        if (reticulumChatEnabled) {
-          setReticulumChatMembersPanelOpen(true);
-          setJoinRequestsOpenGroupId(Number(findGroup.groupId));
-        } else {
-          setOpenManageMembers(true);
-        }
+        // The members panel, or the members window with Reticulum chat off,
+        // opens on the join requests once it shows this group.
+        setJoinRequestsOpenGroupId(Number(findGroup.groupId));
+        setJoinRequestsOpenPending(true);
       }
       // Dismiss only notifications for this channel (not entire group)
       if (channelId) {
@@ -4560,7 +4569,6 @@ export const Group = ({
       bumpReticulumReadEntryToken,
       selectedGroup?.groupId,
       getTimestampEnterChat,
-      reticulumChatEnabled,
       setJoinRequestsOpenGroupId,
     ]
   );
@@ -4893,6 +4901,50 @@ export const Group = ({
   }, [
     joinRequestsOpenGroupId,
     selectedGroup?.groupId,
+    setJoinRequestsOpenGroupId,
+  ]);
+
+  useEffect(() => {
+    // A join-request notification opens the members panel (the click shows
+    // the group's chat), or the members window with Reticulum chat off. Until
+    // Hub knows which, it waits.
+    if (!joinRequestsOpenPending) return;
+    if (joinRequestsOpenGroupId == null) {
+      setJoinRequestsOpenPending(false);
+      return;
+    }
+    if (!reticulumChatEnabledKnown) return;
+    if (reticulumChatEnabled) {
+      setReticulumChatMembersPanelOpen(true);
+    } else {
+      setOpenManageMembers(true);
+    }
+    setJoinRequestsOpenPending(false);
+  }, [
+    joinRequestsOpenGroupId,
+    joinRequestsOpenPending,
+    reticulumChatEnabled,
+    reticulumChatEnabledKnown,
+  ]);
+
+  useEffect(() => {
+    // The members panel or window closed before it showed the join requests:
+    // the request ends with it, so it opens on Members the next time. Going
+    // to QortalLand puts its own members panel there, so it ends it too.
+    if (joinRequestsOpenPending) return;
+    const membersOpen = reticulumChatEnabled
+      ? groupSection !== 'land' && reticulumChatMembersPanelOpen
+      : openManageMembers;
+    if (joinRequestsOpenGroupId != null && !membersOpen) {
+      setJoinRequestsOpenGroupId(null);
+    }
+  }, [
+    groupSection,
+    joinRequestsOpenGroupId,
+    joinRequestsOpenPending,
+    openManageMembers,
+    reticulumChatEnabled,
+    reticulumChatMembersPanelOpen,
     setJoinRequestsOpenGroupId,
   ]);
 
