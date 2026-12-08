@@ -19,6 +19,10 @@ import {
   NodeAnswerError,
 } from '../qdn/publish/nodeAnswer.ts';
 import { publishData } from '../qdn/publish/publish.ts';
+import {
+  BalanceReadFailedError,
+  qortBalanceToAtomic,
+} from '../transactions/paymentSafety.ts';
 import { getData } from '../utils/chromeStorage.ts';
 import { RequestQueueWithPromise } from '../utils/queue/queue.ts';
 import {
@@ -61,20 +65,40 @@ export async function getAllUserNames() {
   return nameData.map((item) => item.name);
 }
 
-/** A busy node (5xx, 408, 429) is worth another try; anything else isn't. */
-const lookupFailed = (message: string, response?: Response) =>
+/**
+ * A busy node (5xx, 408, 429) is worth another try: its answer becomes a
+ * NodeAnswerError with the same text. Anything else isn't.
+ */
+const lookupFailed = (error: Error, response?: Response) =>
   response && isRetryableStatus(response.status)
-    ? new NodeAnswerError(message, response.status)
-    : new Error(message);
+    ? new NodeAnswerError(error.message, response.status)
+    : error;
 
+/**
+ * The account's QORT balance as the node answers it: a JSON number, 0 for an
+ * address that never held QORT. A read that gives no balance (an error
+ * answer, a page that isn't JSON, or JSON that isn't a balance) throws
+ * "Unable to fetch balance", never that the wallet is empty, and the publish
+ * stops before anything is signed. A network error (no answer at all, or one
+ * cut off while it is read) goes on as it is, as the fee read's does, and the
+ * video publisher tries again.
+ */
 async function getQortBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
   const response = await fetch(validApi + '/addresses/balance/' + address);
 
-  if (!response?.ok) throw lookupFailed('0 QORT in your balance', response);
-  return await response.json();
+  if (!response?.ok) {
+    throw lookupFailed(new BalanceReadFailedError(), response);
+  }
+  const data = await response.json().catch((error: unknown) => {
+    if (error instanceof TypeError) throw error;
+    return undefined;
+  });
+  // Throws BalanceReadFailedError for anything that isn't a balance.
+  qortBalanceToAtomic(data);
+  return data;
 }
 
 async function getArbitraryPublishFee() {
@@ -84,7 +108,9 @@ async function getArbitraryPublishFee() {
     `${validApi}/transactions/unitfee?txType=ARBITRARY&timestamp=${timestamp}`
   );
 
-  if (!response?.ok) throw lookupFailed('Unable to get fee', response);
+  if (!response?.ok) {
+    throw lookupFailed(new Error('Unable to get fee'), response);
+  }
   const fee = await response.json();
   return Number(fee) / 1e8;
 }
