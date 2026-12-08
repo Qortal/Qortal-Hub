@@ -65,15 +65,3 @@ export const keepAdminKeyFiles = <T extends KeyFilePublish>(
     )
     .sort((a, b) => publishTime(b) - publishTime(a));
 };
-
-/**
- * Whether a key file kept with the admin names it was searched with was
- * published under one of those names: a stored key is used only when it
- * passes the check its search would make now.
- */
-export const isAdminKeyFile = (publish: unknown, adminNames: unknown) => {
-  const name = (publish as KeyFilePublish | null | undefined)?.name;
-  return (
-    typeof name === 'string' && adminSearchNames(adminNames).includes(name)
-  );
-};

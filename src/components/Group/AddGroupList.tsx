@@ -18,6 +18,8 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from './GroupPictureAvatar';
+import { groupAvatarUrl, isNullOwner } from './groupAvatarName';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import GroupIcon from '@mui/icons-material/Group';
@@ -47,6 +49,7 @@ import {
   useReticulumGroupScoreSnapshot,
 } from './reticulumGroupScore';
 import { GroupScoreBadge } from './ReticulumGroupLevel';
+import { useGroupAvatarNames } from './useGroupAvatarNames';
 import {
   comparePinnedTopGroups,
   isPinnedTopGroup,
@@ -353,6 +356,20 @@ export const AddGroupList = ({
     };
   }, [avatarEligibleGroupIds, groups]);
 
+  const avatarSubjects = useMemo(
+    () =>
+      groups
+        .filter((group) => avatarEligibleGroupIds.has(String(group?.groupId)))
+        .map((group) => ({
+          groupId: group?.groupId,
+          owner: group?.owner,
+          ownerName:
+            groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName,
+        })),
+    [avatarEligibleGroupIds, groupOwnerNames, groups]
+  );
+  const avatarNames = useGroupAvatarNames(avatarSubjects);
+
   const handleChange = (event) => {
     setInputValue(event.target.value);
   };
@@ -618,12 +635,18 @@ export const AddGroupList = ({
     const pinnedGroup = isPinnedTopGroup(sortMode, group);
     const membershipUnavailable = joinedGroup || pendingGroup;
     const groupScore = groupScoreSnapshot.groups[String(group?.groupId)];
-    const ownerName =
-      groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName;
-    const showRemoteAvatar = Boolean(ownerName);
-    const avatarUrl = showRemoteAvatar
-      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${group.groupId}?async=true`
-      : undefined;
+    // A group owned by the null account shows only its admins' picture: an
+    // owner name read before it was handed over doesn't count.
+    const avatarName =
+      avatarNames[String(group?.groupId)] ||
+      (isNullOwner(group?.owner)
+        ? undefined
+        : groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName);
+    const avatarUrl = groupAvatarUrl(
+      getBaseApiReact(),
+      avatarName,
+      group?.groupId
+    );
     return (
       <div key={key} style={style}>
         <ListItem
@@ -659,10 +682,10 @@ export const AddGroupList = ({
               },
             }}
           >
-            <Avatar
+            <GroupPictureAvatar
               alt=""
               imgProps={{ loading: 'lazy' }}
-              src={avatarUrl}
+              url={avatarUrl}
               sx={{
                 backgroundColor: 'background.default',
                 border: `1px solid ${theme.palette.divider}`,
@@ -684,7 +707,7 @@ export const AddGroupList = ({
                   width: 22,
                 }}
               />
-            </Avatar>
+            </GroupPictureAvatar>
             <Box sx={{ minWidth: 0 }}>
               <Box
                 sx={{

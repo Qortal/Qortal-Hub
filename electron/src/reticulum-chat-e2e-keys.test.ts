@@ -407,6 +407,18 @@ describe('ReticulumChatE2eKeyStore', () => {
     expect(store.groupMentionHash(BOB, event, BOB)).toBeNull();
   });
 
+  /** Base64 of `bytes` whose last character also sets an unused bit. */
+  const nonCanonicalBase64 = (bytes: Uint8Array) => {
+    const canonical = Buffer.from(bytes).toString('base64');
+    const alphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const last = alphabet.indexOf(canonical[42]);
+    const text = `${canonical.slice(0, 42)}${alphabet[last + 1]}=`;
+    // Node reads it as the same bytes, so only the pattern can refuse it.
+    expect(Buffer.from(text, 'base64').equals(Buffer.from(bytes))).toBe(true);
+    return text;
+  };
+
   it('refuses malformed keys and takes base64 keys', () => {
     const store = new ReticulumChatE2eKeyStore();
     const zero = new Uint8Array(32);
@@ -415,6 +427,8 @@ describe('ReticulumChatE2eKeyStore', () => {
         { conversationId: 'a', key: zero },
         { conversationId: 'b', key: new Uint8Array(16).fill(1) },
         { conversationId: 'c', key: Buffer.from(key(2)).toString('base64') },
+        // The same bytes with an unused bit set: not canonical base64.
+        { conversationId: 'd', key: nonCanonicalBase64(key(2)) },
       ],
       group: [
         { groupId: 0, scope: 'g', keyNumber: 1, key: key(1) },
@@ -436,7 +450,7 @@ describe('ReticulumChatE2eKeyStore', () => {
         },
       ],
     });
-    expect(added.rejected).toBe(6);
+    expect(added.rejected).toBe(7);
     expect(added.conversations).toEqual(['c']);
     expect(added.groupScopes).toEqual([{ groupId: 42, scope: 'g' }]);
     expect(store.highestGroupKeyNumber(42, 'g')).toBe(2);

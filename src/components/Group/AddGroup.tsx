@@ -56,6 +56,8 @@ import {
   groupCreationsAtom,
   upsertGroupCreation,
 } from './groupCreation';
+import { noteGroupPicturePublished } from './groupAvatarPicture';
+import { groupAvatarUrl as pictureUrlOnNode } from './groupAvatarName';
 import ImageUploader from '../../common/ImageUploader';
 import { fileToBase64 } from '../../utils/fileReading';
 import { MAX_SIZE_AVATAR } from '../../constants/constants.ts';
@@ -639,6 +641,14 @@ export const AddGroup = ({
       setAvatarFile(null);
       setTempAvatar(`data:image/webp;base64,${avatarBase64}`);
       setHasAvatar(true);
+      // Every view of the group shows it at once, before the node serves it.
+      noteGroupPicturePublished(
+        pictureUrlOnNode(getBaseApiReact(), myName, groupId),
+        avatarDataUrl({
+          base64: String(avatarBase64),
+          mimeType: avatarMimeType,
+        })
+      );
       // A group created this session shows the picture picked at Create in
       // the group list (groupCreation.ts): from now on it shows this one.
       const previewKey = String(groupId);
