@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { mergeChatPayloadUnderTransaction } from '../../utils/chatPayloadMerge';
 import {
   Avatar,
   Box,
@@ -37,6 +38,7 @@ import {
   RESOURCE_TYPE_NUMBER_GROUP_CHAT_REACTIONS,
   TIME_MINUTES_2_IN_MILLISECONDS,
 } from '../../constants/constants';
+import { sentAsNamePayload } from './sentAsName';
 
 const uid = new ShortUniqueId({ length: 5 });
 
@@ -261,11 +263,12 @@ export function MiniGroupThread({
         (item: any) => !isExtMsg(item?.data)
       );
       const decodedUI = decodeBase64ForUIChatMessages(filterUIMessages);
-      const combined = (decrypted || []).map((item: any, i: number) => ({
-        ...(decodedUI[i] || {}),
-        ...item,
-        ...(item?.decryptedData || {}),
-      }));
+      const combined = (decrypted || []).map((item: any, i: number) =>
+        mergeChatPayloadUnderTransaction(
+          { ...(decodedUI[i] || {}), ...item },
+          item?.decryptedData
+        )
+      );
       processWithNewMessages(combined, groupId);
       const formatted = combined
         .filter((item: any) => !item?.chatReference)
@@ -442,11 +445,12 @@ export function MiniGroupThread({
           (item: any) => !isExtMsg(item?.data)
         );
         const decodedUI = decodeBase64ForUIChatMessages(filterUIMessages);
-        const combined = (decrypted || []).map((item: any, i: number) => ({
-          ...(decodedUI[i] || {}),
-          ...item,
-          ...(item?.decryptedData || {}),
-        }));
+        const combined = (decrypted || []).map((item: any, i: number) =>
+          mergeChatPayloadUnderTransaction(
+            { ...(decodedUI[i] || {}), ...item },
+            item?.decryptedData
+          )
+        );
         processWithNewMessages(combined, groupId ?? '');
         setChatReferences((prev) => mergeGroupChatReferences(combined, prev));
         const formatted = combined
@@ -585,6 +589,7 @@ export function MiniGroupThread({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
         const objectMessage = { message, ...(otherData || {}) };
         const message64: string = await objectToBase64(objectMessage);
@@ -614,7 +619,7 @@ export function MiniGroupThread({
           message: {
             text: message,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -674,6 +679,10 @@ export function MiniGroupThread({
       const chatReference = onEditMessage?.signature;
       const specialId = uid.rnd();
       const publicData = isPrivate ? {} : { isEdited: !!chatReference };
+      // An edit keeps the name its message was sent as.
+      const sentAs = sentAsNamePayload(myAddress, myName, {
+        isEdit: Boolean(chatReference),
+      });
       let messageText: string;
       if (isPrivate === false) {
         messageText = JSON.stringify({
@@ -684,6 +693,7 @@ export function MiniGroupThread({
           repliedTo,
           type: chatReference ? 'edit' : '',
           ...publicData,
+          ...sentAs,
         });
       } else {
         const objectMessage = {
@@ -693,6 +703,7 @@ export function MiniGroupThread({
           images: [],
           repliedTo,
           type: chatReference ? 'edit' : '',
+          ...sentAs,
           ...(onEditMessage?.decryptedData || {}),
         };
         const message64 = await objectToBase64(objectMessage);
@@ -713,7 +724,7 @@ export function MiniGroupThread({
         message: {
           text: htmlContent,
           timestamp: Date.now(),
-          senderName: myName,
+          senderName: sentAs.asName || myName,
           sender: myAddress,
           specialId,
           repliedTo,

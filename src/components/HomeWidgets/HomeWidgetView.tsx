@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAppOutsideStrip } from '../../hooks/useAppsOutsideStrip';
 import { attachQAppRequestBridge } from '../../qortal/qapp-guest-request-bridge';
 import { buildAppRenderRoot } from '../Apps/appRenderUrl';
 import { useThemeContext } from '../Theme/ThemeContext';
@@ -392,6 +393,15 @@ const HomeWidgetViewInner = ({
     setShown(false);
     view.setAttribute('src', `${initialUrl}&time=${reloadKey}`);
   }, [reloadKey]);
+
+  // The account panel reloads it after a name switch, like a Q-App tab: it
+  // may hold the name it was given (GET_PRIMARY_NAME, GET_USER_ACCOUNT).
+  useAppOutsideStrip(owner.tabId, () => {
+    const view = viewRef.current;
+    if (!view?.isConnected || status === 'failed') return;
+    setShown(false);
+    view.setAttribute('src', `${initialUrl}&time=${Date.now()}`);
+  });
 
   useEffect(() => {
     post({ action: 'THEME_CHANGED', theme: themeMode });

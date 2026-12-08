@@ -375,8 +375,10 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
   // No `upToTimestamp`. The receiver never used it, and on the wire it was the
   // 13 digits that pushed a generated 39-character channel id over the 383-byte
   // budget. `signedAt` is strictly increasing per owner, so it identifies the
-  // read on its own. Coverage wires only reach peers that negotiate
-  // `read_sync_v2`, so there is no released verifier to stay compatible with.
+  // read on its own; coverage that goes with no receipt has the value 1
+  // (main's `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`), which identifies no
+  // read. Coverage wires only reach peers that negotiate `read_sync_v2`, so
+  // there is no released verifier to stay compatible with.
   RCHAT_READ_SYNC_COVERAGE_V1: schema(
     [
       'type',

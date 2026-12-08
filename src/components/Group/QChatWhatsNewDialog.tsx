@@ -2,13 +2,11 @@ import AutoDeleteRoundedIcon from '@mui/icons-material/AutoDeleteRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
 import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
-import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import {
   Box,
   Dialog,
@@ -21,7 +19,6 @@ import {
 } from '@mui/material';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import reticulumQChat2026 from '../../assets/qchat/reticulum-qchat-2026.png';
 
 type QChatWhatsNewDialogProps = {
   onClose: () => void;
@@ -301,101 +298,6 @@ export function QChatWhatsNewDialog({
                 </Typography>
               </Box>
             ))}
-          </Box>
-
-          <Box
-            sx={{
-              display: 'grid',
-              gap: 1.5,
-              gridTemplateColumns: {
-                xs: 'minmax(0, 1fr)',
-                sm: 'repeat(2, minmax(0, 1fr))',
-              },
-              mt: 2,
-            }}
-          >
-            <Box>
-              <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.75 }}>
-                {t('group:whats_new.gallery.legacy_caption')}
-              </Typography>
-              <Box
-                aria-label={t(
-                  'group:whats_new.gallery.legacy_placeholder_aria'
-                )}
-                sx={{
-                  alignItems: 'center',
-                  aspectRatio: '16 / 9',
-                  backgroundColor: 'action.hover',
-                  border: '1px dashed',
-                  borderColor: 'divider',
-                  borderRadius: '9px',
-                  color: 'text.secondary',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 0.75,
-                  justifyContent: 'center',
-                  minHeight: 150,
-                  position: 'relative',
-                  px: 2,
-                  textAlign: 'center',
-                }}
-              >
-                <FavoriteRoundedIcon
-                  aria-label={t('group:whats_new.gallery.legacy_heart_aria')}
-                  sx={{
-                    color: '#ef476f',
-                    fontSize: 23,
-                    left: 12,
-                    position: 'absolute',
-                    top: 10,
-                  }}
-                />
-                <ForumRoundedIcon sx={{ fontSize: 28, opacity: 0.65 }} />
-                <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>
-                  {t('group:whats_new.gallery.legacy_placeholder_text')}
-                </Typography>
-              </Box>
-            </Box>
-            <Box>
-              <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.75 }}>
-                {t('group:whats_new.gallery.reticulum_caption')}
-              </Typography>
-              <Box
-                sx={{
-                  aspectRatio: '16 / 9',
-                  backgroundColor: 'action.hover',
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  borderRadius: '9px',
-                  overflow: 'hidden',
-                  position: 'relative',
-                  width: '100%',
-                }}
-              >
-                <Box
-                  alt={t('group:whats_new.gallery.reticulum_alt')}
-                  component="img"
-                  src={reticulumQChat2026}
-                  sx={{
-                    display: 'block',
-                    height: '100%',
-                    objectFit: 'contain',
-                    width: '100%',
-                  }}
-                />
-                <StarRoundedIcon
-                  aria-label={t('group:whats_new.gallery.reticulum_star_aria')}
-                  sx={{
-                    color: '#f6c344',
-                    filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55))',
-                    fontSize: 25,
-                    left: 12,
-                    position: 'absolute',
-                    top: 10,
-                  }}
-                />
-              </Box>
-            </Box>
           </Box>
         </Box>
 

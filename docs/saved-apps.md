@@ -40,6 +40,12 @@ one fee.
       }
     ]
   },
+  "privateAppLogos": {
+    "DOCUMENT|publisher|app-id": {
+      "logo": "data:image/webp;base64,UklGR…",
+      "hash": "9f2c…"
+    }
+  },
   "homeLayout": {},
   "sidePanel": {}
 }
@@ -62,13 +68,62 @@ one fee.
 ## Keys
 
 - A pin is `SERVICE|name|identifier`, a bookmark `SERVICE|name|identifier|path`,
-  a folder its `id`.
+  a private app's bookmark `private|SERVICE|name|identifier`, a folder its
+  `id`.
 - The service is in upper case, the name trimmed and in lower case. A missing
   identifier, `''`, `'null'` and `'default'` are all `''`, the default
   resource. A path loses its leading and trailing `/`, its query and its
   fragment. In each part `%` is `%25` and `|` is `%7C`.
 - So a page bookmarked on two devices is one bookmark. Editing a bookmark's
   link removes the old page and adds the new one; its `id` goes along.
+
+## Private apps in folders
+
+- A private app put into a folder gets a bookmark of itself, as a public app
+  gets one of its start page, and stays pinned. Its record keeps the encrypted
+  resource and the group that decrypts it inside `privateApp`, with no
+  `service` or `appName` of its own:
+
+```json
+{
+  "k": "private|DOCUMENT|publisher|tool-1",
+  "id": "p4Lm2QxR8s",
+  "name": "Notes",
+  "privateApp": {
+    "service": "DOCUMENT",
+    "name": "Publisher",
+    "identifier": "tool-1",
+    "groupId": 12
+  },
+  "folder": "f3Kq9TzA1b",
+  "pos": "W",
+  "at": 1795120000000
+}
+```
+
+- Its key is `private|` and the app's pin key, which no page bookmark's key
+  can be: a page of the same resource, as Hubs before this one bookmarked a
+  private app's tab, stays a bookmark of its own. Its identifier is kept as
+  the pin has it, `default` and `null` too.
+- A Hub that knows `savedApps` but not these records finds no page in one and
+  skips it, which never counts as a removal. If that Hub saves, the record is
+  gone from QDN's copy and stays on this device, which offers it again (see
+  Merging), unless that Hub unpinned the app: it showed the app in the row,
+  where unpinning was all there was to do, so the bookmark goes with the pin.
+  A record without its group is skipped too, never read as a page.
+- `appBookmarks`, `launcherOrder` and the order of `sortablePinnedApps` are
+  made as those older Hubs and GO make them, without these bookmarks: they
+  would open one as a page, and they show the app in the row, where the pin
+  list has it. A copy one of them saved says nothing about these bookmarks:
+  each stays, unless that copy no longer pins its app. If that copy no longer
+  has its folder, it goes to the row, as removing a folder here leaves it:
+  that client never showed it in the folder.
+- A device's first sign-in takes them in as QDN's copy has them, though #374's
+  rules fill the bookmarks from `appBookmarks`.
+- In the bookmarks store such a bookmark has the resource as `service`,
+  `appName` and `identifier`, an empty `path`, and `privateApp: { groupId }`.
+  The launcher, the apps bar and the bookmarks menu open it decrypted, as the
+  app's pin; the top bar suggests the pinned app, not its bookmark.
 
 ## Order
 
@@ -115,6 +170,34 @@ one fee.
   it with this device's clock, as #368 does, to choose between QDN's pin list
   and its own.
 
+## Private apps' logos
+
+- A private app's logo is inside the encrypted app, so a Hub that hasn't
+  opened the app has nothing to show for its pin. The pin keeps a small copy
+  of it (`privateAppProperties.logo`: WebP, or PNG, at most 96 px on its
+  longer side) with the SHA-256 of the app's own logo (`logoHash`).
+- Opening a pinned private app from anywhere gives its pin the logo the app
+  has, when the pin has none or one with another hash: only for the account
+  that opened it, while it is signed in.
+- `privateAppLogos` carries those copies, keyed as pins are (see Keys): `logo`
+  is a data URL of at most 16,384 characters, `hash` 64 hex characters, at
+  most 100 of them. A save writes one for each private app it pins: this
+  device's, else the one QDN's copy carries as last read or saved here. A
+  logo kept from before logos were made small is made small then.
+- At sign-in and before a save, each private app pinned without a logo here
+  gets the one QDN's copy carries; after a pin list is taken in (QDN's pin
+  list has no logos), the pins get back the logos they showed. Revert does
+  the same for the private apps it pins again. A logo here stays: opening the
+  app is what changes it.
+- Logos aren't records: they have no time, a logo alone is never a change
+  to save, and a pin's logo never makes it differ from QDN's. Giving a pin a
+  logo leaves the time its pin list last changed here as it was. Logos go to
+  QDN with the next save. Clients that don't know the field save without
+  it; the logos stay on the devices that have them and go back with their
+  next save.
+- Code: `src/components/Apps/AppsLauncher/privateAppLogos.ts`, and the
+  take-in, save and Revert in `savedAppsSync.ts`.
+
 ## Hubs and GO that don't know `savedApps`
 
 - Hub 3.0.3 writes `{ sortablePinnedApps }` only, with each private app as
@@ -146,6 +229,9 @@ one fee.
   Revert goes back to and changes are measured against; whether it holds
   folders and bookmarks; what it keeps that QDN's copy has no record of, and
   the private apps it holds as `{}`; and when this device last saw QDN's copy.
+- `ext_private_app_logos_qdn:<address>`: the logos QDN's copy carries, as
+  last read or saved here, with that copy's time. A copy older than that one
+  doesn't replace them.
 - Revert puts back that copy. When no copy read or saved here held folders and
   bookmarks (Hub 3.0.3 saves the pin list alone), it puts back the pins only:
   this device's folders and bookmarks stay as they are.
@@ -164,4 +250,5 @@ one fee.
 
 Code: `src/components/Apps/AppsLauncher/savedApps.ts` (format, merge, the
 older fields), `savedAppsSync.ts` (the device's records, sign-in, save,
-Revert), `savedAppsKeys.ts`, `savedAppsPositions.ts`.
+Revert), `savedAppsKeys.ts`, `savedAppsPositions.ts`, and
+`src/components/Apps/AppBookmarks/privateAppBookmarks.ts`.
