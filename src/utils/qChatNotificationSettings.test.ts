@@ -31,9 +31,7 @@ import {
   removeWelcomeUnreadEventId,
   clearWelcomeUnreadForGroup,
   getWelcomeUnreadCount,
-  getEffectiveUnreadCount,
   reconcileWelcomeUnreadForGroup,
-  resolveEffectiveWelcomeUnread,
   DEFAULT_NOTIFICATION_SETTINGS,
   GLOBAL_SETTINGS_KEY,
   type EffectiveNotificationSettings,
@@ -1193,14 +1191,8 @@ describe('getGroupBadgeCountConsideringMute', () => {
     expect(getGroupBadgeCountConsideringMute(undefined, null)).toBe(0);
   });
 
-  it('keeps a mention of you with welcome posts set not to notify', () => {
-    // A welcome post is sent by the member who joined and mentions only
-    // them, so it is never an unread mention of the reader: the setting
-    // takes nothing off the number.
-    const settings: GroupNotificationStore = {
-      channels: {},
-      notifyOnWelcomePosts: false,
-    };
+  it('numbers only the mention among three unread messages', () => {
+    const settings: GroupNotificationStore = { channels: {} };
     const summary = {
       unreadCount: 3,
       mentionCount: 1,
@@ -1309,11 +1301,8 @@ describe('groupHasMentionConsideringMute', () => {
     expect(groupHasMentionConsideringMute(settings, undefined)).toBe(false);
   });
 
-  it('is true with welcome posts set not to notify', () => {
-    const settings: GroupNotificationStore = {
-      channels: {},
-      notifyOnWelcomePosts: false,
-    };
+  it('is true for a mention among other unread messages', () => {
+    const settings: GroupNotificationStore = { channels: {} };
     expect(
       groupHasMentionConsideringMute(settings, {
         unreadCount: 3,
@@ -1518,12 +1507,9 @@ describe('getAppBadgeCountConsideringMute', () => {
     expect(loadGroupStore).not.toHaveBeenCalled();
   });
 
-  it('counts a mention of you with welcome posts set not to notify', async () => {
+  it("counts a group's mention, not its other unread messages", async () => {
     const loadGroupStore = vi.fn(
-      async (): Promise<GroupNotificationStore> => ({
-        channels: {},
-        notifyOnWelcomePosts: false,
-      })
+      async (): Promise<GroupNotificationStore> => ({ channels: {} })
     );
     await expect(
       getAppBadgeCountConsideringMute(
@@ -1809,22 +1795,6 @@ describe('welcome unread helpers', () => {
     expect(getWelcomeUnreadCount(undefined, '1')).toBe(0);
   });
 
-  it('getEffectiveUnreadCount subtracts welcome count when suppressed', () => {
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 5, mentionCount: 2 }, false, 3)
-    ).toBe(4);
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 5, mentionCount: 2 }, true, 3)
-    ).toBe(7);
-  });
-
-  it('getEffectiveUnreadCount ignores a welcome count larger than the total', () => {
-    // A stale set must not be able to subtract real unread away.
-    expect(
-      getEffectiveUnreadCount({ unreadCount: 3, mentionCount: 0 }, false, 9)
-    ).toBe(3);
-  });
-
   it('reconcileWelcomeUnreadForGroup drops entries beyond the unread total', () => {
     const map = {
       '1': new Set(['a', 'b', 'c', 'd', 'e']),
@@ -1851,74 +1821,5 @@ describe('welcome unread helpers', () => {
   it('reconcileWelcomeUnreadForGroup ignores unknown groups', () => {
     const map = { '1': new Set(['a']) };
     expect(reconcileWelcomeUnreadForGroup(map, '2', 0)).toBe(map);
-  });
-});
-
-describe('welcome subtraction is bounded by real unread', () => {
-  const fallback: EffectiveNotificationSettings = {
-    ...DEFAULT_NOTIFICATION_SETTINGS,
-    notifyOnWelcomePosts: false,
-  };
-  const groupStore: GroupNotificationStore = { channels: {} };
-  const summary = {
-    unreadCount: 3,
-    mentionCount: 0,
-    channels: [{ channelId: 'general', unreadCount: 3, mentionCount: 0 }],
-  };
-
-  it('groupHasUnreadConsideringMute ignores an inflated welcome count', () => {
-    expect(
-      groupHasUnreadConsideringMute(groupStore, summary, 9, fallback)
-    ).toBe(true);
-  });
-
-  it('getGroupUnreadCountConsideringMute ignores an inflated welcome count', () => {
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 9, fallback)
-    ).toBe(3);
-  });
-
-  it('does not subtract a welcome count equal to the unread total', () => {
-    // Equal counts are ambiguous: the set cannot be told apart from one that
-    // has absorbed already-read welcome posts, which would cancel a real
-    // message. Erring toward showing the dot, so the group still reports unread.
-    expect(
-      groupHasUnreadConsideringMute(groupStore, summary, 3, fallback)
-    ).toBe(true);
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 3, fallback)
-    ).toBe(3);
-  });
-
-  it('still subtracts a welcome count below the unread total', () => {
-    expect(
-      getGroupUnreadCountConsideringMute(groupStore, summary, 1, fallback)
-    ).toBe(2);
-  });
-});
-
-describe('resolveEffectiveWelcomeUnread', () => {
-  // A welcome post counts as unread until read, but it must never mask a real
-  // @mention. GroupList hand-rolled `mentionCount - welcomeUnreadCount > 0`,
-  // which with one stale welcome id from another device computes `1 - 1 > 0`
-  // — false — and the mention badge vanished. This clamp is the codebase's
-  // answer and GroupList should use it.
-  it('returns 0 when there is no welcome unread', () => {
-    expect(resolveEffectiveWelcomeUnread(0, 3)).toBe(0);
-    expect(resolveEffectiveWelcomeUnread(undefined, 3)).toBe(0);
-  });
-
-  it('returns 0 rather than subtracting when the welcome set covers everything', () => {
-    // The old arithmetic subtracted here and killed a genuine mention.
-    expect(resolveEffectiveWelcomeUnread(1, 1)).toBe(0);
-    expect(resolveEffectiveWelcomeUnread(5, 2)).toBe(0);
-  });
-
-  it('subtracts when the welcome set is genuinely below the total', () => {
-    expect(resolveEffectiveWelcomeUnread(2, 5)).toBe(2);
-  });
-
-  it('never returns a negative number', () => {
-    expect(resolveEffectiveWelcomeUnread(-3, 5)).toBe(0);
   });
 });

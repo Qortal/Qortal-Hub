@@ -793,6 +793,9 @@
     "offline": "离线",
     "park": "公园"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
   "message": {
     "error": {
       "access_name": "无法发送消息：缺少姓名访问权限",
@@ -917,6 +920,10 @@
     "open_failed": "操作系统无法打开此文件。",
     "open_file": "打开文件",
     "quick_reactions": "快捷回应",
+    "reactors": {
+      "more": "还有 {{number}} 人",
+      "you": "你"
+    },
     "replied_to_deleted": "回复了一条已删除的消息",
     "replying_to_you": "正在回复你",
     "try_again": "重试",

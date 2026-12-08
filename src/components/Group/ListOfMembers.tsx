@@ -39,6 +39,8 @@ import {
 import { QortalLandAvailabilityTags } from '../QortalLand/QortalLandAvailabilityTags';
 import { MemberCategoryHeader } from './MemberCategoryHeader';
 import { executeEvent } from '../../utils/events';
+import { useMemberChosenName } from '../Chat/memberChosenNames';
+import { MemberNameWithPrimary } from './MemberNameWithPrimary';
 import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 const MEMBER_ROW_HEIGHT = 64;
@@ -80,6 +82,7 @@ const ListOfMembers = ({
   const onlineAddresses = useOnlineAddresses();
   const statusMap = useAtomValue(statusMapAtom);
   const currentAddress = useAtomValue(userInfoAtom)?.address;
+  const chosenNameOf = useMemberChosenName(currentAddress, groupId);
   const reticulumTextScale = useAtomValue(reticulumChatTextScaleAtom);
   const compactTextSize =
     reticulumTextScale === 'high'
@@ -400,6 +403,16 @@ const ListOfMembers = ({
     }
   }, [categorizedRows, openPopoverMember]);
 
+  // The account stopped being the owner while the actions were open (Core
+  // shows another owner): they close, rather than open again by themselves
+  // if it becomes the owner again.
+  useEffect(() => {
+    if (!isOwner) {
+      setPopoverAnchor(null);
+      setOpenPopoverMember(null);
+    }
+  }, [isOwner]);
+
   const handleKick = async (address) => {
     try {
       const fee = await getFee('GROUP_KICK');
@@ -687,6 +700,9 @@ const ListOfMembers = ({
     const hasUnsafeMemberName = Boolean(
       member?.primaryName && hasInvisibleCharacters(member.primaryName)
     );
+    // The name the member uses, when it isn't their primary one.
+    const memberPrimaryName = member?.primaryName || member?.name;
+    const memberChosenName = chosenNameOf(member?.member, memberPrimaryName);
     const popoverWidth =
       popoverAnchor?.getBoundingClientRect?.().width || (compact ? 240 : 325);
     const memberRole =
@@ -798,7 +814,7 @@ const ListOfMembers = ({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  ...(hasUnsafeMemberName
+                  ...(hasUnsafeMemberName && !memberChosenName
                     ? {
                         textDecorationColor: theme.palette.error.main,
                         textDecorationLine: 'line-through',
@@ -807,7 +823,14 @@ const ListOfMembers = ({
                     : {}),
                 }}
               >
-                {memberLabel}
+                {memberChosenName ? (
+                  <MemberNameWithPrimary
+                    chosenName={memberChosenName}
+                    primaryName={memberPrimaryName}
+                  />
+                ) : (
+                  memberLabel
+                )}
               </Box>
               {memberRole && memberLandPresence && (
                 <Box

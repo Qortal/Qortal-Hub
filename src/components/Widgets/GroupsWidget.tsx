@@ -55,7 +55,6 @@ import {
   myGroupsWhereIAmAdminAtom,
   muteExpiryTickAtom,
   notificationSettingsCacheAtom,
-  globalNotificationFormAtom,
   reticulumChatEnabledAtom,
   timestampEnterDataAtom,
   userInfoAtom,
@@ -905,7 +904,6 @@ export const GroupsWidget = ({
   const joinRequestsCacheRef = useRef(joinRequestsCache);
   const dismissedIdsMutationVersionRef = useRef(0);
   const muteCache = useAtomValue(notificationSettingsCacheAtom);
-  const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   // A timed mute runs out by the clock: the counts below are worked out again
   // at each tick, as the rail's are.
   const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
@@ -1046,12 +1044,7 @@ export const GroupsWidget = ({
           const newMessageCount = Math.max(
             0,
             Math.trunc(
-              getGroupUnreadCountConsideringMute(
-                groupSettings,
-                summary,
-                0,
-                globalNotifForm
-              )
+              getGroupUnreadCountConsideringMute(groupSettings, summary)
             )
           );
           // Muted channels' mentions are left out, as the rail's @ leaves them.
@@ -1160,7 +1153,6 @@ export const GroupsWidget = ({
   }, [
     avatarNamesByGroupId,
     currentAddress,
-    globalNotifForm,
     groupChatTimestamps,
     groupsProperties,
     manualGroupOrder,

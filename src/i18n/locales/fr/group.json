@@ -793,6 +793,9 @@
     "offline": "hors ligne",
     "park": "parc"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "impossible d’envoyer un message sans accès à votre nom",
@@ -917,6 +920,10 @@
     "open_failed": "Le système d'exploitation n'a pas pu ouvrir ce fichier.",
     "open_file": "Ouvrir le fichier",
     "quick_reactions": "Réactions rapides",
+    "reactors": {
+      "more": "et {{number}} de plus",
+      "you": "Vous"
+    },
     "replied_to_deleted": "A répondu à un message supprimé",
     "replying_to_you": "Vous répond",
     "try_again": "Réessayer",

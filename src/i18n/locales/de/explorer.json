@@ -1033,8 +1033,8 @@
     "paid_other": "In den geladenen Zahlungen hat es an {{shown}} Konten gezahlt.",
     "read_all_one": "alle {{shown}} seiner gesendeten QORT-Zahlungen",
     "read_all_other": "alle {{shown}} seiner gesendeten QORT-Zahlungen",
-    "read_ceiling_one": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es hat mehr gesendet; der Explorer liest bis zu 1.000)",
-    "read_ceiling_other": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es hat mehr gesendet; der Explorer liest bis zu 1.000)",
+    "read_ceiling_one": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es hat mehr gesendet; der Explorer liest bis zu {{max}})",
+    "read_ceiling_other": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es hat mehr gesendet; der Explorer liest bis zu {{max}})",
     "read_first_one": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es kann mehr gesendet haben)",
     "read_first_other": "seine ersten {{shown}} gesendeten QORT-Zahlungen (es kann mehr gesendet haben)",
     "read_later": "spätere Zahlungen laden",
@@ -1396,11 +1396,11 @@
     "stopped": "Nach {{done}} von {{total}} angehalten.",
     "title": "Prüfungen über diese Konten",
     "went": {
-      "about": "Die gesendeten QORT-Zahlungen jedes Kontos (höchstens seine ersten 1.000), gruppiert nach dem Empfänger. Zwei Konten gleichzeitig.",
+      "about": "Die gesendeten QORT-Zahlungen jedes Kontos (höchstens seine ersten {{max}}), gruppiert nach dem Empfänger. Zwei Konten gleichzeitig.",
       "ats_one": "Zahlungen an {{shown}} AT-Adresse (ein Programm auf der Chain) sind ausgelassen.",
       "ats_other": "Zahlungen an {{shown}} AT-Adressen (Programme auf der Chain) sind ausgelassen.",
-      "beyond_one": "{{shown}} davon hat mehr gesendet, als der Explorer liest (je 1.000): seine späteren Zahlungen zählen nicht.",
-      "beyond_other": "{{shown}} davon haben mehr gesendet, als der Explorer liest (je 1.000): ihre späteren Zahlungen zählen nicht.",
+      "beyond_one": "{{shown}} davon hat mehr gesendet, als der Explorer liest (je {{max}}): seine späteren Zahlungen zählen nicht.",
+      "beyond_other": "{{shown}} davon haben mehr gesendet, als der Explorer liest (je {{max}}): ihre späteren Zahlungen zählen nicht.",
       "empty": "Unter den geprüften wurden keine QORT-Zahlungen gesendet.",
       "title": "wohin ihre QORT gingen"
     }

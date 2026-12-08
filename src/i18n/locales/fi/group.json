@@ -793,6 +793,9 @@
     "offline": "ei verkossa",
     "park": "puisto"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "viestiä ei voi lähettää ilman pääsyä nimeesi",
@@ -917,6 +920,10 @@
     "open_failed": "Käyttöjärjestelmä ei voinut avata tätä tiedostoa.",
     "open_file": "Avaa tiedosto",
     "quick_reactions": "Pikareaktiot",
+    "reactors": {
+      "more": "ja vielä {{number}}",
+      "you": "Sinä"
+    },
     "replied_to_deleted": "Vastasi poistettuun viestiin",
     "replying_to_you": "Vastaa sinulle",
     "try_again": "Yritä uudelleen",

@@ -5,7 +5,7 @@ import { formatAmountExact } from '../../../lib/explorer/format';
 import { NULL_ACCOUNT, type TxRow } from '../../../lib/explorer/reads';
 import { ALL_TX_TYPES } from '../../../lib/explorer/txFamilies';
 import { describeTx, type TxField } from '../../../lib/explorer/txWords';
-import { sentenceText, slotText } from './sentenceText';
+import { approvalText, sentenceText, slotText } from './sentenceText';
 
 // Each transaction type in words, told from each side, as an English
 // reader sees it (Q-Mintership+'s cases), and every sentence complete in
@@ -60,7 +60,7 @@ function valueText(value: TxField['value']): string {
     case 'word':
       return t(`explorer:tx.value.${value.key}`);
     case 'approval':
-      return t(`explorer:tx.approval.${value.key.toLowerCase()}`);
+      return approvalText(value.key, i18n.t);
     case 'raw':
       return value.text;
     case 'decimal':
@@ -865,6 +865,18 @@ describe('groups', () => {
       `Rejected the transaction ${PENDING_SIG.slice(0, 8)}…`
     );
     expect(fields(no).answer).toBe('reject');
+  });
+});
+
+describe('a group approval in words', () => {
+  it('says each state Core sends in words, and one it has no words for by Core’s own name', () => {
+    expect(approvalText('PENDING', i18n.t)).toBe('waiting for approvals');
+    expect(approvalText('APPROVED', i18n.t)).toBe('approved');
+    expect(approvalText('REJECTED', i18n.t)).toBe('rejected');
+    expect(approvalText('EXPIRED', i18n.t)).toBe('not approved in time');
+    expect(approvalText('INVALID', i18n.t)).toBe('not valid');
+    expect(approvalText('PENDING', i18n.t, true)).toBe('Waiting for approvals');
+    expect(approvalText('NEW_STATE', i18n.t, true)).toBe('NEW_STATE');
   });
 });
 

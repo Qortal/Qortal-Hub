@@ -17,6 +17,7 @@ vi.mock('../../utils/globalApi', async (importOriginal) => ({
 import { ARRIVAL_MS } from './txTimer';
 import {
   CHAIN_READ_TIMEOUT_MS,
+  CHAIN_STATUS_INTERVAL_MS,
   TIP_POLL_MS,
   TIP_POLL_SLOW_AFTER_MS,
   TIP_POLL_SLOW_MS,
@@ -214,5 +215,71 @@ describe('asking the height', () => {
     const open = heightReads();
     await pass(TIP_POLL_MS * 4);
     expect(heightReads() - open).toBe(4);
+  });
+});
+
+describe('reading a transaction', () => {
+  const SIG = '5'.repeat(88);
+  /** The node's copy of it; null: the node never answers a read of it. */
+  let tx: Record<string, unknown> | null;
+  const txReads = () =>
+    fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/transactions/signature/')
+    ).length;
+
+  beforeEach(() => {
+    tx = null;
+    const chain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (!String(input).includes('/transactions/signature/'))
+        return chain(input, init);
+      if (tx) return new Response(JSON.stringify(tx));
+      return new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError'))
+        )
+      );
+    });
+  });
+
+  const read = (mode: ChainMode) =>
+    renderHook(() => useTxChainStatus([SIG], mode));
+
+  it('drops a read the node doesn’t answer, and asks again on the next round', async () => {
+    const { result } = read('open');
+    await pass(0);
+    expect(txReads()).toBe(1);
+    // Still under way: the next round doesn't ask again.
+    await pass(CHAIN_STATUS_INTERVAL_MS);
+    expect(txReads()).toBe(1);
+    expect(result.current.reads[SIG]).toBeUndefined();
+    // Dropped, as a failed read…
+    await pass(CHAIN_READ_TIMEOUT_MS - CHAIN_STATUS_INTERVAL_MS);
+    expect(result.current.reads[SIG]).toEqual({ state: 'failed' });
+    // …and asked again on the next round.
+    tx = { signature: SIG, blockHeight: 499 };
+    await pass(CHAIN_STATUS_INTERVAL_MS);
+    expect(txReads()).toBe(2);
+    expect(result.current.reads[SIG]).toEqual({ state: 'found', tx });
+  });
+
+  it('reads one again on a new block once a read the node doesn’t answer is dropped', async () => {
+    // Waiting for a block.
+    tx = { signature: SIG };
+    const { result } = read('watch');
+    await pass(0);
+    expect(result.current.reads[SIG]).toEqual({ state: 'found', tx });
+    // A new block: that read of it never gets an answer.
+    tx = null;
+    newBlock();
+    await pass(TIP_POLL_MS);
+    expect(txReads()).toBe(2);
+    // In the block after: read, the stalled read having been dropped.
+    tx = { signature: SIG, blockHeight: 502 };
+    await pass(CHAIN_READ_TIMEOUT_MS);
+    newBlock();
+    await pass(TIP_POLL_MS);
+    expect(txReads()).toBe(3);
+    expect(result.current.reads[SIG]).toEqual({ state: 'found', tx });
   });
 });

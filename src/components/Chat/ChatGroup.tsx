@@ -53,6 +53,7 @@ import {
 } from '../../App';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import {
+  GROUP_MESSAGE_LIMIT_WARNING,
   MAX_SIZE_MESSAGE,
   MIN_REQUIRED_QORTS,
   PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
@@ -186,6 +187,7 @@ import {
   type ComposerAttachments,
 } from './composerAttachmentParking';
 import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import { useChosenName } from '../../hooks/useAccountNames';
 import {
   clearChatDraft,
   groupChannelDraftKey,
@@ -260,6 +262,8 @@ import {
   saveReticulumMessageExpiryPreference,
 } from './reticulumMessageExpiry';
 import { HUB_REQUEST } from '../../qortal/requestingApp';
+import { sentAsNameBytes, sentAsNamePayload } from './sentAsName';
+import { useNoteMemberPosts } from './memberChosenNames';
 
 type PendingReticulumResourceFile = {
   filePath?: string;
@@ -2972,6 +2976,9 @@ export const ChatGroup = ({
     [messages, reticulumCalendarSystemMessages]
   );
 
+  // The member list names each member by the name they last posted under.
+  useNoteMemberPosts(myAddress, selectedGroup, messages);
+
   const reticulumMentionUsers = useMemo(() => {
     const users: Record<
       string,
@@ -3889,7 +3896,7 @@ export const ChatGroup = ({
       : null;
   const composerSplitParts = composerSplitError ? null : messageSplit.parts;
   const composerSizeLine =
-    messageSize >= 3200
+    messageSize > GROUP_MESSAGE_LIMIT_WARNING
       ? getComposerSizeLine({
           maximum: MAX_SIZE_MESSAGE,
           size: messageSize,
@@ -5565,6 +5572,8 @@ export const ChatGroup = ({
               };
             })
         );
+        // Every reply of a split text goes out as the same name.
+        const sentAs = sentAsNamePayload(myAddress, myName);
         for (const draft of drafts) {
           const first = sent === 0;
           const mentionedAddresses = resolveMentionedAddresses(
@@ -5588,6 +5597,7 @@ export const ChatGroup = ({
             isEdited: false,
             messageText: draft.messageText,
             ...messageExpiryPayload,
+            ...sentAs,
             version: 3,
           });
           const result = await publishReticulumGroupChatEvent({
@@ -6480,11 +6490,16 @@ export const ChatGroup = ({
   };
 
   // The legacy private-group size rule: the encrypted HTML, plus overhead.
+  // `extraBytes` more go into what is encrypted (the name a part is sent
+  // as): spaces stand in for them, as JSON keeps spaces as they are.
   const measureEncryptedChatHtml = async (
     html: string,
-    secretKeyObject: any
+    secretKeyObject: any,
+    extraBytes = 0
   ): Promise<number> => {
-    const message64 = await objectToBase64(JSON.stringify(html));
+    const message64 = await objectToBase64(
+      JSON.stringify(html) + ' '.repeat(extraBytes)
+    );
     const encryptSingle: any = await encryptChatMessage(
       message64,
       secretKeyObject
@@ -6664,8 +6679,16 @@ export const ChatGroup = ({
         const composerSchema = editorRef.current.schema;
         const encryptedSize = reticulumPlainPayload
           ? null
-          : (partHtml: string) =>
-              measureEncryptedChatHtml(partHtml, secretKeyObject);
+          : (partHtml: string, extraBytes = 0) =>
+              measureEncryptedChatHtml(partHtml, secretKeyObject, extraBytes);
+        // Each part goes out as the chosen name, read once for the split and
+        // the payloads; an edit keeps the name its message was sent as.
+        const sentAs = sentAsNamePayload(myAddress, myName, {
+          isEdit: Boolean(onEditMessage?.signature),
+        });
+        // Core's CHAT limit counts that name in every part of an on-chain
+        // group's text, so the split leaves room for it.
+        const nameBytes = reticulumChatEnabled ? 0 : sentAsNameBytes(sentAs);
         // Keeps the text in the composer and says why it cannot be sent.
         const blockTooLong = (
           size: number,
@@ -6703,6 +6726,7 @@ export const ChatGroup = ({
             html: htmlContent,
             encryptedSize,
             schema: composerSchema,
+            sentAsBytes: nameBytes,
           });
           if (measured.error) {
             // Too long even when split: keep the text and show why.
@@ -6778,6 +6802,7 @@ export const ChatGroup = ({
             plainPayload: reticulumPlainPayload,
             publicData,
             repliedTo,
+            sentAs,
             specialId: uid.rnd(),
           });
           const encryptSingle: string = reticulumPlainPayload
@@ -6853,6 +6878,7 @@ export const ChatGroup = ({
                 encryptedSize,
                 maxBytes: budget,
                 schema: composerSchema,
+                sentAsBytes: nameBytes,
               }),
             wireSize: (built) => utf8ByteLength(built.encryptSingle || ''),
           });
@@ -7194,7 +7220,7 @@ export const ChatGroup = ({
             message: {
               text: partHtml,
               timestamp: partTimestamp,
-              senderName: myName,
+              senderName: sentAs.asName || myName,
               sender: myAddress,
               ...(otherData || {}),
             },
@@ -7264,6 +7290,18 @@ export const ChatGroup = ({
     }
   };
 
+  // What the name a new text goes out as adds to each of its messages, as
+  // the send counts it: on-chain groups only, and none for an edit, which
+  // keeps its message's name. The name can change in the account panel.
+  useChosenName(myAddress);
+  const sentAsBytes = reticulumChatEnabled
+    ? 0
+    : sentAsNameBytes(
+        sentAsNamePayload(myAddress, myName, {
+          isEdit: Boolean(onEditMessage?.signature),
+        })
+      );
+
   // Sets messageSize, and while over the limit how many messages the text
   // would be sent as (or why it cannot be), from the editor's current text.
   const measureComposer = async () => {
@@ -7290,9 +7328,11 @@ export const ChatGroup = ({
         doc,
         html,
         encryptedSize: encrypted
-          ? (partHtml) => measureEncryptedChatHtml(partHtml, secretKeyObject)
+          ? (partHtml, extraBytes) =>
+              measureEncryptedChatHtml(partHtml, secretKeyObject, extraBytes)
           : null,
         schema: editor.schema,
+        sentAsBytes,
       });
       if (token <= seq.applied) return;
       seq.applied = token;
@@ -7304,12 +7344,27 @@ export const ChatGroup = ({
             ? { parts: null, error: measured.error }
             : { parts: measured.parts.length, error: null }
       );
-    } catch (error) {
-      // calc size error
+    } catch {
+      // Measuring failed, as when a legacy private group's text cannot be
+      // encrypted. The size and message count shown are an older text's, so
+      // the composer shows none until a measurement works; sending measures
+      // again.
+      if (token <= seq.applied) return;
+      seq.applied = token;
+      setMessageSize(0);
+      setMessageSplit(COMPOSER_MESSAGE_SPLIT_NONE);
     }
   };
   const measureComposerRef = useRef(measureComposer);
   measureComposerRef.current = measureComposer;
+
+  // Another name chosen, or an edit started or ended: count the text again.
+  const countedSentAsBytesRef = useRef(sentAsBytes);
+  useEffect(() => {
+    if (countedSentAsBytesRef.current === sentAsBytes) return;
+    countedSentAsBytesRef.current = sentAsBytes;
+    void measureComposerRef.current();
+  }, [sentAsBytes]);
 
   useEffect(() => {
     if (!editorRef?.current) return;
@@ -7620,6 +7675,7 @@ export const ChatGroup = ({
           type: 'reaction',
           content: reaction,
           contentState: reactionState,
+          ...sentAsNamePayload(myAddress, myName),
         };
         const objectMessage = {
           message,
@@ -7655,7 +7711,7 @@ export const ChatGroup = ({
           message: {
             text: message,
             timestamp: Date.now(),
-            senderName: myName,
+            senderName: otherData.asName || myName,
             sender: myAddress,
             ...(otherData || {}),
           },
@@ -7686,6 +7742,8 @@ export const ChatGroup = ({
       balance,
       convertReticulumEventToChatItem,
       isPrivate,
+      myAddress,
+      myName,
       publishReticulumGroupChatEvent,
       reticulumChatEnabled,
     ]
@@ -13861,7 +13919,10 @@ export const ChatGroup = ({
                       service: 'APP',
                       tabId: '5558588',
                     }}
+                    hide={false}
+                    isDevMode={false}
                     isSelected
+                    outsideStrip
                     ref={iframeRef}
                   />
                 </Box>
