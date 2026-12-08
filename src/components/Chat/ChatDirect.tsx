@@ -3400,6 +3400,7 @@ export const ChatDirect = ({
                         ? onEditMessage?.repliedTo
                         : repliedTo,
                   type: chatReference ? 'edit' : '',
+                  ...sentAs,
                 },
                 eventType: chatReference ? 'edit' : 'message',
                 expiryDurationMs: chatReference

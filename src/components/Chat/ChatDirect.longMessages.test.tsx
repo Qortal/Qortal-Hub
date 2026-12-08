@@ -79,6 +79,24 @@ vi.mock('../../context/VoiceCallContext', () => ({
 vi.mock('../../contexts/CallSwitchGuardContext', () => ({
   useCallSwitchGuard: () => ({ confirmCallSwitch: vi.fn(async () => true) }),
 }));
+// The size check before a DM is built, wrapped so a test can read what it
+// counted; it answers as the real one.
+const wireBytesChecks = vi.hoisted(
+  () => [] as Array<Record<string, unknown> | undefined>
+);
+vi.mock('../../hooks/useReticulumDirectChat', async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import('../../hooks/useReticulumDirectChat')>();
+  return {
+    ...real,
+    reticulumDirectWireBytes: (
+      input: Parameters<typeof real.reticulumDirectWireBytes>[0]
+    ) => {
+      wireBytesChecks.push(input.otherData);
+      return real.reticulumDirectWireBytes(input);
+    },
+  };
+});
 vi.mock('../../hooks/usePresence', () => ({ useIsOnline: () => false }));
 vi.mock('../../hooks/useNameSearch', () => ({
   useNameSearch: () => ({ results: [], isLoading: false }),
@@ -136,6 +154,7 @@ beforeEach(() => {
   localStorage.clear();
   publishAnswers = [];
   publishDirectEvent.mockClear();
+  wireBytesChecks.length = 0;
   captured.onEnter = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   (window as any).reticulumResources = {
@@ -418,6 +437,19 @@ describe('ChatDirect: a long Reticulum DM sent as another of the account’s nam
     expect(sentAsNames()).toEqual(
       publishDirectEvent.mock.calls.map(() => 'Second Name')
     );
+  });
+
+  it('counts that name in the size check of every part', async () => {
+    render(inTheme(FIRST));
+    await settle();
+    await type(PARAGRAPHS);
+    await sendAll();
+
+    expect(publishDirectEvent.mock.calls.length).toBeGreaterThan(1);
+    expect(wireBytesChecks).toHaveLength(publishDirectEvent.mock.calls.length);
+    for (const otherData of wireBytesChecks) {
+      expect(otherData).toMatchObject({ asName: 'Second Name' });
+    }
   });
 
   it('sends every message of a new chat as that name', async () => {
