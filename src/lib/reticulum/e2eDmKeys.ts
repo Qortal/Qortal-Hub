@@ -11,7 +11,10 @@
  * - Failures never throw: `{ ok: false, code }`.
  */
 import { isHubLocked } from '../../atoms/presence';
-import { bytesToBase64 } from '../../../electron/src/reticulum-e2e';
+import {
+  bytesToBase64,
+  E2E_KEY_BASE64_PATTERN,
+} from '../../../electron/src/reticulum-e2e';
 import { reticulumDmConversationIdFor } from './dmConversationId';
 import { sendE2eKeysToMain } from './e2eKeysBridge';
 
@@ -49,7 +52,6 @@ const failed = (code: ReticulumDmKeyErrorCode): Derived => ({
 const MAX_CACHED_DM_KEYS = 20_000;
 /** As many as main takes in one call. */
 const MAX_KEYS_PER_HANDOVER = 2_000;
-const KEY_PATTERN = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{64}$/;
 const BACKGROUND_ERROR_CODES = new Set<ReticulumDmKeyErrorCode>([
   'no_account',
@@ -68,7 +70,8 @@ function cacheKeyOf(account: string, conversationId: string): string {
 }
 
 function keyFromBase64(value: unknown): Uint8Array | null {
-  if (typeof value !== 'string' || !KEY_PATTERN.test(value)) return null;
+  if (typeof value !== 'string' || !E2E_KEY_BASE64_PATTERN.test(value))
+    return null;
   let text: string;
   try {
     text = atob(value);

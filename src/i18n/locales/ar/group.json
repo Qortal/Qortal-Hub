@@ -136,16 +136,23 @@
     "gsk_description": "يشفّر هذا المفتاح ما يمكن لجميع أعضاء المجموعة قراءته، مثل دردشة المجموعة والبيانات المشتركة.",
     "gsk_description_compact": "يشفّر هذا المفتاح ما يمكن لجميع أعضاء المجموعة قراءته.",
     "gsk_title": "مفتاح المجموعة",
+    "public_group_note": "هذه المجموعة عامة، لذا لا تُشفَّر رسائلها ولا يحتاج Q-Chat إلى المفتاح السري للمجموعة ولا إلى المفتاح السري للمشرفين. لا يزال بإمكان تطبيقات Q-App استخدامهما لبياناتها الخاصة.",
     "publish_ask": "نشر مفتاح المشرفين",
     "publish_gsk": "نشر مفتاح المجموعة",
     "publish_gsk_confirm": "هل تريد نشر مفتاح جديد للمجموعة للأعضاء الحاليين؟ تبقى المفاتيح السابقة في الملف، لذا تبقى الرسائل السابقة مقروءة. تُطبَّق رسوم نشر على QDN.",
-    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق."
+    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق.",
+    "qapp_keys_toggle": "مفاتيح لتطبيقات Q-App"
   },
   "advanced_options": "خيارات متقدمة",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "١.لوحة معلومات التطبيقات",
     "navigation": "٢.التنقل بين التطبيقات"
+  },
+  "avatar_admin": {
+    "check_failed": "تعذّر التحقق من مشرفي الجروب، لذلك لم يُنشر شيء. يُرجى المحاولة مرة أخرى.",
+    "not_allowed": "يمكن فقط لمشرفي جروب ليس له مالك تغيير صورته.",
+    "note": "هذا الجروب ليس له مالك، لذا يحدد مشرفوه صورته. يعرض Hub أحدث صورة نشرها مشرف حالي."
   },
   "block_delay": {
     "maximum": "أقصى وقت بين البلوكات",
@@ -568,6 +575,9 @@
     "unavailable": "غير متاح",
     "unblock": "إلغاء الحظر",
     "using_node": "العقدة المستخدمة",
+    "video_publisher_module": "ناشر الفيديو",
+    "video_publisher_module_desc": "حوّل الفيديوهات إلى MP4 تعمل في كل Q-App، وانشرها دفعة واحدة على Q-Tube أو Subscreen أو Torq أو Q-Share، أو احفظها.",
+    "video_publisher_module_subtitle": "حوّل الفيديوهات لتعمل في كل Q-App، وانشرها دفعة واحدة.",
     "wallet_activity": "نشاط المحفظة",
     "wallet_activity_module_desc": "اعرض المدفوعات الأخيرة للحساب في الصفحة الرئيسية.",
     "wallet_activity_relative_days_ago_one": "منذ {{count}} يوم",
@@ -693,7 +703,6 @@
     "member": "عضو",
     "member_number": "عدد الأعضاء",
     "member_other": "أعضاء",
-    "messaging": "المراسلة",
     "name": "اسم الجروب",
     "no_groups_found": "لم يتم العثور على مجموعات",
     "open": "مفتوح (عام)",
@@ -932,8 +941,6 @@
   },
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "أنت",
   "latest_mails": "آخر Q-Mails",
   "member_category": {
     "admins": "أدمنز",

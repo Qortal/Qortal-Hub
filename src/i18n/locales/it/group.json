@@ -121,16 +121,23 @@
     "gsk_description": "Questa chiave cifra ciò che tutti i membri del gruppo possono leggere, come la chat del gruppo e i dati condivisi.",
     "gsk_description_compact": "Questa chiave cifra ciò che tutti i membri del gruppo possono leggere.",
     "gsk_title": "Chiave del gruppo",
+    "public_group_note": "Questo gruppo è pubblico, quindi i suoi messaggi non sono cifrati e Q-Chat non ha bisogno né della chiave segreta del gruppo né della chiave segreta degli amministratori. Le Q-App possono comunque usarle per i propri dati.",
     "publish_ask": "Pubblica la chiave degli amministratori",
     "publish_gsk": "Pubblica la chiave del gruppo",
     "publish_gsk_confirm": "Pubblicare una nuova chiave del gruppo per i membri attuali? Le chiavi precedenti restano nel file, quindi i messaggi precedenti restano leggibili. Si applica una commissione di pubblicazione QDN.",
-    "published": "Chiave segreta pubblicata. Potrebbero volerci alcuni minuti prima che compaia."
+    "published": "Chiave segreta pubblicata. Potrebbero volerci alcuni minuti prima che compaia.",
+    "qapp_keys_toggle": "Chiavi per le Q-App"
   },
   "advanced_options": "opzioni avanzate",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Dashboard delle app",
     "navigation": "2. Navigazione delle app"
+  },
+  "avatar_admin": {
+    "check_failed": "non è stato possibile verificare gli amministratori del gruppo, quindi non è stato pubblicato nulla. Riprova.",
+    "not_allowed": "solo gli amministratori di un gruppo senza proprietario possono cambiarne l'avatar.",
+    "note": "Questo gruppo non ha un proprietario, quindi sono i suoi amministratori a impostarne l'avatar. Hub mostra l'avatar più recente pubblicato da un amministratore attuale."
   },
   "block_delay": {
     "maximum": "ritardo massimo del blocco",
@@ -553,6 +560,9 @@
     "unavailable": "Non disponibile",
     "unblock": "Sblocca",
     "using_node": "Nodo in uso",
+    "video_publisher_module": "Pubblicazione video",
+    "video_publisher_module_desc": "Converti i video in MP4 che si riproducono in ogni Q-App e pubblicali in un colpo solo su Q-Tube, Subscreen, Torq o Q-Share, oppure salvali.",
+    "video_publisher_module_subtitle": "Converti i video per ogni Q-App e pubblicali in un colpo solo.",
     "wallet_activity": "Attività wallet",
     "wallet_activity_module_desc": "Mostra i pagamenti recenti dell'account nella Home.",
     "wallet_activity_relative_days_ago_one": "{{count}} giorno fa",
@@ -678,7 +688,6 @@
     "member": "membro",
     "member_number": "numero di membri",
     "member_other": "membri",
-    "messaging": "chat",
     "name": "nome del gruppo",
     "no_groups_found": "nessun gruppo trovato",
     "open": "aperto (pubblico)",
@@ -917,8 +926,6 @@
   },
   "last_message": "ultimo messaggio",
   "last_message_date": "ultimo messaggio: {{ date }}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Tu",
   "latest_mails": "ultimi Q-Mail",
   "member_category": {
     "admins": "amministratori",

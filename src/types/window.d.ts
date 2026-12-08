@@ -4,6 +4,7 @@ import type {
   AudioSurfaceCommandResultEnvelope,
   AudioSurfaceEvent,
 } from '../lib/group-call/audioSurfaceBridge';
+import type { VideoToolBridge } from '../../electron/src/video-tool-types';
 import type { TabShortcutAction } from '../../electron/src/tab-shortcuts';
 import type {
   QAppMenuAction,
@@ -572,6 +573,8 @@ declare global {
         message?: string;
       }>;
     };
+    /** Home's Video publisher: ffmpeg in Electron main (desktop only). */
+    videoTool?: VideoToolBridge;
     videoServer?: {
       start: (
         port?: number
@@ -1321,12 +1324,9 @@ declare global {
       }>;
       /**
        * Projects a stored channel or category settings event. Main reads the
-       * settings from its own copy of the event; `payload` is ignored.
+       * settings from its own copy of the event.
        */
-      applyChannelMetadata: (
-        eventId: string,
-        payload?: unknown
-      ) => Promise<{ success: boolean }>;
+      applyChannelMetadata: (eventId: string) => Promise<{ success: boolean }>;
       getSyncState: (groupId: number) => Promise<Record<string, number>>;
       getSummaries: (myAddress?: string) => Promise<unknown[]>;
       search: (

@@ -22,6 +22,7 @@ import {
 import {
   buildReticulumChatGroupKeyNoticeSignedFields,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_RESEND_MS,
   reticulumChatGroupKeyNoticeWireBody,
@@ -887,6 +888,41 @@ describe('Reticulum chat key notice', () => {
     ).toEqual([MEMBER_HASH, OTHER_HASH, OWN_OTHER_HASH].sort());
     expect(sender.memberChecks.sort()).toEqual(
       [member.address, stranger.address].sort()
+    );
+  });
+
+  it("keeps this account's other Hubs when more accounts are leased than it checks", async () => {
+    const admin = createIdentity();
+    const now = Date.now();
+    // More strangers than one-by-one checks, all seen after this account's
+    // other Hub.
+    const strangers = Array.from({ length: 70 }, (_, i) => ({
+      address: createIdentity().address,
+      destinationHash: (i + 1).toString(16).padStart(32, '0'),
+      lastSeen: now - i,
+    }));
+    const sender = makeSender(admin, {
+      members: [],
+      leases: [
+        ...strangers,
+        {
+          address: admin.address,
+          destinationHash: OWN_OTHER_HASH,
+          lastSeen: now - 10_000,
+        },
+      ],
+    });
+    await expect(
+      sender.manager.sendGroupKeyNotice(NOTICE)
+    ).resolves.toMatchObject({ ok: true, routed: true });
+    await vi.waitFor(() =>
+      expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
+        OWN_OTHER_HASH,
+      ])
+    );
+    // The bound still holds: one place went to this account.
+    expect(sender.memberChecks).toHaveLength(
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS - 1
     );
   });
 

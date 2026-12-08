@@ -125,6 +125,7 @@ import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
 import { ReactionPicker } from '../ReactionPicker';
 import { sentAsNameBytes, sentAsNamePayload } from './sentAsName';
 import { useChosenName } from '../../hooks/useAccountNames';
+import { useTimeoutWhileMounted } from '../../hooks/useTimeoutWhileMounted';
 
 const uid = new ShortUniqueId({ length: 5 });
 const RETICULUM_ACTIVE_BLUE = '#2563eb';
@@ -565,6 +566,9 @@ export const ChatDirect = ({
   // How an over-limit text would be sent: as N messages, or not at all.
   const [messageSplit, setMessageSplit] =
     useState<DirectMessageSplitState>(NO_MESSAGE_SPLIT);
+  // The chat list hears of a sent message a moment later, only while this
+  // chat is still shown.
+  const setTimeoutWhileMounted = useTimeoutWhileMounted();
   // Counted as the send plans it: each message with room for the name it
   // goes out as (none for an edit, which keeps its message's name), which
   // can change in the account panel. The size shown counts that name too.
@@ -3501,7 +3505,7 @@ export const ChatDirect = ({
             );
           });
         }
-        setTimeout(() => {
+        setTimeoutWhileMounted(() => {
           executeEvent('sent-new-message-group', {});
         }, 150);
         clearReticulumDirectTypingStopTimer();

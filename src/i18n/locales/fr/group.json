@@ -121,16 +121,23 @@
     "gsk_description": "Cette clé chiffre ce que tous les membres du groupe peuvent lire, comme le chat du groupe et les données partagées.",
     "gsk_description_compact": "Cette clé chiffre ce que tous les membres du groupe peuvent lire.",
     "gsk_title": "Clé du groupe",
+    "public_group_note": "Ce groupe est public : ses messages ne sont donc pas chiffrés et Q-Chat n'a besoin ni de clé secrète du groupe ni de clé secrète des administrateurs. Les Q-Apps peuvent toujours les utiliser pour leurs propres données.",
     "publish_ask": "Publier la clé des administrateurs",
     "publish_gsk": "Publier la clé du groupe",
     "publish_gsk_confirm": "Publier une nouvelle clé du groupe pour les membres actuels ? Les clés précédentes restent dans le fichier, les messages précédents restent donc lisibles. Des frais de publication QDN s'appliquent.",
-    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes."
+    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes.",
+    "qapp_keys_toggle": "Clés pour les Q-Apps"
   },
   "advanced_options": "options avancées",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Tableau de bord des applications",
     "navigation": "2. Navigation des applications"
+  },
+  "avatar_admin": {
+    "check_failed": "impossible de vérifier les administrateurs du groupe, rien n'a donc été publié. Veuillez réessayer.",
+    "not_allowed": "seuls les administrateurs d'un groupe sans propriétaire peuvent changer son avatar.",
+    "note": "Ce groupe n'a pas de propriétaire, ce sont donc ses administrateurs qui définissent son avatar. Hub affiche le plus récent avatar publié par un administrateur actuel."
   },
   "block_delay": {
     "maximum": "délai maximum de bloc",
@@ -553,6 +560,9 @@
     "unavailable": "Indisponible",
     "unblock": "Débloquer",
     "using_node": "Nœud utilisé",
+    "video_publisher_module": "Publication vidéo",
+    "video_publisher_module_desc": "Convertissez des vidéos en MP4 lisibles dans toutes les Q-Apps, et publiez-les en une fois sur Q-Tube, Subscreen, Torq ou Q-Share, ou enregistrez-les.",
+    "video_publisher_module_subtitle": "Convertir des vidéos pour toutes les Q-Apps et les publier en une fois.",
     "wallet_activity": "Activité du portefeuille",
     "wallet_activity_module_desc": "Affichez les paiements récents du compte sur l’accueil.",
     "wallet_activity_relative_days_ago_one": "Il y a {{count}} jour",
@@ -678,7 +688,6 @@
     "member": "membre",
     "member_number": "nombre de membres",
     "member_other": "membres",
-    "messaging": "messagerie",
     "name": "nom du groupe",
     "no_groups_found": "aucun groupe trouvé",
     "open": "ouvert (public)",
@@ -917,8 +926,6 @@
   },
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Vous",
   "latest_mails": "derniers Q-Mails",
   "member_category": {
     "admins": "administrateurs",

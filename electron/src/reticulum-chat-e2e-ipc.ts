@@ -27,6 +27,7 @@ import {
   type ReticulumChatGroupKeyNoticeEvent,
   type ReticulumChatGroupKeyNoticeSendResult,
 } from './reticulum-chat-group-key-notice';
+import { E2E_KEY_BASE64_PATTERN } from './reticulum-e2e';
 
 export const RETICULUM_CHAT_E2E_MAX_DM_KEYS_PER_CALL = 2_000;
 export const RETICULUM_CHAT_E2E_MAX_GROUP_KEYS_PER_CALL = 8_192;
@@ -34,8 +35,6 @@ export const RETICULUM_CHAT_E2E_MAX_GROUP_KEYS_PER_CALL = 8_192;
 const MAX_GROUP_KEY_NUMBER = 999_999_999;
 const ACCOUNT_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{20,64}$/;
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{64}$/;
-/** Canonical, padded base64 of exactly 32 bytes (unused bits zero). */
-const KEY_PATTERN = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
 const MAX_NONCE_LENGTH = 256;
 
@@ -140,7 +139,7 @@ function dmKeyFrom(
     typeof conversationId !== 'string' ||
     !CONVERSATION_ID_PATTERN.test(conversationId) ||
     typeof key !== 'string' ||
-    !KEY_PATTERN.test(key)
+    !E2E_KEY_BASE64_PATTERN.test(key)
   ) {
     return null;
   }
@@ -163,7 +162,7 @@ function groupKeyFrom(value: unknown): ReticulumChatE2eGroupKeyInput | null {
     (scope !== 'g' && scope !== 'a') ||
     !isKeyNumber(keyNumber) ||
     typeof key !== 'string' ||
-    !KEY_PATTERN.test(key)
+    !E2E_KEY_BASE64_PATTERN.test(key)
   ) {
     return null;
   }

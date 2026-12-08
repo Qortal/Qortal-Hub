@@ -54,7 +54,12 @@ export type GroupKeyPublishFailure =
   /** Another account signed in before the publish: nothing is published. */
   | 'account_changed'
   /** The publish itself failed (the node, the fee, the admin check). */
-  | 'publish_failed';
+  | 'publish_failed'
+  /**
+   * Something else threw (the background didn't answer in time, or a bug):
+   * logged with the group and list, shown as the generic failure.
+   */
+  | 'unexpected';
 
 /** The message (i18n key) for a publish that didn't happen. */
 export const groupKeyPublishFailureKey = (code: string): string => {
@@ -136,6 +141,37 @@ const publishThroughBackground = (request: GroupKeyPublishRequest) =>
   );
 
 /**
+ * A key `keyListForPublish` would move above the highest known needs a number
+ * past the highest allowed: `keyListForPublishAtLimit` may still find room.
+ */
+export class KeyNumberPastTopError extends Error {
+  constructor() {
+    super('A moved key needs a number past the highest allowed');
+    this.name = 'KeyNumberPastTopError';
+  }
+}
+
+/** No number is left for the new key: `key_number_limit`. */
+export class KeyNumberExhaustedError extends Error {
+  constructor() {
+    super('No key number is left');
+    this.name = 'KeyNumberExhaustedError';
+  }
+}
+
+/**
+ * The keys carried don't end right below the new key (none is numbered below
+ * it), so there is no list the background would number as asked: not a
+ * number limit, so it isn't answered as one.
+ */
+export class KeyCarryMismatchError extends Error {
+  constructor() {
+    super('The carried keys do not end right below the new key');
+    this.name = 'KeyCarryMismatchError';
+  }
+}
+
+/**
  * The merged entries as one key list to publish. Each key is carried over
  * exactly as the newest current admin's file holds it (a key only kept files
  * hold, as the newest of them does), so the file older Hubs read keeps every
@@ -144,8 +180,8 @@ const publishThroughBackground = (request: GroupKeyPublishRequest) =>
  * number, the others are numbered above the highest (lowest number first,
  * then oldest file first), so the next key, added above them, is the highest.
  * A key already in the list under another number (moved by an earlier
- * publish) isn't added again. Throws a RangeError when a moved key would need
- * a number above the highest allowed.
+ * publish) isn't added again. Throws KeyNumberPastTopError when a moved key
+ * would need a number above the highest allowed.
  */
 export function keyListForPublish(entries: GroupKeyUnionEntry[]): {
   keys: Record<string, GroupKeyEntry>;
@@ -187,7 +223,7 @@ export function keyListForPublish(entries: GroupKeyUnionEntry[]): {
   for (const item of moved) {
     if (placed.has(item.fingerprint)) continue;
     highest += 1;
-    if (highest >= MAX_GROUP_KEY_NUMBER) throw new RangeError('key number');
+    if (highest >= MAX_GROUP_KEY_NUMBER) throw new KeyNumberPastTopError();
     keys[String(highest)] = carried(item);
     placed.add(item.fingerprint);
     renumbered.push({
@@ -229,9 +265,10 @@ const keysByNumber = (entries: GroupKeyUnionEntry[]) => {
  * Keys numbered below the new key are carried as `keyListForPublish` carries
  * them; the kept keys numbered above it (only a former admin's kept file
  * holds them) are left out of the new file, and stay in the kept files.
- * Throws a RangeError when no number fits (a current admin's file holds the
- * top number, or a current admin's key would have to move past it), or when
- * nothing would be carried (no known key is numbered below the new key).
+ * Throws KeyNumberExhaustedError when no number fits (a current admin's file
+ * holds the top number, or a current admin's key would have to move past it),
+ * and KeyCarryMismatchError when nothing would be carried (no known key is
+ * numbered below the new key).
  */
 export function keyListForPublishAtLimit(entries: GroupKeyUnionEntry[]): {
   keys: Record<string, GroupKeyEntry>;
@@ -276,7 +313,7 @@ export function keyListForPublishAtLimit(entries: GroupKeyUnionEntry[]): {
     const nextFree = (after: number) => {
       let keyNumber = after + 1;
       while (taken.has(keyNumber)) keyNumber += 1;
-      if (keyNumber > MAX_GROUP_KEY_NUMBER) throw new RangeError('key number');
+      if (keyNumber > MAX_GROUP_KEY_NUMBER) throw new KeyNumberExhaustedError();
       taken.add(keyNumber);
       return keyNumber;
     };
@@ -305,7 +342,7 @@ export function keyListForPublishAtLimit(entries: GroupKeyUnionEntry[]): {
       carriedNumbers.length === 0 ||
       Math.max(...carriedNumbers) + 1 !== newKeyNumber
     )
-      throw new RangeError('key number');
+      throw new KeyCarryMismatchError();
     // Only kept keys are above the new key: it is above every current key.
     const leftOut = entries
       .filter((item) => item.keyNumber > newKeyNumber)
@@ -320,7 +357,9 @@ export function keyListForPublishAtLimit(entries: GroupKeyUnionEntry[]): {
  * would pass the highest number allowed, it goes above the highest current
  * admin's key instead, below the kept keys a former admin's file holds
  * (`keyListForPublishAtLimit`). Where a current admin's file holds the top
- * number, no number is left above it: refused (`key_number_limit`).
+ * number, no number is left above it: refused (`key_number_limit`). Any other
+ * error (KeyCarryMismatchError) goes to the caller, which answers
+ * `unexpected`.
  */
 const publishBase = (
   entries: GroupKeyUnionEntry[]
@@ -331,7 +370,7 @@ const publishBase = (
     const { keys, highest } = keyListForPublish(entries);
     if (highest < MAX_GROUP_KEY_NUMBER) return { ok: true, keys };
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
+    if (!(error instanceof KeyNumberPastTopError)) throw error;
   }
   try {
     const { keys, leftOut } = keyListForPublishAtLimit(entries);
@@ -341,7 +380,7 @@ const publishBase = (
     );
     return { ok: true, keys };
   } catch (error) {
-    if (error instanceof RangeError)
+    if (error instanceof KeyNumberExhaustedError)
       return { ok: false, code: 'key_number_limit' };
     throw error;
   }
@@ -661,11 +700,14 @@ async function publishOnce(
       },
       ...(unreadPublishers ? { unreadPublishers } : {}),
     };
-  } catch (error: any) {
-    return {
-      ok: false,
-      code: 'publish_failed',
-      ...(typeof error?.message === 'string' ? { message: error.message } : {}),
-    };
+  } catch (error) {
+    // Nothing above is meant to throw (the background answers its own
+    // failures): log it, and show the generic failure, never its text.
+    console.error('Group key update failed unexpectedly', {
+      groupId,
+      scope,
+      error,
+    });
+    return { ok: false, code: 'unexpected' };
   }
 }
