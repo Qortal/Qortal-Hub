@@ -15,6 +15,11 @@ type MockStore = {
   reticulumChatChannels: ReticulumChatRow[];
   reticulumChatChannelExpiryReconciliations: ReticulumChatRow[];
   reticulumChatSchemaMigrations: Map<string, number>;
+  /**
+   * `rchat_group_digest_revisions`, moved here only by explicit writes (the
+   * real DB's triggers also move it on every stored event).
+   */
+  reticulumChatGroupDigestRevisions: Map<number, number>;
   reticulumChatAuthorStreams: Map<string, string>;
   /** `rchat_admin_author_streams`: admins' own streams per group. */
   reticulumChatAdminAuthorStreams: ReticulumChatRow[];
@@ -71,18 +76,24 @@ class Statement {
     );
   }
 
-  /** A channel's visible events that aren't admins-only (scope `a`). */
+  /**
+   * A channel's visible events that aren't admins-only (scope `a`), nor
+   * members' reactions where only admins write when the query leaves those
+   * out (`write_exempt = 0`).
+   */
   private membersChannelRows(
     groupId: unknown,
     channelId: unknown,
     now: unknown
   ): ReticulumChatRow[] {
+    const leavesOutWriteExempt = this.sql.includes('write_exempt = 0');
     return this.store.reticulumChatEvents.filter(
       (row) =>
         row.group_id === groupId &&
         row.channel_id === channelId &&
         (row.expires_at == null || Number(row.expires_at) > Number(now)) &&
-        row.e2e_scope !== 'a'
+        row.e2e_scope !== 'a' &&
+        (!leavesOutWriteExempt || Number(row.write_exempt || 0) !== 1)
     );
   }
 
@@ -1065,6 +1076,66 @@ class Statement {
       return [...this.store.reticulumResources];
     }
     if (this.sql.includes('FROM reticulum_chat_events')) {
+      if (this.sql.includes('SELECT DISTINCT author_address')) {
+        // Authors of a channel's marked reactions not checked yet.
+        const [groupId, channelId, limit] = args;
+        const authors = new Set<string>();
+        for (const row of this.store.reticulumChatEvents) {
+          if (
+            row.group_id === groupId &&
+            row.channel_id === channelId &&
+            Number(row.write_exempt || 0) === 1 &&
+            row.member_reaction == null
+          )
+            authors.add(String(row.author_address));
+        }
+        return [...authors]
+          .slice(0, Number(limit) || Infinity)
+          .map((author_address) => ({ author_address }));
+      }
+      if (this.sql.includes('SELECT DISTINCT group_id, channel_id')) {
+        // Channels with marked reactions not checked yet.
+        const [limit] = args;
+        const channels = new Map<string, ReticulumChatRow>();
+        for (const row of this.store.reticulumChatEvents) {
+          if (
+            Number(row.write_exempt || 0) !== 1 ||
+            row.member_reaction != null
+          )
+            continue;
+          channels.set(`${row.group_id}:${row.channel_id}`, {
+            group_id: row.group_id,
+            channel_id: row.channel_id,
+          });
+        }
+        return [...channels.values()].slice(0, Number(limit) || Infinity);
+      }
+      if (
+        this.sql.includes('write_exempt = 0') &&
+        this.sql.includes('SELECT * FROM (') &&
+        this.sql.includes('WHERE group_id = ? AND channel_id = ?')
+      ) {
+        // A channel's window without marked reactions.
+        const [groupId, channelId, limit] = args;
+        return this.store.reticulumChatEvents
+          .filter(
+            (row) =>
+              row.group_id === groupId &&
+              row.channel_id === channelId &&
+              Number(row.write_exempt || 0) !== 1
+          )
+          .sort(
+            (a, b) =>
+              b.timestamp - a.timestamp ||
+              String(b.event_id).localeCompare(String(a.event_id))
+          )
+          .slice(0, Number(limit) || Infinity)
+          .sort(
+            (a, b) =>
+              a.timestamp - b.timestamp ||
+              String(a.event_id).localeCompare(String(b.event_id))
+          );
+      }
       if (
         this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&
         this.sql.includes("'category_delete'") &&
@@ -1315,8 +1386,13 @@ class Statement {
       }
       if (this.sql.includes('WHERE group_id = ?')) {
         const [groupId, limit] = args;
+        const leavesOutWriteExempt = this.sql.includes('write_exempt = 0');
         return this.store.reticulumChatEvents
-          .filter((row) => row.group_id === groupId)
+          .filter(
+            (row) =>
+              row.group_id === groupId &&
+              (!leavesOutWriteExempt || Number(row.write_exempt || 0) !== 1)
+          )
           .sort(
             (a, b) =>
               b.timestamp - a.timestamp ||
@@ -1336,6 +1412,12 @@ class Statement {
   get(...args: any[]) {
     const adminStream = this.adminAuthorStreamsGet(args);
     if (adminStream.matched) return adminStream.row;
+    if (this.sql.includes('FROM rchat_group_digest_revisions')) {
+      const revision = this.store.reticulumChatGroupDigestRevisions.get(
+        Number(args[0])
+      );
+      return revision === undefined ? undefined : { revision };
+    }
     if (this.sql.includes('FROM reticulum_chat_read_coverage_devices')) {
       const [address, sourcePeer] = args;
       return this.store.reticulumChatReadCoverageDevices.some(
@@ -2078,6 +2160,12 @@ class Statement {
   run(...args: any[]) {
     const adminStreamWrite = this.adminAuthorStreamsRun(args);
     if (adminStreamWrite) return { ...adminStreamWrite, lastInsertRowid: 0 };
+    if (this.sql.includes('INSERT INTO rchat_group_digest_revisions')) {
+      const groupId = Number(args[0]);
+      const revisions = this.store.reticulumChatGroupDigestRevisions;
+      revisions.set(groupId, (revisions.get(groupId) ?? 0) + 1);
+      return { changes: 1, lastInsertRowid: 0 };
+    }
     if (
       this.sql.includes('UPDATE rchat_rejected_event_markers') &&
       this.sql.includes('SET next_revalidate_at = rejected_at + ?')
@@ -4039,6 +4127,71 @@ class Statement {
       };
     }
     if (
+      this.sql.includes('UPDATE reticulum_chat_events SET write_exempt = CASE')
+    ) {
+      // A channel's reactions marked again from its settings.
+      const [onlyAdminsWrite, since, groupId, channelId] = args;
+      let changes = 0;
+      for (const row of this.store.reticulumChatEvents) {
+        if (
+          row.group_id !== groupId ||
+          row.channel_id !== channelId ||
+          !['reaction_add', 'reaction_remove'].includes(String(row.event_type))
+        )
+          continue;
+        const marked =
+          Number(onlyAdminsWrite) === 1 &&
+          Number(row.timestamp) >= Number(since) &&
+          (row.member_reaction ?? 1) !== 0
+            ? 1
+            : 0;
+        if (Number(row.write_exempt || 0) === marked) continue;
+        row.write_exempt = marked;
+        changes += 1;
+      }
+      return { changes, lastInsertRowid: 0 };
+    }
+    if (
+      this.sql.includes('UPDATE reticulum_chat_events SET write_exempt = 0') &&
+      this.sql.includes('author_address = ?')
+    ) {
+      // An admin's reactions not checked yet lose their mark.
+      const [groupId, channelId, authorAddress] = args;
+      let changes = 0;
+      for (const row of this.store.reticulumChatEvents) {
+        if (
+          row.group_id === groupId &&
+          row.channel_id === channelId &&
+          row.author_address === authorAddress &&
+          row.member_reaction == null &&
+          Number(row.write_exempt || 0) === 1
+        ) {
+          row.write_exempt = 0;
+          changes += 1;
+        }
+      }
+      return { changes, lastInsertRowid: 0 };
+    }
+    if (
+      this.sql.includes('UPDATE reticulum_chat_events SET member_reaction = ?')
+    ) {
+      const [value, groupId, channelId, authorAddress] = args;
+      let changes = 0;
+      for (const row of this.store.reticulumChatEvents) {
+        if (
+          row.group_id === groupId &&
+          row.channel_id === channelId &&
+          row.author_address === authorAddress &&
+          row.member_reaction == null &&
+          ['reaction_add', 'reaction_remove'].includes(String(row.event_type))
+        ) {
+          row.member_reaction = value;
+          changes += 1;
+        }
+      }
+      return { changes, lastInsertRowid: 0 };
+    }
+    if (
       this.sql.includes('UPDATE reticulum_chat_events SET last_served_at = ?')
     ) {
       const [lastServedAt, eventId] = [params, second];
@@ -4188,6 +4341,7 @@ class MockDatabase {
       reticulumChatChannels: [],
       reticulumChatChannelExpiryReconciliations: [],
       reticulumChatSchemaMigrations: new Map(),
+      reticulumChatGroupDigestRevisions: new Map(),
       reticulumChatAuthorStreams: new Map(),
       reticulumChatAdminAuthorStreams: [],
       reticulumChatAuthorSequenceLeases: [],

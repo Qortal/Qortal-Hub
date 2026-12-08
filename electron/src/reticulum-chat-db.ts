@@ -149,6 +149,27 @@ export const RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT = 1;
 const RETICULUM_CHAT_VISIBLE_EVENT_SQL =
   "(expires_at IS NULL OR expires_at > CAST(strftime('%s','now') AS INTEGER) * 1000)";
 
+/** The events a member may send where only admins write: reactions. */
+const RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL =
+  "'reaction_add', 'reaction_remove'";
+
+function isReticulumChatReactionType(eventType: unknown): boolean {
+  return eventType === 'reaction_add' || eventType === 'reaction_remove';
+}
+
+/**
+ * Since when only admins write in a channel, as 3.0.x reads it: its
+ * `writeModeUpdatedAt`, else when it was last changed.
+ */
+function reticulumChannelWriteModeSince(channel: {
+  writeModeUpdatedAt?: number;
+  updatedAt: number;
+}): number {
+  return Number.isFinite(channel.writeModeUpdatedAt ?? NaN)
+    ? Number(channel.writeModeUpdatedAt)
+    : Number(channel.updatedAt);
+}
+
 export type ReticulumGroupChannelWriteMode =
   | typeof RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS
   | typeof RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS;
@@ -681,6 +702,18 @@ type EventRow = {
   privileged_mention_status?: number;
   /** The envelope's scope; '-' for a checked non-envelope, NULL unmarked. */
   e2e_scope?: string | null;
+  /**
+   * 1: a reaction in a channel only admins write in, by a member or by an
+   * author not checked yet, which 3.0.x and GO refuse
+   * (`isWriteExemptEvent`). It follows the channel's settings
+   * (`reactionWriteExempt`).
+   */
+  write_exempt?: number;
+  /**
+   * A reaction's author as Core answered: 1 a member, 0 an admin, NULL not
+   * asked yet. Rows stored before this column read 0.
+   */
+  member_reaction?: number | null;
 };
 
 type ChannelExpiryReconciliationRow = {
@@ -1875,6 +1908,14 @@ export class ReticulumChatDatabase {
   private stmtMembersMetadataEventsBefore: Statement | null = null;
   private stmtMembersChannelHeadEvents: Statement | null = null;
   private stmtMembersChannelLatestCursor: Statement | null = null;
+  private stmtRecomputeChannelWriteExempt: Statement | null = null;
+  /**
+   * Told when members' reactions in a channel change: their marks moved, or
+   * one waits for its author to be checked (`setMemberReactionsListener`).
+   */
+  private memberReactionsListener:
+    | ((groupId: number, channelId: string) => void)
+    | null = null;
   private stmtGetChannelMetadataPageAfter: Statement;
   private stmtGetChannelMetadataPageBefore: Statement;
   private stmtGetChannelMetadataPageAtOrBefore: Statement;
@@ -2053,13 +2094,15 @@ export class ReticulumChatDatabase {
          timestamp, feed_timestamp, event_type, target_event_id, reply_to_event_id,
          encrypted_payload, payload_hash, mention_address_hashes, mention_targets, signature, own_event,
          last_served_at, stored_at, accepted_at, wire_bytes, channel_id, expires_at,
-         message_expiry_duration_ms, privileged_mention_status)
+         message_expiry_duration_ms, privileged_mention_status, write_exempt,
+         member_reaction)
       VALUES
         (@event_id, @group_id, @author_address, @author_public_key, @author_stream_id, @author_seq,
          @timestamp, @feed_timestamp, @event_type, @target_event_id, @reply_to_event_id,
          @encrypted_payload, @payload_hash, @mention_address_hashes, @mention_targets, @signature, @own_event,
          @last_served_at, @stored_at, @accepted_at, @wire_bytes, @channel_id, @expires_at,
-         @message_expiry_duration_ms, @privileged_mention_status)
+         @message_expiry_duration_ms, @privileged_mention_status, @write_exempt,
+         @member_reaction)
     `);
     this.stmtGetGroupDigestRevision = this.db.prepare(`
       SELECT revision
@@ -5387,10 +5430,16 @@ export class ReticulumChatDatabase {
       );
   }
 
+  /**
+   * `memberReaction`: for a reaction, its author as Core answered (1 a
+   * member, 0 an admin, null not asked); it decides with the channel's
+   * settings whether the reaction is marked (`reactionWriteExempt`).
+   */
   insertEvent(
     event: ReticulumChatEvent,
     ownEvent: boolean,
-    privilegedMentionStatus = 0
+    privilegedMentionStatus = 0,
+    memberReaction: 0 | 1 | null = 0
   ): boolean {
     const authorStreamId = normalizeReticulumChatAuthorStreamId(
       event.authorStreamId
@@ -5412,6 +5461,19 @@ export class ReticulumChatDatabase {
         : null;
     const expiresAt = rootExpiryState?.expiresAt ?? this.eventExpiresAt(event);
     const messageExpiryDurationMs = rootExpiryState?.messageExpiryDurationMs;
+    const channelId = normalizeReticulumChatChannelId(event.channelId);
+    const memberReactionValue = isReticulumChatReactionType(event.eventType)
+      ? memberReaction === 0 || memberReaction === 1
+        ? memberReaction
+        : null
+      : 0;
+    const writeExempt = this.reactionWriteExempt(
+      event.groupId,
+      channelId,
+      event.eventType,
+      event.timestamp,
+      memberReactionValue
+    );
     if (expiresAt !== null && expiresAt <= now) {
       this.recordExpiredEventMarker(event, now);
       this.clearMissingRangePeerUnavailable(
@@ -5466,6 +5528,8 @@ export class ReticulumChatDatabase {
           : privilegedMentionStatus === 2
             ? 2
             : 0,
+      write_exempt: writeExempt,
+      member_reaction: memberReactionValue,
     });
     const inserted = result.changes > 0;
     if (inserted) {
@@ -5520,6 +5584,9 @@ export class ReticulumChatDatabase {
       this.refreshMessageProjectionIndexes(event);
       this.applyDeleteScrubForEvent(event);
       this.invalidateChatSummaryCache(event.groupId, event.channelId);
+      if (writeExempt === 1 && memberReactionValue === null) {
+        this.noteMemberReactionsChanged(event.groupId, channelId);
+      }
     }
     if (!ownEvent) this.enforceRelayCacheLimit();
     return inserted;
@@ -6634,6 +6701,188 @@ export class ReticulumChatDatabase {
       `SELECT e2e_scope FROM reticulum_chat_events WHERE event_id = ?`
     ).get(event.eventId) as { e2e_scope?: string | null } | undefined;
     return row?.e2e_scope === 'a';
+  }
+
+  /**
+   * Whether an event is stored marked: a reaction in a channel only admins
+   * write in, by a member or by an author not checked yet. Updated Hubs take
+   * these; 3.0.x and GO refuse them and count them against the Hub that sent
+   * them, so they go only to Hubs that said they take them, and stay out of
+   * digests and channel heads.
+   */
+  isWriteExemptEvent(eventId: string): boolean {
+    if (typeof eventId !== 'string' || !eventId) return false;
+    const row = this.e2eStatement(
+      `SELECT write_exempt FROM reticulum_chat_events WHERE event_id = ?`
+    ).get(eventId) as { write_exempt?: number | null } | undefined;
+    return Number(row?.write_exempt) === 1;
+  }
+
+  /**
+   * The listener told when members' reactions in a channel change (main
+   * clears its digest caches and checks their authors with Core).
+   */
+  setMemberReactionsListener(
+    listener: ((groupId: number, channelId: string) => void) | null
+  ): void {
+    this.memberReactionsListener = listener;
+  }
+
+  private noteMemberReactionsChanged(groupId: number, channelId: string): void {
+    try {
+      this.memberReactionsListener?.(groupId, channelId);
+    } catch {
+      // A listener's failure never undoes a write.
+    }
+  }
+
+  /**
+   * Whether a reaction is marked as one 3.0.x and GO refuse: in a channel
+   * only admins write in (since before the reaction), by a member, or by an
+   * author not checked yet. Archiving leaves it marked: 3.0.x takes such a
+   * reaction only while the channel is archived, so it never gets it.
+   */
+  private reactionWriteExempt(
+    groupId: number,
+    channelId: string,
+    eventType: string,
+    timestamp: number,
+    memberReaction: 0 | 1 | null
+  ): 0 | 1 {
+    if (!isReticulumChatReactionType(eventType) || memberReaction === 0)
+      return 0;
+    const channel = this.getChannel(groupId, channelId);
+    if (channel?.writeMode !== RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS)
+      return 0;
+    return Number(timestamp) >= reticulumChannelWriteModeSince(channel) ? 1 : 0;
+  }
+
+  /**
+   * Marks a channel's reactions again from its settings, once they changed
+   * (`channel` null: it is gone). Returns how many marks moved. Called with
+   * the channel's own write, whose triggers move the group's digest revision,
+   * so other Hubs sharing this database build their digests again.
+   */
+  private recomputeChannelWriteExempt(
+    groupId: number,
+    channelId: string,
+    channel: ReticulumGroupChannel | null
+  ): number {
+    const onlyAdminsWrite =
+      channel?.writeMode === RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS;
+    const since = onlyAdminsWrite ? reticulumChannelWriteModeSince(channel) : 0;
+    const marked = `CASE WHEN ? = 1 AND timestamp >= ?
+          AND COALESCE(member_reaction, 1) <> 0 THEN 1 ELSE 0 END`;
+    this.stmtRecomputeChannelWriteExempt ??= this.db.prepare(`
+      UPDATE reticulum_chat_events SET write_exempt = ${marked}
+      WHERE group_id = ? AND channel_id = ?
+        AND event_type IN (${RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL})
+        AND write_exempt <> ${marked}
+    `);
+    const flag = onlyAdminsWrite ? 1 : 0;
+    return this.stmtRecomputeChannelWriteExempt.run(
+      flag,
+      since,
+      groupId,
+      channelId,
+      flag,
+      since
+    ).changes;
+  }
+
+  /**
+   * Moves the group's digest revision for a change its triggers don't see,
+   * so other Hubs sharing this database build their digests again.
+   */
+  private bumpGroupDigestRevision(groupId: number): void {
+    this.e2eStatement(
+      `INSERT INTO rchat_group_digest_revisions (group_id, revision)
+       VALUES (?, 1)
+       ON CONFLICT(group_id) DO UPDATE SET revision = revision + 1`
+    ).run(groupId);
+  }
+
+  /** Authors of a channel's marked reactions not checked with Core yet. */
+  getUncheckedMemberReactionAuthors(
+    groupId: number,
+    channelId: string,
+    limit: number
+  ): string[] {
+    const rows = this.e2eStatement(
+      `SELECT DISTINCT author_address FROM reticulum_chat_events
+       WHERE group_id = ? AND channel_id = ?
+         AND write_exempt = 1 AND member_reaction IS NULL
+       LIMIT ?`
+    ).all(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      Math.max(1, Math.floor(limit))
+    ) as Array<{ author_address?: unknown }>;
+    return rows
+      .map((row) => row.author_address)
+      .filter(
+        (address): address is string =>
+          typeof address === 'string' && address.length > 0
+      );
+  }
+
+  /** Channels with marked reactions whose authors weren't checked yet. */
+  getChannelsWithUncheckedMemberReactions(
+    limit: number
+  ): Array<{ groupId: number; channelId: string }> {
+    const rows = this.e2eStatement(
+      `SELECT DISTINCT group_id, channel_id FROM reticulum_chat_events
+       WHERE write_exempt = 1 AND member_reaction IS NULL
+       LIMIT ?`
+    ).all(Math.max(1, Math.floor(limit))) as Array<{
+      group_id?: unknown;
+      channel_id?: unknown;
+    }>;
+    return rows
+      .filter(
+        (row) =>
+          Number.isInteger(Number(row.group_id)) &&
+          typeof row.channel_id === 'string'
+      )
+      .map((row) => ({
+        groupId: Number(row.group_id),
+        channelId: normalizeReticulumChatChannelId(row.channel_id as string),
+      }));
+  }
+
+  /**
+   * Records what Core answered of an author whose reactions in a channel
+   * weren't checked yet: a member's stay marked, an admin's lose the mark.
+   * Returns how many marks moved.
+   */
+  setMemberReactionAuthor(
+    groupId: number,
+    channelId: string,
+    authorAddress: string,
+    isMember: boolean
+  ): number {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const unmarked = this.db.transaction(() => {
+      const moved = isMember
+        ? 0
+        : this.e2eStatement(
+            `UPDATE reticulum_chat_events SET write_exempt = 0
+             WHERE group_id = ? AND channel_id = ? AND author_address = ?
+               AND member_reaction IS NULL AND write_exempt = 1`
+          ).run(groupId, normalizedChannelId, authorAddress).changes;
+      this.e2eStatement(
+        `UPDATE reticulum_chat_events SET member_reaction = ?
+         WHERE group_id = ? AND channel_id = ? AND author_address = ?
+           AND member_reaction IS NULL
+           AND event_type IN (${RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL})`
+      ).run(isMember ? 1 : 0, groupId, normalizedChannelId, authorAddress);
+      if (moved > 0) this.bumpGroupDigestRevision(groupId);
+      return moved;
+    })();
+    if (unmarked > 0) {
+      this.noteMemberReactionsChanged(groupId, normalizedChannelId);
+    }
+    return unmarked;
   }
 
   isEventPayloadScrubbed(eventId: string): boolean {
@@ -8108,17 +8357,30 @@ export class ReticulumChatDatabase {
     );
   }
 
+  /**
+   * `leaveOutMemberReactions`: without marked reactions (`write_exempt`),
+   * left out before the limit, as a 3.0.x Hub's window never holds them.
+   */
   getRecentEvents(
     groupId: number,
     limit: number,
     channelId: string | null = null,
-    excludedAuthorAddresses: readonly string[] = []
+    excludedAuthorAddresses: readonly string[] = [],
+    options: { leaveOutMemberReactions?: boolean } = {}
   ): ReticulumChatEvent[] {
     this.pruneExpiredMessagesThrottled();
     const normalizedChannelId =
       channelId == null ? null : normalizeReticulumChatChannelId(channelId);
     const excludedAuthors = normalizeExcludedAuthors(excludedAuthorAddresses);
     const excludedAuthorSet = new Set(excludedAuthors);
+    const leaveOutMemberReactions = options.leaveOutMemberReactions === true;
+    const memberReactionClause = leaveOutMemberReactions
+      ? 'AND write_exempt = 0'
+      : '';
+    const keepsMemoryEvent = (event: ReticulumChatEvent): boolean =>
+      !leaveOutMemberReactions ||
+      !isReticulumChatReactionType(event.eventType) ||
+      !this.isWriteExemptEvent(event.eventId);
     if (excludedAuthors.length > 0) {
       const channelClause =
         normalizedChannelId == null ? '' : 'AND channel_id = ?';
@@ -8134,6 +8396,7 @@ export class ReticulumChatDatabase {
               ${channelClause}
               AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
               ${exclusionClause}
+              ${memberReactionClause}
             ORDER BY timestamp DESC, event_id DESC
             LIMIT ?
           )
@@ -8156,7 +8419,8 @@ export class ReticulumChatDatabase {
                 normalizeReticulumChatChannelId(event.channelId) ===
                   normalizedChannelId) &&
               this.eventIsVisible(event) &&
-              eventPassesAuthorExclusion(event, excludedAuthorSet)
+              eventPassesAuthorExclusion(event, excludedAuthorSet) &&
+              keepsMemoryEvent(event)
           )
           .sort(
             (a, b) =>
@@ -8173,6 +8437,7 @@ export class ReticulumChatDatabase {
           SELECT * FROM (
             SELECT * FROM reticulum_chat_events
             WHERE group_id = ? AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
+              ${memberReactionClause}
             ORDER BY timestamp DESC, event_id DESC
             LIMIT ?
           )
@@ -8184,7 +8449,10 @@ export class ReticulumChatDatabase {
         rows.map(rowToEvent),
         [...this.memoryEvents.values()]
           .filter(
-            (event) => event.groupId === groupId && this.eventIsVisible(event)
+            (event) =>
+              event.groupId === groupId &&
+              this.eventIsVisible(event) &&
+              keepsMemoryEvent(event)
           )
           .sort(
             (a, b) =>
@@ -8194,13 +8462,22 @@ export class ReticulumChatDatabase {
         limit
       );
     }
+    const channelWindow = leaveOutMemberReactions
+      ? this.e2eStatement(`
+          SELECT * FROM (
+            SELECT * FROM reticulum_chat_events
+            WHERE group_id = ? AND channel_id = ?
+              AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
+              ${memberReactionClause}
+            ORDER BY timestamp DESC, event_id DESC
+            LIMIT ?
+          )
+          ORDER BY timestamp ASC, event_id ASC
+        `)
+      : this.stmtGetRecentEvents;
     return this.mergeWindowEvents(
       (
-        this.stmtGetRecentEvents.all(
-          groupId,
-          normalizedChannelId,
-          limit
-        ) as EventRow[]
+        channelWindow.all(groupId, normalizedChannelId, limit) as EventRow[]
       ).map(rowToEvent),
       [...this.memoryEvents.values()]
         .filter(
@@ -8208,7 +8485,8 @@ export class ReticulumChatDatabase {
             event.groupId === groupId &&
             normalizeReticulumChatChannelId(event.channelId) ===
               normalizedChannelId &&
-            this.eventIsVisible(event)
+            this.eventIsVisible(event) &&
+            keepsMemoryEvent(event)
         )
         .sort(
           (a, b) =>
@@ -9273,7 +9551,9 @@ export class ReticulumChatDatabase {
   /**
    * A channel's head from members' events (not admins-only, scope `a`), as
    * the digest worker builds it: the newest 25 of them, and the newest one's
-   * feed cursor. In a plain group that is what 3.0.x and GO hash.
+   * feed cursor. In a plain group that is what 3.0.x and GO hash. Members'
+   * reactions where only admins write (`write_exempt`) are left out too:
+   * 3.0.x and GO never hold them.
    */
   getMembersChannelHead(
     groupId: number,
@@ -9286,6 +9566,7 @@ export class ReticulumChatDatabase {
       WHERE group_id = ? AND channel_id = ?
         AND (expires_at IS NULL OR expires_at > ?)
         AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND write_exempt = 0
       ORDER BY timestamp DESC, event_id DESC
       LIMIT 25
     `);
@@ -9302,7 +9583,10 @@ export class ReticulumChatDatabase {
     };
   }
 
-  /** The feed cursor of a channel's newest event that isn't admins-only. */
+  /**
+   * The feed cursor of a channel's newest event that isn't admins-only nor
+   * a member's reaction where only admins write.
+   */
   getMembersChannelLatestCursor(
     groupId: number,
     channelId: string,
@@ -9313,6 +9597,7 @@ export class ReticulumChatDatabase {
       WHERE group_id = ? AND channel_id = ?
         AND (expires_at IS NULL OR expires_at > ?)
         AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND write_exempt = 0
       ORDER BY feed_timestamp DESC, event_id DESC
       LIMIT 1
     `);
@@ -11443,6 +11728,7 @@ export class ReticulumChatDatabase {
     );
     const expiryPolicyChanged =
       existing === null || existingExpiryDurationMs !== expiryDurationMs;
+    let writeExemptChanges = 0;
     const tx = this.db.transaction(() => {
       const result = this.stmtUpsertChannel.run(
         normalizedChannel.groupId,
@@ -11460,6 +11746,20 @@ export class ReticulumChatDatabase {
         normalizedChannel.createdAt,
         normalizedChannel.updatedAt
       );
+      // Reactions in a channel only admins write in are marked by its
+      // settings (`reactionWriteExempt`): when those change, so do the marks.
+      if (
+        existing === null ||
+        existing.writeMode !== normalizedChannel.writeMode ||
+        reticulumChannelWriteModeSince(existing) !==
+          reticulumChannelWriteModeSince(normalizedChannel)
+      ) {
+        writeExemptChanges = this.recomputeChannelWriteExempt(
+          normalizedChannel.groupId,
+          normalizedChannel.channelId,
+          normalizedChannel
+        );
+      }
       if (expiryPolicyChanged) {
         this.db
           .prepare(
@@ -11490,6 +11790,12 @@ export class ReticulumChatDatabase {
       `${normalizedChannel.groupId}:${normalizedChannel.channelId}`,
       normalizedChannel
     );
+    if (writeExemptChanges > 0) {
+      this.noteMemberReactionsChanged(
+        normalizedChannel.groupId,
+        normalizedChannel.channelId
+      );
+    }
     return result.changes > 0;
   }
 
@@ -11833,6 +12139,15 @@ export class ReticulumChatDatabase {
           ) {
             this.memoryChannels.delete(`${snapshot.groupId}:${channelId}`);
             this.stmtDeleteChannel.run(snapshot.groupId, channelId);
+            // Gone: what 3.0.x would take now loses its mark.
+            if (
+              this.recomputeChannelWriteExempt(
+                snapshot.groupId,
+                channelId,
+                null
+              ) > 0
+            )
+              this.noteMemberReactionsChanged(snapshot.groupId, channelId);
           }
         } else if (channel) {
           this.upsertChannel(channel);
@@ -15813,6 +16128,10 @@ export class ReticulumChatDatabase {
         run: () => this.migrateEventScrubbedAtSchema(),
       },
       {
+        name: 'event-member-reactions',
+        run: () => this.migrateEventMemberReactionSchema(),
+      },
+      {
         name: 'dm-delivery-status',
         run: () => this.migrateDirectDeliveryStatusSchema(),
       },
@@ -16914,6 +17233,8 @@ export class ReticulumChatDatabase {
           'expires_at',
           'message_expiry_duration_ms',
           'e2e_scope',
+          'write_exempt',
+          'member_reaction',
         ],
       },
       {
@@ -18716,6 +19037,31 @@ export class ReticulumChatDatabase {
         ADD COLUMN scrubbed_at INTEGER
       `
     );
+  }
+
+  private migrateEventMemberReactionSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_events',
+      'write_exempt',
+      `
+      ALTER TABLE reticulum_chat_events
+        ADD COLUMN write_exempt INTEGER NOT NULL DEFAULT 0
+      `
+    );
+    // Rows stored before read 0: stored as before, never marked.
+    this.ensureColumn(
+      'reticulum_chat_events',
+      'member_reaction',
+      `
+      ALTER TABLE reticulum_chat_events
+        ADD COLUMN member_reaction INTEGER DEFAULT 0
+      `
+    );
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_rchat_events_unchecked_member_reactions
+      ON reticulum_chat_events(group_id, channel_id)
+      WHERE write_exempt = 1 AND member_reaction IS NULL
+    `);
   }
 
   private migrateDirectDeliveryStatusSchema(): void {

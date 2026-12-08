@@ -429,12 +429,14 @@ export function buildGroupDigestState(
         }
         candidates.set(event.eventId, event);
       };
+      // Members' reactions where only admins write are left out before the
+      // limit: 3.0.x and GO refuse them, so their windows never hold them.
       const recentRows = db
         .prepare(
           `
       SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
-      WHERE group_id = ? AND ${visibleSql}
+      WHERE group_id = ? AND ${visibleSql} AND write_exempt = 0
       ORDER BY timestamp DESC, event_id DESC
       LIMIT ?
     `
@@ -465,7 +467,7 @@ export function buildGroupDigestState(
         const recentByChannel = db.prepare(`
         SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
         FROM reticulum_chat_events
-        WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
+        WHERE group_id = ? AND channel_id = ? AND ${visibleSql} AND write_exempt = 0
         ORDER BY timestamp DESC, event_id DESC
         LIMIT ?
       `);
@@ -504,7 +506,8 @@ export function buildGroupDigestState(
             : latest,
         null
       );
-      const membersOnlySql = "(e2e_scope IS NULL OR e2e_scope <> 'a')";
+      const membersOnlySql =
+        "(e2e_scope IS NULL OR e2e_scope <> 'a') AND write_exempt = 0";
       const recentChannelEvents = db.prepare(`
       SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events

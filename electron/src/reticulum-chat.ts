@@ -1222,6 +1222,15 @@ export type ReticulumChatProtocolFeature =
   // Opens end-to-end envelopes and knows their scopes (docs/qchat-encryption.md).
   | 'e2';
 
+/**
+ * What a Hub takes beyond what its hello says, said in a `caps_v1` over a
+ * link: the hello has no room left (with GO's `ds1`, 381 of the 383 bytes a
+ * packet holds). `mr1`: members' reactions in a channel only admins write in
+ * (docs/reticulum-chat-sync-architecture.md, "Members' Reactions Where Only
+ * Admins Write").
+ */
+export type ReticulumChatCapability = 'mr1';
+
 type ReticulumChatPeerFeatureSupport = 'supported' | 'unsupported' | 'unknown';
 
 export type ReticulumChatDigestWire = {
@@ -2317,6 +2326,8 @@ type ReticulumDmPageResource = {
 
 export type ReticulumChatWire =
   | { t: 'RCHAT'; k: 'hello_v3'; v: 3; f: ReticulumChatProtocolFeature[] }
+  // `a: 1` asks for the other Hub's own.
+  | { t: 'RCHAT'; k: 'caps_v1'; f: ReticulumChatCapability[]; a?: 1 }
   | { t: 'RCHAT'; k: 'read_sync'; w: ReticulumChatReadSyncWire }
   | { t: 'RCHAT'; k: 'read_cov'; w: ReticulumChatReadCoverageWire }
   | {
@@ -2893,6 +2904,8 @@ const RETICULUM_CHAT_OPTIONAL_PROTOCOL_FEATURES =
     'am1',
     'e2',
   ]);
+/** What this Hub takes beyond its hello, sent in `caps_v1`. */
+const RETICULUM_CHAT_CAPABILITIES: ReticulumChatCapability[] = ['mr1'];
 const RETICULUM_CHAT_MAX_FEED_PAGE_EVENTS = 100;
 const RETICULUM_CHAT_SEARCH_NETWORK_WAIT_MS = 2_000;
 const RETICULUM_CHAT_SEARCH_NETWORK_POLL_MS = 200;
@@ -3343,6 +3356,18 @@ const RETICULUM_CHAT_HELLO_ASK_INTERVAL_MS = 5 * 60_000;
 /** A hello from a Hub this Hub isn't linked with is answered this often. */
 const RETICULUM_CHAT_HELLO_ANSWER_INTERVAL_MS = 30 * 60_000;
 const RETICULUM_CHAT_HELLO_SENT_TRACKED_MAX = 4_096;
+/**
+ * This Hub's `caps_v1` goes to a Hub at most this often after its hello, or
+ * when it asks; this Hub asks a Hub at most every
+ * RETICULUM_CHAT_HELLO_ASK_INTERVAL_MS.
+ */
+const RETICULUM_CHAT_CAPS_SEND_INTERVAL_MS = 30_000;
+/** Authors of a channel's marked reactions checked with Core in one go. */
+const RETICULUM_CHAT_MEMBER_REACTION_CHECK_BATCH = 50;
+/** An author Core couldn't be asked about is asked again after this. */
+const RETICULUM_CHAT_MEMBER_REACTION_RECHECK_MS = 60_000;
+/** Channels with marked reactions not checked yet, read at once. */
+const RETICULUM_CHAT_MEMBER_REACTION_SCAN_MAX = 500;
 /** How far a history page is refilled past withheld events. */
 const RETICULUM_CHAT_HISTORY_REFILL_MAX_SCANNED = 2_020;
 /**
@@ -3623,6 +3648,38 @@ const CHANNEL_METADATA_EVENT_TYPES = new Set<ReticulumChatEventType>([
   'category_update',
   'category_delete',
 ]);
+
+/** What a member may send in a channel only admins write in. */
+const MEMBER_REACTION_EVENT_TYPES = new Set<ReticulumChatEventType>([
+  'reaction_add',
+  'reaction_remove',
+]);
+
+/**
+ * What a channel's write mode says of an event (`channelWritePolicyFor`).
+ * Where only admins write: `admin` an admin's event; `member` a member's
+ * reaction, taken; `refuse` anything else not an admin's. A reaction whose
+ * author Core couldn't be asked about, and any event elsewhere, is
+ * `unchecked`.
+ */
+type ReticulumChatChannelWritePolicy =
+  | 'admin'
+  | 'member'
+  | 'refuse'
+  | 'unchecked';
+
+/**
+ * What a reaction's author is recorded as with it (`member_reaction`): 1 a
+ * member, 0 an admin, null not asked. With the channel's settings it
+ * decides whether the reaction is marked as one 3.0.x and GO refuse.
+ */
+function memberReactionFor(
+  event: ReticulumChatEvent,
+  policy: ReticulumChatChannelWritePolicy
+): 0 | 1 | null {
+  if (!MEMBER_REACTION_EVENT_TYPES.has(event.eventType)) return 0;
+  return policy === 'admin' ? 0 : policy === 'member' ? 1 : null;
+}
 
 type ReticulumChatResourcePayload = {
   status?: string;
@@ -8446,6 +8503,22 @@ export class ReticulumChatManager extends EventEmitter {
     string,
     Set<ReticulumChatProtocolFeature>
   >();
+  /**
+   * Capabilities from `caps_v1` wires that came over a link, by Hub (as for
+   * hellos, never from a single packet): what decides whether a Hub takes
+   * members' reactions where only admins write.
+   */
+  private linkCaps = new Map<string, Set<ReticulumChatCapability>>();
+  /** When this Hub last sent its `caps_v1` to a Hub, and last asked one. */
+  private capsSentAt = new Map<string, number>();
+  private capsAskedAt = new Map<string, number>();
+  /**
+   * Channels whose marked reactions wait for their authors to be checked
+   * with Core, by `groupId:channelId`, and when (`scheduleMemberReactionCheck`).
+   */
+  private memberReactionChecksDue = new Map<string, number>();
+  private memberReactionCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private memberReactionCheckRunning = false;
   private historyPageNoProgressSuppressions = new Map<string, number>();
   private historyPageHashNoProgressSuppressions = new Map<string, number>();
   private digestRepairNoProgressSuppressions = new Map<string, number>();
@@ -8888,6 +8961,9 @@ export class ReticulumChatManager extends EventEmitter {
       groupMentionHash: (event, address) =>
         this.e2eKeys.groupMentionHash(this.e2eAccount(), event, address),
     });
+    this.db.setMemberReactionsListener((groupId, channelId) =>
+      this.onMemberReactionsChanged(groupId, channelId)
+    );
     this.db.maintainRejectedEventMarkers(
       this.now(),
       RETICULUM_CHAT_REJECTED_EVENT_RETENTION_MS
@@ -9918,6 +9994,15 @@ export class ReticulumChatManager extends EventEmitter {
     this.recentAuthorGapDiscoveryByGroup.clear();
     this.peerProtocolFeatures.clear();
     this.linkHelloFeatures.clear();
+    this.linkCaps.clear();
+    this.capsSentAt.clear();
+    this.capsAskedAt.clear();
+    this.db.setMemberReactionsListener(null);
+    if (this.memberReactionCheckTimer) {
+      clearTimeout(this.memberReactionCheckTimer);
+      this.memberReactionCheckTimer = null;
+    }
+    this.memberReactionChecksDue.clear();
     this.outboundEventResources.clear();
     this.outboundRelayCachedEventResources.clear();
     this.outboundRelayStoreEventResources.clear();
@@ -10171,6 +10256,25 @@ export class ReticulumChatManager extends EventEmitter {
     );
     this.localGroupIds = new Set(nextGroupIds);
     this.localGroupMembershipsInitialized = true;
+    // Marked reactions whose authors weren't checked yet (the Hub stopped
+    // first, or Core couldn't be asked): checked once their group is here.
+    const groupsNowHere = new Set(
+      nextGroupIds.filter(
+        (groupId) =>
+          !membershipsWereInitialized || !previousGroupIds.has(groupId)
+      )
+    );
+    if (groupsNowHere.size > 0) {
+      for (const {
+        groupId,
+        channelId,
+      } of this.db.getChannelsWithUncheckedMemberReactions(
+        RETICULUM_CHAT_MEMBER_REACTION_SCAN_MAX
+      )) {
+        if (groupsNowHere.has(groupId))
+          this.scheduleMemberReactionCheck(groupId, channelId);
+      }
+    }
     // Kept for an account that is no longer the group's here: dropped.
     for (const [groupId, hold] of [...this.promotionHolds]) {
       if (
@@ -13190,6 +13294,221 @@ export class ReticulumChatManager extends EventEmitter {
     return features.has('e2') ? 'supported' : 'unsupported';
   }
 
+  /**
+   * Whether a Hub takes members' reactions in a channel only admins write
+   * in, as its last `caps_v1` over a link said. 3.0.x and GO refuse them and
+   * count them against the Hub that sent them. A Hub not heard from yet is
+   * asked for its hello, and one whose hello over a link says it opens
+   * envelopes (`e2`) for its capabilities; neither gets them until it
+   * answers.
+   */
+  private requesterHubTakesMemberReactions(peerHash: string): boolean {
+    const peer =
+      this.routePeerHash(peerHash) ??
+      this.normalizeResourcePeerHash(peerHash) ??
+      '';
+    if (!peer) return false;
+    const caps = this.linkCaps.get(peer);
+    if (caps) return caps.has('mr1');
+    const features = this.linkHelloFeatures.get(peer);
+    if (!features) {
+      this.askHubForHello(peer);
+      return false;
+    }
+    if (features.has('e2')) this.askHubForCaps(peer);
+    return false;
+  }
+
+  /**
+   * A hello came over a link. Only a Hub that opens envelopes (`e2`) may
+   * take more than its hello says, so only such a Hub gets this Hub's
+   * `caps_v1` (3.0.x and GO never do); one that doesn't say so takes none of
+   * it, whatever it said before.
+   */
+  private sendCapsAfterHello(
+    peerHash: string,
+    features: Set<ReticulumChatProtocolFeature>
+  ): void {
+    if (!features.has('e2')) {
+      this.linkCaps.delete(peerHash);
+      return;
+    }
+    this.sendCapsTo(peerHash, RETICULUM_CHAT_CAPS_SEND_INTERVAL_MS);
+  }
+
+  private noteLinkCaps(peerHash: string, advertised: unknown): void {
+    const caps = new Set(
+      (Array.isArray(advertised) ? advertised : []).filter(
+        (cap): cap is ReticulumChatCapability =>
+          RETICULUM_CHAT_CAPABILITIES.includes(cap as ReticulumChatCapability)
+      )
+    );
+    this.linkCaps.delete(peerHash);
+    this.linkCaps.set(peerHash, caps);
+    while (this.linkCaps.size > 4_096) {
+      const oldest = this.linkCaps.keys().next().value as string | undefined;
+      if (!oldest) break;
+      this.linkCaps.delete(oldest);
+    }
+  }
+
+  /** Sends this Hub's `caps_v1` straight to a Hub, at most every `interval`. */
+  private sendCapsTo(peerHash: string, interval: number, ask = false): void {
+    const peer =
+      this.routePeerHash(peerHash) ?? this.normalizeResourcePeerHash(peerHash);
+    if (!peer || this.isClosed || peer === this.localPeerHash()) return;
+    const sentAt = ask ? this.capsAskedAt : this.capsSentAt;
+    const last = sentAt.get(peer);
+    if (last !== undefined && this.now() - last < interval) return;
+    sentAt.delete(peer);
+    sentAt.set(peer, this.now());
+    while (sentAt.size > RETICULUM_CHAT_HELLO_SENT_TRACKED_MAX) {
+      const oldest = sentAt.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      sentAt.delete(oldest);
+    }
+    const wire: ReticulumChatWire = {
+      t: 'RCHAT',
+      k: 'caps_v1',
+      f: RETICULUM_CHAT_CAPABILITIES,
+      ...(ask ? { a: 1 as const } : {}),
+    };
+    void this.sendToPeerOnce(peer, wire).catch(() => null);
+  }
+
+  /**
+   * Asks a Hub that opens envelopes, and hasn't said what else it takes, for
+   * its `caps_v1` (a Hub with the envelopes but not this ignores it).
+   */
+  private askHubForCaps(peer: string): void {
+    this.sendCapsTo(peer, RETICULUM_CHAT_HELLO_ASK_INTERVAL_MS, true);
+  }
+
+  /**
+   * Members' reactions in a channel changed in the DB: their marks moved
+   * (digests and channel heads move with them), or one waits for its author
+   * to be checked with Core.
+   */
+  private onMemberReactionsChanged(groupId: number, channelId: string): void {
+    if (this.isClosed) return;
+    this.invalidateGroupDigestSnapshot(groupId);
+    this.invalidateStateHeadsCache(groupId);
+    this.scheduleMemberReactionCheck(groupId, channelId);
+  }
+
+  /**
+   * Checks with Core, after `delayMs`, the authors of a channel's marked
+   * reactions not asked about yet: a member's stay marked, an admin's lose
+   * the mark. An author Core can't be asked about is asked again later.
+   */
+  private scheduleMemberReactionCheck(
+    groupId: number,
+    channelId: string,
+    delayMs = 0
+  ): void {
+    if (this.isClosed) return;
+    const key = `${groupId}:${normalizeReticulumChatChannelId(channelId)}`;
+    const dueAt = this.now() + Math.max(0, delayMs);
+    const scheduled = this.memberReactionChecksDue.get(key);
+    if (scheduled !== undefined && scheduled <= dueAt) return;
+    this.memberReactionChecksDue.set(key, dueAt);
+    this.armMemberReactionCheckTimer();
+  }
+
+  private armMemberReactionCheckTimer(): void {
+    if (this.isClosed || this.memberReactionCheckRunning) return;
+    if (this.memberReactionCheckTimer) {
+      clearTimeout(this.memberReactionCheckTimer);
+      this.memberReactionCheckTimer = null;
+    }
+    let nextDueAt = Infinity;
+    for (const dueAt of this.memberReactionChecksDue.values()) {
+      if (dueAt < nextDueAt) nextDueAt = dueAt;
+    }
+    if (nextDueAt === Infinity) return;
+    this.memberReactionCheckTimer = setTimeout(
+      () => {
+        this.memberReactionCheckTimer = null;
+        void this.runMemberReactionChecks();
+      },
+      Math.max(0, nextDueAt - this.now())
+    );
+    this.memberReactionCheckTimer.unref?.();
+  }
+
+  private async runMemberReactionChecks(): Promise<void> {
+    if (this.isClosed || this.memberReactionCheckRunning) return;
+    this.memberReactionCheckRunning = true;
+    try {
+      for (const [key, dueAt] of [...this.memberReactionChecksDue]) {
+        if (this.isClosed) return;
+        if (dueAt > this.now()) continue;
+        this.memberReactionChecksDue.delete(key);
+        const separator = key.indexOf(':');
+        await this.checkMemberReactionAuthors(
+          Number(key.slice(0, separator)),
+          key.slice(separator + 1)
+        );
+      }
+    } catch (error) {
+      loggerWarn(
+        `[ReticulumChat] member_reaction_check_failed error=${error instanceof Error ? error.message : String(error)}`
+      );
+    } finally {
+      this.memberReactionCheckRunning = false;
+      this.armMemberReactionCheckTimer();
+    }
+  }
+
+  private async checkMemberReactionAuthors(
+    groupId: number,
+    channelId: string
+  ): Promise<void> {
+    if (!this.localGroupIds.has(groupId)) return;
+    const authors = this.db.getUncheckedMemberReactionAuthors(
+      groupId,
+      channelId,
+      RETICULUM_CHAT_MEMBER_REACTION_CHECK_BATCH
+    );
+    let unanswered = false;
+    for (const author of authors) {
+      const status = await this.getValidatedGroupAdminStatus(groupId, author);
+      if (this.isClosed) return;
+      if (status === 'unknown') {
+        unanswered = true;
+        continue;
+      }
+      this.db.setMemberReactionAuthor(
+        groupId,
+        channelId,
+        author,
+        status === 'not_admin'
+      );
+    }
+    if (unanswered) {
+      this.scheduleMemberReactionCheck(
+        groupId,
+        channelId,
+        RETICULUM_CHAT_MEMBER_REACTION_RECHECK_MS
+      );
+    } else if (authors.length >= RETICULUM_CHAT_MEMBER_REACTION_CHECK_BATCH) {
+      this.scheduleMemberReactionCheck(groupId, channelId);
+    }
+  }
+
+  /**
+   * A reaction this Hub stored marked: a member's, or one whose author Core
+   * hasn't answered about yet, in a channel only admins write in. Served
+   * only to Hubs that take them, never along the group's routes nor from a
+   * relay's cache.
+   */
+  private isWriteExemptForServing(event: ReticulumChatEvent): boolean {
+    return (
+      MEMBER_REACTION_EVENT_TYPES.has(event.eventType) &&
+      this.db.isWriteExemptEvent(event.eventId)
+    );
+  }
+
   private calendarStateFingerprint(groupId: number): {
     hash: string;
     count: number;
@@ -14686,6 +15005,9 @@ export class ReticulumChatManager extends EventEmitter {
       };
     }
     const channelId = normalizeReticulumChatChannelId(event.channelId);
+    // A reaction's author, recorded with it: in a channel only admins write
+    // in, a member's reaction is marked (`channelWritePolicyFor`).
+    let memberReaction: 0 | 1 | null = 0;
     if (!CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) {
       const channel = this.db.getChannel(event.groupId, channelId);
       if (!channel || channel.archived) {
@@ -14696,7 +15018,10 @@ export class ReticulumChatManager extends EventEmitter {
             'Cannot publish Reticulum chat event to an archived or unknown channel',
         };
       }
-      if (channel.writeMode === RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS) {
+      if (
+        channel.writeMode === RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS &&
+        !MEMBER_REACTION_EVENT_TYPES.has(event.eventType)
+      ) {
         const authorIsAdmin = await this.isValidatedGroupAdmin(
           event.groupId,
           typeof event?.authorAddress === 'string' ? event.authorAddress : ''
@@ -14709,6 +15034,12 @@ export class ReticulumChatManager extends EventEmitter {
               'Cannot publish Reticulum chat event: channel is read-only for non-admins',
           };
         }
+      }
+      if (MEMBER_REACTION_EVENT_TYPES.has(event.eventType)) {
+        memberReaction = memberReactionFor(
+          event,
+          await this.channelWritePolicyFor(event)
+        );
       }
     }
     const authorIsMember = await this.isValidatedGroupMember(
@@ -14812,7 +15143,9 @@ export class ReticulumChatManager extends EventEmitter {
         };
       }
     }
-    const accepted = await this.acceptEvent(event, true);
+    const accepted = await this.acceptEvent(event, true, 'live', {
+      memberReaction,
+    });
     if (!accepted) {
       return {
         ok: false,
@@ -21385,6 +21718,7 @@ export class ReticulumChatManager extends EventEmitter {
             this.peerProtocolFeatures.delete(oldest);
           }
           if (linkId) this.noteLinkHelloFeatures(peerHash, features);
+          if (linkId) this.sendCapsAfterHello(peerHash, features);
           this.answerHelloFrom(peerHash);
           if (this.peerSupportsSelfDm(peerHash)) {
             void this.reconcileSelfDmWarmLinks();
@@ -21400,6 +21734,15 @@ export class ReticulumChatManager extends EventEmitter {
               }
             }
           }
+        }
+        return;
+      case 'caps_v1':
+        // As for hellos, only over a link: a single packet names its sender
+        // in a field anyone can fill in.
+        if (!linkId || !peerHash) return;
+        this.noteLinkCaps(peerHash, wire.f);
+        if (wire.a === 1) {
+          this.sendCapsTo(peerHash, RETICULUM_CHAT_CAPS_SEND_INTERVAL_MS);
         }
         return;
       case 'calendar_offer_v1': {
@@ -27241,7 +27584,8 @@ export class ReticulumChatManager extends EventEmitter {
    * Whether a requester's Hub may be served an event: what its account may
    * read, and an admins-only event (or one aimed at one) only to a Hub that
    * opens envelopes: an older Hub can't open them and would pass them on to
-   * anyone. A Hub not heard from yet is asked for its hello.
+   * anyone. A member's reaction where only admins write goes only to a Hub
+   * that takes them. A Hub not heard from yet is asked for its hello.
    */
   private async canRequesterHubReadEvent(
     event: ReticulumChatEvent,
@@ -27249,6 +27593,11 @@ export class ReticulumChatManager extends EventEmitter {
     requesterPeerHash: string
   ): Promise<boolean> {
     if (!(await this.canRequesterReadEvent(event, requesterAddress)))
+      return false;
+    if (
+      this.isWriteExemptForServing(event) &&
+      !this.requesterHubTakesMemberReactions(requesterPeerHash)
+    )
       return false;
     if (!this.isAdminScopeForServing(event)) return true;
     if (this.requesterHubOpensEnvelopes(event.groupId, requesterPeerHash))
@@ -27377,7 +27726,10 @@ export class ReticulumChatManager extends EventEmitter {
    * requester's Hub is named, only to a Hub that opens envelopes (it said so
    * in its hello, or it takes part in admins' own sync): an older Hub can't
    * open them and would pass them on to anyone. Events in a channel only
-   * admins read go to admins.
+   * admins read go to admins. Members' reactions where only admins write go,
+   * when the requester's Hub is named, only to a Hub that takes them; without
+   * one named (this Hub's own views, or a request along the group's routes,
+   * whose answer drops them itself) they stay.
    */
   private async filterEventsForRequesterReadAccess(
     groupId: number,
@@ -27386,6 +27738,21 @@ export class ReticulumChatManager extends EventEmitter {
     requesterPeerHash?: string
   ): Promise<ReticulumChatEvent[]> {
     if (events.length === 0) return events;
+    if (requesterPeerHash !== undefined) {
+      const memberReactions = new Set(
+        events.filter(
+          (event) =>
+            event.groupId === groupId && this.isWriteExemptForServing(event)
+        )
+      );
+      if (
+        memberReactions.size > 0 &&
+        !this.requesterHubTakesMemberReactions(requesterPeerHash)
+      ) {
+        events = events.filter((event) => !memberReactions.has(event));
+        if (events.length === 0) return events;
+      }
+    }
     const adminPrivateChannels = new Set<string>();
     const adminScopeEvents = new Set<ReticulumChatEvent>();
     for (const event of events) {
@@ -27534,14 +27901,20 @@ export class ReticulumChatManager extends EventEmitter {
       const hasMore = eventsWithProbe.length > events.length;
       // Answered back along the routes, which Hubs that only relay carry:
       // never an admins-only event or one aimed at one (admins' own sync
-      // carries those, straight between admins' Hubs).
+      // carries those, straight between admins' Hubs), nor a member's
+      // reaction where only admins write (only Hubs that take them get those,
+      // over a link).
       const readableEvents = (
         await this.filterEventsForRequesterReadAccess(
           groupId,
           events,
           requesterAddress || undefined
         )
-      ).filter((event) => !this.isAdminScopeForServing(event));
+      ).filter(
+        (event) =>
+          !this.isAdminScopeForServing(event) &&
+          !this.isWriteExemptForServing(event)
+      );
       if (readableEvents.length === 0) {
         emptyRanges.push(normalizedRange);
         continue;
@@ -27944,7 +28317,8 @@ export class ReticulumChatManager extends EventEmitter {
         );
         continue;
       }
-      if (!(await this.canAcceptEventForChannelWritePolicy(event))) {
+      const writePolicy = await this.channelWritePolicyFor(event);
+      if (writePolicy === 'refuse') {
         this.notePeerViolation(peerHash, 'event_batch_channel_write_forbidden');
         continue;
       }
@@ -27955,7 +28329,9 @@ export class ReticulumChatManager extends EventEmitter {
       validWindowEvents.push(event);
       this.noteEventSourcePeer(event.eventId, peerHash);
       this.requestMissingAuthorRangeBeforeAccept(event, peerHash);
-      const inserted = await this.acceptEvent(event, false);
+      const inserted = await this.acceptEvent(event, false, 'live', {
+        memberReaction: memberReactionFor(event, writePolicy),
+      });
       if (inserted) {
         insertedCount += 1;
         if (!ReticulumChatManager.isAdminScopeEvent(event)) {
@@ -31121,10 +31497,16 @@ export class ReticulumChatManager extends EventEmitter {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
+  /**
+   * `memberReaction`: a reaction's author as `channelWritePolicyFor` found
+   * it (`memberReactionFor`); left out, a reaction's author counts as not
+   * asked.
+   */
   private acceptEvent(
     candidate: unknown,
     ownEvent: boolean,
-    context: 'live' | 'history' = 'live'
+    context: 'live' | 'history' = 'live',
+    options: { memberReaction?: 0 | 1 | null } = {}
   ): boolean | Promise<boolean> {
     const now = this.now();
     if (!validateReticulumChatEventShape(candidate, now, context)) return false;
@@ -31132,7 +31514,9 @@ export class ReticulumChatManager extends EventEmitter {
     const event = pickWireFields(candidate);
     if (!this.localGroupIds.has(event.groupId)) return false;
     if (!verifyReticulumChatEvent(event)) return false;
-    return this.acceptValidatedEvent(event, ownEvent);
+    return this.acceptValidatedEvent(event, ownEvent, {
+      memberReaction: options.memberReaction,
+    });
   }
 
   private acceptsDirectConversation(event: ReticulumDmEvent): boolean {
@@ -31234,7 +31618,7 @@ export class ReticulumChatManager extends EventEmitter {
   private acceptValidatedEvent(
     candidate: ReticulumChatEvent,
     ownEvent: boolean,
-    options: { emitSummary?: boolean } = {}
+    options: { emitSummary?: boolean; memberReaction?: 0 | 1 | null } = {}
   ): boolean {
     const event = pickWireFields(candidate);
     if (this.db.hasEvent(event.eventId)) return false;
@@ -31254,14 +31638,15 @@ export class ReticulumChatManager extends EventEmitter {
   private storeValidatedEvent(
     event: ReticulumChatEvent,
     ownEvent: boolean,
-    options: { emitSummary?: boolean },
+    options: { emitSummary?: boolean; memberReaction?: 0 | 1 | null },
     privilegedMentionStatus: 0 | 1 | 2
   ): boolean {
     if (this.db.hasEvent(event.eventId)) return false;
     const inserted = this.db.insertEvent(
       event,
       ownEvent,
-      privilegedMentionStatus
+      privilegedMentionStatus,
+      options.memberReaction === undefined ? null : options.memberReaction
     );
     if (inserted) {
       if (privilegedMentionStatus === 2) {
@@ -33085,17 +33470,27 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
-  private async canAcceptEventForChannelWritePolicy(
+  /**
+   * What a channel's write mode says of an event. In a channel only admins
+   * write in, an admin's event is taken as everywhere; a member's reaction
+   * is taken too, and marked (shown here, left out of digests and channel
+   * heads, and served only to Hubs that take them, since 3.0.x and GO refuse
+   * it and count it against the Hub that sent it); anything else of a
+   * member's is refused. A reaction whose author Core couldn't be asked
+   * about is taken marked, and its author checked later
+   * (`scheduleMemberReactionCheck`).
+   */
+  private async channelWritePolicyFor(
     event: ReticulumChatEvent
-  ): Promise<boolean> {
-    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return true;
+  ): Promise<ReticulumChatChannelWritePolicy> {
+    if (CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return 'unchecked';
     const channel = this.db.getChannel(
       event.groupId,
       normalizeReticulumChatChannelId(event.channelId)
     );
-    if (!channel || channel.archived) return true;
+    if (!channel || channel.archived) return 'unchecked';
     if (channel.writeMode !== RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS) {
-      return true;
+      return 'unchecked';
     }
     const writeModeUpdatedAt = Number.isFinite(
       channel.writeModeUpdatedAt ?? NaN
@@ -33103,9 +33498,15 @@ export class ReticulumChatManager extends EventEmitter {
       ? Number(channel.writeModeUpdatedAt)
       : channel.updatedAt;
     if (event.timestamp < writeModeUpdatedAt) {
-      return true;
+      return 'unchecked';
     }
-    return this.isValidatedGroupAdmin(event.groupId, event.authorAddress);
+    const authorStatus = await this.getValidatedGroupAdminStatus(
+      event.groupId,
+      event.authorAddress
+    );
+    if (authorStatus === 'admin') return 'admin';
+    if (!MEMBER_REACTION_EVENT_TYPES.has(event.eventType)) return 'refuse';
+    return authorStatus === 'not_admin' ? 'member' : 'unchecked';
   }
 
   private startLocalNotificationWatcher(): void {
@@ -37986,7 +38387,11 @@ export class ReticulumChatManager extends EventEmitter {
       candidates.set(event.eventId, event);
     };
 
-    for (const event of this.db.getRecentEvents(groupId, limit * 4, null))
+    // Members' reactions where only admins write are left out before the
+    // limit: 3.0.x and GO refuse them, so their windows never hold them.
+    for (const event of this.db.getRecentEvents(groupId, limit * 4, null, [], {
+      leaveOutMemberReactions: true,
+    }))
       add(event);
     for (const event of this.db.getChannelMetadataEvents(groupId, limit))
       add(event);
@@ -38005,7 +38410,9 @@ export class ReticulumChatManager extends EventEmitter {
         for (const event of this.db.getRecentEvents(
           groupId,
           limit,
-          channel.channelId
+          channel.channelId,
+          [],
+          { leaveOutMemberReactions: true }
         ))
           add(event);
         if (candidates.size >= limit) break;
@@ -42366,8 +42773,13 @@ export class ReticulumChatManager extends EventEmitter {
     }
     // This request comes along the group's routes and its answer goes back
     // the same way: admins-only events (and what is aimed at them) go only
-    // straight to an admin's Hub, over a link of its own.
-    if (this.isAdminScopeForServing(event)) return;
+    // straight to an admin's Hub, over a link of its own, and members'
+    // reactions where only admins write only to a Hub that takes them.
+    if (
+      this.isAdminScopeForServing(event) ||
+      this.isWriteExemptForServing(event)
+    )
+      return;
     loggerLog(
       `[ReticulumChat] cached_event_serve_allowed group=${groupId} event=${request.id} requester=${request.a}`
     );
@@ -42384,12 +42796,13 @@ export class ReticulumChatManager extends EventEmitter {
 
   /**
    * Whether a relay's cache may hold an event, the switch aside. Never an
-   * admins-only one (settings included) or one aimed at one: relays serve
-   * whoever asks.
+   * admins-only one (settings included) or one aimed at one, nor a member's
+   * reaction where only admins write: relays serve whoever asks.
    */
   private mayRelayCacheTakeEvent(event: ReticulumChatEvent): boolean {
     if (event.eventType === 'attachment_manifest') return false;
     if (this.isAdminScopeForServing(event)) return false;
+    if (this.isWriteExemptForServing(event)) return false;
     if (
       !CHANNEL_METADATA_EVENT_TYPES.has(event.eventType) &&
       this.isChannelAdminPrivate(event.groupId, event.channelId)
@@ -45686,7 +46099,8 @@ export class ReticulumChatManager extends EventEmitter {
           );
           continue;
         }
-        if (!(await this.canAcceptEventForChannelWritePolicy(event))) {
+        const writePolicy = await this.channelWritePolicyFor(event);
+        if (writePolicy === 'refuse') {
           rejectedInvalidCount += 1;
           this.notePeerViolation(
             sourcePeerHash,
@@ -45719,6 +46133,7 @@ export class ReticulumChatManager extends EventEmitter {
         if (
           await this.acceptValidatedEvent(event, false, {
             emitSummary: false,
+            memberReaction: memberReactionFor(event, writePolicy),
           })
         ) {
           insertedCount += 1;
@@ -46226,7 +46641,8 @@ export class ReticulumChatManager extends EventEmitter {
         return;
       }
       const event = candidate;
-      if (!(await this.canAcceptEventForChannelWritePolicy(event))) {
+      const writePolicy = await this.channelWritePolicyFor(event);
+      if (writePolicy === 'refuse') {
         this.notePeerViolation(
           offer.sourcePeerHash || payload.peerPresenceHash || '',
           'event_resource_channel_write_forbidden'
@@ -46238,7 +46654,9 @@ export class ReticulumChatManager extends EventEmitter {
       this.requestMissingAuthorRangeBeforeAccept(event, sourcePeerHash);
       // Keep history validation through the final admission check, including
       // rechecking local membership after the asynchronous policy checks.
-      const inserted = await this.acceptEvent(event, false, 'history');
+      const inserted = await this.acceptEvent(event, false, 'history', {
+        memberReaction: memberReactionFor(event, writePolicy),
+      });
       if (inserted || this.db.hasExpiredEventMarker(event.eventId)) {
         this.noteEventSourcePeer(event.eventId, sourcePeerHash);
         this.pendingEventPulls.delete(
