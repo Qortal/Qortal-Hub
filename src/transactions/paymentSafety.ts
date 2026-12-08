@@ -143,16 +143,34 @@ export function parseDecimalAmount(
 }
 
 /**
+ * The node gave no QORT balance: no answer, an error answer, or one that isn't
+ * a balance. Core answers an address that never held QORT with 0, so this
+ * never means an empty wallet. A request that needs the balance stops here,
+ * before anything is signed.
+ */
+export class BalanceReadFailedError extends Error {
+  constructor() {
+    super(
+      i18n.t('question:message.error.fetch_balance', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+    this.name = 'BalanceReadFailedError';
+  }
+}
+
+/**
  * The QORT balance that getBalanceInfo gives, in 1e-8 units. Core writes it as
- * a bare number ("1E-8" for a tiny one), so it arrives as a JSON number, which
- * `balanceToAtomic` doesn't read. It is exact up to 2^51 of the smallest unit,
- * 22.5 million QORT. One that can't be read is 0, so it never funds a payment.
+ * a bare number ("1E-8" for a tiny one, "0E-8" for none), so it arrives as a
+ * JSON number, which `balanceToAtomic` doesn't read. It is exact up to 2^51 of
+ * the smallest unit, 22.5 million QORT. One that can't be read throws
+ * BalanceReadFailedError: it is neither 0 nor a balance that funds a payment.
  */
 export function qortBalanceToAtomic(balance: unknown): bigint {
   try {
     return parseDecimalAmount(balance, { allowZero: true }).atomic;
   } catch {
-    return BigInt(0);
+    throw new BalanceReadFailedError();
   }
 }
 

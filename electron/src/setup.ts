@@ -958,8 +958,8 @@ export class ElectronCapacitorApp {
     if (this.reticulumChatMentionBadgeCount > 0) {
       const suffix =
         this.reticulumChatMentionBadgeCount === 1
-          ? '1 unread mention'
-          : `${this.reticulumChatMentionBadgeCount} unread mentions`;
+          ? '1 unread mention or reply'
+          : `${this.reticulumChatMentionBadgeCount} unread mentions and replies`;
       this.TrayIcon.setToolTip(`${appName} - ${suffix}`);
       return;
     }
@@ -4836,8 +4836,13 @@ export function attachReticulumChatListeners(
       typeof payload === 'object' &&
       (payload as { readStateChanged?: unknown }).readStateChanged === true
     ) {
+      // Hub's window writes the badge again with the user's mutes once it
+      // has the new summaries; until then it shows what the group badges
+      // count, mentions and replies.
       myCapacitorApp.updateReticulumChatMentionBadge(
-        manager.getTotalUnreadMentionCount(RETICULUM_CHAT_ONLINE_SINCE_MS)
+        manager.getTotalUnreadMentionOrReplyCount(
+          RETICULUM_CHAT_ONLINE_SINCE_MS
+        )
       );
     }
     for (const wc of reticulumChatSummarySubscription.subscribers) {

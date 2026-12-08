@@ -118,6 +118,21 @@ describe('openQortalLink', () => {
     expect(events()).toEqual([]);
   });
 
+  it("hands a widget's page its identifier", async () => {
+    const openPage = vi.fn();
+    expect(
+      await openQortalLink(
+        'qortal://use-app-page/APP/Publisher?identifier=go-widget-news',
+        { openPage }
+      )
+    ).toBe(true);
+    expect(openPage).toHaveBeenCalledWith({
+      service: 'APP',
+      name: 'Publisher',
+      identifier: 'go-widget-news',
+    });
+  });
+
   it("opens an app's page, not the app", async () => {
     expect(await openQortalLink('qortal://use-app-page/APP/Q-Shop')).toBe(true);
     vi.runAllTimers();

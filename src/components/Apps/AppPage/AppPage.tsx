@@ -46,6 +46,7 @@ import { ratingsByAddress } from './appVotes';
 import { useAppVotes } from './useAppVotes';
 import { useAppReviews, ReviewActionResult } from './useAppReviews';
 import { useIconAccent } from './useIconAccent';
+import { isAppOnNode } from '../appNodeStatus';
 
 type Snack = { type: string; message: string } | null;
 
@@ -234,7 +235,7 @@ export const AppPage = ({
   const iconUrl = saved.iconUrl || appIconUrl(base, ref.name);
   const accent = useIconAccent(appIconUrl(base, ref.name));
   const versionCurrent = isVersionCurrent(page, listingApp?.latestSignature);
-  const isInstalled = app?.status?.status === 'READY';
+  const isInstalled = isAppOnNode(app);
 
   const [pinnedApps, setPinnedApps] = useAtom(sortablePinnedAppsAtom);
   const setSettingsLocalLastUpdated = useSetAtom(settingsLocalLastUpdatedAtom);

@@ -12,6 +12,20 @@
     "tooltip_block_self": "No puedes bloquearte a ti mismo.",
     "tooltip_send_disabled": "Este es tu propio perfil."
   },
+  "account_names": {
+    "apps_note": "Las Q-Apps que piden tu nombre a Hub reciben el elegido aquí. Cualquiera puede ver que estos nombres pertenecen a una misma cuenta.",
+    "apps_use_other_name": "Algunas Q-Apps abiertas aún no usan tu nombre actual.",
+    "list": "tus nombres",
+    "load_failed": "No se pudieron cargar tus nombres.",
+    "no_match": "Ningún nombre coincide con tu búsqueda.",
+    "primary": "principal",
+    "primary_name_is": "Nombre principal: {{name}}",
+    "reload_apps": "recargarlas",
+    "search": "buscar en tus nombres",
+    "switch": "cambiar",
+    "switch_name": "cambiar de nombre",
+    "title": "Nombre"
+  },
   "action": {
     "accept": "aceptar",
     "access": "acceso",
@@ -527,6 +541,7 @@
   "app_private": "privado",
   "app_service_type": "Tipo de servicio de aplicaciones",
   "app_tab": {
+    "asleep": "en reposo para ahorrar memoria. Selecciónala para volver a cargarla.",
     "close": "cerrar pestaña",
     "close_all": "cerrar todas las pestañas",
     "close_others": "cerrar otras pestañas",
@@ -718,6 +733,10 @@
   "close_quit_completely": "Salir completamente",
   "close_window_behavior": "Al cerrar la ventana",
   "comment_other": "comentario",
+  "composer": {
+    "draft": "borrador",
+    "draft_unsent": "borrador sin enviar"
+  },
   "contact_other": "contactos",
   "core": {
     "block_height": "altura de bloque",
@@ -909,6 +928,7 @@
       "decrypt_app": "No se puede descifrar la aplicación privada '",
       "download_image": "No se puede descargar la imagen. Vuelva a intentarlo más tarde haciendo clic en el botón Actualizar",
       "download_private_app": "No se puede descargar la aplicación privada",
+      "edit_message_too_long": "Los mensajes editados no se pueden dividir. Este tiene {{size}} bytes de un máximo de {{maximum}}.",
       "encrypt_app": "No se puede cifrar la aplicación. Aplicación no publicada '",
       "fetch_app": "Incapaz de buscar la aplicación",
       "fetch_publish": "Incapaz de buscar publicar",
@@ -923,6 +943,8 @@
       "invalid_signature": "firma no válida",
       "invalid_theme_format": "formato de tema no válido",
       "invalid_zip": "zip no válido",
+      "long_message_too_many_parts": "Este mensaje es demasiado largo para enviarlo, incluso dividido en {{maximum}} mensajes.",
+      "long_message_unsplittable": "Una parte de este mensaje no se puede dividir lo suficiente para enviarla.",
       "message_loading": "Error de carga de mensaje.",
       "message_size": "tu mensaje tiene {{ size }} bytes de un máximo de {{ maximum }} bytes",
       "minting_account_add": "No se puede agregar una cuenta de menta",
@@ -979,6 +1001,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "enlace copiado al portapapeles.",
       "loading": "Cargando...",
+      "long_message_split": "Mensaje largo: se enviará en {{count}} mensajes.",
       "mentioned": "mencionado",
       "message_with_image": "Este mensaje ya tiene una imagen",
       "minimal_qort_balance": "Tener al menos {{ quantity }} QORT en tu saldo te permite enviar mensajes de chat a una velocidad casi instantánea.",
@@ -2022,6 +2045,104 @@
   "total_in_orders": "Total en pedidos",
   "trades_count": "Operaciones ({{count}})",
   "tutorial": "tutorial",
+  "tx_window": {
+    "bar": {
+      "confirmed": "transacciones en curso: todas confirmadas",
+      "pending": "transacciones en curso: en camino",
+      "pending_due": "transacciones en curso: en camino, en un bloque en cualquier momento",
+      "pending_time_left": "transacciones en curso: en camino, en un bloque en unos {{time}}"
+    },
+    "copy_failed": "no se pudo copiar",
+    "copy_signature": "copiar firma",
+    "detail": {
+      "amount": "importe",
+      "block": "bloque",
+      "confirmations": "confirmaciones",
+      "fee": "comisión",
+      "group": "grupo",
+      "group_id": "ID del grupo",
+      "identifier": "identificador",
+      "member": "miembro",
+      "name": "nombre",
+      "poll": "encuesta",
+      "recipient": "destinatario",
+      "sent": "enviada",
+      "service": "servicio",
+      "share": "porcentaje",
+      "signature": "firma",
+      "status": "estado",
+      "type": "tipo"
+    },
+    "empty": "aún no hay transacciones",
+    "pending_count_one": "{{count}} en camino",
+    "pending_count_other": "{{count}} en camino",
+    "retry": "reintentar",
+    "section": {
+      "done": "hechas",
+      "dropped": "descartadas",
+      "pending": "en camino"
+    },
+    "see_in_explorer": "ver en el Explorador",
+    "sent": {
+      "payment": "pago de {{amount}} QORT a {{recipient}}",
+      "poll": "nueva encuesta {{poll}}",
+      "qdn_publish": "publicación en QDN: {{service}} de {{name}}",
+      "qdn_publish_service": "publicación en QDN: {{service}}",
+      "transfer_asset": "{{amount}} del activo {{asset}} a {{recipient}}",
+      "vote": "voto en la encuesta {{poll}}",
+      "with_subject": "{{type}}: {{subject}}"
+    },
+    "signature_copied": "firma copiada",
+    "status": {
+      "checking": "consultando al nodo…",
+      "dropped": "descartada por el nodo: nunca llegó a un bloque",
+      "failed": "no se pudo leer del nodo",
+      "in_block": "en el bloque {{height}}",
+      "in_block_confirmations_one": "en el bloque {{height}} · {{count}} confirmación",
+      "in_block_confirmations_other": "en el bloque {{height}} · {{count}} confirmaciones",
+      "sending": "enviando al nodo",
+      "unknown": "el nodo no conoce esta transacción",
+      "waiting": "esperando un bloque"
+    },
+    "type": {
+      "add_group_admin": "añadir un administrador del grupo",
+      "arbitrary": "publicar en QDN",
+      "buy_name": "comprar un nombre",
+      "cancel_asset_order": "cancelar una orden de activo",
+      "cancel_group_ban": "levantar una expulsión del grupo",
+      "cancel_group_invite": "cancelar una invitación al grupo",
+      "cancel_sell_name": "cancelar la venta de un nombre",
+      "create_asset_order": "orden de activo",
+      "create_group": "crear un grupo",
+      "create_poll": "nueva encuesta",
+      "deploy_at": "desplegar un AT",
+      "group_approval": "aprobación del grupo",
+      "group_ban": "expulsar de un grupo",
+      "group_invite": "invitar a un grupo",
+      "group_kick": "quitar de un grupo",
+      "issue_asset": "emitir un activo",
+      "join_group": "unirse a un grupo",
+      "leave_group": "salir de un grupo",
+      "message": "mensaje",
+      "multi_payment": "pago múltiple",
+      "payment": "pago",
+      "register_name": "registrar un nombre",
+      "remove_group_admin": "quitar un administrador del grupo",
+      "reward_share": "rewardshare",
+      "sell_name": "vender un nombre",
+      "set_group": "fijar el grupo predeterminado",
+      "transfer_asset": "transferencia de activo",
+      "transfer_privs": "transferir los derechos de minting",
+      "update_asset": "actualizar un activo",
+      "update_group": "actualizar un grupo",
+      "update_name": "actualizar un nombre",
+      "vote_on_poll": "votar en una encuesta"
+    },
+    "value": {
+      "asset": "{{amount}} del activo {{asset}}",
+      "qort": "{{amount}} QORT"
+    }
+  },
   "ui": {
     "version": "versión de interfaz de usuario"
   },
@@ -2134,6 +2255,8 @@
   "widgets": {
     "add_to_home": "agregar a Inicio",
     "added_to_home": "{{title}} ya está en Inicio.",
+    "link_failed": "tu nodo no respondió, así que la página de este widget aún no se puede mostrar.",
+    "link_loading": "buscando este widget…",
     "on_home": "en Inicio",
     "qdn_resource": "recurso de QDN",
     "remove_from_home": "quitar de Inicio",
