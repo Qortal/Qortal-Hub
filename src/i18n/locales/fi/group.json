@@ -801,6 +801,7 @@
       "group_promotion": "virhe julkaistaessa mainosta. Yritä uudelleen",
       "group_secret_key": "ryhmän salaista avainta ei voitu hakea",
       "name_required": "kirjoita nimi",
+      "no_admin_names": "yhdelläkään tämän ryhmän ylläpitäjällä ei ole rekisteröityä nimeä, joten ryhmällä ei ole avaintiedostoa",
       "notify_admins": "kokeile ilmoittaa jollekin alla olevista ylläpitäjistä:",
       "qortals_required": "sinulla on oltava vähintään {{ quantity }} QORT viestin lähettämiseen",
       "thread_id": "ketjun tunnusta ei löytynyt",

@@ -801,6 +801,7 @@
       "group_promotion": "Fehler beim Veröffentlichen der Promotion. Bitte erneut versuchen",
       "group_secret_key": "Gruppenschlüssel kann nicht abgerufen werden",
       "name_required": "Bitte gib einen Namen an",
+      "no_admin_names": "kein Admin dieser Gruppe hat einen registrierten Namen, daher hat sie keine Schlüsseldatei",
       "notify_admins": "Benachrichtige einen Admin aus der Liste unten:",
       "qortals_required": "Du brauchst mindestens {{ quantity }} QORT, um eine Nachricht zu senden",
       "thread_id": "Thread-ID nicht gefunden",

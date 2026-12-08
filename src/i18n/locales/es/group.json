@@ -801,6 +801,7 @@
       "group_promotion": "error al publicar la promoción. Inténtalo de nuevo",
       "group_secret_key": "no se puede obtener la clave secreta del grupo",
       "name_required": "por favor proporciona un nombre",
+      "no_admin_names": "ningún administrador de este grupo tiene un nombre registrado, así que no tiene archivo de claves",
       "notify_admins": "intenta notificar a un administrador de la lista a continuación:",
       "qortals_required": "necesitas al menos {{ quantity }} QORT para enviar un mensaje",
       "thread_id": "no se pudo encontrar el ID del hilo",
