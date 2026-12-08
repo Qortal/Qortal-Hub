@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../../i18n/i18n';
 import { userInfoAtom } from '../../../atoms/global';
 import { HUB_REQUEST, isHubRequest } from '../../../qortal/requestingApp';
+import { chooseName, rememberAccountNames } from '../../../utils/chosenName';
 import { lightTheme } from '../../../styles/theme-light';
 import { executeEvent } from '../../../utils/events';
 import { TorqComposer, type PublishedTorqPost } from './TorqComposer';
@@ -185,6 +186,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -293,6 +295,30 @@ describe('TorqComposer', () => {
     // The next post starts empty.
     fireEvent.click(screen.getByRole('button', { name: 'Published to Torq' }));
     expect(editor()).toHaveValue('');
+  });
+
+  it('publishes under the name chosen in the account panel', async () => {
+    rememberAccountNames('QAlice', ['Alice', 'Alice Two']);
+    chooseName('QAlice', 'Alice Two', 'Alice');
+    try {
+      const { onPublished } = renderComposer();
+      openComposer();
+      type('Hello');
+      fireEvent.click(postButton());
+
+      await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+      const [resource] = publishedResources();
+      expect(resource).toMatchObject({ name: 'Alice Two' });
+      expect(decode(String(resource.base64))).toMatchObject({
+        name: 'Alice Two',
+      });
+      expect(onPublished).toHaveBeenCalledWith({
+        author: 'Alice Two',
+        postIdentifier: resource.identifier,
+      });
+    } finally {
+      chooseName('QAlice', 'Alice', 'Alice');
+    }
   });
 
   it('publishes photos and a poll with the post', async () => {
@@ -537,6 +563,54 @@ describe('TorqComposer while Home is hidden', () => {
 
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     expect(document.querySelector('img[src="blob:preview-1"]')).not.toBeNull();
+  });
+
+  // React ran the composer's cleanup when Home was hidden, and doesn't run it
+  // again when the hidden composer is removed (signing out, another account).
+  it('frees the photo previews when it goes while Home is hidden', () => {
+    vi.useFakeTimers();
+    const home = renderOnHome();
+    openComposer();
+    addImages([jpeg('a.jpg'), jpeg('b.jpg')]);
+
+    home.leaveHome();
+    home.unmount();
+    vi.advanceTimersByTime(60_000);
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-2');
+  });
+
+  it('keeps the photo previews however long Home stays hidden', () => {
+    vi.useFakeTimers();
+    const home = renderOnHome();
+    openComposer();
+    addImages([jpeg()]);
+
+    home.leaveHome();
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    home.backToHome();
+
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(document.querySelector('img[src="blob:preview-1"]')).not.toBeNull();
+  });
+
+  it('frees each photo preview once, after leaving and coming back to Home', () => {
+    vi.useFakeTimers();
+    const home = renderOnHome();
+    openComposer();
+    addImages([jpeg('a.jpg'), jpeg('b.jpg')]);
+
+    home.leaveHome();
+    home.backToHome();
+    home.leaveHome();
+    home.unmount();
+    vi.advanceTimersByTime(60_000);
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-2');
   });
 
   it('stops a post still compressing its photos when the composer goes', async () => {

@@ -30,6 +30,7 @@ import {
 } from '../../lib/p2pHealth';
 import { manifestData } from '../NotAuthenticated';
 import { formatQortAmount } from '../../utils/numberFunctions';
+import { NodeSwitchOnly } from './NodeSwitch';
 import {
   CardText,
   CheckList,
@@ -111,11 +112,14 @@ const onOff = (value: boolean | null | undefined, on: string, off: string) =>
   value === true ? on : value === false ? off : DASH;
 
 export const NodeOverview = ({
+  active = true,
   isPublic,
   nodeBase,
   onOpenMinting,
   onSetUpNode,
 }: {
+  /** False while another section is shown: nothing is read meanwhile. */
+  active?: boolean;
   isPublic: boolean;
   nodeBase: string;
   onOpenMinting: () => void;
@@ -125,7 +129,7 @@ export const NodeOverview = ({
   const { i18n, t } = useTranslation(['node', 'core']);
   const language = i18n.language;
   const status = useAtomValue(nodeInfosAtom) as NodeStatus;
-  const data = useNodeOverviewData(nodeBase, isPublic);
+  const data = useNodeOverviewData(nodeBase, isPublic, active);
   const reticulum = useReticulumOverview();
   const now = useNow(5_000);
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
@@ -286,7 +290,14 @@ export const NodeOverview = ({
           wide
         >
           <CardText>{t('node:manager.public.body')}</CardText>
-          <Box>
+          <Box
+            sx={{
+              alignItems: 'center',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 1,
+            }}
+          >
             <Button
               onClick={onSetUpNode}
               sx={primaryButtonSx(theme)}
@@ -294,6 +305,8 @@ export const NodeOverview = ({
             >
               {t('node:manager.public.set_up', capitalize)}
             </Button>
+            {/* Node control isn't there on the public node: the way back. */}
+            <NodeSwitchOnly />
           </Box>
         </OverviewCard>
       ) : null}

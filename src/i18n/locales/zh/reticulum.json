@@ -206,8 +206,7 @@
         "aria": "显示旧版 Threads",
         "description": "显示旧版 Threads 图标。",
         "label": "Threads"
-      },
-      "warning": "Threads 将在下一个版本中移除。更新前请把重要的主题信息转移到安全的位置或 Q-Chat 的新频道。"
+      }
     },
     "messages": {
       "description": "调整你自己的消息在 Reticulum Q-Chat 中的显示方式。",

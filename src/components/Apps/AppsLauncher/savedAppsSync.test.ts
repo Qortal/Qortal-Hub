@@ -12,7 +12,14 @@ import type {
 } from '../AppBookmarks/bookmarkTypes';
 import type { LauncherView } from './launcherItems';
 import type { LauncherSyncMark } from './launcherQdn';
-import { deriveLauncher, launcherContent, readSavedApps } from './savedApps';
+import {
+  deriveLauncher,
+  launcherContent,
+  olderFieldsOf,
+  readSavedApps,
+  recordStores,
+  toSavedAppsField,
+} from './savedApps';
 import {
   type FoundSettings,
   loadSavedAppsBase,
@@ -1447,5 +1454,178 @@ describe('two devices, in the harder cases', () => {
     qdn = older;
     await a.read();
     expect(a.pinNames()).toEqual(['Q-Mail', 'Q-Tube']);
+  });
+});
+
+describe('a private app in a folder', () => {
+  const privateApp = (identifier: string): PinnedApp => ({
+    isPrivate: true,
+    isPreview: true,
+    privateAppProperties: {
+      name: 'Publisher',
+      service: 'DOCUMENT',
+      identifier,
+      groupId: 12,
+      appName: 'Tool',
+    },
+  });
+
+  /** The private app's own bookmark, as the launcher makes it for a folder. */
+  const privateBookmark = (
+    id: string,
+    identifier: string,
+    folderId: string | null,
+    at = 10
+  ): AppBookmark => ({
+    id,
+    name: 'Tool',
+    service: 'DOCUMENT',
+    appName: 'Publisher',
+    identifier,
+    path: '',
+    link: buildBookmarkLink({
+      service: 'DOCUMENT',
+      appName: 'Publisher',
+      identifier,
+      path: '',
+    }),
+    folderId,
+    createdAt: at,
+    updatedAt: at,
+    privateApp: { groupId: 12 },
+  });
+
+  const withPrivateAppInFolder = () => ({
+    pins: [app('Q-Mail'), privateApp('tool-1')],
+    bookmarks: {
+      folders: [folder('f1', 'Tools')],
+      bookmarks: [privateBookmark('p1', 'tool-1', 'f1')],
+      updatedAt: 10,
+    },
+    order: ['APP-Q-Mail', 'folder:f1'],
+  });
+
+  const privateBookmarksOf = (one: ReturnType<typeof device>) =>
+    (one.state.bookmarks?.bookmarks ?? []).filter(
+      (entry) => !!entry.privateApp
+    );
+
+  const inTools = [expect.objectContaining({ id: 'p1', folderId: 'f1' })];
+
+  it('comes in its folder to a device that signs in for the first time', async () => {
+    const a = device({ ...withPrivateAppInFolder(), pinsTime: clock });
+    await a.read();
+    clock += 1000;
+    await a.save();
+
+    clock += 1000;
+    const b = device();
+    await b.read();
+
+    expect(privateBookmarksOf(b)).toEqual(inTools);
+  });
+
+  it('stays in its folder on the first device once the new one saved', async () => {
+    const a = device({ ...withPrivateAppInFolder(), pinsTime: clock });
+    await a.read();
+    clock += 1000;
+    await a.save();
+    clock += 1000;
+    const b = device();
+    await b.read();
+    clock += 1000;
+    await b.save();
+
+    clock += 1000;
+    await a.read();
+
+    expect(privateBookmarksOf(a)).toEqual(inTools);
+  });
+
+  it('goes with its app when a Hub that doesn’t know it unpinned the app', async () => {
+    const a = device({ ...withPrivateAppInFolder(), pinsTime: clock });
+    await a.read();
+    clock += 1000;
+    await a.save();
+
+    // That Hub reads saved apps but skips the private app's record, so it
+    // shows the app in the row. Unpinned there, and saved.
+    clock += 1000;
+    const field = (qdn!.settings as { savedApps: { bookmarks: unknown[] } })
+      .savedApps;
+    const seenThere = readSavedApps({
+      savedApps: {
+        ...field,
+        bookmarks: field.bookmarks.filter(
+          (entry) => !(entry as { privateApp?: unknown }).privateApp
+        ),
+      },
+    })!;
+    const unpinned = recordStores(
+      seenThere,
+      {
+        pins: deriveLauncher(seenThere).pins.filter(
+          (entry) => !entry.isPrivate
+        ),
+        data: null,
+        order: null,
+      },
+      () => clock
+    ).apps;
+    qdn = {
+      settings: {
+        ...olderFieldsOf(unpinned),
+        savedApps: toSavedAppsField(unpinned),
+      },
+      updated: clock,
+    };
+
+    clock += 1000;
+    await a.read();
+
+    expect(a.state.pins.some((entry) => entry.isPrivate)).toBe(false);
+    expect(privateBookmarksOf(a)).toEqual([]);
+  });
+
+  it('keeps apart a page of its resource that a Hub before this one bookmarked', async () => {
+    // Bookmarked from the app's tab as a page: no group to decrypt it.
+    const page: AppBookmark = {
+      ...privateBookmark('b1', 'tool-1', 'f1'),
+      name: 'Tool as a page',
+      privateApp: undefined,
+    };
+    const a = device({
+      pins: [app('Q-Mail'), privateApp('tool-1')],
+      pinsTime: clock,
+      bookmarks: {
+        folders: [folder('f1', 'Tools')],
+        bookmarks: [page],
+        updatedAt: 10,
+      },
+      order: ['APP-Q-Mail', 'folder:f1'],
+    });
+    await a.read();
+
+    // The private app goes into the folder too.
+    clock += 1000;
+    await a.change((s) => {
+      s.bookmarks = {
+        ...s.bookmarks!,
+        bookmarks: [
+          ...s.bookmarks!.bookmarks,
+          privateBookmark('p1', 'tool-1', 'f1', clock),
+        ],
+        updatedAt: clock,
+      };
+    });
+    clock += 1000;
+    await a.save();
+    clock += 1000;
+    await a.read();
+
+    expect(privateBookmarksOf(a)).toEqual(inTools);
+    expect(
+      a.state.bookmarks!.bookmarks.map((entry) => entry.id).sort()
+    ).toEqual(['b1', 'p1']);
   });
 });

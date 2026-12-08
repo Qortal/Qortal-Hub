@@ -306,6 +306,53 @@ describe('saving the settings to QDN', () => {
     expect(keptHere()).toBeUndefined();
   });
 
+  it('carries the private apps’ logos, and no logo in the pin lists', async () => {
+    const logo = 'data:image/webp;base64,c21hbGw=';
+    const logoHash = 'a'.repeat(64);
+    const privateApp = {
+      isPrivate: true,
+      isPreview: true,
+      privateAppProperties: {
+        name: 'Publisher',
+        service: 'DOCUMENT',
+        identifier: 'app-id',
+        groupId: 7,
+        appName: 'Opened-App',
+      },
+    };
+    const withLogo = {
+      ...privateApp,
+      privateAppProperties: {
+        ...privateApp.privateAppProperties,
+        logo,
+        logoHash,
+      },
+    };
+    signedInWith(savedWith([pin('Q-Tube'), privateApp], 50));
+    const { result } = renderSettings([pin('Q-Tube'), withLogo]);
+
+    await act(async () => {
+      expect(await result.current.save()).toBe('saved');
+    });
+
+    const saved = publishedSettings();
+    expect(saved.privateAppLogos).toEqual({
+      'DOCUMENT|publisher|app-id': { logo, hash: logoHash },
+    });
+    expect(JSON.stringify(saved.sortablePinnedApps)).not.toContain(logo);
+    expect(JSON.stringify(saved.savedApps)).not.toContain(logo);
+  });
+
+  it('carries no logos field without private apps’ logos', async () => {
+    const { result } = renderSettings([pin('Q-Tube')]);
+
+    await act(async () => {
+      expect(await result.current.save()).toBe('saved');
+    });
+
+    expect(publishedSettings()).not.toHaveProperty('privateAppLogos');
+  });
+
   it('keeps a remote pin through Cancel, Revert and a later save', async () => {
     // Another device pinned Q-Mail and saved.
     qdn.record = { hasPublishRecord: true, timestamp: 500 };

@@ -6,12 +6,16 @@ import {
   useState,
 } from 'react';
 import { Box, IconButton, Portal, Tooltip, useTheme } from '@mui/material';
-import { useTranslation, type TFunction } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import ZoomInRoundedIcon from '@mui/icons-material/ZoomInRounded';
 import ZoomOutRoundedIcon from '@mui/icons-material/ZoomOutRounded';
+import {
+  copyChatImageToClipboard,
+  readChatImageBlob,
+} from './chatImageClipboard';
 
 type ReticulumImageViewerProps = {
   alt?: string;
@@ -38,36 +42,6 @@ const getDownloadFileName = (fileName?: string, mimeType?: string) => {
           ? 'webp'
           : 'png';
   return `image.${extension}`;
-};
-
-const toClipboardPng = async (blob: Blob, t: TFunction) => {
-  if (blob.type === 'image/png') return blob;
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext('2d');
-    if (!context)
-      throw new Error(
-        t('reticulum:image_viewer.prepare_failed', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
-    context.drawImage(bitmap, 0, 0);
-    const pngBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, 'image/png');
-    });
-    if (!pngBlob)
-      throw new Error(
-        t('reticulum:image_viewer.prepare_failed', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
-    return pngBlob;
-  } finally {
-    bitmap.close();
-  }
 };
 
 export const ReticulumImageViewer = ({
@@ -209,33 +183,13 @@ export const ReticulumImageViewer = ({
     []
   );
 
-  const getImageBlob = useCallback(async () => {
-    const response = await fetch(src);
-    if (!response.ok)
-      throw new Error(
-        t('reticulum:image_viewer.read_failed', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
-    return response.blob();
-  }, [src, t]);
+  const getImageBlob = useCallback(() => readChatImageBlob(src, t), [src, t]);
 
   const handleCopy = useCallback(async () => {
     try {
-      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-        throw new Error(
-          t('reticulum:image_viewer.clipboard_unavailable', {
-            postProcess: 'capitalizeFirstChar',
-          })
-        );
-      }
-      const blob = await getImageBlob();
-      const imageBlob = await toClipboardPng(blob, t);
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          'image/png': imageBlob,
-        }),
-      ]);
+      // False when another copy was made meanwhile: that one stays on the
+      // clipboard, and nothing is said.
+      if (!(await copyChatImageToClipboard(src, t))) return;
       setActionStatus(
         t('reticulum:image_viewer.copied', {
           postProcess: 'capitalizeFirstChar',
@@ -248,7 +202,7 @@ export const ReticulumImageViewer = ({
         })
       );
     }
-  }, [getImageBlob, t]);
+  }, [src, t]);
 
   const handleDownload = useCallback(async () => {
     try {
@@ -515,7 +469,9 @@ export const ReticulumImageViewer = ({
               }}
             >
               <ContentCopyRoundedIcon sx={{ fontSize: 17 }} />
-              Copy Image
+              {t('reticulum:image_viewer.copy', {
+                postProcess: 'capitalizeFirstChar',
+              })}
             </Box>
           </Box>
         )}

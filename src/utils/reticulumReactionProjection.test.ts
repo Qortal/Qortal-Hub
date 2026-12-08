@@ -95,4 +95,37 @@ describe('Reticulum reaction projection', () => {
 
     expect(references['message-1'].reactions['👍']).toHaveLength(2);
   });
+
+  it('keeps the name a reaction was sent as, with its sender from the event', () => {
+    const add = reaction({ eventId: 'reaction-add', timestamp: 10 });
+    add.encryptedPayload = JSON.stringify({
+      asName: 'Second Name',
+      content: '👍',
+      sender: 'someone-else',
+      type: 'reaction',
+    });
+
+    const references = projectReticulumReactionReferences([add]);
+    const [shown] = references['message-1'].reactions['👍'];
+
+    expect(shown).toMatchObject({ asName: 'Second Name', sender: 'alice' });
+  });
+
+  it('takes back a reaction removed under another of its sender’s names', () => {
+    const add = reaction({ eventId: 'reaction-add', timestamp: 10 });
+    const remove = reaction({
+      eventId: 'reaction-remove',
+      eventType: 'reaction_remove',
+      timestamp: 20,
+    });
+    remove.encryptedPayload = JSON.stringify({
+      asName: 'Second Name',
+      content: '👍',
+      type: 'reaction',
+    });
+
+    expect(
+      projectReticulumReactionReferences([add, remove])['message-1']
+    ).toBeUndefined();
+  });
 });
