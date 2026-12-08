@@ -1321,6 +1321,158 @@ describe('a Qortal name or address the app shows', () => {
     expect(await nameAt(win, byId('five'))).toBeNull();
   });
 
+  /**
+   * A post as Torq lays one out: the author's picture in a column of its
+   * own, four elements out from the name, and what the post holds under the
+   * name three out.
+   */
+  const post = (author: string, content: string) =>
+    `<article><div>${avatar(author)}</div><div>` +
+    `<div><div><p class="author">${author}</p></div></div>` +
+    `<div>${content}</div></div></article>`;
+  /** An app's card in a post: its picture (or the letter), name and words. */
+  const card = (name: string, picture = avatar(name)) =>
+    `<a href="/render/APP/${name}">${picture}<div>` +
+    `<p class="card-name">${name}</p><p>An app to try</p></div></a>`;
+
+  it("reads a post's author past an app's card or the replies under the name", async () => {
+    const win = nodePage(
+      post('Publisher', card('Card App')) +
+        post(
+          'Publisher Name',
+          card('Drinks', '<span class="MuiAvatar-root">D</span>')
+        ) +
+        post(
+          'Poster',
+          `<ul><li>${avatar('Replier')}<b id="replier">Replier</b>` +
+            '<p>Thanks</p></li></ul>'
+        )
+    );
+    const [card1, letter, replies] = win.document.querySelectorAll('.author');
+    expect(await nameAt(win, card1)).toEqual({
+      kind: 'name',
+      value: 'Publisher',
+    });
+    expect(await nameAt(win, letter)).toEqual({
+      kind: 'name',
+      value: 'Publisher Name',
+    });
+    expect(await nameAt(win, replies)).toEqual({
+      kind: 'name',
+      value: 'Poster',
+    });
+    // The pointer off the name's text: its own text, the same.
+    expect(await nameAt(win, card1, 0, replies.firstChild)).toEqual({
+      kind: 'name',
+      value: 'Publisher',
+    });
+    // The card's and the reply's own names, beside their own pictures.
+    expect(await nameAt(win, win.document.querySelector('.card-name'))).toEqual(
+      { kind: 'name', value: 'Card App' }
+    );
+    expect(await nameAt(win, win.document.getElementById('replier'))).toEqual({
+      kind: 'name',
+      value: 'Replier',
+    });
+  });
+
+  it("reads a card's name written in the post above it, and no other word", async () => {
+    const win = nodePage(
+      post('Publisher', '<p id="said">Just made Card App, try it</p>') +
+        // The card in the same part as the words, after them.
+        post('Poster', `<p id="near">See Card App</p>${card('Card App')}`)
+    );
+    const byId = (id: string) => win.document.getElementById(id);
+    // No card: no picture of Card App beside the words.
+    const said = byId('said').textContent;
+    expect(
+      await nameAt(win, byId('said'), said.indexOf('Card App') + 2)
+    ).toBeNull();
+    const near = byId('near');
+    expect(
+      await nameAt(win, near, near.textContent.indexOf('Card') + 2)
+    ).toEqual({ kind: 'name', value: 'Card App' });
+    // Another word there: the post's author isn't written there either.
+    expect(await nameAt(win, near, 1)).toBeNull();
+  });
+
+  it("ends the search at a picture or letter of the name's own row, before or after it", async () => {
+    const win = nodePage(
+      '<ul>' +
+        // The picture and name in one header before the words.
+        `<li><header>${avatar('Publisher')}<b>Publisher</b></header>` +
+        '<p id="mention">I sold some Bitcoin today</p></li>' +
+        // A person with no picture, the letter after the name (a chat's own
+        // messages on the right), with a hidden label beside it.
+        '<li><div><p id="right">Bitcoin</p></div>' +
+        '<div><span class="MuiAvatar-root">B</span>' +
+        '<span id="tip">Bitcoin</span></div></li>' +
+        // A picture after the name.
+        '<li><div><p id="after">Publisher</p></div>' +
+        `<div>${avatar('Publisher')}</div></li>` +
+        // A message that is one word, the row's picture and name before it.
+        `<li><header>${avatar('Publisher')}<b>Publisher</b></header>` +
+        '<p id="word">Bitcoin</p></li>' +
+        // Words inside a place for a picture with none loaded.
+        '<li><div data-avatar><p id="inside">Bitcoin</p></div></li>' +
+        `<li>${avatar('Bitcoin')}<div><b>Bitcoin</b><p>gm</p></div></li>` +
+        '</ul>'
+    );
+    const byId = (id: string) => win.document.getElementById(id);
+    Object.defineProperty(byId('tip'), 'checkVisibility', {
+      value: () => false,
+    });
+    const mention = byId('mention');
+    expect(
+      await nameAt(win, mention, mention.textContent.indexOf('Bitcoin') + 2)
+    ).toBeNull();
+    expect(await nameAt(win, byId('right'), 2)).toBeNull();
+    expect(await nameAt(win, byId('word'), 2)).toBeNull();
+    expect(await nameAt(win, byId('inside'), 2)).toBeNull();
+    expect(await nameAt(win, byId('after'), 2)).toEqual({
+      kind: 'name',
+      value: 'Publisher',
+    });
+  });
+
+  it("takes the author's whole name over a card's name inside it", async () => {
+    const win = nodePage(post('Card App Fan', card('Card App')));
+    const author = win.document.querySelector('.author');
+    const named = { kind: 'name', value: 'Card App Fan' };
+    expect(await nameAt(win, author, 2)).toEqual(named);
+    expect(await nameAt(win, author, 'Card App F'.length)).toEqual(named);
+    expect(await nameAt(win, author, 0, author)).toEqual(named);
+  });
+
+  it('takes no word in a sentence from another row, past what comes after it', async () => {
+    const said = '<p id="said">I sold some Bitcoin today</p>';
+    const bitcoinRow = `<li>${avatar('Bitcoin')}<div><p>Bitcoin</p><p>gm</p></div></li>`;
+    const pages = [
+      // The row's own picture after the words, with the time beside it.
+      `<ul>${bitcoinRow}<li><div>${said}</div>` +
+        `<div>${avatar('Publisher')}<span>12:30</span></div></li></ul>`,
+      // The same with the letter instead of the picture.
+      `<ul><li><div>${said}</div><div><span class="MuiAvatar-root">P</span>` +
+        `<span>12:30</span></div></li>${bitcoinRow}</ul>`,
+      // The author under the post, in a feed.
+      `<main><article>${said}<footer>${avatar('Publisher')}` +
+        '<span>Publisher</span></footer></article>' +
+        `<article><p>gm</p><footer>${avatar('Bitcoin')}` +
+        '<span>Bitcoin</span></footer></article></main>',
+      // A row with no picture, the next rows after it.
+      `<main><aside>${avatar('Bitcoin')}<span>Bitcoin</span></aside>` +
+        `<ul><li>${said}</li>` +
+        `<li>${avatar('Poster')}<div><p>Poster</p><p>gm</p></div></li></ul></main>`,
+    ];
+    for (const html of pages) {
+      const win = nodePage(html);
+      const words = win.document.getElementById('said');
+      expect(
+        await nameAt(win, words, words.textContent.indexOf('Bitcoin') + 2)
+      ).toBeNull();
+    }
+  });
+
   it('takes a name shown under the pointer before one put on an element further out', async () => {
     const win = nodePage(
       `<article data-qortal-name="Publisher">${avatar('Publisher')}<span>Publisher</span>` +
