@@ -59,10 +59,12 @@ vi.mock('../transactions/transactions', async (importOriginal) => {
 });
 
 import { Sha256 } from 'asmcrypto.js';
+import i18n from 'i18next';
 import Base58Untyped from '../encryption/Base58';
 import naclUntyped from '../encryption/nacl-fast';
 import publicKeyToAddressUntyped from '../utils/generateWallet/publicKeyToAddress';
 import {
+  BalanceReadFailedError,
   FeeNotApprovedError,
   InvalidAmountError,
   InvalidAssetIdError,
@@ -581,6 +583,100 @@ describe('transferAsset', () => {
     ).rejects.toBeInstanceOf(InvalidAmountError);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(createTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('getBalanceInfo', () => {
+  /** A node that answers /addresses/balance/<address> with `answer`. */
+  function stubBalance(answer: RawAnswer | Error) {
+    const fetchMock = vi.fn(async (_url: string) => {
+      if (answer instanceof Error) throw answer;
+      return answer.toResponse();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  const balanceReads = (fetchMock: ReturnType<typeof stubBalance>) =>
+    fetchMock.mock.calls.map(([url]) => url);
+
+  // [the node's answer, the balance]
+  const answeredBalances: [string, number][] = [
+    // Core's answer for an address that never held QORT: an empty wallet.
+    ['0E-8', 0],
+    ['1E-8', 1e-8],
+    ['3.25000000', 3.25],
+  ];
+
+  it.each(answeredBalances)(
+    'gives the balance the node answers, %s',
+    async (body, balance) => {
+      const fetchMock = stubBalance(new RawAnswer(200, body));
+      await expect(bg.getBalanceInfo()).resolves.toBe(balance);
+      expect(balanceReads(fetchMock)).toEqual([
+        `${NODE}/addresses/balance/${self.address}`,
+      ]);
+    }
+  );
+
+  // What a node or the public gateway answers when it can't give the balance.
+  const failedReads: [string, RawAnswer | Error][] = [
+    [
+      'a 502 page from the gateway',
+      new RawAnswer(502, '<html><body><h1>502 Bad Gateway</h1></body></html>'),
+    ],
+    [
+      'a 503 page',
+      new RawAnswer(503, '<html><body>Service Unavailable</body></html>'),
+    ],
+    [
+      'too many requests',
+      new RawAnswer(429, '<html><body>Too Many Requests</body></html>'),
+    ],
+    [
+      "Core's repository error",
+      new RawAnswer(500, '{"error":5,"message":"repository error"}'),
+    ],
+    ['no answer at all', new TypeError('Failed to fetch')],
+    [
+      'a page that is not JSON',
+      new RawAnswer(200, '<html><body>Welcome</body></html>'),
+    ],
+    [
+      'an answer that is not a balance',
+      new RawAnswer(200, '{"error":5,"message":"repository error"}'),
+    ],
+    ['null', new RawAnswer(200, 'null')],
+    ['text that is not a number', new RawAnswer(200, '"abc"')],
+  ];
+
+  it.each(failedReads)(
+    'says the balance could not be read, not that it is 0, for %s',
+    async (_label, answer) => {
+      const fetchMock = stubBalance(answer);
+      const error = await bg.getBalanceInfo().then(
+        () => null,
+        (e: Error) => e
+      );
+      expect(error?.message).toBe('Unable to fetch balance');
+      expect(error).toBeInstanceOf(BalanceReadFailedError);
+      expect(balanceReads(fetchMock)).toEqual([
+        `${NODE}/addresses/balance/${self.address}`,
+      ]);
+    }
+  );
+
+  it("says it in the user's language", async () => {
+    await i18n.changeLanguage('de');
+    onTestFinished(async () => {
+      await i18n.changeLanguage('en');
+    });
+    stubBalance(
+      new RawAnswer(503, '<html><body>Service Unavailable</body></html>')
+    );
+    await expect(bg.getBalanceInfo()).rejects.toThrow(
+      'Saldo konnte nicht abgerufen werden'
+    );
   });
 });
 

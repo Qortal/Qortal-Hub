@@ -18,7 +18,10 @@ import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import InsertDriveFileRoundedIcon from '@mui/icons-material/InsertDriveFileRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import { throttle } from 'lodash';
-import { MAX_SIZE_MESSAGE } from '../../constants/constants';
+import {
+  GROUP_MESSAGE_LIMIT_WARNING,
+  MAX_SIZE_MESSAGE,
+} from '../../constants/constants';
 import {
   type ChatDocNode,
   type SplitChatDocumentError,
@@ -410,7 +413,7 @@ export const ReticulumDiscussionDialog = ({
   };
 
   const composerSizeLine =
-    messageSize >= 3200
+    messageSize > GROUP_MESSAGE_LIMIT_WARNING
       ? getComposerSizeLine({
           maximum: MAX_SIZE_MESSAGE,
           size: messageSize,
