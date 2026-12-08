@@ -159,14 +159,18 @@ decisions. The keyboard reaches it, and screen readers read it.
   owner without one, such as Core's null account, the owner of MINTER and the
   dev group), at
   `/arbitrary/THUMBNAIL/<name>/qortal_group_avatar_<groupId>?async=true`, each
-  part encoded, as Hub shows it elsewhere. Nothing else is read for it, and the
-  picture is loaded only once the card nears the screen. Until the picture has
+  part encoded, as Hub shows it elsewhere. For a group owned by the null
+  account, the name is that of the newest copy a current admin published, as
+  in Hub's group list (see `docs/group-avatars.md`); nothing else is read for
+  any other card. Both are read, and the picture is loaded, only once the card
+  nears the screen. Until the picture has
   loaded, and for good when there is no name or the picture fails, the card
   shows the group's initial (a groups icon for a name with none): never a
-  broken image. A failed picture isn't tried again while its card stays on
-  screen; the card tries again when it is shown anew (another tab, Back, the
-  window opened again), and one under a new name (Refresh brought the owner's
-  new name) at once.
+  broken image. A picture Core is still fetching or building (it answers 404
+  until then) is tried again in the background until it loads, shared with
+  Hub's other views of the same picture; one Core says doesn't exist isn't
+  asked for again for 10 minutes (see "Loading the picture" in
+  `docs/group-avatars.md`).
 - **Join:** a group the signed-in account isn't in has Join, or Ask to join
   for a closed group (Core's own `isOpen`; Join when it doesn't say). It opens
   Hub's own join window over the Explorer, as a group's join link does

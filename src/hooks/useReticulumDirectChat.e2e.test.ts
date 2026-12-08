@@ -154,6 +154,10 @@ const send = async (
   return result;
 };
 
+// Whether the event the last send published went out sealed (a DM envelope).
+const lastSentSealed = () =>
+  parseE2eEnvelope(published[published.length - 1]?.payload)?.s === 'd';
+
 const openSent = (event: ReticulumDmEvent) =>
   openPayload(event.payload, CONV_KEY, {
     conversationId: event.conversationId,
@@ -170,7 +174,8 @@ describe('plain DMs', () => {
       messageText: '<p>hello</p>',
       resolvePeerPublicKey,
     });
-    expect(result).toMatchObject({ success: true, sealed: false });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(false);
     expect(JSON.parse(published[0].payload)).toEqual({
       messageText: '<p>hello</p>',
       expiryDurationMs: 30 * DAY,
@@ -190,7 +195,8 @@ describe('plain DMs', () => {
     const hook = await mountHook();
     expect(hook.result.current.e2e.sealsNext).toBe(false);
     const result = await send(hook);
-    expect(result).toMatchObject({ success: true, sealed: false });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(false);
     expect(JSON.parse(published[0].payload).e2eReady).toBe(1);
   });
 
@@ -198,7 +204,8 @@ describe('plain DMs', () => {
     sendMode.current = 'when_ready';
     const hook = await mountHook();
     const result = await send(hook);
-    expect(result).toMatchObject({ success: true, sealed: false });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(false);
     expect(JSON.parse(published[0].payload).e2eReady).toBe(1);
   });
 
@@ -213,7 +220,8 @@ describe('plain DMs', () => {
     });
     const hook = await mountHook();
     const result = await send(hook);
-    expect(result).toMatchObject({ success: true, sealed: false });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(false);
     expect(JSON.parse(published[0].payload).e2eReady).toBe(1);
   });
 
@@ -250,7 +258,8 @@ describe('sealed DMs', () => {
     const hook = await mountHook();
     expect(hook.result.current.e2e.sealsNext).toBe(true);
     const result = await send(hook);
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(parseE2eEnvelope(published[0].payload)?.s).toBe('d');
   });
 
@@ -262,7 +271,8 @@ describe('sealed DMs', () => {
       peerPublicKey: PEER_KEY,
       expiryDurationMs: 7 * DAY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     const [event] = published;
     const envelope = parseE2eEnvelope(event.payload);
     expect(envelope).toMatchObject({ s: 'd', expiryDurationMs: 7 * DAY });
@@ -305,7 +315,8 @@ describe('sealed DMs', () => {
     for (const mode of ['off', 'when_ready'] as const) {
       sendMode.current = mode;
       const result = await send(hook);
-      expect(result).toMatchObject({ success: true, sealed: true });
+      expect(result).toMatchObject({ success: true });
+      expect(lastSentSealed()).toBe(true);
     }
     expect(published.every((event) => parseE2eEnvelope(event.payload))).toBe(
       true
@@ -377,7 +388,8 @@ describe('sealed DMs', () => {
       ],
     });
     const hook = await mountHook(ME);
-    expect(await send(hook)).toMatchObject({ success: true, sealed: false });
+    expect(await send(hook)).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(false);
     e2eStates[ME] = stateFor(ME, {
       streams: [{ streamId: 'mine-now', lastSeenAt: Date.now(), ready: true }],
     });
@@ -386,7 +398,8 @@ describe('sealed DMs', () => {
       messageText: '<p>note to self</p>',
       resolvePeerPublicKey: async () => PEER_KEY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(dmKeys.getReticulumDmKey).toHaveBeenLastCalledWith({
       account: ME,
       peerAddress: ME,
@@ -407,7 +420,8 @@ describe('sealed DMs', () => {
       chatReference: 'friend-event',
       peerAddressOverride: OTHER,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(published[0].conversationId).toBe(conversationOf(ME, OTHER));
     expect(published[0].recipientAddress).toBe(OTHER);
     expect(window.reticulumChat.getDirectE2eState).toHaveBeenCalledWith(
@@ -457,7 +471,8 @@ describe('when a DM can’t be sealed', () => {
       messageText: '<p>hi</p>',
       peerPublicKey: 'someone-elses-key',
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(dmKeys.getReticulumDmKey).toHaveBeenCalledTimes(2);
   });
 
@@ -575,7 +590,8 @@ describe('a DM its caller no longer wants', () => {
       peerPublicKey: PEER_KEY,
       stillWanted: () => true,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(published).toHaveLength(1);
   });
 });
@@ -649,7 +665,8 @@ describe('when main says the conversation turned encrypted', () => {
       }
     );
     const result = await send(hook);
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(attempts).toHaveLength(2);
     expect(published).toHaveLength(1);
     expect(parseE2eEnvelope(published[0].payload)?.s).toBe('d');

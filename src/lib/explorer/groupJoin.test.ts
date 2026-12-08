@@ -5,7 +5,6 @@ vi.mock('../../App', () => ({
 }));
 
 import {
-  groupAvatarPath,
   groupIdsOf,
   groupInitial,
   joinOfferFor,
@@ -234,24 +233,6 @@ describe('a group the account joined and then left in this session', () => {
     expect(
       joinOfferFor(closed(9), now(left(9, 'joined-group-request')))
     ).toEqual({ kind: 'join', closed: true });
-  });
-});
-
-describe('groupAvatarPath', () => {
-  it('is the THUMBNAIL its owner published for the group, the name as one encoded part', () => {
-    expect(groupAvatarPath('Second', 7)).toBe(
-      '/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true'
-    );
-    expect(groupAvatarPath('Second Room/?#%', 7)).toBe(
-      '/arbitrary/THUMBNAIL/Second%20Room%2F%3F%23%25/qortal_group_avatar_7?async=true'
-    );
-  });
-
-  it('is no path for a name that can’t be a path part, or for no group', () => {
-    expect(groupAvatarPath('..', 7)).toBeNull();
-    expect(groupAvatarPath('.', 7)).toBeNull();
-    expect(groupAvatarPath('', 7)).toBeNull();
-    expect(groupAvatarPath('Second', Number.NaN)).toBeNull();
   });
 });
 

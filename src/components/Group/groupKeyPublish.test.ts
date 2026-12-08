@@ -27,8 +27,11 @@ import {
   clearPendingGroupKeyPublishes,
   GROUP_KEY_PUBLISH_PENDING_MS,
   groupKeyPublishFailureKey,
+  KeyCarryMismatchError,
   keyListForPublish,
   keyListForPublishAtLimit,
+  KeyNumberExhaustedError,
+  KeyNumberPastTopError,
   publishGroupKeyUpdate,
   type GroupKeyPublishDeps,
 } from './groupKeyPublish';
@@ -325,8 +328,40 @@ describe('a new key when one above every number known would pass the highest all
 
   it('refuses when no known key is numbered below the new key: nothing to carry', () => {
     expect(() => keyListForPublishAtLimit([kept(MAX, 99), kept(5, 5)])).toThrow(
-      RangeError
+      KeyCarryMismatchError
     );
+  });
+
+  it('tells a moved key past the top from no number left', () => {
+    // A moved key past the top: the limit variant may still find room.
+    expect(() =>
+      keyListForPublish([
+        entry(MAX - 1, 98, { publishedAt: 3_000 }),
+        entry(MAX - 1, 97),
+      ])
+    ).toThrow(KeyNumberPastTopError);
+    // A current admin's file holds the top number: nothing is left.
+    expect(() => keyListForPublishAtLimit([entry(MAX, 99)])).toThrow(
+      KeyNumberExhaustedError
+    );
+  });
+
+  it('answers a list with nothing to carry as unexpected, not as the number limit', async () => {
+    deps.load.mockResolvedValue(union('ok', [kept(MAX, 99), kept(5, 5)]));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(
+      publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
+    ).resolves.toEqual({ ok: false, code: 'unexpected' });
+    expect(deps.publish).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledWith(
+      'Group key update failed unexpectedly',
+      expect.objectContaining({
+        groupId: 5,
+        scope: 'g',
+        error: expect.any(KeyCarryMismatchError),
+      })
+    );
+    logged.mockRestore();
   });
 
   it.each([
@@ -830,9 +865,16 @@ describe('publishing a key', () => {
     ).resolves.toEqual({ ok: false, code: 'check_failed' });
     deps.load.mockResolvedValue(union('ok', [entry(4, 4)]));
     deps.publish.mockRejectedValueOnce(new Error('node down'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Logged with the group and list; its text never reaches the result.
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
-    ).resolves.toMatchObject({ ok: false, code: 'publish_failed' });
+    ).resolves.toEqual({ ok: false, code: 'unexpected' });
+    expect(logged).toHaveBeenCalledWith(
+      'Group key update failed unexpectedly',
+      expect.objectContaining({ groupId: 5, scope: 'g' })
+    );
+    logged.mockRestore();
     await expect(
       publishGroupKeyUpdate({ groupId: 5, scope: 'g', account: 'Qme' }, deps)
     ).resolves.toMatchObject({ ok: true });
@@ -1082,6 +1124,9 @@ describe('publishing a key', () => {
       'group:message.error.key_publish_busy'
     );
     expect(groupKeyPublishFailureKey('publish_failed')).toBe(
+      'auth:message.error.reencrypt_secret_key'
+    );
+    expect(groupKeyPublishFailureKey('unexpected')).toBe(
       'auth:message.error.reencrypt_secret_key'
     );
   });

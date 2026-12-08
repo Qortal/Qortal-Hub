@@ -483,6 +483,12 @@ export function groupComposerE2eState(input: {
     enabled && input.isAdmin && input.admin?.mode === 'wait'
       ? input.admin.reason
       : null;
+  // The header reports the group's state, not this send's: only a member
+  // left out of the newest key file, or a group with no key file, shows in
+  // it. Other waits (a newer key on its way, the newest key not from a
+  // current admin, the list being checked or not checkable) leave a group
+  // that encrypts "End-to-end encrypted": the composer's notice says why its
+  // send waits, and nothing goes plain meanwhile.
   const groupWait =
     input.group?.mode === 'wait' &&
     (input.group.reason === 'not_covered' || input.group.reason === 'no_file')

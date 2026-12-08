@@ -819,6 +819,27 @@ describe("the header's state when the group key list waits", () => {
       }).headerStatus
     ).toBe('encrypted');
   });
+  it("keeps the group's state in the header while the composer's send waits for its own reason", () => {
+    for (const reason of [
+      'awaiting_key',
+      'newest_key_not_current',
+      'checking',
+      'check_failed',
+    ] as const) {
+      const wait = { mode: 'wait', reason } as const;
+      const state = groupComposerE2eState({
+        ...base,
+        encrypts: true,
+        groupKeyState: 'covered',
+        composer: wait,
+        group: wait,
+      });
+      // The composer's notice says why it waits; the header says the group
+      // encrypts, and nothing is sent plain meanwhile.
+      expect(state.waitReason).toBe(reason);
+      expect(state.headerStatus).toBe('encrypted');
+    }
+  });
 });
 
 describe('groupWelcomeMayGo', () => {

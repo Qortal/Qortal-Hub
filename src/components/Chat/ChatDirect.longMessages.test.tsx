@@ -14,7 +14,11 @@ import {
   rememberAccountNames,
   resetChosenNameMemory,
 } from '../../utils/chosenName';
-import { executeEvent } from '../../utils/events';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { ChatDirect } from './ChatDirect';
 
 // A Reticulum DM over the size limit, sent from ChatDirect's composer with a
@@ -495,5 +499,83 @@ describe('ChatDirect: a long Reticulum DM sent as another of the account’s nam
       publishDirectEvent.mock.calls.map(([event]) => event.eventType)
     ).toEqual(['edit', 'edit']);
     expect(sentAsNames()).toEqual(['Earlier Name', undefined]);
+  });
+});
+
+// A moment after a message goes out, the chat list hears of it (it scrolls
+// down): only while the DM is still shown. Nothing may come once the chat
+// has unmounted, such as at the end of a test.
+describe('ChatDirect: telling the chat list of a send', () => {
+  let heard = 0;
+  const hear = () => {
+    heard += 1;
+  };
+
+  beforeEach(() => {
+    heard = 0;
+    subscribeToEvent('sent-new-message-group', hear);
+  });
+
+  afterEach(() => {
+    unsubscribeFromEvent('sent-new-message-group', hear);
+  });
+
+  /**
+   * Sends a short message; the node takes it once answered. The send is
+   * handed back in an object, so that awaiting this doesn't wait for it.
+   */
+  const startSend = async () => {
+    await type(['a message']);
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = captured.onEnter!();
+    });
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
+    return { sending: sending! };
+  };
+
+  it('tells it a moment after a message goes out', async () => {
+    render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    await answerNext();
+    await act(async () => {
+      await sending;
+    });
+    await settle(300);
+
+    expect(heard).toBe(1);
+  });
+
+  it('tells it nothing once the DM has closed', async () => {
+    const view = render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    await waitFor(() => expect(publishAnswers).toHaveLength(1));
+    // The send ends and the DM closes in one go: in separate steps, a slow
+    // runner could let the 150 ms pass in between, while the DM was shown.
+    await act(async () => {
+      publishAnswers[0].resolve({ success: true });
+      await sending;
+      view.unmount();
+    });
+    await settle(300);
+
+    expect(heard).toBe(0);
+  });
+
+  it('tells it nothing for a send that ends after the DM closed', async () => {
+    const view = render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    view.unmount();
+    await answerNext();
+    await act(async () => {
+      await sending;
+    });
+    await settle(300);
+
+    expect(heard).toBe(0);
   });
 });

@@ -121,16 +121,23 @@
     "gsk_description": "This key encrypts what every group member can read, such as group chat and shared data.",
     "gsk_description_compact": "This key encrypts what every group member can read.",
     "gsk_title": "Group key",
+    "public_group_note": "This group is public, so its messages aren't encrypted and Q-Chat needs no group secret key or admin secret key. Q-Apps can still use them for their own data.",
     "publish_ask": "Publish the admin key",
     "publish_gsk": "Publish the group key",
     "publish_gsk_confirm": "Publish a new group key for the current members? Earlier keys stay in the file, so earlier messages stay readable. A QDN publishing fee applies.",
-    "published": "Secret key published. It may take a few minutes to appear."
+    "published": "Secret key published. It may take a few minutes to appear.",
+    "qapp_keys_toggle": "Keys for Q-Apps"
   },
   "advanced_options": "advanced options",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Apps Dashboard",
     "navigation": "2. Apps Navigation"
+  },
+  "avatar_admin": {
+    "check_failed": "couldn't check the group's admins, so nothing was published. Please try again.",
+    "not_allowed": "only admins of a group without an owner can change its avatar.",
+    "note": "This group has no owner, so its admins set its avatar. Hub shows the newest avatar a current admin published."
   },
   "block_delay": {
     "maximum": "maximum Block delay",
@@ -561,6 +568,9 @@
     "unavailable": "Unavailable",
     "unblock": "Unblock",
     "using_node": "Using Node",
+    "video_publisher_module": "Video publisher",
+    "video_publisher_module_desc": "Convert videos to MP4s that play in every Q-App, and publish them to Q-Tube, Subscreen, Torq or Q-Share in one go, or save them.",
+    "video_publisher_module_subtitle": "Convert videos to play in every Q-App, and publish them in one go.",
     "wallet_activity": "Wallet Activity",
     "wallet_activity_module_desc": "Show the account's recent payments on Home.",
     "wallet_activity_relative_days_ago_one": "{{count}} day ago",
@@ -687,7 +697,6 @@
     "member": "member",
     "member_number": "number of members",
     "member_other": "members",
-    "messaging": "messaging",
     "name": "group name",
     "no_groups_found": "no groups found",
     "open": "open (public)",
@@ -929,8 +938,6 @@
   },
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "You",
   "latest_mails": "latest Q-Mails",
   "member_category": {
     "admins": "admins",

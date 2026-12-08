@@ -353,6 +353,39 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
     );
   });
 
+  it('says waiting messages are never sent plain and go only while the chat is open', async () => {
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    await sendFromComposer();
+    const outbox = await screen.findByTestId('reticulum-dm-outbox');
+    expect(outbox).toHaveTextContent("Waiting for Peer's key.");
+    expect(outbox).toHaveTextContent("They're never sent unencrypted.");
+    expect(outbox).toHaveTextContent(
+      "If you close this chat, they're dropped. Waiting: 1"
+    );
+  });
+
+  it('drops waiting messages when the chat closes', async () => {
+    const first = view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    await sendFromComposer();
+    await screen.findByTestId('reticulum-dm-outbox');
+    first.unmount();
+    // The key becomes known after the chat closed: nothing goes out, and the
+    // chat opened again holds nothing waiting.
+    peerKeys.core[PEER] = PEER_KEY;
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    act(() => {
+      for (const handler of directHandlers) {
+        handler({ event: peerMessage('peer-live', Date.now()) });
+      }
+    });
+    await settle(400);
+    expect(publishDirectEvent).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('reticulum-dm-outbox')).toBeNull();
+  });
+
   it('keeps waiting messages while Hub is locked', async () => {
     view();
     await screen.findByTestId('reticulum-dm-e2e-label');

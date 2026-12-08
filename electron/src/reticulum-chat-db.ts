@@ -22,6 +22,7 @@ import {
   type ReticulumChatOpenedPayload,
 } from './reticulum-chat-e2e-keys';
 import { parseE2eEnvelope, type E2eScope } from './reticulum-e2e';
+import { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES } from './reticulum-chat-shared';
 
 /** A payload only admins may read: an envelope with scope `a`. */
 function isAdminScopePayload(payload: string | null | undefined): boolean {
@@ -31,7 +32,7 @@ function isAdminScopePayload(payload: string | null | undefined): boolean {
 export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
-export const RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES = 32 * 1024;
+export { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES };
 export const RETICULUM_CHAT_DEFAULT_CHANNEL_ID = 'general';
 export const RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID = 'qortal-land';
 export const RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS =

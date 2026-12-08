@@ -1,0 +1,328 @@
+name: ffmpeg for releases
+
+# Builds the Video publisher's ffmpeg and ffprobe
+# (electron/scripts/build-ffmpeg.mjs) for every platform Hub is released
+# for, on GitHub's own machines, and tests each one on its own system with
+# Hub's video tool: electron/src/video-tool.integration.test.ts probes clips,
+# plans and converts them to AV1 and Opus, and checks the MP4s.
+#
+# Started by hand only (Actions → ffmpeg for releases → Run workflow, on the
+# branch a release is made from), so normal CI never waits for it. Each
+# folder is an artifact, ffmpeg-<target>: unzip it into
+# electron/resources/ffmpeg/<target> of a checkout with the same
+# build-ffmpeg.mjs and electron:make-* packages it as it is. Windows can't
+# build its own, and a Mac builds only its own processor's: see "In release
+# builds" in docs/video-publisher.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        # With pipefail: a check whose first command fails fails too.
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Cross-built on Linux with mingw-w64: Windows builds none.
+          - target: win-x64
+            runner: ubuntu-24.04
+          - target: darwin-arm64
+            runner: macos-15
+          # GitHub runs Intel Macs until the macOS 15 image retires
+          # (fall 2027).
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install the build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake meson ninja-build nasm pkg-config zlib1g-dev \
+            ${{ matrix.target == 'win-x64' && 'mingw-w64 libz-mingw-w64-dev' || '' }}
+
+      - name: Install Meson and Ninja (macOS)
+        if: runner.os == 'macOS'
+        # CMake and pkgconf come with the image. Homebrew builds no more
+        # bottles for Intel Macs, so Meson and Ninja come from PyPI; the
+        # script builds nasm itself where it's missing.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/python" -m pip install \
+            --disable-pip-version-check meson ninja
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
+
+      - name: Build ffmpeg and ffprobe
+        working-directory: electron
+        run: npm run build:ffmpeg -- --target ${{ matrix.target }} --release
+
+      - name: Check they need nothing the users' systems lack
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          dir="electron/resources/ffmpeg/$TARGET"
+          case "$TARGET" in
+            linux-*)
+              # build-ffmpeg.mjs has already refused one that names a loader.
+              file "$dir/ffmpeg" "$dir/ffprobe"
+              ;;
+            darwin-*)
+              for program in ffmpeg ffprobe; do
+                otool -L "$dir/$program"
+                vtool -show-build "$dir/$program"
+                # Only macOS's own libraries: one from Homebrew isn't on
+                # the users' Macs.
+                if otool -L "$dir/$program" | tail -n +2 |
+                  grep -v -E '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+                  echo "::error::$program needs a library macOS doesn't have"
+                  exit 1
+                fi
+              done
+              ;;
+            win-*)
+              for program in ffmpeg ffprobe; do
+                dlls=$(x86_64-w64-mingw32-objdump -p "$dir/$program.exe" |
+                  sed -n 's/^[[:space:]]*DLL Name: //p')
+                if [ -z "$dlls" ]; then
+                  echo "::error::no DLL list read from $program.exe"
+                  exit 1
+                fi
+                echo "$program.exe needs:" $dlls
+                # Only Windows' own DLLs: a MinGW runtime one
+                # (libwinpthread-1, libgcc_s) isn't on the users' PCs.
+                other=$(echo "$dlls" | grep -v -i -E \
+                  '^(api-ms-win-.*|advapi32|bcrypt|crypt32|gdi32|kernel32|msvcrt|ntdll|ole32|oleaut32|psapi|secur32|shell32|shlwapi|ucrtbase|user32|ws2_32)\.dll$' ||
+                  true)
+                if [ -n "$other" ]; then
+                  echo "::error::$program.exe needs $other, which Windows doesn't have"
+                  exit 1
+                fi
+              done
+              ;;
+          esac
+
+      - name: Upload the folder
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: electron/resources/ffmpeg/${{ matrix.target }}
+          if-no-files-found: error
+          # A re-run of this job replaces the earlier attempt's.
+          overwrite: true
+
+  # The integration test makes its clips with a full ffmpeg (lavfi's test
+  # pictures, libx264). Only Linux has one at hand (Homebrew builds no more
+  # for Intel Macs), so this run makes them and passes them to the others:
+  # without a linux-x64 build, no other system is tested either.
+  test-linux-x64:
+    name: Test linux-x64, make the clips
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Get the programs
+        uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-linux-x64
+          path: electron/resources/ffmpeg/linux-x64
+
+      - name: Check they start
+        env:
+          DIR: electron/resources/ffmpeg/linux-x64
+        run: |
+          # Artifacts don't keep the executable bit.
+          chmod +x "$DIR/ffmpeg" "$DIR/ffprobe"
+          "$DIR/ffmpeg" -hide_banner -version
+          "$DIR/ffprobe" -hide_banner -version
+          encoders=$("$DIR/ffmpeg" -hide_banner -encoders)
+          grep -q libsvtav1 <<< "$encoders"
+          grep -q libopus <<< "$encoders"
+
+      - name: Install an ffmpeg that makes the test clips
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install the test tools
+        run: npm ci --ignore-scripts
+
+      - name: Run the integration test
+        env:
+          QORTAL_VIDEO_TEST_SAVE_CLIPS: ${{ runner.temp }}/clips
+          # Its time limits, four times as long on these 3- and 4-core machines.
+          QORTAL_VIDEO_TEST_TIME_SCALE: 4
+        run: >-
+          npx vitest run electron/src/video-tool.integration.test.ts
+          --reporter=default --reporter=json
+          --outputFile.json="$RUNNER_TEMP/vitest.json"
+
+      - name: Check none of its tests was skipped
+        run: |
+          node -e '
+            const { numTotalTests: all, numPassedTests: passed } = require(
+              process.argv[1]
+            );
+            if (!all || passed !== all) {
+              console.error(`::error::${passed} of ${all} tests passed`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/vitest.json"
+
+      - name: Upload the clips
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: video-test-clips
+          path: ${{ runner.temp }}/clips
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  test:
+    name: Test ${{ matrix.target }}
+    needs: [build, test-linux-x64]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win-x64
+            runner: windows-2025
+            exe: .exe
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Get the programs
+        uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: electron/resources/ffmpeg/${{ matrix.target }}
+
+      - name: Get the clips
+        uses: actions/download-artifact@v8
+        with:
+          name: video-test-clips
+          path: ${{ runner.temp }}/clips
+
+      - name: Sign them as the macOS release does
+        if: runner.os == 'macOS'
+        # electron-builder signs every program in the app with the hardened
+        # runtime and the inherited entitlements
+        # (electron-builder.config.mac.json); ad hoc here, so the test runs
+        # them as a released Hub does.
+        env:
+          DIR: electron/resources/ffmpeg/${{ matrix.target }}
+        run: |
+          for program in ffmpeg ffprobe; do
+            chmod +x "$DIR/$program"
+            codesign --force --sign - --options runtime \
+              --entitlements electron/buildmac/entitlements.mac.plist \
+              "$DIR/$program"
+            codesign --verify --strict --verbose=2 "$DIR/$program"
+            codesign --display --verbose=2 "$DIR/$program" 2>&1 |
+              grep -E 'flags=|Runtime Version'
+          done
+
+      - name: Check they start
+        env:
+          DIR: electron/resources/ffmpeg/${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          if [ -z "$EXE" ]; then
+            # Artifacts don't keep the executable bit.
+            chmod +x "$DIR/ffmpeg" "$DIR/ffprobe"
+            run() { "$@"; }
+          else
+            # Windows' own folders only: a DLL found in another program's
+            # folder on this machine's PATH (Git's, Strawberry Perl's)
+            # wouldn't be on the users' PCs.
+            run() { PATH="/c/Windows/System32:/c/Windows" "$@"; }
+          fi
+          run "$DIR/ffmpeg$EXE" -hide_banner -version
+          run "$DIR/ffprobe$EXE" -hide_banner -version
+          encoders=$(run "$DIR/ffmpeg$EXE" -hide_banner -encoders)
+          grep -q libsvtav1 <<< "$encoders"
+          grep -q libopus <<< "$encoders"
+
+      - name: Install the test tools
+        run: npm ci --ignore-scripts
+
+      - name: Run the integration test
+        env:
+          QORTAL_VIDEO_TEST_CLIPS: ${{ runner.temp }}/clips
+          QORTAL_VIDEO_TEST_TIME_SCALE: 4
+        run: >-
+          npx vitest run electron/src/video-tool.integration.test.ts
+          --reporter=default --reporter=json
+          --outputFile.json="$RUNNER_TEMP/vitest.json"
+
+      - name: Check none of its tests was skipped
+        run: |
+          node -e '
+            const { numTotalTests: all, numPassedTests: passed } = require(
+              process.argv[1]
+            );
+            if (!all || passed !== all) {
+              console.error(`::error::${passed} of ${all} tests passed`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/vitest.json"

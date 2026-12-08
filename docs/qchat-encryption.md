@@ -388,7 +388,9 @@ becomes ready.
   peer's key comes only from this PC, from the peer's own signed DMs: nothing
   is asked of the node, so the DM list isn't revealed to it. A conversation
   it doesn't reach (beyond the 200 newest, or with no signed DM from the peer
-  among its 50 newest events) gets no key from it.
+  among its 50 newest events) gets no key from it. Sealing a DM there derives
+  one, and so does opening the conversation once it encrypts; a DM that waits
+  for a key says so (see "Encrypted DMs").
 - The renderer's keys are dropped and zeroed on lock, sign-out and account
   switch, and derived again after unlock.
 
@@ -570,8 +572,10 @@ becomes ready.
   every Hub (below). Where a current admin's own file holds the highest
   number allowed, nothing is published ("no new key can be added", an open
   question for the devs); so too where a current admin's key under the top
-  number would have to move past it, and for a list whose only keys are a
-  former admin's, none numbered below the new key (nothing to carry).
+  number would have to move past it. A list whose only keys are a former
+  admin's, none numbered below the new key (nothing to carry), isn't
+  published either; it isn't a number limit, so it is logged and shown as the
+  generic failure, as anything else that throws during a key update is.
 - A first key is made only when every search succeeded and found no key file
   and this account keeps no key of the list (`no_file`), whatever this PC
   records about the group: in a group that encrypts, messages wait for a key

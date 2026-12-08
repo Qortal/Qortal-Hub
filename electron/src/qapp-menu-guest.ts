@@ -80,11 +80,11 @@ const AVATAR_PATH = /^\/arbitrary\/THUMBNAIL\/([^/]+)\/qortal_avatar$/;
 const NAME_HOLDERS = 4;
 /**
  * Pictures read at most for their names (a long feed has many), counted
- * over the whole way out: each element further out reads the pictures of
- * the one inside it again (not those in a shadow root it holds). Past it,
- * they give no name: the search has
- * reached a part of the page with many pictures, such as a feed or a list
- * of people, where a match could be anyone's, and further out holds more.
+ * over the whole way out: each element further out reads only its parts
+ * beside the one inside it (not pictures in a shadow root). Past it, they
+ * give no name: the search has reached a part of the page with many
+ * pictures, such as a feed or a list of people, where a match could be
+ * anyone's, and further out holds more. A name kept before it still counts.
  */
 const MAX_AVATARS_READ = 500;
 /**
@@ -92,6 +92,11 @@ const MAX_AVATARS_READ = 500;
  * instead): MUI's Avatar, and Q-Mintership+'s data-avatar.
  */
 const AVATAR_PLACES = '[data-avatar], .MuiAvatar-root';
+/**
+ * Pieces of text read at most to tell whether a part of the page writes any
+ * of its own: one with more isn't a picture's own place.
+ */
+const MAX_TEXTS_READ = 500;
 /**
  * Elements that mark part of a word (a search highlight): text on either
  * side of one is the same word. Other pieces of a line can sit apart on
@@ -678,34 +683,107 @@ export function installQAppMenuGuest(
   };
 
   /**
-   * The names of the profile pictures nearest an element: in it, or in the
-   * nearest element it is in that holds any (one person's row, card or
-   * header, not a list of people), NAME_HOLDERS out at most, short of the
-   * page's <body>. A shown place for a person's picture with none loaded in
-   * it (the letter shown instead) ends the search with none: further out are
-   * other people's rows.
+   * Whether a part of the page writes text of its own that shows, outside
+   * the places for people's pictures (the letter shown instead of one): an
+   * app's card with its title, a reply with its words.
    */
-  const avatarNamesNear = (start: Element): string[] => {
+  const writesText = (part: Element): boolean => {
+    const walker = win.document.createTreeWalker(part, SHOW_TEXT);
+    let read = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      read += 1;
+      if (read > MAX_TEXTS_READ) return true;
+      if (!(node as Text).data.trim()) continue;
+      const holder = node.parentElement;
+      if (!holder) continue;
+      const place = holder.closest(AVATAR_PLACES);
+      if (place && part.contains(place)) continue;
+      if (isShown(holder)) return true;
+    }
+    return false;
+  };
+
+  /**
+   * A name `pick` takes from a list of names (one written there), and
+   * whether it is the element's whole text (an author's name, a label), not
+   * a word in it.
+   */
+  type Picked = { name: QAppNameAt; whole: boolean };
+
+  /**
+   * The name of a profile picture beside an element that `pick` takes (one
+   * written there): of the pictures in the element, or in the nearest
+   * element it is in that holds any (one person's row, card or header, not a
+   * list of people), NAME_HOLDERS out at most, short of the page's <body>. A
+   * shown place for a person's picture with none loaded in it (the letter
+   * shown instead) ends the search too: further out are other people's rows.
+   *
+   * Out from the element, a part that comes after it and writes text of its
+   * own is content under it with pictures of its own (an app's card in a
+   * post below its author's name, the replies). Its pictures don't end the
+   * search. A name of theirs written there is kept, and taken unless a
+   * picture further out has the element's whole text as its name. Past such
+   * content only a whole-text name counts: a word in a sentence is never
+   * taken from another row.
+   */
+  const nameNear = (
+    start: Element,
+    pick: (names: string[]) => Picked | null
+  ): QAppNameAt | null => {
     let read = 0;
     let node: Element | null = start;
+    // The part already looked through, inside node.
+    let inner: Element | null = null;
+    // A name written there, of a picture in content under the element.
+    let kept: QAppNameAt | null = null;
+    // Content under the element with pictures was passed over.
+    let passed = false;
     for (let level = 0; node && level <= NAME_HOLDERS; level += 1) {
       if (pageEdge(node)) break;
       const names = new Set<string>();
-      for (const image of node.querySelectorAll('img')) {
-        read += 1;
-        if (read > MAX_AVATARS_READ) return [];
-        const name = avatarNameOf(image as HTMLImageElement);
-        if (name) names.add(name);
+      // A picture, or a place for one, beside the element: none further out.
+      let beside = !!inner && node.matches(AVATAR_PLACES) && isShown(node);
+      // Content under the element with a picture or a shown place for one.
+      let under = false;
+      let afterInner = false;
+      for (const part of inner ? [...node.children] : [node]) {
+        if (part === inner) {
+          afterInner = true;
+          continue;
+        }
+        const images = [
+          ...(part.matches('img') ? [part] : []),
+          ...part.querySelectorAll('img'),
+        ];
+        const places = [
+          ...(part.matches(AVATAR_PLACES) ? [part] : []),
+          ...part.querySelectorAll(AVATAR_PLACES),
+        ];
+        if (!images.length && !places.length) continue;
+        const content = afterInner && writesText(part);
+        for (const image of images) {
+          read += 1;
+          if (read > MAX_AVATARS_READ) return kept;
+          const name = avatarNameOf(image as HTMLImageElement);
+          if (!name) continue;
+          names.add(name);
+          if (content) under = true;
+          else beside = true;
+        }
+        if (places.some(isShown)) {
+          if (content) under = true;
+          else beside = true;
+        }
       }
-      if (names.size) return [...names];
-      const places = [
-        ...(node.matches(AVATAR_PLACES) ? [node] : []),
-        ...node.querySelectorAll(AVATAR_PLACES),
-      ];
-      if (places.some(isShown)) return [];
+      const found = names.size ? pick([...names]) : null;
+      if (found?.whole) return found.name;
+      if (found && !passed) kept = found.name;
+      if (beside) return kept;
+      if (under) passed = true;
+      inner = node;
       node = holderOf(node);
     }
-    return [];
+    return kept;
   };
 
   /**
@@ -776,8 +854,6 @@ export function installQAppMenuGuest(
         return { kind: 'address', value: match[0] };
       }
     }
-    const names = avatarNamesNear(target);
-    if (!names.length) return null;
     // What comes before and after what was read: the rest of the text, or
     // at its ends the rest of the line on the page.
     const before =
@@ -789,19 +865,23 @@ export function installQAppMenuGuest(
     // The whole text as a handle (@name), or in other letter case, when it
     // is a whole word on the page.
     const alone = !WORD_CHARACTER.test(before) && !WORD_CHARACTER.test(after);
-    if (alone && data.length <= MAX_LABEL_TEXT * 4) {
-      const whole = oneLine(data).replace(/^@/, '').toLowerCase();
-      const exact = names.find((name) => name.toLowerCase() === whole);
-      if (exact) return { kind: 'name', value: exact };
-    }
-    const written = names
-      .filter((name) =>
-        wordsOf(around, name, before, after).some(
-          (from) => offset >= from && offset <= from + name.length
+    const whole = oneLine(data).replace(/^@/, '').toLowerCase();
+    return nameNear(target, (names) => {
+      if (alone && data.length <= MAX_LABEL_TEXT * 4) {
+        const exact = names.find((name) => name.toLowerCase() === whole);
+        if (exact) return { name: { kind: 'name', value: exact }, whole: true };
+      }
+      const written = names
+        .filter((name) =>
+          wordsOf(around, name, before, after).some(
+            (from) => offset >= from && offset <= from + name.length
+          )
         )
-      )
-      .sort((a, b) => b.length - a.length);
-    return written.length ? { kind: 'name', value: written[0] } : null;
+        .sort((a, b) => b.length - a.length);
+      return written.length
+        ? { name: { kind: 'name', value: written[0] }, whole: false }
+        : null;
+    });
   };
 
   /**
@@ -846,27 +926,30 @@ export function installQAppMenuGuest(
     if (addresses?.length === 1 && addresses[0] === bare) {
       return { kind: 'address', value: bare };
     }
-    const names = avatarNamesNear(target);
-    const exact = names.find(
-      (name) => name.toLowerCase() === bare.toLowerCase()
-    );
-    if (exact) return { kind: 'name', value: exact };
-    const written = names
-      .map((name) => ({ name, at: wordsOf(text, name) }))
-      .filter(({ at }) => at.length > 0);
-    const inLonger = (name: string, from: number) =>
-      written.some(
-        (other) =>
-          other.name.length > name.length &&
-          other.at.some(
-            (start) =>
-              start <= from && from + name.length <= start + other.name.length
-          )
+    return nameNear(target, (names) => {
+      const exact = names.find(
+        (name) => name.toLowerCase() === bare.toLowerCase()
       );
-    const own = written.filter(({ name, at }) =>
-      at.some((from) => !inLonger(name, from))
-    );
-    return own.length === 1 ? { kind: 'name', value: own[0].name } : null;
+      if (exact) return { name: { kind: 'name', value: exact }, whole: true };
+      const written = names
+        .map((name) => ({ name, at: wordsOf(text, name) }))
+        .filter(({ at }) => at.length > 0);
+      const inLonger = (name: string, from: number) =>
+        written.some(
+          (other) =>
+            other.name.length > name.length &&
+            other.at.some(
+              (start) =>
+                start <= from && from + name.length <= start + other.name.length
+            )
+        );
+      const own = written.filter(({ name, at }) =>
+        at.some((from) => !inLonger(name, from))
+      );
+      return own.length === 1
+        ? { name: { kind: 'name', value: own[0].name }, whole: false }
+        : null;
+    });
   };
 
   /**

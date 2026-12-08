@@ -121,15 +121,15 @@ export const globalNotificationVersionAtom = atom((get) => {
 /** Monotonic tick that increments every ~30s (or on visibility change) to trigger re-evaluation of mute expiry in derived atoms. */
 export const muteExpiryTickAtom = atom(0);
 
-/**
- * Tracks unread welcome-post event IDs per group (groupId → Set<eventId>).
- * Populated in processReticulumBackgroundEvent when qchatSystem.type ===
- * 'group-welcome' is detected. The bell reads it to take welcome posts out
- * of a group's mention count when notifyOnWelcomePosts is false. Cleared
- * when a group's summary drops to zero unread.
- */
-export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
+/**
+ * For groups owned by the null account: the name whose picture is the group's
+ * avatar ('' for none), per group id, with the node and time of the answer.
+ * Filled by `useGroupAvatarNames`.
+ */
+export const groupAvatarAdminNamesAtom = atomWithReset<
+  Record<string, { name: string; base: string; at: number }>
+>({});
 export const groupsPropertiesAtom = atomWithReset({});
 export const hasSettingsChangedAtom = atomWithReset(false);
 export const isDisabledEditorEnterAtom = atomWithReset(false);
@@ -306,24 +306,11 @@ export const qWalletsWorkspaceFullScreenAtom = atomWithStorage<boolean>(
   false
 );
 
-/** Persisted: true = chat widget is closed (hidden). Reopen via right sidebar. */
-export const chatWidgetClosedAtom = atomWithStorage<boolean>(
-  'qortal_chat_widget_closed',
-  false
-);
-
 export const disableDevLogsAtom = atomWithStorage<boolean>(
   'qortal_disable_dev_logs',
   true,
   electronStorage as any
 );
-
-/** Persisted: global chat widget position and size. Saved only on drag/resize end. */
-export const globalChatWidgetBoundsAtom = atomWithStorage<{
-  x: number;
-  width: number;
-  height: number;
-} | null>('qortal_chat_widget_bounds', null, undefined, { getOnInit: true });
 
 /** Persisted: group chat Q-Manager popup size. */
 export const groupQManagerPopupSizeAtom = atomWithStorage<{

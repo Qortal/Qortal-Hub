@@ -13,6 +13,7 @@ import {
   type QchatE2eDmSendMode,
 } from '../constants/featureFlags';
 import { envelopeBytes, sealPayload } from '../../electron/src/reticulum-e2e';
+import { RETICULUM_DM_E2E_REQUIRED_ERROR } from '../../electron/src/reticulum-chat-shared';
 import { getReticulumDmKey } from '../lib/reticulum/e2eDmKeys';
 import {
   RETICULUM_DM_PAYLOAD_MAX_BYTES,
@@ -50,9 +51,20 @@ export type ReticulumDmEvent = {
   payloadState?: 'plain' | 'opened' | 'waiting_key' | 'unreadable';
 };
 
+/**
+ * A DM as the chat shows it. `reticulumNotEncrypted` marks a plain DM in a
+ * conversation that encrypts ("Not encrypted"); this hook sets it after the
+ * payload's own fields, on messages and on the edits shown in their place.
+ */
+export type ReticulumDmChatMessage = ReturnType<
+  typeof reticulumDmEventToChatMessage
+> & {
+  reticulumNotEncrypted?: boolean;
+};
+
 type ReticulumDmChatReference = {
   deleted?: boolean;
-  edit?: ReturnType<typeof reticulumDmEventToChatMessage>;
+  edit?: ReticulumDmChatMessage;
   reactions?: Record<
     string,
     Array<ReturnType<typeof reticulumDmEventToChatMessage>>
@@ -126,12 +138,6 @@ const randomDirectEventId = () => {
 type ReticulumDmEventType = ReticulumDmEvent['eventType'];
 
 /**
- * publishDirectEvent's error for a plain event in a conversation that
- * encrypts (main's RETICULUM_DM_E2E_REQUIRED_ERROR).
- */
-const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
-
-/**
  * A DM event's payload string. Plain payloads carry `"e2eReady": 1`, which
  * tells the peer's Hub this installation reads encrypted DMs; a sealed one is
  * today's payload, unchanged (docs/qchat-encryption.md, "Encrypted DMs").
@@ -183,8 +189,6 @@ export type ReticulumDirectPublishResult = {
   success: boolean;
   error?: string;
   eventId?: string;
-  /** Whether the event went out sealed. */
-  sealed?: boolean;
   code?: ReticulumDirectPublishFailureCode;
   /** getReticulumDmKey's code when `code` is e2e_key_failed. */
   keyFailure?: string;
@@ -580,25 +584,32 @@ export function useReticulumDirectChat(
     e2eConversationId,
     e2ePeerPublicKey,
   ]);
-  /** The next event here is sealed (shown as "End-to-end encrypted"). */
-  const e2eSealsNext = e2eState
-    ? shouldSealReticulumDirectEvent(
-        qchatE2eDmSend as QchatE2eDmSendMode,
-        e2eState,
-        Date.now()
-      )
-    : false;
+  /**
+   * The next event here is sealed (shown as "End-to-end encrypted"). Worked
+   * out when the state changes, not on every render; publish decides from the
+   * state it reads at that moment.
+   */
+  const e2eSealsNext = useMemo(
+    () =>
+      e2eState
+        ? shouldSealReticulumDirectEvent(
+            qchatE2eDmSend as QchatE2eDmSendMode,
+            e2eState,
+            Date.now()
+          )
+        : false,
+    [e2eState]
+  );
   const messages = useMemo(
     () =>
       projection.messages.map(
-        (message) =>
-          ({
-            ...message,
-            // A plain message in a conversation that encrypts gets the
-            // "Not encrypted" mark; set here, after the payload's own fields.
-            reticulumNotEncrypted:
-              e2eSealsNext && message.reticulumPayloadState === 'plain',
-          }) as typeof message & { reticulumNotEncrypted: boolean }
+        (message): ReticulumDmChatMessage => ({
+          ...message,
+          // A plain message in a conversation that encrypts gets the
+          // "Not encrypted" mark; set here, after the payload's own fields.
+          reticulumNotEncrypted:
+            e2eSealsNext && message.reticulumPayloadState === 'plain',
+        })
       ),
     [projection.messages, e2eSealsNext]
   );
@@ -616,7 +627,7 @@ export function useReticulumDirectChat(
               reticulumNotEncrypted:
                 e2eSealsNext &&
                 reference.edit.reticulumPayloadState === 'plain',
-            } as typeof reference.edit & { reticulumNotEncrypted: boolean },
+            },
           }
         : reference;
     }
@@ -1079,7 +1090,7 @@ export function useReticulumDirectChat(
           );
         }
       }
-      if (result?.success) return { success: true, eventId, sealed: seal };
+      if (result?.success) return { success: true, eventId };
       // Main refused a plain event: the conversation turned encrypted after
       // the state was read. Nothing went out.
       if (!seal && result?.error === RETICULUM_DM_E2E_REQUIRED_ERROR) {

@@ -35,6 +35,7 @@ import {
 } from '../../qdn/encryption/group-encryption';
 import { ChatList } from './ChatList';
 import { AdminSpaceInner } from './AdminSpaceInner';
+import { PublicGroupKeysGate } from './PublicGroupKeysGate';
 import { useAdminPopoverDismiss } from './useAdminPopoverDismiss';
 import Tiptap, { type MentionSuggestionItem } from './TipTap';
 import { SpellCheckContextMenu } from './SpellCheckContextMenu';
@@ -128,6 +129,9 @@ import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import MailOutlineIcon from '@mui/icons-material/MailOutline';
 import { ContextMenu } from '../ContextMenu';
+import { GroupAvatarAdminDialog } from '../Group/GroupAvatarAdminDialog';
+import { mayAdminSetGroupAvatar } from '../Group/groupAvatarName';
+import { useGroupAvatarName } from '../Group/useGroupAvatarNames';
 import { NotificationSettingsSubmenu } from '../NotificationSettingsSubmenu';
 import { MuteSubmenu } from '../MuteSubmenu';
 import {
@@ -186,6 +190,7 @@ import {
 } from './composerAttachmentParking';
 import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
 import { useChosenName } from '../../hooks/useAccountNames';
+import { useTimeoutWhileMounted } from '../../hooks/useTimeoutWhileMounted';
 import {
   clearChatDraft,
   groupChannelDraftKey,
@@ -1637,6 +1642,7 @@ export const ChatGroup = ({
     }[]
   >([]);
   const [reticulumGroupOwnerName, setReticulumGroupOwnerName] = useState('');
+  const [isGroupAvatarDialogOpen, setIsGroupAvatarDialogOpen] = useState(false);
   const [reticulumMemberDataGroupId, setReticulumMemberDataGroupId] = useState<
     number | null
   >(null);
@@ -1802,6 +1808,7 @@ export const ChatGroup = ({
   useEffect(() => {
     setReticulumCalendarOpen(false);
     setActiveReticulumCalendarTarget(null);
+    setIsGroupAvatarDialogOpen(false);
   }, [selectedGroup]);
   useEffect(() => {
     if (
@@ -3917,6 +3924,19 @@ export const ChatGroup = ({
   const reticulumMemberRolesReadyForSelectedGroup =
     reticulumMemberRolesReady &&
     reticulumMemberDataGroupId === Number(selectedGroup);
+  // The roles read for the open group hold its owner's address.
+  const reticulumGroupOwnerAddressForSelectedGroup =
+    reticulumMemberDataGroupId === Number(selectedGroup)
+      ? (Object.keys(reticulumPrivilegedMemberRolesByAddress).find(
+          (address) =>
+            reticulumPrivilegedMemberRolesByAddress[address] === 'owner'
+        ) ?? '')
+      : '';
+  const reticulumGroupAvatarName = useGroupAvatarName(
+    selectedGroup,
+    reticulumGroupOwnerAddressForSelectedGroup,
+    reticulumGroupOwnerName
+  );
 
   const reticulumMemberRolesByAddress = useMemo(() => {
     const roles: Record<string, 'owner' | 'admin'> = {
@@ -3929,6 +3949,16 @@ export const ChatGroup = ({
     }
     return roles;
   }, [groupMentionMembers, reticulumPrivilegedMemberRolesByAddress]);
+  // A group owned by the null account has no one to publish its picture, so
+  // its admins choose it (see groupAvatarName.ts).
+  const canChangeAdminGroupAvatar = Boolean(
+    reticulumMemberRolesReadyForSelectedGroup &&
+    myAddress &&
+    mayAdminSetGroupAvatar(
+      reticulumGroupOwnerAddressForSelectedGroup,
+      reticulumMemberRolesByAddress[myAddress]
+    )
+  );
 
   const mentionNameToAddress = useMemo(() => {
     const map = new Map<string, string>();
@@ -7609,6 +7639,10 @@ export const ChatGroup = ({
     []
   );
 
+  // The chat list hears of a sent message a moment later, only while this
+  // chat is still shown.
+  const setTimeoutWhileMounted = useTimeoutWhileMounted();
+
   // Reticulum: what a plain payload of `plainBytes` takes once sent (the
   // envelope when the composer's message would be sealed), and the largest
   // plain payload that still fits the limit once sent. A long text's parts
@@ -8295,7 +8329,7 @@ export const ChatGroup = ({
           );
         });
         if (!onEditMessage) {
-          setTimeout(() => {
+          setTimeoutWhileMounted(() => {
             executeEvent('sent-new-message-group', {});
           }, 150);
         }
@@ -11183,6 +11217,11 @@ export const ChatGroup = ({
                       }
                     : undefined
                 }
+                onChangeGroupAvatar={
+                  canChangeAdminGroupAvatar
+                    ? () => setIsGroupAvatarDialogOpen(true)
+                    : undefined
+                }
                 onCreateCategory={
                   isReticulumChannelAdmin
                     ? openCreateReticulumCategoryDialog
@@ -12131,7 +12170,7 @@ export const ChatGroup = ({
                   initialMessages={renderedMessages}
                   isPrivate={isPrivate}
                   members={members}
-                  reticulumGroupAvatarOwnerName={reticulumGroupOwnerName}
+                  reticulumGroupAvatarOwnerName={reticulumGroupAvatarName}
                   reticulumGroupDisplayName={selectedGroupName}
                   reticulumMentionUsers={reticulumMentionUsers}
                   reticulumChannelLinkAccess={reticulumChannelLinkAccess}
@@ -15393,13 +15432,19 @@ export const ChatGroup = ({
           }}
         >
           {isReticulumChannelAdmin ? (
-            <AdminSpaceInner
+            <PublicGroupKeysGate
               key={selectedGroup}
-              adminsWithNames={adminsWithNames}
               compact
-              isOwner={isGroupOwner}
-              selectedGroup={selectedGroup}
-            />
+              isPrivate={isPrivate}
+            >
+              <AdminSpaceInner
+                key={selectedGroup}
+                adminsWithNames={adminsWithNames}
+                compact
+                isOwner={isGroupOwner}
+                selectedGroup={selectedGroup}
+              />
+            </PublicGroupKeysGate>
           ) : (
             <Typography
               sx={{
@@ -15808,7 +15853,7 @@ export const ChatGroup = ({
         open={Boolean(reticulumDiscussionRootId)}
         preparingFile={isPreparingReticulumDiscussionFile}
         replyCount={activeReticulumDiscussionReplyCount}
-        reticulumGroupAvatarOwnerName={reticulumGroupOwnerName}
+        reticulumGroupAvatarOwnerName={reticulumGroupAvatarName}
         reticulumGroupDisplayName={selectedGroupName}
         reticulumMemberJoinedByAddress={reticulumMemberJoinedByAddress}
         reticulumMemberRolesByAddress={reticulumMemberRolesByAddress}
@@ -15831,6 +15876,19 @@ export const ChatGroup = ({
             balance={balance}
           />
         </Suspense>
+      )}
+
+      {isGroupAvatarDialogOpen && canChangeAdminGroupAvatar && (
+        <GroupAvatarAdminDialog
+          balance={balance}
+          currentAvatarName={reticulumGroupAvatarName}
+          groupId={Number(selectedGroup)}
+          groupName={selectedGroupName}
+          myAddress={myAddress}
+          myName={myName}
+          onClose={() => setIsGroupAvatarDialogOpen(false)}
+          open
+        />
       )}
 
       <CustomizedSnackbars

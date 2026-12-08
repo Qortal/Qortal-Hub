@@ -27,6 +27,7 @@ import {
   resetChosenNameMemory,
 } from '../../utils/chosenName';
 import { utf8ByteLength } from '../../utils/chat/splitLongMessage';
+import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { ChatGroup } from './ChatGroup';
 import { sentAsNameBytes } from './sentAsName';
 
@@ -954,4 +955,73 @@ describe('ChatGroup: the size line of a private on-chain group, sent as a long n
     chooseName(ME, LONG_NAME, 'Primary Name');
     await sizeLineSays(SPLIT_IN_TWO);
   }, 20000);
+});
+
+// A moment after a message goes out, the chat list hears of it (it scrolls
+// down): only while the chat is still shown. Nothing may come once the chat
+// has unmounted, such as at the end of a test.
+describe('ChatGroup: telling the chat list of a send', () => {
+  let heard = 0;
+  const hear = () => {
+    heard += 1;
+  };
+
+  beforeEach(() => {
+    heard = 0;
+    subscribeToEvent('sent-new-message-group', hear);
+  });
+
+  afterEach(() => {
+    unsubscribeFromEvent('sent-new-message-group', hear);
+  });
+
+  it('tells it a moment after a message goes out', async () => {
+    await showReady();
+    type(['a message']);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.published.length === 1);
+    await settle(300);
+
+    expect(heard).toBe(1);
+  }, 15000);
+
+  it('tells it nothing once the chat has closed', async () => {
+    await showReady();
+    type(['a message']);
+    await captured.tiptap.onEnter();
+    root?.unmount();
+    root = null;
+    await settle(300);
+
+    expect(heard).toBe(0);
+  }, 15000);
+
+  it('tells it nothing for a send that ends after the chat closed', async () => {
+    // A private on-chain group whose key is still loading: the send waits
+    // for it.
+    const key = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+    let keyLoaded!: (loaded: unknown) => void;
+    const keyLoad = new Promise((done) => {
+      keyLoaded = done;
+    });
+    captured.reticulumEnabled = false;
+    const store = getDefaultStore();
+    const balanceBefore = store.get(balanceAtom);
+    store.set(balanceAtom, 100);
+    try {
+      show({ getSecretKey: () => keyLoad, secretKey: key, isPrivate: true });
+      await settle(300);
+      type(['a message']);
+      const sending = captured.tiptap.onEnter();
+      root?.unmount();
+      root = null;
+      keyLoaded(key);
+      await sending;
+      await settle(300);
+
+      expect(heard).toBe(0);
+    } finally {
+      store.set(balanceAtom, balanceBefore);
+    }
+  }, 15000);
 });
