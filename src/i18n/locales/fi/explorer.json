@@ -1033,8 +1033,8 @@
     "paid_other": "Luetuissa maksuissa se maksoi {{shown}} tilille.",
     "read_all_one": "kaikki sen lähetetyt QORT-maksut ({{shown}})",
     "read_all_other": "kaikki sen {{shown}} lähetettyä QORT-maksua",
-    "read_ceiling_one": "sen ensimmäiset lähetetyt QORT-maksut ({{shown}}; se lähetti enemmän, Lohkoketjuselain lukee enintään 1000)",
-    "read_ceiling_other": "sen {{shown}} ensimmäistä lähetettyä QORT-maksua (se lähetti enemmän; Lohkoketjuselain lukee enintään 1000)",
+    "read_ceiling_one": "sen ensimmäiset lähetetyt QORT-maksut ({{shown}}; se lähetti enemmän, Lohkoketjuselain lukee enintään {{max}})",
+    "read_ceiling_other": "sen {{shown}} ensimmäistä lähetettyä QORT-maksua (se lähetti enemmän; Lohkoketjuselain lukee enintään {{max}})",
     "read_first_one": "sen ensimmäiset lähetetyt QORT-maksut ({{shown}}; se on voinut lähettää enemmän)",
     "read_first_other": "sen {{shown}} ensimmäistä lähetettyä QORT-maksua (se on voinut lähettää enemmän)",
     "read_later": "lue myöhemmät maksut",
@@ -1396,11 +1396,11 @@
     "stopped": "Pysäytetty, kun {{done}}/{{total}} oli tarkistettu.",
     "title": "tarkistukset näille tileille",
     "went": {
-      "about": "Kunkin tilin lähettämät QORT-maksut (enintään sen 1000 ensimmäistä), ryhmiteltynä vastaanottajan mukaan. Kaksi tiliä kerrallaan.",
+      "about": "Kunkin tilin lähettämät QORT-maksut (enintään sen {{max}} ensimmäistä), ryhmiteltynä vastaanottajan mukaan. Kaksi tiliä kerrallaan.",
       "ats_one": "Maksut {{shown}} AT-osoitteeseen (ohjelma lohkoketjussa) on jätetty pois.",
       "ats_other": "Maksut {{shown}} AT-osoitteeseen (ohjelmia lohkoketjussa) on jätetty pois.",
-      "beyond_one": "{{shown}} niistä lähetti enemmän kuin Lohkoketjuselain lukee (1000 kultakin): sen myöhempiä maksuja ei lasketa.",
-      "beyond_other": "{{shown}} niistä lähetti enemmän kuin Lohkoketjuselain lukee (1000 kultakin): niiden myöhempiä maksuja ei lasketa.",
+      "beyond_one": "{{shown}} niistä lähetti enemmän kuin Lohkoketjuselain lukee ({{max}} kultakin): sen myöhempiä maksuja ei lasketa.",
+      "beyond_other": "{{shown}} niistä lähetti enemmän kuin Lohkoketjuselain lukee ({{max}} kultakin): niiden myöhempiä maksuja ei lasketa.",
       "empty": "Tarkistetuilla ei ole lähetettyjä QORT-maksuja.",
       "title": "minne niiden QORT meni"
     }

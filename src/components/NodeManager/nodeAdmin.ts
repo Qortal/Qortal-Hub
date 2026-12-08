@@ -50,6 +50,17 @@ const sameNode = (a: string, b: string) => {
 };
 
 /**
+ * Whether `nodeBase` is the public node: an address that holds
+ * `ext-node.qortal.link`, with any scheme or port. Hub's own public-node
+ * check (`isRunningGateway`) and the node logo (`nodeStateFor`) decide it the
+ * same way. The window's sections, the follow controls and the key guard
+ * below all ask this one rule. It isn't an origin comparison:
+ * `http://ext-node.qortal.link` is the public node too.
+ */
+export const isPublicNode = (nodeBase: string): boolean =>
+  nodeBase.includes(EXT_NODE_QORTAL_LINK);
+
+/**
  * Runs an admin call on the node in use, with Hub's API key for it.
  *
  * The key goes only to that node: never to the public node, never when the
@@ -77,8 +88,7 @@ export const nodeAdminRequest = async (
     timeoutMs?: number;
   } = {}
 ): Promise<string> => {
-  if (nodeBase.includes(EXT_NODE_QORTAL_LINK))
-    throw new NodeAdminError('public');
+  if (isPublicNode(nodeBase)) throw new NodeAdminError('public');
   const stored = (await getApiKeyFromStorage()) as unknown as {
     apikey?: unknown;
     url?: unknown;

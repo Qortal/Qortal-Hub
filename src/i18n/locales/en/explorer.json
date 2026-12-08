@@ -1033,8 +1033,8 @@
     "paid_other": "In the payments read, it paid {{shown}} accounts.",
     "read_all_one": "all {{shown}} of its QORT payments sent",
     "read_all_other": "all {{shown}} of its QORT payments sent",
-    "read_ceiling_one": "its first {{shown}} QORT payments sent (it sent more; the Explorer reads up to 1,000)",
-    "read_ceiling_other": "its first {{shown}} QORT payments sent (it sent more; the Explorer reads up to 1,000)",
+    "read_ceiling_one": "its first {{shown}} QORT payments sent (it sent more; the Explorer reads up to {{max}})",
+    "read_ceiling_other": "its first {{shown}} QORT payments sent (it sent more; the Explorer reads up to {{max}})",
     "read_first_one": "its first {{shown}} QORT payments sent (it may have sent more)",
     "read_first_other": "its first {{shown}} QORT payments sent (it may have sent more)",
     "read_later": "read later payments",
@@ -1396,11 +1396,11 @@
     "stopped": "Stopped after {{done}} of {{total}}.",
     "title": "checks across these accounts",
     "went": {
-      "about": "Each account's QORT payments sent (its first 1,000 at most), grouped by who received them. Two accounts at a time.",
+      "about": "Each account's QORT payments sent (its first {{max}} at most), grouped by who received them. Two accounts at a time.",
       "ats_one": "Payments to {{shown}} AT address (a program on the chain) are left out.",
       "ats_other": "Payments to {{shown}} AT addresses (programs on the chain) are left out.",
-      "beyond_one": "{{shown}} of them sent more than the Explorer reads (1,000 each): its later payments aren't counted.",
-      "beyond_other": "{{shown}} of them sent more than the Explorer reads (1,000 each): their later payments aren't counted.",
+      "beyond_one": "{{shown}} of them sent more than the Explorer reads ({{max}} each): its later payments aren't counted.",
+      "beyond_other": "{{shown}} of them sent more than the Explorer reads ({{max}} each): their later payments aren't counted.",
       "empty": "No QORT payments sent among those checked.",
       "title": "where their QORT went"
     }

@@ -1033,8 +1033,8 @@
     "paid_other": "在已读取的付款中，它向 {{shown}} 个账户付过款。",
     "read_all_one": "其全部 {{shown}} 笔已发送的 QORT 付款",
     "read_all_other": "其全部 {{shown}} 笔已发送的 QORT 付款",
-    "read_ceiling_one": "其最早的 {{shown}} 笔已发送的 QORT 付款（它发送了更多；区块浏览器最多读取 1000 笔）",
-    "read_ceiling_other": "其最早的 {{shown}} 笔已发送的 QORT 付款（它发送了更多；区块浏览器最多读取 1000 笔）",
+    "read_ceiling_one": "其最早的 {{shown}} 笔已发送的 QORT 付款（它发送了更多；区块浏览器最多读取 {{max}} 笔）",
+    "read_ceiling_other": "其最早的 {{shown}} 笔已发送的 QORT 付款（它发送了更多；区块浏览器最多读取 {{max}} 笔）",
     "read_first_one": "其最早的 {{shown}} 笔已发送的 QORT 付款（可能还发送了更多）",
     "read_first_other": "其最早的 {{shown}} 笔已发送的 QORT 付款（可能还发送了更多）",
     "read_later": "读取较晚的付款",
@@ -1396,11 +1396,11 @@
     "stopped": "已在检查 {{done}}/{{total}} 后停止。",
     "title": "针对这些账户的检查",
     "went": {
-      "about": "每个账户已发送的 QORT 付款（最多读取最早的 1000 笔），按收款人分组。每次两个账户。",
+      "about": "每个账户已发送的 QORT 付款（最多读取最早的 {{max}} 笔），按收款人分组。每次两个账户。",
       "ats_one": "向 {{shown}} 个 AT 地址（链上的程序）的付款未计入。",
       "ats_other": "向 {{shown}} 个 AT 地址（链上的程序）的付款未计入。",
-      "beyond_one": "其中 {{shown}} 个账户发送的付款超过区块浏览器读取的数量（每个 1000 笔）：其较晚的付款未计入。",
-      "beyond_other": "其中 {{shown}} 个账户发送的付款超过区块浏览器读取的数量（每个 1000 笔）：其较晚的付款未计入。",
+      "beyond_one": "其中 {{shown}} 个账户发送的付款超过区块浏览器读取的数量（每个 {{max}} 笔）：其较晚的付款未计入。",
+      "beyond_other": "其中 {{shown}} 个账户发送的付款超过区块浏览器读取的数量（每个 {{max}} 笔）：其较晚的付款未计入。",
       "empty": "在已检查的账户中没有已发送的 QORT 付款。",
       "title": "它们的 QORT 去了哪里"
     }

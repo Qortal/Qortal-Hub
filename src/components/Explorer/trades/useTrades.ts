@@ -24,7 +24,10 @@
  * stays while a Refresh reads again, and a read again that failed says so.
  */
 import { useMemo } from 'react';
-import { assetTradesRead } from '../../../lib/explorer/assetTrades';
+import {
+  assetTradesRead,
+  tradesWithItself,
+} from '../../../lib/explorer/assetTrades';
 import {
   offerOutcomes,
   soldAts,
@@ -210,7 +213,8 @@ export function useTrades(account: AccountInfo) {
     };
   }, [keyed, offers, payouts, portalPart]);
 
-  // A trade between two of its own orders isn't a trade with anyone: left out.
+  // A trade between two of its own orders isn't a trade with anyone: left
+  // out. It was read under each of the two orders: counted once.
   const assets = useMemo(() => {
     if (!assetRead.data) return { ...assetRead, selfTrades: 0 };
     const trades = assetRead.data.trades.filter(
@@ -219,7 +223,7 @@ export function useTrades(account: AccountInfo) {
     return {
       ...assetRead,
       data: { ...assetRead.data, trades },
-      selfTrades: assetRead.data.trades.length - trades.length,
+      selfTrades: tradesWithItself(assetRead.data.trades, address),
     };
   }, [assetRead, address]);
 

@@ -953,6 +953,29 @@ describe('checks across a set: what they claim', () => {
     );
     expect(plain(went)).not.toMatch(/couldn't be read/);
   });
+
+  it('“Where their QORT went” says how many payments of each account it reads, as Funded does', async () => {
+    chain.routes.push(viewerRoute(LEVEL_FIVE, READER));
+    world();
+    // Publisher sent 1,001 more payments: more than the check reads of it.
+    for (let i = 0; i < 1001; i++)
+      chain.pay(PUBLISHER, SHOP, 1_600_000 + i, '1');
+    renderWindow();
+    const { went } = await openSponsorsChecks();
+    expect(plain(went)).toMatch(
+      "Each account's QORT payments sent (its first 1,000 at most), grouped by who received them."
+    );
+    fireEvent.click(
+      within(went).getByRole('button', { name: /^check 3 accounts$/i })
+    );
+    await waitFor(
+      () =>
+        expect(plain(went)).toMatch(
+          "1 of them sent more than the Explorer reads (1,000 each): its later payments aren't counted."
+        ),
+      { timeout: 8000 }
+    );
+  });
 });
 
 describe('for anyone the rule leaves out', () => {

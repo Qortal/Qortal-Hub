@@ -4,11 +4,7 @@ vi.mock('../../App', () => ({
   getBaseApiReact: () => 'http://node.test',
 }));
 
-import {
-  fullExplorerAccess,
-  fullExplorerByRole,
-  readFullExplorer,
-} from './access';
+import { fullExplorerByRole, readFullExplorer } from './access';
 import { createExplorerCache } from './cache';
 
 // The level 5+ rule (Minter Admins, MINTER members at level 5 or above,
@@ -73,7 +69,7 @@ const devAdminReads = () =>
   paths.filter((path) => path.startsWith('/groups/members/1?'));
 
 describe('the rule', () => {
-  it('Minter Admins, MINTER members at level 5 or above, and Dev Admins', () => {
+  it('by role: Minter Admins, and MINTER members at level 5 or above', () => {
     expect(
       fullExplorerByRole({ isAdmin: true, isMember: true, level: 1 })
     ).toBe(true);
@@ -86,12 +82,6 @@ describe('the rule', () => {
     // Level 5 outside MINTER (a former member keeps its level) isn't enough.
     expect(
       fullExplorerByRole({ isAdmin: false, isMember: false, level: 7 })
-    ).toBe(false);
-    expect(
-      fullExplorerAccess({ isAdmin: false, isMember: false, level: 0 }, true)
-    ).toBe(true);
-    expect(
-      fullExplorerAccess({ isAdmin: false, isMember: false, level: 0 }, false)
     ).toBe(false);
   });
 });
