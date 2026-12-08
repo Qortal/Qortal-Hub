@@ -185,6 +185,7 @@ import {
 } from './composerAttachmentParking';
 import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
 import { useChosenName } from '../../hooks/useAccountNames';
+import { useTimeoutWhileMounted } from '../../hooks/useTimeoutWhileMounted';
 import {
   clearChatDraft,
   groupChannelDraftKey,
@@ -6558,6 +6559,10 @@ export const ChatGroup = ({
     []
   );
 
+  // The chat list hears of a sent message a moment later, only while this
+  // chat is still shown.
+  const setTimeoutWhileMounted = useTimeoutWhileMounted();
+
   const sendMessage = async () => {
     try {
       // The text stays in the composer; Send shows as unavailable.
@@ -7207,7 +7212,7 @@ export const ChatGroup = ({
           );
         });
         if (!onEditMessage) {
-          setTimeout(() => {
+          setTimeoutWhileMounted(() => {
             executeEvent('sent-new-message-group', {});
           }, 150);
         }
