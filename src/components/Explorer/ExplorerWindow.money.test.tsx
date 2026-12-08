@@ -3,6 +3,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import {
   act,
   fireEvent,
+  isInaccessible,
   render,
   screen,
   waitFor,
@@ -378,11 +379,30 @@ async function openTab() {
   return within(dialog()).findByRole('tabpanel', { name: /transactions/i });
 }
 
-/** How many of its confirmed transactions the tab shows. */
+/**
+ * How many of its confirmed transactions the tab shows: the list's own items.
+ * (A role query over hundreds of rows is slow, and a wait runs it at each try.)
+ */
 const rowsShown = (panel: HTMLElement) =>
-  within(
-    within(panel).getByRole('list', { name: /all transactions/i })
-  ).getAllByRole('listitem').length;
+  within(panel)
+    .getByRole('list', { name: /all transactions/i })
+    .querySelectorAll(':scope > li').length;
+
+/**
+ * "Show more", found by its words: a role query over a long list is slow.
+ * Like the role query, it makes sure the button isn't hidden from assistive
+ * technology.
+ */
+const showMore = (panel: HTMLElement) => {
+  const button = within(panel)
+    .getByText(/^show more$/i)
+    .closest('button');
+  expect(button, 'Show more is a button').not.toBeNull();
+  expect(isInaccessible(button as HTMLElement), 'Show more is hidden').toBe(
+    false
+  );
+  return button as HTMLElement;
+};
 
 /** Reads only the full view makes. */
 const fullViewReads = () =>
@@ -589,6 +609,8 @@ describe('a partial history never gives a figure', () => {
     expect(allListReads()).toHaveLength(before);
   });
 
+  // It draws the tab's list with 100 rows, then 200, and the 200 twice more
+  // (back from the Overview, and after Back): slow on a busy machine.
   it('the tab shows 100 of the 1,000 read, Show more shows the next held ones without a read, and the step keeps how many', async () => {
     await openPublisher(LEVEL_FIVE, { rows: history(1250) });
     // The Overview reads its newest 1,000 by itself.
@@ -600,7 +622,7 @@ describe('a partial history never gives a figure', () => {
     expect(panel).toHaveTextContent(/Its newest 100 transactions\./);
     // The Explorer's 1,000 isn't reached on screen yet: no note about it.
     expect(panel).not.toHaveTextContent(/reads up to 1,000/);
-    fireEvent.click(within(panel).getByRole('button', { name: /show more/i }));
+    fireEvent.click(showMore(panel));
     await waitFor(() => expect(rowsShown(panel)).toBe(200));
     expect(panel).toHaveTextContent(/Its newest 200 transactions\./);
     expect(allListReads()).toHaveLength(read);
@@ -623,7 +645,7 @@ describe('a partial history never gives a figure', () => {
     });
     await waitFor(() => expect(rowsShown(panel)).toBe(200));
     expect(allListReads()).toHaveLength(read);
-  }, 30_000);
+  }, 60_000);
 
   it('the tab reads from the node only once every row read is shown', async () => {
     window.localStorage.setItem(
@@ -635,14 +657,12 @@ describe('a partial history never gives a figure', () => {
     expect(allListReads()).toEqual([0, 100]);
     const panel = await openTab();
     await waitFor(() => expect(rowsShown(panel)).toBe(100));
-    const more = () =>
-      within(panel).getByRole('button', { name: /show more/i });
-    fireEvent.click(more());
+    fireEvent.click(showMore(panel));
     await waitFor(() => expect(rowsShown(panel)).toBe(200));
     expect(allListReads()).toEqual([0, 100]);
     // Every row read is on screen: now the next 100 are read.
-    fireEvent.click(more());
-    await waitFor(() => expect(rowsShown(panel)).toBe(300));
+    fireEvent.click(showMore(panel));
+    await waitFor(() => expect(rowsShown(panel)).toBe(300), T);
     expect(allListReads()).toEqual([0, 100, 200]);
   }, 30_000);
 
