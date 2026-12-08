@@ -496,6 +496,9 @@ async function main() {
     if (cross) {
       flags.push(
         '-DCMAKE_SYSTEM_NAME=Windows',
+        // CMake leaves it empty when cross-building, and then SVT-AV1's
+        // bundled cpuinfo builds none of its x86 code: ffmpeg can't link.
+        '-DCMAKE_SYSTEM_PROCESSOR=x86_64',
         `-DCMAKE_C_COMPILER=${cross}gcc`,
         `-DCMAKE_CXX_COMPILER=${cross}g++`,
         `-DCMAKE_RC_COMPILER=${cross}windres`
