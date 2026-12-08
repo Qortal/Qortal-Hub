@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   adminSearchNames,
-  isAdminKeyFile,
   isNoAdminNames,
   keepAdminKeyFiles,
   noAdminNames,
@@ -46,22 +45,5 @@ describe('admin key file rules', () => {
       { name: 'Admin', identifier, created: 10, updated: 40 },
       { name: 'Other', identifier, created: 30 },
     ]);
-  });
-
-  it('trusts a stored key file only under one of the admin names it was searched with', () => {
-    const identifier = 'symmetric-qchat-group-1';
-    expect(isAdminKeyFile({ name: 'Admin', identifier }, ['Admin'])).toBe(true);
-    expect(isAdminKeyFile({ name: 'Admin2', identifier }, ['Admin'])).toBe(
-      false
-    );
-    expect(isAdminKeyFile({ name: 'admin', identifier }, ['Admin'])).toBe(
-      false
-    );
-    expect(isAdminKeyFile({ name: '', identifier }, ['', 'Admin'])).toBe(false);
-    expect(isAdminKeyFile({ identifier }, ['Admin'])).toBe(false);
-    expect(isAdminKeyFile({ name: 'Admin', identifier }, undefined)).toBe(
-      false
-    );
-    expect(isAdminKeyFile(undefined, ['Admin'])).toBe(false);
   });
 });

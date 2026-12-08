@@ -20,6 +20,7 @@ import FolderRoundedIcon from '@mui/icons-material/FolderRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import UploadRoundedIcon from '@mui/icons-material/UploadRounded';
 import { useTranslation } from 'react-i18next';
 import { executeEvent } from '../utils/events';
 import { txListAtom, notificationSettingsCacheAtom } from '../atoms/global';
@@ -131,6 +132,7 @@ export const ContextMenu = ({
   onCreateChannel = undefined,
   onOpenHiddenUsers = undefined,
   onOpenUpdateGroup = undefined,
+  onChangeGroupAvatar = undefined,
   showGroupInfo = true,
   showStandardActions = true,
 }) => {
@@ -410,6 +412,19 @@ export const ContextMenu = ({
               <EditRoundedIcon sx={itemIconSx} />
               <Typography component="span" sx={itemTextSx}>
                 {t('group:context_menu.update_group')}
+              </Typography>
+            </Item>
+          )}
+          {reticulumGroup && onChangeGroupAvatar && (
+            <Item
+              onClick={() => {
+                contextMenu.hideAll();
+                onChangeGroupAvatar();
+              }}
+            >
+              <UploadRoundedIcon sx={itemIconSx} />
+              <Typography component="span" sx={itemTextSx}>
+                {t('group:context_menu.change_group_avatar')}
               </Typography>
             </Item>
           )}

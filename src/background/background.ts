@@ -101,7 +101,6 @@ import {
   getCustomNodesFromStorageCase,
   getDataPublishesCase,
   getEnteredQmailTimestampCase,
-  getGroupDataSingleCase,
   getGroupNotificationTimestampCase,
   getRewardSharePrivateKeyCase,
   signPresenceMessageCase,
@@ -2669,19 +2668,6 @@ async function getGroupData() {
   }
 }
 
-export async function getGroupDataSingle(groupId) {
-  const wallet = await getSaveWallet();
-  const address = wallet.address0;
-  const key = `group-data-${address}`;
-  const res = await getData<any>(key).catch(() => null);
-  if (res) {
-    const parsedData = res;
-    return parsedData[groupId] || null;
-  } else {
-    return null;
-  }
-}
-
 export async function setGroupData({
   groupId,
   secretKeyData,
@@ -2928,9 +2914,6 @@ function setupMessageListener() {
         break;
       case 'setGroupData':
         setGroupDataCase(request, event);
-        break;
-      case 'getGroupDataSingle':
-        getGroupDataSingleCase(request, event);
         break;
       case 'getTimestampEnterChat':
         getTimestampEnterChatCase(request, event);

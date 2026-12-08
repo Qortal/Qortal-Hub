@@ -16,8 +16,10 @@
  * Hub's own state says what it sent and where the account is now.
  *
  * A card's picture, under its owner's name as the node sends it with the
- * group, is read only once the card nears the screen; until the picture is
- * in, and for good when there is none, it shows the group's initial.
+ * group (for a group owned by Core's null account, the name of the newest
+ * picture a current admin published, as Hub's group list shows it), is read
+ * only once the card nears the screen; until the picture is in, and for good
+ * when there is none, it shows the group's initial.
  */
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -41,7 +43,6 @@ import { getBaseApiReact } from '../../../App';
 import { memberGroupsAtom, txListAtom } from '../../../atoms/global';
 import { formatCount } from '../../../lib/explorer/format';
 import {
-  groupAvatarPath,
   groupIdsOf,
   groupInitial,
   joinOfferFor,
@@ -61,6 +62,9 @@ import {
   sortGroups,
   type GroupSort,
 } from '../../../lib/explorer/rules';
+import { useGroupAvatarPicture } from '../../Group/groupAvatarPicture';
+import { groupAvatarPath } from '../../Group/groupAvatarName';
+import { useGroupAvatarName } from '../../Group/useGroupAvatarNames';
 import { executeEvent } from '../../../utils/events';
 import {
   useExplorer,
@@ -148,13 +152,20 @@ function AvatarCircle({
 
 /**
  * A group's avatar: the THUMBNAIL its owner published for it, under the
- * owner's name as the node sends it with the group (none for an owner
- * without a name), loaded once the card is near.
+ * owner's name as the node sends it with the group; for a group owned by
+ * Core's null account, the one a current admin published (none for any
+ * other owner without a name). Read and loaded once the card is near.
  */
 function GroupAvatar({ group, near }: { group: GroupOf; near: boolean }) {
-  const name = group.ownerName ?? null;
+  const name = useGroupAvatarName(
+    near ? group.groupId : null,
+    group.owner,
+    group.ownerName ?? null
+  );
   const path = near && name ? groupAvatarPath(name, group.groupId) : null;
-  const src = path ? `${getBaseApiReact()}${path}` : null;
+  // Tried again while Core still builds it (groupAvatarPicture.ts).
+  const src =
+    useGroupAvatarPicture(path ? `${getBaseApiReact()}${path}` : null) ?? null;
   // Another picture starts again from the initial.
   return (
     <AvatarCircle
