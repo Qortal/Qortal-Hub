@@ -161,12 +161,13 @@ export default {
     });
 
     // ---------------------------------------------------------------------
-    // Defect B: welcome-unread ids are subtracted without a bound.
+    // Defect B: welcome posts were taken off the unread figures.
     //
-    // `unreadWelcomeEventIdsAtom` accumulates every welcome post seen during the
-    // startup history replay and is never reconciled when those posts are read.
-    // `groupHasUnreadConsideringMute` then subtracts that accumulated figure from
-    // real unread, so a group with genuine unread messages reports no unread.
+    // Hub kept a set of unread welcome posts per group and took it off the
+    // group's unread figures when welcome posts were set not to notify. The set
+    // grew past the truth, so a group with genuine unread messages reported no
+    // unread. The dot and the count now take no welcome count: a welcome post
+    // is an unread message like any other, and the setting takes nothing off.
     // ---------------------------------------------------------------------
     const settings = await importRenderer(
       'src/utils/qChatNotificationSettings.ts'
@@ -188,28 +189,18 @@ export default {
       ],
     };
     const groupStore = { channels: {}, notifyOnWelcomePosts: false };
-    const fallback = {
-      pushLevel: 'mentions',
-      suppressEveryoneHere: false,
-      notifyOnReplies: true,
-      notifyOnReactions: true,
-      notifyOnWelcomePosts: false,
-    };
 
     await ctx.check(
-      'accumulated welcome ids cannot hide a group with real unread',
+      'welcome posts set not to notify leave a group with unread its dot',
       () => {
-        // Nine stale welcome ids against three real unread messages.
         const hasUnread = settings.groupHasUnreadConsideringMute(
           groupStore,
-          summary,
-          9,
-          fallback
+          summary
         );
         if (hasUnread !== true) {
           throw new Error(
-            'groupHasUnreadConsideringMute returned false while 3 non-welcome ' +
-              'messages are unread — the welcome subtraction is unbounded'
+            'groupHasUnreadConsideringMute returned false while 3 messages ' +
+              'are unread'
           );
         }
         return 'true';
@@ -217,85 +208,14 @@ export default {
     );
 
     await ctx.check(
-      'the filtered count is not erased by accumulated welcome ids',
+      'welcome posts set not to notify take nothing off the count',
       () => {
         const count = settings.getGroupUnreadCountConsideringMute(
           groupStore,
-          summary,
-          9,
-          fallback
+          summary
         );
-        if (!(count > 0)) {
-          throw new Error(
-            `getGroupUnreadCountConsideringMute returned ${count} for a group ` +
-              `with 3 unread messages and 9 stale welcome ids`
-          );
-        }
-        return `count=${count}`;
-      }
-    );
-
-    // A welcome set EQUAL to the unread total is ambiguous: it cannot be told
-    // apart from a set that has absorbed already-read welcome posts, which is
-    // the shape that was cancelling real unread messages and hiding the dot.
-    //
-    // This pins the deliberate consequence of resolving that ambiguity toward
-    // showing the badge: a group whose only unread posts are welcome posts now
-    // DOES show a dot when notifyOnWelcomePosts is off. That is the accepted
-    // cost — a visible, self-correcting dot beats a hidden real message.
-    await ctx.check(
-      'an ambiguous welcome set no longer suppresses the dot',
-      () => {
-        const welcomeOnly = {
-          unreadCount: 2,
-          replyCount: 0,
-          mentionCount: 0,
-          hasUnreadMention: false,
-          channels: [
-            {
-              channelId: CHANNEL,
-              unreadCount: 2,
-              replyCount: 0,
-              mentionCount: 0,
-              hasUnreadMention: false,
-            },
-          ],
-        };
-        const hasUnread = settings.groupHasUnreadConsideringMute(
-          groupStore,
-          welcomeOnly,
-          2,
-          fallback
-        );
-        if (hasUnread !== true) {
-          throw new Error(
-            'an ambiguous (equal-count) welcome set must not be subtracted; ' +
-              'subtracting it can cancel a real message'
-          );
-        }
-        return 'true';
-      }
-    );
-
-    // The setting must still do something, which is the part that matters:
-    // when the set is unambiguously smaller than the unread total, at least one
-    // real message remains and the subtraction still applies to the count.
-    await ctx.check(
-      'an unambiguous welcome set is still subtracted from the count',
-      () => {
-        const count = settings.getGroupUnreadCountConsideringMute(
-          groupStore,
-          {
-            unreadCount: 3,
-            replyCount: 0,
-            mentionCount: 0,
-            channels: [{ channelId: CHANNEL, unreadCount: 3, mentionCount: 0 }],
-          },
-          1,
-          fallback
-        );
-        if (count !== 2) throw new Error(`count=${count}, expected 2`);
-        return 'count=2';
+        if (count !== 3) throw new Error(`count=${count}, expected 3`);
+        return 'count=3';
       }
     );
 
@@ -321,20 +241,10 @@ export default {
         channels: { [CHANNEL]: { mutedUntil: Date.now() - 60_000 } },
       };
       const summary = { unreadCount: 4, mentionCount: 0 };
-      if (
-        settings.groupHasUnreadConsideringMute(repo, summary, 0, fallback) !==
-        true
-      ) {
+      if (settings.groupHasUnreadConsideringMute(repo, summary) !== true) {
         throw new Error('an expired mute must not count as muted');
       }
-      if (
-        settings.getGroupUnreadCountConsideringMute(
-          repo,
-          summary,
-          0,
-          fallback
-        ) !== 4
-      ) {
+      if (settings.getGroupUnreadCountConsideringMute(repo, summary) !== 4) {
         throw new Error('expired mute changed the count');
       }
       return 'unreadCount=4';
@@ -345,10 +255,7 @@ export default {
       () => {
         const repo = { channels: { [CHANNEL]: { mutedUntil: 0 } } };
         const summary = { unreadCount: 4, mentionCount: 0 };
-        if (
-          settings.groupHasUnreadConsideringMute(repo, summary, 0, fallback) !==
-          true
-        ) {
+        if (settings.groupHasUnreadConsideringMute(repo, summary) !== true) {
           throw new Error('mutedUntil: 0 means unmuted, not muted');
         }
         return 'true';
@@ -363,10 +270,7 @@ export default {
         },
       };
       const summary = { unreadCount: 4, mentionCount: 0 };
-      if (
-        settings.groupHasUnreadConsideringMute(repo, summary, 0, fallback) !==
-        false
-      ) {
+      if (settings.groupHasUnreadConsideringMute(repo, summary) !== false) {
         throw new Error('every entry actively muted means the group is muted');
       }
       return 'false';

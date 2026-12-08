@@ -62,18 +62,30 @@
     "approval_single": "1人",
     "approval_threshold_description": "グループの決定を承認するために必要な管理者の割合です。",
     "approval_threshold_label": "承認しきい値",
+    "avatar_hint": "任意。チェーンがグループを承認するとすぐに、あなたの名前で公開されます。",
+    "avatar_label": "グループアバター",
+    "avatar_publish_failed": "グループ {{group_name}} の準備ができましたが、アバターを公開できませんでした（{{error}}）。チャンネル一覧の上部にあるグループ名をクリックし、「{{menu_item}}」から設定できます。",
+    "avatar_publish_failed_no_update_group": "グループ {{group_name}} の準備ができましたが、アバターを公開できませんでした（{{error}}）。",
     "button_update": "Update Group",
+    "confirm_with_avatar": "グループ {{group_name}} を作成し、アバターを公開しますか？グループは {{group_fee}} QORT、アバターは {{avatar_fee}} QORT かかります。アバターはチェーンがグループを承認するとすぐに自動で公開されます。",
+    "created_pending": "{{group_name}} を作成中です。すでにグループ一覧に表示されており、チェーンが承認すると使えるようになります（通常1〜2分以内）。",
     "creating": "作成中...",
     "description_create": "名前を選び、グループを説明して始めましょう。",
     "description_invites": "受け取った招待を確認しましょう。",
     "description_placeholder": "このグループはどのようなグループですか？",
     "description_too_long": "説明は{{max}}文字以内にしてください",
     "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "グループ {{group_name}} は作成されていない可能性があります：ネットワークがトランザクションを破棄しました。実際に作成されていれば、リストに表示されます。",
+    "failed_tooltip": "{{group_name}} は作成されませんでした：ネットワークがトランザクションを破棄しました。",
     "max_delay_label": "承認の最大待ち時間",
     "min_delay_label": "承認の最小待ち時間",
     "modes_aria": "グループ管理モード",
     "name_hint": "分かりやすく覚えやすい名前を使いましょう。",
     "name_placeholder": "例: Qortal開発者",
+    "pending_status": "作成中… チェーンの承認待ち",
+    "pending_tooltip": "{{group_name}}：作成中… チェーンが承認すると使えるようになります（通常1〜2分以内）。",
+    "ready_message": "グループ {{group_name}} の準備ができました。",
+    "remove_failed": "一覧から削除",
     "updating": "Updating..."
   },
   "admin_space": {
@@ -779,6 +791,9 @@
     "offline": "オフライン",
     "park": "パーク"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
   "message": {
     "error": {
       "access_name": "名前にアクセスできないため、メッセージを送信できません",
@@ -849,7 +864,6 @@
     },
     "success": {
       "group_ban": "メンバーをグループから禁止しました。反映には数分かかる場合があります",
-      "group_creation": "グループを作成しました。反映には数分かかる場合があります",
       "group_creation_label": "グループ {{group_name}} を作成：成功！",
       "group_creation_name": "グループ {{group_name}} を作成：確認待ち",
       "group_invite": "{{invitee}} を招待しました。反映には数分かかる場合があります",
@@ -906,6 +920,10 @@
     "open_failed": "オペレーティングシステムがこのファイルを開けませんでした。",
     "open_file": "ファイルを開く",
     "quick_reactions": "クイックリアクション",
+    "reactors": {
+      "more": "ほか {{number}} 人",
+      "you": "あなた"
+    },
     "replied_to_deleted": "削除されたメッセージに返信しました",
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",
@@ -1121,7 +1139,7 @@
   "thread_posts": "新しいスレッド投稿",
   "whats_new": {
     "close": "新着情報を閉じる",
-    "closing_note": "これは新しいQ-Chatの始まりです。さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
+    "closing_note": "さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
     "comparison": {
       "aria_label": "旧Q-ChatとReticulum Q-Chatの比較",
       "body": "旧Q-ChatはQortal内で分散型のソーシャルコミュニケーションを確立しました。Reticulum版はその成果の上に、より速く対話的な日常の会話のために設計されたネットワークとインターフェースを築いています。",
@@ -1130,17 +1148,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "コミュニティの発見",
-        "legacy": "メンバー数と確立されたグループ情報",
-        "reticulum": "検索、実用的なフィルター、プレビュー、Group Score"
+        "legacy": "名前での検索、メンバー数、グループの詳細",
+        "reticulum": "名前と説明での検索、オープン/プライベートのフィルター、並べ替え、Group Score"
       },
       "live": {
         "area": "リアルタイムのやり取り",
-        "legacy": "永続的なテキストチャットが中心",
-        "reticulum": "テキスト、メンション、ダイレクトチャット、通話、近接ボイス"
+        "legacy": "返信、リアクション、画像に対応したテキストチャット",
+        "reticulum": "テキスト、@hereと@everyoneのメンション、通話、QortalLandの近接ボイス"
       },
       "organization": {
         "area": "構成",
-        "legacy": "1つの会話を中心とすることが多いグループ",
+        "legacy": "グループごとに1つのチャットと、お知らせ、フォーラムのスレッド",
         "reticulum": "同じグループ内のチャンネルとカテゴリー"
       },
       "title": "旧Q-ChatからReticulum Q-Chatへ",
@@ -1150,18 +1168,9 @@
         "reticulum": "高速でリアルタイムなReticulumの会話"
       }
     },
-    "gallery": {
-      "legacy_caption": "旧Q-Chat（2022年）",
-      "legacy_heart_aria": "旧Q-Chatを称えて",
-      "legacy_placeholder_aria": "旧Q-Chat画像のプレースホルダー",
-      "legacy_placeholder_text": "旧インターフェースの画像は近日公開",
-      "reticulum_alt": "2026年のReticulum Q-Chatのインターフェース",
-      "reticulum_caption": "Reticulum Q-Chat（2026年）",
-      "reticulum_star_aria": "Reticulum Q-Chatを称えて"
-    },
     "highlights": {
       "calls": {
-        "description": "Q-Chatを離れずに1対1通話やグループ通話を始められます。グループ通話は最大7人まで対応し、必要に応じて広げられるコンパクトな表示で始まります。",
+        "description": "Q-Chatを離れずに1対1通話やグループ通話を始められます。グループ通話には最大15人まで参加でき、必要に応じて広げられるコンパクトな表示で始まります。",
         "title": "邪魔にならない通話"
       },
       "channels": {
@@ -1169,25 +1178,25 @@
         "title": "1つのコミュニティに、たくさんの会話"
       },
       "discovery": {
-        "description": "新しいGroup Scoreは、保有量、活動、履歴、コミュニティの規模を0〜100の分かりやすいスコアにまとめ、活発な公開グループがグループ検索や招待で目立つようにします。",
+        "description": "Group Scoreは、メンバーのQORT保有量、活動、履歴、コミュニティの規模を0〜100のスコアにまとめたものです。グループのメンバーがどれだけQORTを保有しているか、どのグループが活発で歴史があり規模が大きいかがひと目で分かります。「グループを探す」、チャット内のグループ招待リンク、「グループについて」に表示されます。",
         "title": "背景の分かるコミュニティ探し"
       },
       "expiry": {
-        "description": "メッセージを残す期間を24時間から1週間まで選ぶか、有効期限なしで保持できます。返信、メンション、添付、編集、より充実したメッセージ機能で毎日のチャットが快適になります。",
+        "description": "メッセージを残す期間を1日から1か月まで選ぶか、有効期限なしで保持できます。返信、メンション、添付、編集、より充実したメッセージ機能で毎日のチャットが快適になります。",
         "title": "自分の条件で扱えるメッセージ"
       },
       "network": {
-        "description": "Q-ChatはリアルタイムのやりとりにReticulumを使いながら、Qortalのアイデンティティとグループメンバーシップを中心に据えています。メッセージは即時で信頼でき、Hubの中に自然に馴染みます。",
+        "description": "Q-ChatはリアルタイムのやりとりにReticulumを使いながら、Qortalのアイデンティティとグループメンバーシップを中心に据えています。メッセージは署名され、まず自分の端末に保存されます。見逃した分は、再接続したときにオンラインの他のメンバーから届きます。",
         "title": "より速いチャットネットワーク"
       },
       "qortalland": {
-        "description": "新しい共有ソーシャル空間に入り、他のメンバーと出会い、ムードや近接ボイスを使い、チェス、チェッカー、Qonnect Fourで勝負を挑めます。すべてコミュニティの中から行えます。",
-        "title": "QortalLandのご紹介"
+        "description": "共有ソーシャル空間に入り、他のメンバーと出会い、ムードや近接ボイスを使い、チェス、チェッカー、Qonnect Fourで勝負を挑めます。すべてコミュニティの中から行えます。",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "ハイライト",
-    "intro_body": "このリリースはQortalのコミュニティとしてのアイデンティティとReticulumの速さを組み合わせています。Q-Chatの大きな進化であり、使うのが速く、整理しやすく、より豊かな時間の過ごし方のために作られています。",
-    "intro_title": "Qortalでの会話の新しい基盤",
+    "intro_body": "Q-ChatはQortalのコミュニティとしてのアイデンティティと、Reticulumのピアツーピアネットワークを組み合わせています。メッセージはHubからHubへ届き、1件ごとにプルーフ・オブ・ワークやブロックチェーンのトランザクションを必要としません。使うのが速く、整理しやすく、仲間と一緒に過ごす、より豊かな時間のために作られています。",
+    "intro_title": "Qortalでの会話の基盤",
     "title": "Q-Chatの新着情報",
     "version": "バージョン {{version}}"
   }

@@ -188,6 +188,45 @@ describe('FeaturedAppBanner', () => {
     expect(executeEvent).toHaveBeenCalledWith('addTab', { data: apps[0] });
   });
 
+  it('shows Open for an app whose files are all on the node', () => {
+    renderBanner([
+      { ...apps[1], status: { status: 'DOWNLOADED' } },
+      { ...apps[2], status: { status: 'BUILDING' } },
+      { ...apps[3], status: { status: 'DOWNLOADING' } },
+    ]);
+    const button = (name: string) =>
+      within(screen.getByRole('article', { name })).getByRole('button', {
+        name: /core:action/,
+      });
+    expect(button('Q-Tube')).toHaveAccessibleName('core:action.open');
+    expect(button('SubWire')).toHaveAccessibleName('core:action.open');
+    expect(button('Q-Share')).toHaveAccessibleName('core:action.download');
+  });
+
+  it('changes Download to Open when the same apps come with a new status', () => {
+    const { rerender } = renderBanner();
+    const qTube = () =>
+      within(screen.getByRole('article', { name: 'Q-Tube' })).getByRole(
+        'button',
+        { name: /core:action/ }
+      );
+    expect(qTube()).toHaveAccessibleName('core:action.download');
+
+    rerender(
+      <ThemeProvider theme={createTheme()}>
+        <FeaturedAppBanner
+          featuredApps={apps.map((app) =>
+            app.name === 'Q-Tube'
+              ? { ...app, status: { status: 'READY' } }
+              : app
+          )}
+        />
+      </ThemeProvider>
+    );
+
+    expect(qTube()).toHaveAccessibleName('core:action.open');
+  });
+
   it('moves to the next card with the arrow keys', () => {
     renderBanner();
     const first = screen.getByRole('button', { name: 'Torq' });

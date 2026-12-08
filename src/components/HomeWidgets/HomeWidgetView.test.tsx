@@ -21,6 +21,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 
 import { qappGuestUrlAllowed } from '../../../electron/src/qapp-guest-policy';
+import {
+  appTabIdsOutsideStrip,
+  reloadAppOutsideStrip,
+} from '../../hooks/useAppsOutsideStrip';
 import { HomeWidgetView, widgetGuestOwner } from './HomeWidgetView';
 import type { SavedHomeWidget } from './homeWidgets';
 import { WIDGET_REQUEST_NOT_ALLOWED } from './widgetRequests';
@@ -382,6 +386,25 @@ describe('HomeWidgetView', () => {
     expect(replacement).not.toBe(view);
     expect(replacement.getAttribute('src')).toBe(src);
     expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be reloaded from the account panel while it is mounted', async () => {
+    stubGuestApi();
+    const { container, unmount } = renderView();
+    const view = await guestView(container);
+    const { tabId } = widgetGuestOwner(weather);
+    // It may hold the name it was given before a name switch.
+    expect(appTabIdsOutsideStrip()).toEqual([tabId]);
+
+    const src = view.getAttribute('src');
+    act(() => {
+      expect(reloadAppOutsideStrip(tabId)).toBe(true);
+    });
+    expect(view.getAttribute('src')).toMatch(/&time=\d+$/);
+    expect(view.getAttribute('src')?.startsWith(`${src}&time=`)).toBe(true);
+
+    unmount();
+    expect(appTabIdsOutsideStrip()).toEqual([]);
   });
 
   it('releases the guest when the widget is removed', async () => {

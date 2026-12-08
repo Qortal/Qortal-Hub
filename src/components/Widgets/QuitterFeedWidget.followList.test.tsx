@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
+import { chooseName, rememberAccountNames } from '../../utils/chosenName';
 import { fetchTorqHiddenUsers } from './quitter/torqFeed';
 import { QuitterFeedWidget } from './QuitterFeedWidget';
 
@@ -178,5 +179,34 @@ describe('Torq Following feed when the node refuses the follow list', () => {
 
     expect(await screen.findByText('hello from Alice')).toBeInTheDocument();
     expect(followDataReads()).toBe(2);
+  });
+});
+
+describe('Torq Following feed for the name chosen in the account panel', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.mocked(fetchTorqHiddenUsers).mockReset();
+    vi.mocked(fetchTorqHiddenUsers).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("reads the chosen name's follows and hidden users", async () => {
+    rememberAccountNames('QReader', ['Reader Four', 'Reader Chosen']);
+    chooseName('QReader', 'Reader Chosen', 'Reader Four');
+    const { node } = mockNode('Reader Chosen');
+    node.down = false;
+    renderWidget('Reader Four');
+
+    expect(await screen.findByText('hello from Alice')).toBeInTheDocument();
+    const readFor = vi
+      .mocked(fetchTorqHiddenUsers)
+      .mock.calls.map(([name]) => name);
+    expect(readFor).toContain('Reader Chosen');
+    expect(readFor).not.toContain('Reader Four');
   });
 });

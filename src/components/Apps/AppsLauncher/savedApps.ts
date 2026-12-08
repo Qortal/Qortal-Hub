@@ -8,12 +8,21 @@ import {
 } from '../../../utils/pinnedAppsSettings';
 import {
   buildBookmarkLink,
+  getBookmarkKey,
   normalizeBookmarkPath,
 } from '../AppBookmarks/bookmarkStorage';
 import type {
   AppBookmark,
   AppBookmarkFolder,
+  PrivateAppBookmark,
 } from '../AppBookmarks/bookmarkTypes';
+import {
+  isPrivateAppBookmark,
+  privateAppBookmarkTarget,
+  privateAppKeyOfBookmark,
+  privateAppKeyOfPin,
+  readPrivateAppBookmark,
+} from '../AppBookmarks/privateAppBookmarks';
 import { resourceIdentifierKey } from '../resourceIdentifier';
 import {
   bookmarkItemKey,
@@ -28,7 +37,12 @@ import {
   type SavedLauncher,
   toSavedBookmarks,
 } from './launcherQdn';
-import { bookmarkKeyOf, pinKeyOf } from './savedAppsKeys';
+import {
+  bookmarkKeyOf,
+  pinKeyOf,
+  privateBookmarkKeyOf,
+  resourceKey,
+} from './savedAppsKeys';
 import {
   isPosition,
   positionBetween,
@@ -82,6 +96,11 @@ export type BookmarkRecord = {
   folder: string | null;
   pos: string;
   at: number;
+  /**
+   * Only for a private app's bookmark: the group that decrypts it. Saved
+   * with its resource inside `privateApp` (`writtenEntry`).
+   */
+  privateApp?: PrivateAppBookmark;
 };
 
 export type PinEntry = PinRecord | ({ k: string } & Removal);
@@ -189,21 +208,61 @@ const readFolder = (value: unknown): FolderEntry | null => {
   };
 };
 
-/** A bookmark's fields as they are kept, from what a store or QDN holds. */
+/**
+ * A bookmark's fields as they are kept, from what a store or QDN holds, or
+ * null for a private app's whose group isn't known: it could be taken for a
+ * page.
+ */
 const bookmarkFields = (entry: {
   service?: unknown;
   appName?: unknown;
   identifier?: unknown;
   path?: unknown;
+  privateApp?: unknown;
 }) => {
-  const identifier = resourceIdentifierKey(entry.identifier);
+  const privateApp = readPrivateAppBookmark(entry.privateApp);
+  if (isPrivateAppBookmark(entry) && !privateApp) return null;
+  // A private app's identifier is kept as its pin has it, whatever it says:
+  // the app is found by it.
+  if (privateApp && !(isText(entry.identifier) && entry.identifier.trim())) {
+    return null;
+  }
+  const identifier = privateApp
+    ? (entry.identifier as string)
+    : resourceIdentifierKey(entry.identifier);
   return {
     service: String(entry.service),
     appName: String(entry.appName),
     ...(identifier ? { identifier } : {}),
-    path: normalizeBookmarkPath(isText(entry.path) ? entry.path : ''),
+    // A private app opens at its start: it has no page to keep.
+    path: privateApp
+      ? ''
+      : normalizeBookmarkPath(isText(entry.path) ? entry.path : ''),
+    ...(privateApp ? { privateApp } : {}),
   };
 };
+
+/**
+ * A private app's bookmark as saved: its resource and group are inside
+ * `privateApp`, where Hubs that don't know these bookmarks don't look, so
+ * they leave it out rather than take it for a page.
+ */
+const savedPrivateFields = (value: unknown) => {
+  const target = privateAppBookmarkTarget(
+    value as Parameters<typeof privateAppBookmarkTarget>[0]
+  );
+  return target ? bookmarkFields(target) : null;
+};
+
+/** A bookmark's record key: the page it opens, or the private app it is. */
+const recordKeyOf = (fields: {
+  service: string;
+  appName: string;
+  identifier?: string;
+  path: string;
+  privateApp?: PrivateAppBookmark;
+}) =>
+  fields.privateApp ? privateBookmarkKeyOf(fields) : bookmarkKeyOf(fields);
 
 const isBookmarkPlace = (entry: Record<string, unknown>) =>
   isText(entry.service) &&
@@ -219,11 +278,13 @@ const readBookmark = (value: unknown): BookmarkEntry | null => {
       ? { k: entry.k, removed: true, at: entry.at }
       : null;
   }
-  if (!isBookmarkPlace(entry) || !isText(entry.id) || !entry.id) return null;
-  if (!isText(entry.name)) return null;
-  const fields = bookmarkFields(entry);
+  if (!isText(entry.id) || !entry.id || !isText(entry.name)) return null;
+  const fields = isBookmarkPlace(entry)
+    ? bookmarkFields(entry)
+    : savedPrivateFields(entry.privateApp);
+  if (!fields) return null;
   return {
-    k: bookmarkKeyOf(fields),
+    k: recordKeyOf(fields),
     id: entry.id,
     name: entry.name,
     ...fields,
@@ -290,6 +351,27 @@ const writtenEntry = (entry: Entry) => {
     return 'k' in entry
       ? { k: (entry as { k: string }).k, removed: true, at }
       : { id: (entry as { id: string }).id, removed: true, at };
+  }
+  const bookmark = entry as BookmarkRecord;
+  if ('appName' in bookmark && bookmark.privateApp) {
+    // Hubs that don't know private apps' bookmarks skip this one.
+    const {
+      service,
+      appName,
+      identifier,
+      path: _path,
+      privateApp,
+      ...rest
+    } = bookmark;
+    return {
+      ...rest,
+      privateApp: {
+        service,
+        name: appName,
+        identifier,
+        groupId: privateApp.groupId,
+      },
+    };
   }
   return entry;
 };
@@ -498,6 +580,7 @@ export const deriveLauncher = (apps: SavedApps): LauncherStores => {
       record.folder && folderIds.has(record.folder) ? record.folder : null,
     createdAt: record.at,
     updatedAt: record.at,
+    ...(record.privateApp ? { privateApp: record.privateApp } : {}),
   });
   const data = {
     folders: folders.map((folder) => ({
@@ -571,8 +654,23 @@ export type OlderFields = {
   launcherOrder: string[];
 };
 
+/** The saved apps without private apps' bookmarks, as older readers see them. */
+const withoutPrivateBookmarks = (apps: SavedApps): SavedApps => {
+  const bookmarks = new Map(
+    [...apps.bookmarks].filter(
+      ([, entry]) => !(live(entry) as BookmarkRecord | null)?.privateApp
+    )
+  );
+  return bookmarks.size === apps.bookmarks.size ? apps : { ...apps, bookmarks };
+};
+
+/**
+ * The older fields, as a Hub or GO that reads them makes them: without
+ * private apps' bookmarks, which they don't know, so a private app stands in
+ * the row, where they show it.
+ */
 export const olderFieldsOf = (apps: SavedApps): OlderFields => {
-  const derived = deriveLauncher(apps);
+  const derived = deriveLauncher(withoutPrivateBookmarks(apps));
   return {
     sortablePinnedApps: serializePinnedAppsForQdn(derived.pins),
     appBookmarks: toSavedBookmarks({ ...derived.data, updatedAt: 0 }),
@@ -686,7 +784,8 @@ const shapeOf = (stores: LauncherStores): Shape => {
     const entry = bookmark as unknown as Record<string, unknown>;
     if (!bookmark || !isBookmarkPlace(entry) || !isText(bookmark.id)) continue;
     const fields = bookmarkFields(bookmark);
-    const key = bookmarkKeyOf(fields);
+    if (!fields) continue;
+    const key = recordKeyOf(fields);
     if (bookmarks.has(key) || keyById.has(bookmark.id)) continue;
     const folder =
       bookmark.folderId && folders.has(bookmark.folderId)
@@ -761,7 +860,8 @@ const sameBookmarkContent = (
   shown.appName === content.appName &&
   (shown.identifier ?? '') === (content.identifier ?? '') &&
   shown.path === content.path &&
-  shown.folder === content.folder;
+  shown.folder === content.folder &&
+  (shown.privateApp?.groupId ?? null) === (content.privateApp?.groupId ?? null);
 
 /**
  * Brings the saved apps in line with the launcher's stores: what was added,
@@ -976,10 +1076,91 @@ export const heldPrivatePins = (
 };
 
 /**
+ * The bookmarks of an older copy with `base`'s private apps' bookmarks: the
+ * older fields never hold them (`olderFieldsOf`), so they say nothing about
+ * them. One goes when that copy no longer pins its app where `base` did
+ * (that client showed the app in the row, and unpinned it there). With
+ * `pins` null the pin list is not known, and the app is taken as pinned.
+ * One whose folder that copy no longer has goes to the row, as removing a
+ * folder here leaves it: that client never showed it in the folder.
+ */
+export const withPrivateBookmarksKept = (
+  data: { folders: AppBookmarkFolder[]; bookmarks: AppBookmark[] },
+  base: SavedApps,
+  pins: PinnedApp[] | null
+) => {
+  const derived = deriveLauncher(base);
+  const pinnedBefore = new Set(
+    derived.pins.filter((app) => app?.isPrivate).map(privateAppKeyOfPin)
+  );
+  const pinnedNow = pins
+    ? new Set(pins.filter((app) => app?.isPrivate).map(privateAppKeyOfPin))
+    : null;
+  const folderIds = new Set(data.folders.map((folder) => folder.id));
+  const ids = new Set(data.bookmarks.map((bookmark) => bookmark.id));
+  const keys = new Set(
+    data.bookmarks.map((bookmark) => getBookmarkKey(bookmark))
+  );
+  const kept = derived.data.bookmarks.flatMap((bookmark) => {
+    if (!isPrivateAppBookmark(bookmark)) return [];
+    if (ids.has(bookmark.id) || keys.has(getBookmarkKey(bookmark))) {
+      return [];
+    }
+    const app = privateAppKeyOfBookmark(bookmark);
+    if (pinnedNow && pinnedBefore.has(app) && !pinnedNow.has(app)) return [];
+    return bookmark.folderId && !folderIds.has(bookmark.folderId)
+      ? [{ ...bookmark, folderId: null }]
+      : [bookmark];
+  });
+  return kept.length
+    ? { ...data, bookmarks: [...data.bookmarks, ...kept] }
+    : data;
+};
+
+/**
+ * Saved apps merged with a newer copy, less the private apps' bookmarks that
+ * whoever saved that copy didn't know and whose app they unpinned. They
+ * didn't know one when QDN's copy as last read here (`seen`) had it and the
+ * new copy has no record of it: a Hub that knows saved apps but not these
+ * bookmarks leaves them out, and shows the app in the row, where unpinning
+ * is all there is to do.
+ */
+export const withUnpinnedPrivateBookmarksRemoved = (
+  apps: SavedApps,
+  copy: SavedApps,
+  seen: SavedApps
+): SavedApps => {
+  let next: SavedApps | null = null;
+  for (const [key, entry] of apps.bookmarks) {
+    const record = live(entry) as BookmarkRecord | null;
+    if (!record?.privateApp || copy.bookmarks.has(key)) continue;
+    if (!live(seen.bookmarks.get(key))) continue;
+    const pinKey = resourceKey(
+      record.service,
+      record.appName,
+      record.identifier
+    );
+    const theirs = copy.pins.get(pinKey);
+    if (!theirs || !isRemoved(theirs) || !live(seen.pins.get(pinKey))) {
+      continue;
+    }
+    if (live(apps.pins.get(pinKey))) continue;
+    next = next ?? copyOf(apps);
+    next.bookmarks.set(key, {
+      k: key,
+      removed: true,
+      at: Math.max(theirs.at, record.at + 1),
+    });
+  }
+  return next ?? apps;
+};
+
+/**
  * What a copy's older fields hold, as the launcher's stores: what's missing
  * is taken as `base` has it. Private apps saved as `{}` are `base`'s, each
  * after the pin it followed there; or, with `privateFrom`, the ones of that
- * list they stand for.
+ * list they stand for. So are private apps' bookmarks, which those fields
+ * never hold.
  */
 export const storesFromOlderFields = (
   found: FoundOlderFields,
@@ -998,7 +1179,11 @@ export const storesFromOlderFields = (
   return {
     pins,
     data: found.launcher
-      ? fromSavedBookmarks(found.launcher.bookmarks, 0)
+      ? withPrivateBookmarksKept(
+          fromSavedBookmarks(found.launcher.bookmarks, 0),
+          base,
+          pins
+        )
       : null,
     order: found.launcher ? found.launcher.order : null,
   };

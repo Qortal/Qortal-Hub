@@ -54,6 +54,8 @@ const fakeEditor = {
   on: () => undefined,
   off: () => undefined,
   chain: () => chain,
+  // The DM's draft is put back on open; the text sent stays `captured.html`.
+  commands: { setContent: () => true, clearContent: () => true },
 };
 
 vi.mock('../../App', () => ({
@@ -464,17 +466,17 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
     expect(sentTexts()).toEqual(['<p>written next</p>']);
   });
 
-  it('refuses a message too long to send once sealed, with a clear message', async () => {
+  it('refuses a message too long to send, in the composer, with a clear message', async () => {
     storedPeerKey = PEER_KEY;
+    // One word longer than a message: it can't be split into messages.
     captured.html = `<p>${'x'.repeat(25_000)}</p>`;
     view();
     await screen.findByTestId('reticulum-dm-e2e-label');
     await sendFromComposer();
-    await waitFor(() =>
-      expect(String(captured.snack?.message)).toContain('too long to send')
-    );
-    expect(captured.snack.type).toBe('error');
-    // Caught in the composer, before anything is built or signed.
+    expect(
+      await screen.findByText(/cannot be split small enough to send/)
+    ).toBeTruthy();
+    // Caught in the composer, before anything is built, sealed or signed.
     expect(captured.shakeKey).toBeGreaterThan(0);
     expect(publishDirectEvent).not.toHaveBeenCalled();
   });
