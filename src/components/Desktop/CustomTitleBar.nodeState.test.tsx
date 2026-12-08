@@ -1,11 +1,12 @@
 import { ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../i18n/i18n';
 import { nodeInfosAtom, selectedNodeInfoAtom } from '../../atoms/global';
 import { darkTheme } from '../../styles/theme-dark';
+import { stubResizeObserver } from '../../test/fakeResizeObserver';
 import { executeEvent } from '../../utils/events';
 import { nodeManagerOpenAtom } from '../NodeManager/nodeManagerEvents';
 import {
@@ -99,6 +100,72 @@ describe('CustomTitleBar', () => {
       await screen.findByText('core information panel')
     ).toBeInTheDocument();
     expect(executeEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps the information centred under the title as it loads', async () => {
+    // A title 120 wide at 800, and a card 200 wide as it opens and 400 once
+    // the node's information is in.
+    const sizes = stubResizeObserver();
+    let cardWidth = 200;
+    const isCard = (element: HTMLElement) =>
+      element.getAttribute('role') === 'tooltip';
+    const html = document.documentElement;
+    Object.defineProperty(html, 'clientWidth', {
+      configurable: true,
+      value: 1728,
+    });
+    Object.defineProperty(html, 'clientHeight', {
+      configurable: true,
+      value: 1048,
+    });
+    const width = vi
+      .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return isCard(this) ? cardWidth : 0;
+      });
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return isCard(this) ? 300 : 0;
+      });
+    const cardLeft = () => {
+      const match = /translate(?:3d)?\((-?[\d.]+)px/.exec(
+        screen.getByRole('tooltip').style.transform
+      );
+      return match ? Number(match[1]) : NaN;
+    };
+    try {
+      renderTitleBar({ url: 'https://127.0.0.1:12391' });
+      const title = screen.getByRole('button', { name: 'Open Node Manager' });
+      vi.spyOn(title, 'getBoundingClientRect').mockReturnValue({
+        bottom: 32,
+        height: 32,
+        left: 800,
+        right: 920,
+        top: 0,
+        width: 120,
+        x: 800,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      fireEvent.mouseOver(title);
+      await screen.findByText('core information panel');
+      // Its middle under the title's: 860 - 200 / 2.
+      await waitFor(() => expect(cardLeft()).toBe(760));
+
+      cardWidth = 400;
+      sizes.resize(screen.getByRole('tooltip'));
+
+      // 860 - 400 / 2.
+      await waitFor(() => expect(cardLeft()).toBe(660));
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+      delete (html as { clientWidth?: number }).clientWidth;
+      delete (html as { clientHeight?: number }).clientHeight;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows no information over the Node Manager itself', () => {

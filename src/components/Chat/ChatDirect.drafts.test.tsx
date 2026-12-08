@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ThemeProvider } from '@mui/material/styles';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -165,6 +166,11 @@ const publishDirectEvent = vi.fn<
 >(() => publishAnswer.promise);
 const unsubscribe = () => () => undefined;
 
+const conversationOf = (a: string, b: string) =>
+  createHash('sha256')
+    .update(`rchat-dm-v1:${[a, b].sort().join(':')}`)
+    .digest('hex');
+
 beforeEach(() => {
   localStorage.clear();
   composer.state.html = '';
@@ -199,6 +205,14 @@ beforeEach(() => {
     setActiveDirectChat: vi.fn(),
     sendDirectTyping: vi.fn(async () => ({ success: true })),
     getDirectAuthorStreamId: vi.fn(async () => 'a'.repeat(32)),
+    // A plain conversation: nothing is sealed.
+    getDirectE2eState: vi.fn(async (me: string, peer: string) => ({
+      success: true,
+      conversationId: conversationOf(me, peer),
+      encrypted: false,
+      streams: [],
+      peerPublicKey: null,
+    })),
   };
   (window as any).sendMessage = vi.fn(async (type: string) =>
     type === 'signReticulumChatEvent'

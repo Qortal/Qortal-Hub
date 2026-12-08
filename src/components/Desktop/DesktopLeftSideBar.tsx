@@ -26,6 +26,7 @@ import qortalLogoOfficial from '../../assets/sidebar/qortal-logo-official.webp';
 import qortalLogoMinting from '../../assets/sidebar/qortal-logo-official-minting.webp';
 import { coreInfoSurfaceSx } from './coreInfoSurface';
 import { NodeStateLogo } from './NodeStateLogo';
+import { PlacedAsItGrows, type PopperInstance } from './PlacedAsItGrows';
 import { useNodeState } from './nodeState';
 import { SidePanelAppIcon } from './SidePanelAppIcon';
 import { ARC_OUTER_PX, SidePanelArc } from './SidePanelArc';
@@ -184,6 +185,14 @@ const DevModeIcon = ({
     </svg>
   );
 };
+
+/**
+ * The node's card stays inside the window, a little off its edges. One array
+ * for good: a new one would make its popper anew on every render.
+ */
+const INFO_CARD_MODIFIERS = [
+  { name: 'preventOverflow', options: { padding: 8 } },
+];
 
 const SidebarItem = ({
   active = false,
@@ -360,6 +369,13 @@ export const DesktopSideBar = ({
   const shown = alwaysOpen || isVisible || isEditorOpen;
   const [selectedAppsTab, setSelectedAppsTab] = useState<any>(null);
   const [isInfoActive, setIsInfoActive] = useState(false);
+  // The node's card shuts for good when the Node Manager opens or the panel
+  // hides. Else it comes back once the window closes, beside a panel that's
+  // gone: its own Open button leaves with it, so it hears no pointer leave.
+  useEffect(() => {
+    if (isNodeManagerOpen || !shown) setIsInfoActive(false);
+  }, [isNodeManagerOpen, shown]);
+  const infoPopper = useRef<PopperInstance | null>(null);
   const [isDraggingNudge, setIsDraggingNudge] = useState(false);
   // The buttons, a bit smaller or bigger, and the panel's width with them.
   const buttonSize = panel.buttonSize;
@@ -749,16 +765,29 @@ export const DesktopSideBar = ({
             enterNextDelay={0}
             key="info"
             onClose={() => setIsInfoActive(false)}
-            onOpen={() => setIsInfoActive(true)}
+            onOpen={() => {
+              // Not while the Node Manager is open: closing, it gives the
+              // logo its focus back just before it says it has closed. Nor
+              // for a hidden panel, whose logo the keyboard can still reach.
+              if (shown && !isNodeManagerOpen) setIsInfoActive(true);
+            }}
             // Never over the Node Manager itself.
             open={isInfoActive && !isNodeManagerOpen}
             placement="right"
-            slotProps={{ tooltip: { sx: coreInfoSurfaceSx(theme) } }}
+            slotProps={{
+              popper: {
+                modifiers: INFO_CARD_MODIFIERS,
+                popperRef: infoPopper,
+              },
+              tooltip: { sx: coreInfoSurfaceSx(theme) },
+            }}
             title={
-              <CoreSyncStatus
-                onOpenNodeManager={() => runSidebarAction(openNodeManager)}
-                panelOnly
-              />
+              <PlacedAsItGrows popper={infoPopper}>
+                <CoreSyncStatus
+                  onOpenNodeManager={() => runSidebarAction(openNodeManager)}
+                  panelOnly
+                />
+              </PlacedAsItGrows>
             }
           >
             <Box>

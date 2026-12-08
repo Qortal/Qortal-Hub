@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ThemeProvider } from '@mui/material/styles';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
@@ -13,7 +14,11 @@ import {
   rememberAccountNames,
   resetChosenNameMemory,
 } from '../../utils/chosenName';
-import { executeEvent } from '../../utils/events';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { ChatDirect } from './ChatDirect';
 
 // A Reticulum DM over the size limit, sent from ChatDirect's composer with a
@@ -78,6 +83,24 @@ vi.mock('../../context/VoiceCallContext', () => ({
 vi.mock('../../contexts/CallSwitchGuardContext', () => ({
   useCallSwitchGuard: () => ({ confirmCallSwitch: vi.fn(async () => true) }),
 }));
+// The size check before a DM is built, wrapped so a test can read what it
+// counted; it answers as the real one.
+const wireBytesChecks = vi.hoisted(
+  () => [] as Array<Record<string, unknown> | undefined>
+);
+vi.mock('../../hooks/useReticulumDirectChat', async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import('../../hooks/useReticulumDirectChat')>();
+  return {
+    ...real,
+    reticulumDirectWireBytes: (
+      input: Parameters<typeof real.reticulumDirectWireBytes>[0]
+    ) => {
+      wireBytesChecks.push(input.otherData);
+      return real.reticulumDirectWireBytes(input);
+    },
+  };
+});
 vi.mock('../../hooks/usePresence', () => ({ useIsOnline: () => false }));
 vi.mock('../../hooks/useNameSearch', () => ({
   useNameSearch: () => ({ results: [], isLoading: false }),
@@ -126,10 +149,16 @@ const publishDirectEvent = vi.fn<
 });
 const unsubscribe = () => () => undefined;
 
+const conversationOf = (a: string, b: string) =>
+  createHash('sha256')
+    .update(`rchat-dm-v1:${[a, b].sort().join(':')}`)
+    .digest('hex');
+
 beforeEach(() => {
   localStorage.clear();
   publishAnswers = [];
   publishDirectEvent.mockClear();
+  wireBytesChecks.length = 0;
   captured.onEnter = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   (window as any).reticulumResources = {
@@ -152,6 +181,14 @@ beforeEach(() => {
     setActiveDirectChat: vi.fn(),
     sendDirectTyping: vi.fn(async () => ({ success: true })),
     getDirectAuthorStreamId: vi.fn(async () => 'a'.repeat(32)),
+    // A plain conversation: nothing is sealed.
+    getDirectE2eState: vi.fn(async (me: string, peer: string) => ({
+      success: true,
+      conversationId: conversationOf(me, peer),
+      encrypted: false,
+      streams: [],
+      peerPublicKey: null,
+    })),
   };
   (window as any).sendMessage = vi.fn(async (type: string) =>
     type === 'signReticulumChatEvent'
@@ -262,6 +299,37 @@ describe('ChatDirect: a Reticulum DM over the size limit', () => {
     }
     expect(sentWords()).toEqual(ALL_WORDS);
     expect(getChatDraft(ME, directDraftKey(FIRST))).toBe('');
+  });
+
+  it('sends a text longer than one DM can carry, part by part', async () => {
+    // About 40 KB: more than the 32 KiB one Reticulum DM may carry, while each
+    // part is far below it.
+    const paragraphs = Array.from({ length: 40 }, (_, paragraph) =>
+      Array.from({ length: 140 }, (_, word) => `q${paragraph}w${word}`).join(
+        ' '
+      )
+    );
+    render(inTheme(FIRST));
+    await settle();
+    await type(paragraphs);
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = captured.onEnter!();
+    });
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
+    let answered = 0;
+    while (answered < publishDirectEvent.mock.calls.length) {
+      await answerNext();
+      answered += 1;
+      await settle();
+    }
+    await act(async () => {
+      await sending;
+    });
+
+    expect(sentWords()).toEqual(paragraphs.flatMap((text) => text.split(' ')));
   });
 
   it('keeps the rest in its DM once another DM is opened', async () => {
@@ -375,6 +443,19 @@ describe('ChatDirect: a long Reticulum DM sent as another of the account’s nam
     );
   });
 
+  it('counts that name in the size check of every part', async () => {
+    render(inTheme(FIRST));
+    await settle();
+    await type(PARAGRAPHS);
+    await sendAll();
+
+    expect(publishDirectEvent.mock.calls.length).toBeGreaterThan(1);
+    expect(wireBytesChecks).toHaveLength(publishDirectEvent.mock.calls.length);
+    for (const otherData of wireBytesChecks) {
+      expect(otherData).toMatchObject({ asName: 'Second Name' });
+    }
+  });
+
   it('sends every message of a new chat as that name', async () => {
     render(inTheme(null));
     await settle();
@@ -418,5 +499,83 @@ describe('ChatDirect: a long Reticulum DM sent as another of the account’s nam
       publishDirectEvent.mock.calls.map(([event]) => event.eventType)
     ).toEqual(['edit', 'edit']);
     expect(sentAsNames()).toEqual(['Earlier Name', undefined]);
+  });
+});
+
+// A moment after a message goes out, the chat list hears of it (it scrolls
+// down): only while the DM is still shown. Nothing may come once the chat
+// has unmounted, such as at the end of a test.
+describe('ChatDirect: telling the chat list of a send', () => {
+  let heard = 0;
+  const hear = () => {
+    heard += 1;
+  };
+
+  beforeEach(() => {
+    heard = 0;
+    subscribeToEvent('sent-new-message-group', hear);
+  });
+
+  afterEach(() => {
+    unsubscribeFromEvent('sent-new-message-group', hear);
+  });
+
+  /**
+   * Sends a short message; the node takes it once answered. The send is
+   * handed back in an object, so that awaiting this doesn't wait for it.
+   */
+  const startSend = async () => {
+    await type(['a message']);
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = captured.onEnter!();
+    });
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
+    return { sending: sending! };
+  };
+
+  it('tells it a moment after a message goes out', async () => {
+    render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    await answerNext();
+    await act(async () => {
+      await sending;
+    });
+    await settle(300);
+
+    expect(heard).toBe(1);
+  });
+
+  it('tells it nothing once the DM has closed', async () => {
+    const view = render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    await waitFor(() => expect(publishAnswers).toHaveLength(1));
+    // The send ends and the DM closes in one go: in separate steps, a slow
+    // runner could let the 150 ms pass in between, while the DM was shown.
+    await act(async () => {
+      publishAnswers[0].resolve({ success: true });
+      await sending;
+      view.unmount();
+    });
+    await settle(300);
+
+    expect(heard).toBe(0);
+  });
+
+  it('tells it nothing for a send that ends after the DM closed', async () => {
+    const view = render(inTheme(FIRST));
+    await settle();
+    const { sending } = await startSend();
+    view.unmount();
+    await answerNext();
+    await act(async () => {
+      await sending;
+    });
+    await settle(300);
+
+    expect(heard).toBe(0);
   });
 });

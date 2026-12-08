@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react';
 import { getPrimaryNamesForAddresses } from '../components/Group/groupApi';
+import { reticulumPayloadFieldsChanged } from '../utils/reticulumOpenedPayload';
 
 const RETICULUM_CHAT_EVENT_BATCH_MS = 400;
 const RETICULUM_CHAT_INITIAL_HISTORY_LIMIT = 200;
@@ -21,6 +22,8 @@ type ReticulumChatHookEvent = {
   senderName?: unknown;
   authorPrimaryName?: unknown;
   expiresAt?: number | null;
+  openedPayload?: string;
+  payloadState?: string;
   [key: string]: unknown;
 };
 
@@ -158,8 +161,16 @@ const mergeReticulumEvents = (
       const authorizationChanged =
         existing.privilegedMentionAuthorized !==
         event.privilegedMentionAuthorized;
-      if (authorizationChanged) {
-        next[existingIndex] = { ...existing, ...event };
+      // A message opened after its key arrived (or no longer readable after
+      // the keys were dropped) comes again with its new payload fields.
+      const payloadChanged = reticulumPayloadFieldsChanged(existing, event);
+      if (authorizationChanged || payloadChanged) {
+        next[existingIndex] = {
+          ...existing,
+          ...event,
+          openedPayload: event.openedPayload,
+          payloadState: event.payloadState,
+        };
         changed = true;
       }
       continue;
@@ -366,7 +377,13 @@ export function useReticulumGroupChat(
           return item;
         }
         changed = true;
-        return replacement;
+        // The list may hold a newer copy of the event than the one enriched
+        // (opened since its key arrived): keep that copy's payload fields.
+        return {
+          ...replacement,
+          openedPayload: current.openedPayload,
+          payloadState: current.payloadState,
+        };
       });
       if (!changed || activeChatKeyRef.current !== expectedChatKey) return;
       eventsRef.current = next;

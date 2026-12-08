@@ -57,7 +57,9 @@ import {
   DEFAULT_API_PORT,
 } from './p2p-network';
 import { startChatManager, flushChatStore } from './chat';
-import { readAppSettings } from './setup';
+import { getReticulumChatManager } from './reticulum-chat';
+import { readAppSettings, videoTool } from './setup';
+import { VIDEO_TOOL_PREVIEW_SCHEME } from './video-tool-types';
 import {
   isReticulumSharedDaemonOwnedByAnotherLiveInstance,
   planReticulumAppQuit,
@@ -179,6 +181,9 @@ function delay(ms: number): Promise<void> {
 
 function requestAuthenticatedRendererLock(): void {
   if (automaticAppLockDisabled) return;
+  // Drop Q-Chat keys now: the renderer may be frozen before it gets the IPC.
+  // Its lock screen sends setLocked(false) again after unlocking.
+  getReticulumChatManager()?.setLocked(true);
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
     window.webContents.send('system:lock-requested');
@@ -312,6 +317,11 @@ function performAppShutdown(reason: string): Promise<void> {
       stopReticulumManagers();
     } catch (error) {
       loggerError('[Reticulum] Manager shutdown failed:', error);
+    }
+    try {
+      videoTool.shutdown();
+    } catch (error) {
+      loggerError('[VideoTool] Shutdown failed:', error);
     }
     try {
       await shutdownPrivateTransportSidecar();
@@ -561,6 +571,17 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
     },
   },
+  {
+    // Home's Video publisher previews its converted files (with seeking).
+    scheme: VIDEO_TOOL_PREVIEW_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
 ]);
 
 // Initialize our app. You can pass menu templates into the app here.
@@ -691,6 +712,17 @@ async function setupMultiInstanceUserData(
 
   // Set Content Security Policy
   setupContentSecurityPolicy(myCapacitorApp.getCustomURLScheme());
+
+  // Jobs live in memory only: whatever a previous run left is stale.
+  await videoTool.removeStaleJobs().catch((error) => {
+    loggerError('[VideoTool] Could not remove old job files:', error);
+  });
+  session.defaultSession.protocol.handle(VIDEO_TOOL_PREVIEW_SCHEME, (request) =>
+    videoTool.previewResponse(
+      request,
+      `${myCapacitorApp.getCustomURLScheme()}://-`
+    )
+  );
 
   for (const desktopAppOrigin of [
     `${capacitorRendererScheme}://-`,

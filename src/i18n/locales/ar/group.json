@@ -89,23 +89,31 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "المفتاح السري للمشرفين (ASK)",
-    "create_ask": "إنشاء مفتاح سري للمشرفين",
-    "create_gsk": "إنشاء مفتاح سري للمجموعة",
-    "create_gsk_confirm": "هل تريد إنشاء أول مفتاح سري للمجموعة ونشره؟ سيُشفّر المفتاح لأعضاء المجموعة. تُطبّق رسوم نشر QDN.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "المفتاح السري للمجموعة (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
-    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق."
+    "ask_description": "يشفّر هذا المفتاح ما يمكن للمشرفين وحدهم قراءته، مثل القنوات المخصصة للمشرفين.",
+    "ask_title": "مفتاح المشرفين",
+    "create_ask": "إنشاء مفتاح المشرفين",
+    "create_gsk": "إنشاء مفتاح المجموعة",
+    "create_gsk_confirm": "هل تريد إنشاء أول مفتاح للمجموعة ونشره؟ يُشفَّر لأعضاء المجموعة. تُطبَّق رسوم نشر على QDN.",
+    "gsk_description": "يشفّر هذا المفتاح ما يمكن لجميع أعضاء المجموعة قراءته، مثل دردشة المجموعة والبيانات المشتركة.",
+    "gsk_description_compact": "يشفّر هذا المفتاح ما يمكن لجميع أعضاء المجموعة قراءته.",
+    "gsk_title": "مفتاح المجموعة",
+    "public_group_note": "هذه المجموعة عامة، لذا لا تُشفَّر رسائلها ولا يحتاج Q-Chat إلى المفتاح السري للمجموعة ولا إلى المفتاح السري للمشرفين. لا يزال بإمكان تطبيقات Q-App استخدامهما لبياناتها الخاصة.",
+    "publish_ask": "نشر مفتاح المشرفين",
+    "publish_gsk": "نشر مفتاح المجموعة",
+    "publish_gsk_confirm": "هل تريد نشر مفتاح جديد للمجموعة للأعضاء الحاليين؟ تبقى المفاتيح السابقة في الملف، لذا تبقى الرسائل السابقة مقروءة. تُطبَّق رسوم نشر على QDN.",
+    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق.",
+    "qapp_keys_toggle": "مفاتيح لتطبيقات Q-App"
   },
   "advanced_options": "خيارات متقدمة",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "١.لوحة معلومات التطبيقات",
     "navigation": "٢.التنقل بين التطبيقات"
+  },
+  "avatar_admin": {
+    "check_failed": "تعذّر التحقق من مشرفي الجروب، لذلك لم يُنشر شيء. يُرجى المحاولة مرة أخرى.",
+    "not_allowed": "يمكن فقط لمشرفي جروب ليس له مالك تغيير صورته.",
+    "note": "هذا الجروب ليس له مالك، لذا يحدد مشرفوه صورته. يعرض Hub أحدث صورة نشرها مشرف حالي."
   },
   "block_delay": {
     "maximum": "أقصى وقت بين البلوكات",
@@ -218,6 +226,10 @@
     "unread_messages": "رسائل غير مقروءة",
     "unread_reply": "رد غير مقروء",
     "write_not_allowed": "لا يمكنك الكتابة في هذه القناة"
+  },
+  "chat_keys": {
+    "check_failed": "مقدرناش نتأكد من مفتاح الجروب.",
+    "getting_new_key": "جارٍ جلب مفتاح المجموعة الجديد…"
   },
   "context_menu": {
     "about_group": "عن الجروب",
@@ -464,6 +476,9 @@
     "unavailable": "غير متاح",
     "unblock": "إلغاء الحظر",
     "using_node": "العقدة المستخدمة",
+    "video_publisher_module": "ناشر الفيديو",
+    "video_publisher_module_desc": "حوّل الفيديوهات إلى MP4 تعمل في كل Q-App، وانشرها دفعة واحدة على Q-Tube أو Subscreen أو Torq أو Q-Share، أو احفظها.",
+    "video_publisher_module_subtitle": "حوّل الفيديوهات لتعمل في كل Q-App، وانشرها دفعة واحدة.",
     "wallet_activity": "نشاط المحفظة",
     "wallet_activity_module_desc": "اعرض المدفوعات الأخيرة للحساب في الصفحة الرئيسية.",
     "wallet_activity_relative_days_ago_one": "منذ {{count}} يوم",
@@ -773,6 +788,29 @@
   "invitees_list": "قائمة المدعوين",
   "join_link": "لينك الانضمام للجروب",
   "join_requests": "طلبات الانضمام",
+  "key_prompt": {
+    "admin_removed_admin": "أُزيل أحد المشرفين: أنشئ مفتاحًا جديدًا للمشرفين.",
+    "admin_removed_group": "أُزيل أحد المشرفين: أنشئ مفتاحًا جديدًا للمجموعة.",
+    "admins_waiting": "مشرفون جدد ينتظرون مفتاح المشرفين.",
+    "ask_admin_with_name": "تحتاج إلى اسم مسجّل لإنشاء مفتاح جديد. اطلب ذلك من مشرف لديه اسم.",
+    "ask_another_admin_admin_key": "لست مضمّنًا بعد في أحدث مفتاح للمشرفين. اطلب من مشرف آخر إنشاء مفتاح جديد.",
+    "ask_another_admin_group_key": "لست مضمّنًا بعد في أحدث مفتاح للمجموعة. اطلب من مشرف آخر إنشاء مفتاح جديد.",
+    "members_waiting": "أعضاء جدد ينتظرون مفتاح المجموعة.",
+    "newest_key_not_current_admin": "لم يعد أحدث مفتاح للمشرفين منشورًا من مشرف حالي: أنشئ مفتاحًا جديدًا للمشرفين.",
+    "newest_key_not_current_group": "لم يعد أحدث مفتاح للمجموعة منشورًا من مشرف حالي: أنشئ مفتاحًا جديدًا للمجموعة.",
+    "no_key_yet": "هذه المجموعة مُعدّة للتشفير، لكن لا يوجد لها مفتاح مجموعة بعد: أنشئ مفتاح المجموعة.",
+    "someone_left": "غادر أحدهم المجموعة: أنشئ مفتاحًا جديدًا للمجموعة."
+  },
+  "key_publish": {
+    "create_admin_key": "إنشاء مفتاح المشرفين",
+    "create_admin_key_fee": "إنشاء مفتاح المشرفين ({{fee}} QORT)",
+    "turn_on": "تشغيل التشفير",
+    "turn_on_fee": "تشغيل التشفير ({{fee}} QORT)",
+    "update_admin_key": "تحديث مفتاح المشرفين",
+    "update_admin_key_fee": "تحديث مفتاح المشرفين ({{fee}} QORT)",
+    "update_group_key": "تحديث مفتاح المجموعة",
+    "update_group_key_fee": "تحديث مفتاح المجموعة ({{fee}} QORT)"
+  },
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
   "latest_mails": "آخر Q-Mails",
@@ -797,8 +835,12 @@
       "group_join": "فشل الانضمام للجروب",
       "group_promotion": "غلط في نشر الترويجة، حاول تاني",
       "group_secret_key": "مش قادر اجيب المفتاح السري للجروب",
+      "key_not_covered": "لست مضمّنًا بعد في أحدث مفتاح. اطلب من مشرف آخر إنشاء مفتاح جديد.",
+      "key_number_limit": "لا يمكن إضافة مفتاح جديد: وصلت مفاتيح هذه المجموعة إلى أعلى رقم مفتاح.",
+      "key_publish_busy": "يجري تحديث هذا المفتاح بالفعل. انتظر حتى ينتهي.",
       "name_required": "مطلوب اسم",
       "no_admin_names": "مفيش أدمن في الجروب ده عنده اسم مسجل، فمفيش ملف مفاتيح للجروب",
+      "not_group_admin": "لا يمكن القيام بهذا إلا لمشرف هذه المجموعة.",
       "notify_admins": "حاول توصل لأدمن من قائمة الأدمنز دي:",
       "qortals_required": "محتاج على الأقل {{ quantity }}  عشان ترسل رسالة عملة كورتال",
       "thread_id": "مش قادر ألاقي رقم الموضوع",
@@ -808,8 +850,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "اقبل الطلب ده عشان يتحط في الجروب.",
-      "add_new_key_option": "إضافة مفتاح جديد",
-      "add_new_key_sparingly": "يُفضّل إضافة مفتاح جديد بحذر لتجنّب زيادة حجم مفاتيح المجموعة.",
       "admin_only": "هتظهر بس الجروبات اللي انت أدمن فيها",
       "already_in_group": "أنت بالفعل في الجروب ده!",
       "avatar_publish_fee": "نشر الصورة الشخصية يتطلب {{ fee }}",
@@ -826,7 +866,6 @@
       "group_key_created": "أول مفتاح جروب اتعمل",
       "group_member_list_changed": "قائمة الأعضاء اتغيرت، لازم تشفر المفتاح السري تاني",
       "group_no_secret_key": "مفيش مفتاح سري للجروب، كن أول أدمن ينشره",
-      "group_secret_key_no_owner": "آخر مفتاح سري نُشر بواسطة غير المالك، كمالك الجروب لازم تشفر المفتاح تاني للسلامة",
       "invalid_content": "محتوى أو مرسل أو توقيت غير صحيح في بيانات الرد",
       "invalid_data": "غلط في تحميل المحتوى: بيانات غير صالحة",
       "invited_you": "دعاك للجروب",
@@ -898,6 +937,7 @@
   },
   "message_item": {
     "attachment_disk_full": "لا توجد مساحة كافية على القرص لحفظ هذا المرفق",
+    "cannot_open": "لا يمكن فتح هذه الرسالة",
     "delete_shortcut": "حذف (Shift+Del)",
     "download_failed": "فشل التنزيل",
     "file_attachment": "ملف مرفق",
@@ -921,7 +961,8 @@
     "replying_to_you": "يردّ عليك",
     "try_again": "حاول مرة أخرى",
     "unencrypted": "غير مشفّر",
-    "verification_failed": "فشل التحقق"
+    "verification_failed": "فشل التحقق",
+    "waiting_for_key": "في انتظار المفتاح لعرض هذه الرسالة"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

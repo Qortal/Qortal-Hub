@@ -89,23 +89,31 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Clé secrète des administrateurs (ASK)",
-    "create_ask": "Créer la clé secrète des administrateurs",
-    "create_gsk": "Créer la clé secrète du groupe",
-    "create_gsk_confirm": "Créer et publier la première clé secrète du groupe ? La clé sera chiffrée pour les membres du groupe. Des frais de publication QDN s’appliquent.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Clé secrète du groupe (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
-    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes."
+    "ask_description": "Cette clé chiffre ce que seuls les administrateurs peuvent lire, comme les canaux réservés aux administrateurs.",
+    "ask_title": "Clé des administrateurs",
+    "create_ask": "Créer la clé des administrateurs",
+    "create_gsk": "Créer la clé du groupe",
+    "create_gsk_confirm": "Créer et publier la première clé du groupe ? Elle est chiffrée pour les membres du groupe. Des frais de publication QDN s'appliquent.",
+    "gsk_description": "Cette clé chiffre ce que tous les membres du groupe peuvent lire, comme le chat du groupe et les données partagées.",
+    "gsk_description_compact": "Cette clé chiffre ce que tous les membres du groupe peuvent lire.",
+    "gsk_title": "Clé du groupe",
+    "public_group_note": "Ce groupe est public : ses messages ne sont donc pas chiffrés et Q-Chat n'a besoin ni de clé secrète du groupe ni de clé secrète des administrateurs. Les Q-Apps peuvent toujours les utiliser pour leurs propres données.",
+    "publish_ask": "Publier la clé des administrateurs",
+    "publish_gsk": "Publier la clé du groupe",
+    "publish_gsk_confirm": "Publier une nouvelle clé du groupe pour les membres actuels ? Les clés précédentes restent dans le fichier, les messages précédents restent donc lisibles. Des frais de publication QDN s'appliquent.",
+    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes.",
+    "qapp_keys_toggle": "Clés pour les Q-Apps"
   },
   "advanced_options": "options avancées",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Tableau de bord des applications",
     "navigation": "2. Navigation des applications"
+  },
+  "avatar_admin": {
+    "check_failed": "impossible de vérifier les administrateurs du groupe, rien n'a donc été publié. Veuillez réessayer.",
+    "not_allowed": "seuls les administrateurs d'un groupe sans propriétaire peuvent changer son avatar.",
+    "note": "Ce groupe n'a pas de propriétaire, ce sont donc ses administrateurs qui définissent son avatar. Hub affiche le plus récent avatar publié par un administrateur actuel."
   },
   "block_delay": {
     "maximum": "délai maximum de bloc",
@@ -218,6 +226,10 @@
     "unread_messages": "Messages non lus",
     "unread_reply": "Réponse non lue",
     "write_not_allowed": "Vous ne pouvez pas écrire dans ce canal"
+  },
+  "chat_keys": {
+    "check_failed": "impossible de vérifier la clé du groupe.",
+    "getting_new_key": "récupération de la nouvelle clé du groupe…"
   },
   "context_menu": {
     "about_group": "À propos du groupe",
@@ -464,6 +476,9 @@
     "unavailable": "Indisponible",
     "unblock": "Débloquer",
     "using_node": "Nœud utilisé",
+    "video_publisher_module": "Publication vidéo",
+    "video_publisher_module_desc": "Convertissez des vidéos en MP4 lisibles dans toutes les Q-Apps, et publiez-les en une fois sur Q-Tube, Subscreen, Torq ou Q-Share, ou enregistrez-les.",
+    "video_publisher_module_subtitle": "Convertir des vidéos pour toutes les Q-Apps et les publier en une fois.",
     "wallet_activity": "Activité du portefeuille",
     "wallet_activity_module_desc": "Affichez les paiements récents du compte sur l’accueil.",
     "wallet_activity_relative_days_ago_one": "Il y a {{count}} jour",
@@ -773,6 +788,29 @@
   "invitees_list": "liste des invités",
   "join_link": "lien pour rejoindre le groupe",
   "join_requests": "demandes d’adhésion",
+  "key_prompt": {
+    "admin_removed_admin": "un administrateur a été retiré : créez une nouvelle clé des administrateurs.",
+    "admin_removed_group": "un administrateur a été retiré : créez une nouvelle clé du groupe.",
+    "admins_waiting": "de nouveaux administrateurs attendent la clé des administrateurs.",
+    "ask_admin_with_name": "il vous faut un nom enregistré pour créer une nouvelle clé. Demandez à un administrateur qui en a un.",
+    "ask_another_admin_admin_key": "vous n'êtes pas encore dans la dernière clé des administrateurs. Demandez à un autre administrateur d'en créer une nouvelle.",
+    "ask_another_admin_group_key": "vous n'êtes pas encore dans la dernière clé du groupe. Demandez à un autre administrateur d'en créer une nouvelle.",
+    "members_waiting": "de nouveaux membres attendent la clé du groupe.",
+    "newest_key_not_current_admin": "la dernière clé des administrateurs n'est plus publiée par un administrateur actuel : créez une nouvelle clé des administrateurs.",
+    "newest_key_not_current_group": "la dernière clé du groupe n'est plus publiée par un administrateur actuel : créez une nouvelle clé du groupe.",
+    "no_key_yet": "ce groupe est configuré pour chiffrer, mais il n'a pas encore de clé du groupe : créez la clé du groupe.",
+    "someone_left": "quelqu'un a quitté le groupe : créez une nouvelle clé du groupe."
+  },
+  "key_publish": {
+    "create_admin_key": "créer la clé des administrateurs",
+    "create_admin_key_fee": "créer la clé des administrateurs ({{fee}} QORT)",
+    "turn_on": "activer le chiffrement",
+    "turn_on_fee": "activer le chiffrement ({{fee}} QORT)",
+    "update_admin_key": "mettre à jour la clé des administrateurs",
+    "update_admin_key_fee": "mettre à jour la clé des administrateurs ({{fee}} QORT)",
+    "update_group_key": "mettre à jour la clé du groupe",
+    "update_group_key_fee": "mettre à jour la clé du groupe ({{fee}} QORT)"
+  },
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
   "latest_mails": "derniers Q-Mails",
@@ -797,8 +835,12 @@
       "group_join": "échec de l’adhésion au groupe",
       "group_promotion": "erreur lors de la publication de la promotion. Veuillez réessayer",
       "group_secret_key": "impossible d’obtenir la clé secrète du groupe",
+      "key_not_covered": "vous n'êtes pas encore dans la dernière clé. Demandez à un autre administrateur d'en créer une nouvelle.",
+      "key_number_limit": "impossible d'ajouter une nouvelle clé : les clés de ce groupe ont atteint le numéro de clé le plus élevé.",
+      "key_publish_busy": "cette clé est déjà en cours de mise à jour. Attendez que ce soit terminé.",
       "name_required": "veuillez fournir un nom",
       "no_admin_names": "aucun administrateur de ce groupe n’a de nom enregistré, il n’a donc pas de fichier de clés",
+      "not_group_admin": "seul un administrateur de ce groupe peut faire cela.",
       "notify_admins": "essayez de notifier un admin dans la liste ci-dessous :",
       "qortals_required": "vous avez besoin d’au moins {{ quantity }} QORT pour envoyer un message",
       "thread_id": "ID du fil introuvable",
@@ -808,8 +850,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Acceptez cette demande pour les ajouter au groupe.",
-      "add_new_key_option": "Ajouter une nouvelle clé",
-      "add_new_key_sparingly": "Ajoutez une nouvelle clé avec parcimonie pour éviter d'augmenter la taille des clés du groupe.",
       "admin_only": "seuls les groupes dont vous êtes admin seront affichés",
       "already_in_group": "vous êtes déjà dans ce groupe !",
       "avatar_publish_fee": "la publication d’un avatar coûte {{ fee }}",
@@ -826,7 +866,6 @@
       "group_key_created": "première clé de groupe créée.",
       "group_member_list_changed": "la liste des membres a changé. Veuillez rechiffrer la clé secrète.",
       "group_no_secret_key": "aucune clé secrète pour le groupe. Soyez le premier admin à en publier une !",
-      "group_secret_key_no_owner": "la dernière clé a été publiée par un non-propriétaire. Veuillez rechiffrer la clé pour plus de sécurité.",
       "invalid_content": "contenu, expéditeur ou horodatage invalide dans les données de réaction",
       "invalid_data": "erreur de chargement : données invalides",
       "invited_you": "vous a invité",
@@ -898,6 +937,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Espace disque insuffisant pour enregistrer cette pièce jointe",
+    "cannot_open": "Ce message ne peut pas être ouvert",
     "delete_shortcut": "Supprimer (Maj+Suppr)",
     "download_failed": "Échec du téléchargement",
     "file_attachment": "Fichier joint",
@@ -921,7 +961,8 @@
     "replying_to_you": "Vous répond",
     "try_again": "Réessayer",
     "unencrypted": "Non chiffré",
-    "verification_failed": "Échec de la vérification"
+    "verification_failed": "Échec de la vérification",
+    "waiting_for_key": "En attente de la clé pour afficher ce message"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

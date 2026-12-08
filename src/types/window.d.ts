@@ -4,6 +4,7 @@ import type {
   AudioSurfaceCommandResultEnvelope,
   AudioSurfaceEvent,
 } from '../lib/group-call/audioSurfaceBridge';
+import type { VideoToolBridge } from '../../electron/src/video-tool-types';
 import type { TabShortcutAction } from '../../electron/src/tab-shortcuts';
 import type {
   QAppMenuAction,
@@ -14,6 +15,48 @@ import type {
 } from '../../electron/src/qapp-context-menu-types';
 
 declare global {
+  /**
+   * The state of a Q-Chat event's payload, set by main on every copy it gives
+   * the renderer: `plain`, `opened` (an envelope main opened), `waiting_key`
+   * (an envelope whose key isn't here yet) or `unreadable`.
+   */
+  type ReticulumChatPayloadState =
+    | 'plain'
+    | 'opened'
+    | 'waiting_key'
+    | 'unreadable';
+
+  /**
+   * Local fields on every Q-Chat event main hands the renderer (live events,
+   * history, windows, search, summaries' lastEvent, channel settings
+   * history, and the four DM exits). Never signed, stored or sent. Read the
+   * payload from `openedPayload` when `payloadState` is `opened`, and from
+   * `encryptedPayload` (groups) or `payload` (DMs) when it is `plain`.
+   */
+  interface ReticulumChatRendererPayloadFields {
+    openedPayload?: string;
+    payloadState?: ReticulumChatPayloadState;
+  }
+
+  /**
+   * Whether a DM conversation encrypts: `encrypted` once it has held an
+   * envelope (for good), and the peer's author streams of the last 30 days
+   * with their readiness (docs/qchat-encryption.md, "Encrypted DMs").
+   */
+  type ReticulumDirectE2eStateResult =
+    | {
+        success: true;
+        conversationId: string;
+        encrypted: boolean;
+        streams: Array<{
+          streamId: string;
+          lastSeenAt: number;
+          ready: boolean;
+        }>;
+        peerPublicKey: string | null;
+      }
+    | { success: false; error?: string };
+
   interface ReticulumCalendarRecurrenceInput {
     frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
     untilLocalDate?: string;
@@ -530,6 +573,8 @@ declare global {
         message?: string;
       }>;
     };
+    /** Home's Video publisher: ffmpeg in Electron main (desktop only). */
+    videoTool?: VideoToolBridge;
     videoServer?: {
       start: (
         port?: number
@@ -897,6 +942,95 @@ declare global {
         success: boolean;
         error?: string;
       }>;
+      /** Whether a DM conversation encrypts (docs/qchat-encryption.md). */
+      getDirectE2eState: (
+        localAddress: string,
+        peerAddress: string
+      ) => Promise<ReticulumDirectE2eStateResult>;
+      /** Hub's lock state; main holds no Q-Chat keys while locked. */
+      setLocked: (locked: boolean) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
+      /**
+       * Hands Q-Chat keys to main for the signed-in account (Hub's own
+       * window only). Keys are base64 of 32 bytes.
+       */
+      setE2eKeys: (input: {
+        account?: string;
+        dm?: { conversationId: string; key: string }[];
+        group?: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+          key: string;
+          nonce?: string;
+          /** A current admin's key file holds it (main's memory only). */
+          heldByCurrentAdmin?: boolean;
+        }[];
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        added?: {
+          conversations: string[];
+          groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+          rejected: number;
+        };
+      }>;
+      /**
+       * Main stored an envelope naming a key number above those it holds, or
+       * (with `fingerprint`) a key it doesn't hold under a number at or below.
+       */
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => () => void;
+      /** The groups this PC's database records as encrypting. */
+      getE2eGroups: () => Promise<{
+        success: boolean;
+        groupIds: number[];
+        error?: string;
+      }>;
+      /** Records that a group encrypts (never removed). */
+      markE2eGroup: (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) => Promise<{ success: boolean; error?: string }>;
+      /**
+       * Signs and sends a notice that this admin published a group or admin
+       * key (along the group's routes and straight to members' Hubs).
+       */
+      sendGroupKeyNotice: (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        routed?: boolean;
+        direct?: number;
+      }>;
+      /** A key notice whose signer Core lists as an admin of the group. */
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => () => void;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,
@@ -1184,10 +1318,11 @@ declare global {
         ready: boolean;
         snapshotVersion: number;
       }>;
-      applyChannelMetadata: (
-        eventId: string,
-        payload: unknown
-      ) => Promise<{ success: boolean }>;
+      /**
+       * Projects a stored channel or category settings event. Main reads the
+       * settings from its own copy of the event.
+       */
+      applyChannelMetadata: (eventId: string) => Promise<{ success: boolean }>;
       getSyncState: (groupId: number) => Promise<Record<string, number>>;
       getSummaries: (myAddress?: string) => Promise<unknown[]>;
       search: (
