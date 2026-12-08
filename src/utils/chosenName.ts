@@ -421,7 +421,11 @@ export const nameForNamelessPublish = async (
   return confirmedChosenName(address, nameOwnerOf);
 };
 
-/** For tests: empties every store this module keeps in memory (at its top). */
+/**
+ * For tests: empties every store this module keeps in memory (at its top).
+ * The Q-Apps listed outside the tab strip are kept apart, in
+ * useAppsOutsideStrip: resetAppsOutsideStrip forgets those.
+ */
 export const resetChosenNameMemory = () => {
   unsavedChoices.clear();
   knownOwnedNames.clear();

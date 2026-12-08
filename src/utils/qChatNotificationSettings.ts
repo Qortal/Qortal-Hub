@@ -943,98 +943,29 @@ function computeFilteredChannelCounts(
 }
 
 /**
- * How many welcome-post unreads it is legitimate to subtract from a group's
- * unread count.
- *
- * `unreadWelcomeEventIdsAtom` records every welcome post the client has seen
- * while it was unread, and is reconciled lazily. If that reconciliation has not
- * run — first launch after an upgrade, or a welcome post read on another device
- * — the set can hold more ids than the group has unread messages. Subtracting
- * the raw size then drives the arithmetic negative and the group reports no
- * unread at all, so the badge and count silently disappear while real messages
- * remain unread.
- *
- * A set claiming more unread welcome posts than there are unread messages is
- * provably inconsistent with the summary, so it is disregarded rather than
- * trusted.
- *
- * A set *equal* to the unread total is ambiguous and is also disregarded. The
- * set carries no timestamps, so "3 unread, all welcome posts" and "3 unread,
- * one stale welcome id plus 2 real messages" are the same input. Subtracting in
- * full resolves the ambiguity in the direction that hides a real message, which
- * is the reported bug; disregarding it can only show a dot for a muted welcome
- * post, which is visible and self-corrects. When the two readings cannot be
- * told apart, this deliberately errs toward showing the badge.
- *
- * A set below the total is subtracted: at least one real unread message remains
- * however the ambiguity resolves, so the dot still shows either way.
- */
-export function resolveEffectiveWelcomeUnread(
-  welcomeUnreadCount: number | undefined,
-  totalUnread: number
-): number {
-  const welcomeCount = Math.max(0, Number(welcomeUnreadCount) || 0);
-  if (welcomeCount === 0) return 0;
-  if (welcomeCount >= Math.max(0, totalUnread)) return 0;
-  return welcomeCount;
-}
-
-/**
- * Determines whether a group should show its red unread dot, considering
- * per-channel mute state.
+ * Whether a group shows its red unread badge, considering per-channel mute
+ * state: the badge countsOfShownBadge describes.
  */
 export function groupHasUnreadConsideringMute(
   groupStore: GroupNotificationStore | undefined,
-  summary: any,
-  welcomeUnreadCount?: number,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  summary: any
 ): boolean {
-  if (!summary) return false;
-
-  const notifyOnWelcomePosts =
-    groupStore?.notifyOnWelcomePosts ?? fallback.notifyOnWelcomePosts ?? true;
-
-  const { totalUnread, totalMention, anyUnreadMention } =
-    computeFilteredChannelCounts(groupStore, summary);
-
-  const welcomeCount = notifyOnWelcomePosts
-    ? 0
-    : resolveEffectiveWelcomeUnread(welcomeUnreadCount, totalUnread);
-
-  if (welcomeCount > 0) {
-    return (
-      anyUnreadMention ||
-      totalMention - welcomeCount > 0 ||
-      totalUnread - welcomeCount > 0
-    );
-  }
-  return anyUnreadMention || totalMention > 0 || totalUnread > 0;
+  return !!countsOfShownBadge(groupStore, summary);
 }
 
 /**
- * Returns the total numeric unread count for a group, considering
- * per-channel mute state.
+ * A group's unread messages in the channels that count toward its badge
+ * (muted channels don't). Welcome posts count like any message, as they do
+ * for the badge.
  */
 export function getGroupUnreadCountConsideringMute(
   groupStore: GroupNotificationStore | undefined,
-  summary: any,
-  welcomeUnreadCount?: number,
-  fallback: EffectiveNotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
+  summary: any
 ): number {
-  if (!summary) return 0;
-
-  const notifyOnWelcomePosts =
-    groupStore?.notifyOnWelcomePosts ?? fallback.notifyOnWelcomePosts ?? true;
-
-  const { totalUnread } = computeFilteredChannelCounts(groupStore, summary);
-
-  // Same bound as the boolean predicate: a welcome set larger than the unread
-  // total is stale, and subtracting it in full would clamp the count to zero.
-  const welcomeCount = notifyOnWelcomePosts
-    ? 0
-    : resolveEffectiveWelcomeUnread(welcomeUnreadCount, totalUnread);
-
-  return Math.max(0, totalUnread - welcomeCount);
+  return Math.max(
+    0,
+    computeFilteredChannelCounts(groupStore, summary).totalUnread
+  );
 }
 
 /**
@@ -1067,8 +998,8 @@ function countsOfShownBadge(
  *
  * Plain unread messages show the badge without a number, so a group that has
  * only those answers 0 and its badge is drawn as a dot. A group whose badge is
- * not shown at all (everything read, or only muted channels unread) answers 0
- * too, so a caller that adds these numbers up never counts a hidden badge.
+ * not shown at all answers 0 too, so a caller that adds these numbers up never
+ * counts a hidden badge.
  */
 export function getGroupBadgeCountConsideringMute(
   groupStore: GroupNotificationStore | undefined,
@@ -1603,25 +1534,4 @@ export function reconcileWelcomeUnreadForGroup(
   }
   const trimmed = new Set([...existing].slice(existing.size - keep));
   return { ...map, [key]: trimmed };
-}
-
-/**
- * Returns the effective unread count after subtracting welcome-post unreads
- * when notifyOnWelcomePosts is false. Used by derived red-dot atoms.
- */
-export function getEffectiveUnreadCount(
-  summary: any,
-  notifyOnWelcomePosts: boolean,
-  welcomeUnreadCount: number
-): number {
-  const mentionCount = Number(summary?.mentionCount ?? 0);
-  const unreadCount = Number(summary?.unreadCount ?? 0);
-  const total = mentionCount + unreadCount;
-  if (!notifyOnWelcomePosts && welcomeUnreadCount > 0) {
-    return Math.max(
-      0,
-      total - resolveEffectiveWelcomeUnread(welcomeUnreadCount, total)
-    );
-  }
-  return total;
 }
