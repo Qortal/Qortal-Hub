@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Clave secreta del grupo (GSK)",
+    "public_group_note": "Este grupo es público, así que sus mensajes no se cifran y Q-Chat no necesita clave secreta del grupo ni clave secreta de administradores. Las Q-Apps aún pueden usarlas para sus propios datos.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer."
+    "published": "Clave secreta publicada. Puede tardar unos minutos en aparecer.",
+    "qapp_keys_toggle": "Claves para Q-Apps"
   },
   "advanced_options": "opciones avanzadas",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "miembro",
     "member_number": "número de miembros",
     "member_other": "miembros",
-    "messaging": "mensajería",
     "name": "nombre del grupo",
     "no_groups_found": "no se encontraron grupos",
     "open": "abierto (público)",
@@ -781,8 +782,6 @@
   "join_requests": "solicitudes de unión",
   "last_message": "último mensaje",
   "last_message_date": "último mensaje: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Tú",
   "latest_mails": "últimos Q-Mails",
   "member_category": {
     "admins": "administradores",
@@ -806,6 +805,7 @@
       "group_promotion": "error al publicar la promoción. Inténtalo de nuevo",
       "group_secret_key": "no se puede obtener la clave secreta del grupo",
       "name_required": "por favor proporciona un nombre",
+      "no_admin_names": "ningún administrador de este grupo tiene un nombre registrado, así que no tiene archivo de claves",
       "notify_admins": "intenta notificar a un administrador de la lista a continuación:",
       "qortals_required": "necesitas al menos {{ quantity }} QORT para enviar un mensaje",
       "thread_id": "no se pudo encontrar el ID del hilo",

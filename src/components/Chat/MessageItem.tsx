@@ -4302,7 +4302,9 @@ export const MessageItemComponent = ({
                 </Tooltip>
               )}
 
-            {/* Reaction popover — zIndex 1400 so it appears above GlobalChatWidget (1300) */}
+            {/* Reaction popover — zIndex 1400 is above the support panels at
+                1300 (SupportChat, AgentSupportDashboard), as it was above the
+                floating chat widget, now removed. */}
             {selectedReaction && (
               <Popper
                 open={Boolean(anchorEl)}

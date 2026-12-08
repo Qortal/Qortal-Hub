@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Grupi salajane võti (GSK)",
+    "public_group_note": "See rühm on avalik, seega selle sõnumeid ei krüpteerita ja Q-Chat ei vaja grupi salajast võtit ega administraatorite salajast võtit. Q-Appid saavad neid siiski oma andmete jaoks kasutada.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut."
+    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut.",
+    "qapp_keys_toggle": "Võtmed Q-Appidele"
   },
   "advanced_options": "lisavalikud",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "liige",
     "member_number": "liikmete arv",
     "member_other": "liikmed",
-    "messaging": "sõnumivahetus",
     "name": "rühma nimi",
     "no_groups_found": "rühmad ei leitud",
     "open": "avatud (avalik)",
@@ -781,8 +782,6 @@
   "join_requests": "liitumistaotlused",
   "last_message": "viimane sõnum",
   "last_message_date": "viimane sõnum: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Sina",
   "latest_mails": "viimased Q-kirjad",
   "member_category": {
     "admins": "adminid",
@@ -806,6 +805,7 @@
       "group_promotion": "reklaami avaldamine ebaõnnestus. Palun proovi uuesti",
       "group_secret_key": "rühma salavõtit ei saa kätte",
       "name_required": "palun anna nimi",
+      "no_admin_names": "selle rühma ühelgi administraatoril pole registreeritud nime, seega pole rühmal võtmefaili",
       "notify_admins": "proovi teavitada administraatorit allolevast administraatorite nimekirjast:",
       "qortals_required": "sõnumi saatmiseks vajad sa vähemalt {{ quantity }} QORT-i",
       "thread_id": "ei suuda teema ID-d leida",

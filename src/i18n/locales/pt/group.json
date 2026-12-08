@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Chave secreta do grupo (GSK)",
+    "public_group_note": "Este grupo é público, por isso as suas mensagens não são encriptadas e o Q-Chat não precisa de chave secreta do grupo nem de chave secreta dos administradores. As Q-Apps ainda podem usá-las para os seus próprios dados.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Chave secreta publicada. Pode demorar alguns minutos a aparecer."
+    "published": "Chave secreta publicada. Pode demorar alguns minutos a aparecer.",
+    "qapp_keys_toggle": "Chaves para Q-Apps"
   },
   "advanced_options": "opções avancadas",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "membro",
     "member_number": "número de membros",
     "member_other": "membors",
-    "messaging": "mensagens",
     "name": "nome do grupo",
     "no_groups_found": "nenhum grupo encontrado",
     "open": "aberto (público)",
@@ -781,8 +782,6 @@
   "join_requests": "pedidos de entrada",
   "last_message": "última mensagem",
   "last_message_date": "última mensagem: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Você",
   "latest_mails": "últimos Q-Mails",
   "member_category": {
     "admins": "administradores",
@@ -806,6 +805,7 @@
       "group_promotion": "erro ao publicar a promoção. Por favor, tente novamente",
       "group_secret_key": "não é possível obter a chave secreta do grupo",
       "name_required": "por favor, forneça um nome",
+      "no_admin_names": "nenhum administrador deste grupo tem um nome registrado, então ele não tem arquivo de chaves",
       "notify_admins": "tente notificar um administrador da lista abaixo:",
       "qortals_required": "você precisa de pelo menos {{ quantity }} QORTs para enviar uma mensagem",
       "thread_id": "não foi possível localizar o ID do tópico",

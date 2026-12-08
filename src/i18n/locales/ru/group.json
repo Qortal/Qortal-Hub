@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Секретный ключ группы (GSK)",
+    "public_group_note": "Эта группа публичная, поэтому её сообщения не шифруются, и Q-Chat не нужен ни секретный ключ группы, ни секретный ключ администраторов. Q-App по-прежнему могут использовать их для своих данных.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Секретный ключ опубликован. Он может появиться через несколько минут."
+    "published": "Секретный ключ опубликован. Он может появиться через несколько минут.",
+    "qapp_keys_toggle": "Ключи для Q-App"
   },
   "advanced_options": "расширенные настройки",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "член",
     "member_number": "количество участников",
     "member_other": "члены",
-    "messaging": "сообщения",
     "name": "название группы",
     "no_groups_found": "группы не найдены",
     "open": "открытая (публичная)",
@@ -781,8 +782,6 @@
   "join_requests": "запросы на вступление",
   "last_message": "последнее сообщение",
   "last_message_date": "последнее сообщение: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Вы",
   "latest_mails": "последние Q-сообщения",
   "member_category": {
     "admins": "администраторы",
@@ -806,6 +805,7 @@
       "group_promotion": "ошибка публикации промо. Попробуйте снова",
       "group_secret_key": "не удалось получить секретный ключ группы",
       "name_required": "укажите имя",
+      "no_admin_names": "ни у одного администратора этой группы нет зарегистрированного имени, поэтому у группы нет файла ключей",
       "notify_admins": "попробуйте уведомить администратора из списка ниже:",
       "qortals_required": "требуется минимум {{ quantity }} QORT для отправки сообщения",
       "thread_id": "не удалось определить ID темы",

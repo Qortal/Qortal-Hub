@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "المفتاح السري للمجموعة (GSK)",
+    "public_group_note": "هذه المجموعة عامة، لذا لا تُشفَّر رسائلها ولا يحتاج Q-Chat إلى المفتاح السري للمجموعة ولا إلى المفتاح السري للمشرفين. لا يزال بإمكان تطبيقات Q-App استخدامهما لبياناتها الخاصة.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق."
+    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق.",
+    "qapp_keys_toggle": "مفاتيح لتطبيقات Q-App"
   },
   "advanced_options": "خيارات متقدمة",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "عضو",
     "member_number": "عدد الأعضاء",
     "member_other": "أعضاء",
-    "messaging": "المراسلة",
     "name": "اسم الجروب",
     "no_groups_found": "لم يتم العثور على مجموعات",
     "open": "مفتوح (عام)",
@@ -781,8 +782,6 @@
   "join_requests": "طلبات الانضمام",
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "أنت",
   "latest_mails": "آخر Q-Mails",
   "member_category": {
     "admins": "أدمنز",
@@ -806,6 +805,7 @@
       "group_promotion": "غلط في نشر الترويجة، حاول تاني",
       "group_secret_key": "مش قادر اجيب المفتاح السري للجروب",
       "name_required": "مطلوب اسم",
+      "no_admin_names": "مفيش أدمن في الجروب ده عنده اسم مسجل، فمفيش ملف مفاتيح للجروب",
       "notify_admins": "حاول توصل لأدمن من قائمة الأدمنز دي:",
       "qortals_required": "محتاج على الأقل {{ quantity }}  عشان ترسل رسالة عملة كورتال",
       "thread_id": "مش قادر ألاقي رقم الموضوع",

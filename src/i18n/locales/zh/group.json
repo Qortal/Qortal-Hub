@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "群组密钥 (GSK)",
+    "public_group_note": "这是公共群组，其消息不会加密，Q-Chat 不需要群组密钥或管理员密钥。Q-App 仍可将它们用于自己的数据。",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "密钥已发布，可能需要几分钟才能显示。"
+    "published": "密钥已发布，可能需要几分钟才能显示。",
+    "qapp_keys_toggle": "Q-App 密钥"
   },
   "advanced_options": "高级选项",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "成员",
     "member_number": "成员数量",
     "member_other": "成员",
-    "messaging": "消息",
     "name": "群组名称",
     "no_groups_found": "未找到群组",
     "open": "开放（公共）",
@@ -781,8 +782,6 @@
   "join_requests": "加入请求",
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "你",
   "latest_mails": "最新 Q 邮件",
   "member_category": {
     "admins": "管理员",
@@ -806,6 +805,7 @@
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
       "name_required": "请提供名称",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
       "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",

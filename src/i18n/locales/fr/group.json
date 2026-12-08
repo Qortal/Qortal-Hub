@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Clé secrète du groupe (GSK)",
+    "public_group_note": "Ce groupe est public : ses messages ne sont donc pas chiffrés et Q-Chat n'a besoin ni de clé secrète du groupe ni de clé secrète des administrateurs. Les Q-Apps peuvent toujours les utiliser pour leurs propres données.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes."
+    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes.",
+    "qapp_keys_toggle": "Clés pour les Q-Apps"
   },
   "advanced_options": "options avancées",
   "announcement_placeholder": "Write an announcement...",
@@ -595,7 +597,6 @@
     "member": "membre",
     "member_number": "nombre de membres",
     "member_other": "membres",
-    "messaging": "messagerie",
     "name": "nom du groupe",
     "no_groups_found": "aucun groupe trouvé",
     "open": "ouvert (public)",
@@ -781,8 +782,6 @@
   "join_requests": "demandes d’adhésion",
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Vous",
   "latest_mails": "derniers Q-Mails",
   "member_category": {
     "admins": "administrateurs",
@@ -806,6 +805,7 @@
       "group_promotion": "erreur lors de la publication de la promotion. Veuillez réessayer",
       "group_secret_key": "impossible d’obtenir la clé secrète du groupe",
       "name_required": "veuillez fournir un nom",
+      "no_admin_names": "aucun administrateur de ce groupe n’a de nom enregistré, il n’a donc pas de fichier de clés",
       "notify_admins": "essayez de notifier un admin dans la liste ci-dessous :",
       "qortals_required": "vous avez besoin d’au moins {{ quantity }} QORT pour envoyer un message",
       "thread_id": "ID du fil introuvable",
