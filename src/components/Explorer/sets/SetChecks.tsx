@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { fundingRead } from '../../../lib/explorer/connectionReads';
 import type { Funding } from '../../../lib/explorer/connections';
 import {
+  FUNDED_PAGE,
   FUNDED_PAGES,
   fundedPageRead,
 } from '../../../lib/explorer/compareReads';
@@ -45,6 +46,8 @@ import { TxSentence } from '../transactions/TxSentence';
 
 /** Result rows shown before "Show more". */
 const ROWS = 20;
+/** QORT payments sent read at most for each account, as on the Funded page. */
+const SENT_MAX = FUNDED_PAGE * FUNDED_PAGES;
 /** Accounts read at once. */
 const AT_ONCE = 2;
 
@@ -372,8 +375,8 @@ function WentTo({
   if (unsupported && !sent.size)
     return <Note>{t('explorer:funded.unsupported', cap)}</Note>;
   const { recipients, atLeftOut } = wentTo(sent);
-  const counted = (key: string, count: number) =>
-    t(key, { count, shown: formatCount(count, language), ...cap });
+  const counted = (key: string, count: number, extra = {}) =>
+    t(key, { count, shown: formatCount(count, language), ...extra, ...cap });
   return (
     <>
       {recipients.length ? (
@@ -424,7 +427,11 @@ function WentTo({
         <Note>{counted('explorer:set_checks.went.ats', atLeftOut)}</Note>
       ) : null}
       {beyond ? (
-        <Note>{counted('explorer:set_checks.went.beyond', beyond)}</Note>
+        <Note>
+          {counted('explorer:set_checks.went.beyond', beyond, {
+            max: formatCount(SENT_MAX, language),
+          })}
+        </Note>
       ) : null}
       {failed ? (
         <Note>{counted('explorer:set_checks.failed', failed)}</Note>
@@ -434,7 +441,7 @@ function WentTo({
 }
 
 export function SetChecks({ accounts }: { accounts: readonly string[] }) {
-  const { t } = useTranslation(['explorer']);
+  const { t, i18n } = useTranslation(['explorer']);
   const { cache } = useExplorer();
   const read = useCallback(
     <T,>(spec: ReadSpec<T>) =>
@@ -491,7 +498,10 @@ export function SetChecks({ accounts }: { accounts: readonly string[] }) {
       <CheckCard
         id="explorer-set-went"
         title={t('explorer:set_checks.went.title', cap)}
-        about={t('explorer:set_checks.went.about', cap)}
+        about={t('explorer:set_checks.went.about', {
+          max: formatCount(SENT_MAX, i18n.language),
+          ...cap,
+        })}
         total={total}
         run={went.run as Run<unknown>}
         onStart={went.start}

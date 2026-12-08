@@ -172,6 +172,9 @@ export function sortNames(
       // Array.sort is stable: names with no activity read keep Core's order.
       return [...names].sort((a, b) => latest(b) - latest(a));
     }
+    // An order without a case of its own: Core's order.
+    default:
+      return [...names];
   }
 }
 

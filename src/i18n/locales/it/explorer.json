@@ -1033,8 +1033,8 @@
     "paid_other": "Nei pagamenti letti ha pagato {{shown}} account.",
     "read_all_one": "tutti i suoi {{shown}} pagamenti in QORT inviati",
     "read_all_other": "tutti i suoi {{shown}} pagamenti in QORT inviati",
-    "read_ceiling_one": "i suoi primi {{shown}} pagamenti in QORT inviati (ne ha inviati altri; l'Explorer ne legge fino a 1.000)",
-    "read_ceiling_other": "i suoi primi {{shown}} pagamenti in QORT inviati (ne ha inviati altri; l'Explorer ne legge fino a 1.000)",
+    "read_ceiling_one": "i suoi primi {{shown}} pagamenti in QORT inviati (ne ha inviati altri; l'Explorer ne legge fino a {{max}})",
+    "read_ceiling_other": "i suoi primi {{shown}} pagamenti in QORT inviati (ne ha inviati altri; l'Explorer ne legge fino a {{max}})",
     "read_first_one": "i suoi primi {{shown}} pagamenti in QORT inviati (potrebbe averne inviati altri)",
     "read_first_other": "i suoi primi {{shown}} pagamenti in QORT inviati (potrebbe averne inviati altri)",
     "read_later": "leggi i pagamenti successivi",
@@ -1396,11 +1396,11 @@
     "stopped": "Fermato dopo {{done}} di {{total}}.",
     "title": "controlli su questi account",
     "went": {
-      "about": "I pagamenti in QORT inviati da ogni account (al massimo i suoi primi 1.000), raggruppati per chi li ha ricevuti. Due account alla volta.",
+      "about": "I pagamenti in QORT inviati da ogni account (al massimo i suoi primi {{max}}), raggruppati per chi li ha ricevuti. Due account alla volta.",
       "ats_one": "I pagamenti a {{shown}} indirizzo AT (un programma sulla chain) sono esclusi.",
       "ats_other": "I pagamenti a {{shown}} indirizzi AT (programmi sulla chain) sono esclusi.",
-      "beyond_one": "{{shown}} di loro ha inviato più di quanto l'Explorer legga (1.000 ciascuno): i suoi pagamenti successivi non sono contati.",
-      "beyond_other": "{{shown}} di loro hanno inviato più di quanto l'Explorer legga (1.000 ciascuno): i loro pagamenti successivi non sono contati.",
+      "beyond_one": "{{shown}} di loro ha inviato più di quanto l'Explorer legga ({{max}} ciascuno): i suoi pagamenti successivi non sono contati.",
+      "beyond_other": "{{shown}} di loro hanno inviato più di quanto l'Explorer legga ({{max}} ciascuno): i loro pagamenti successivi non sono contati.",
       "empty": "Nessun pagamento in QORT inviato tra quelli controllati.",
       "title": "dove sono andati i loro QORT"
     }
