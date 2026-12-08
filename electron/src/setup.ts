@@ -3418,6 +3418,12 @@ const qappContextMenus = new QAppContextMenus({
   showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
   fileExists: (filePath) => fs.existsSync(filePath),
   guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  // A video's sound, saved with the Video publisher's ffmpeg.
+  sound: {
+    available: () => videoTool.canSaveSound(),
+    workFolder: () => videoTool.soundWorkFolder(),
+    save: (request) => videoTool.saveSound(request),
+  },
 });
 registerQAppMenuIpc({
   ipcMain,

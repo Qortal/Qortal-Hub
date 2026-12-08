@@ -30,6 +30,7 @@ import {
   type VideoJobEvent,
   type VideoJobState,
 } from './video-tool-types';
+import type { SoundSaveRequest } from './video-tool-sound';
 import { joinNodeEndpoint } from '../../src/utils/nodeEndpointPath';
 
 const OWNER = 7;
@@ -147,6 +148,8 @@ let service: VideoToolService;
 /** What `ffmpeg -encoders` lists (Hub's build: SVT-AV1 and Opus). */
 let encodersList: string;
 let encodersCode: number;
+/** What `ffmpeg -muxers` lists. */
+let muxersList: string;
 
 beforeEach(() => {
   root = path.join(
@@ -170,6 +173,7 @@ beforeEach(() => {
   encodersList =
     ' V..... libsvtav1  SVT-AV1 encoder\n A....D libopus    libopus Opus\n';
   encodersCode = 0;
+  muxersList = '  E  mp4             MP4 (MPEG-4 Part 14)\n';
   frame = (child) => {
     child.stdout.write(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
     child.exit(0);
@@ -195,6 +199,9 @@ beforeEach(() => {
         } else if (args.includes('-encoders')) {
           child.stdout.write(encodersList);
           child.exit(encodersCode);
+        } else if (args.includes('-muxers')) {
+          child.stdout.write(muxersList);
+          child.exit(0);
         } else if (args.includes('image2')) void frame(child);
         else void encode(child);
       }, 1);
@@ -2608,5 +2615,483 @@ describe('helpers', () => {
     expect(() =>
       handlers.get(VIDEO_TOOL_CHANNELS.listJobs)({ sender: { id: 99 } })
     ).toThrowError('not the main window');
+  });
+});
+
+describe("saving a video's sound", () => {
+  const AAC = ' A....D aac                  AAC (Advanced Audio Coding)\n';
+  /** Hub's build: the publisher's writers, the AAC encoder and MP4. */
+  const withAac = () => {
+    encodersList += AAC;
+  };
+  const input = () => path.join(mediaDir, 'film.mkv');
+  const output = () => path.join(mediaDir, 'song.m4a');
+  /** A sound save writes sound.m4a in its own sound-… folder. */
+  const isSoundRun = (child: FakeChild) =>
+    fileArgs(child.args).some((file) =>
+      /[\\/]sound-[^\\/]+[\\/]sound\.m4a$/.test(file)
+    );
+  const soundRun = () => children.find(isSoundRun);
+  const soundFolders = async () =>
+    (
+      await fs
+        .readdir(path.join(root, 'userData', 'video-publisher-jobs'))
+        .catch(() => [] as string[])
+    ).filter((name) => name.startsWith('sound-'));
+  const exists = (filePath: string) =>
+    fs.stat(filePath).then(
+      () => true,
+      () => false
+    );
+  /** How a save ended, or 'still saving' after `ms`. */
+  const settledWithin = (saving: Promise<unknown>, ms: number) =>
+    Promise.race([
+      saving.then(
+        () => 'saved',
+        (error) => videoToolErrorCode(error)
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('still saving'), ms)),
+    ]);
+  /** Files copied under a passing name beside the chosen one, left over. */
+  const passingFiles = async () =>
+    (await fs.readdir(mediaDir)).filter((name) => name.endsWith('.part'));
+  const save = (overrides: Partial<SoundSaveRequest> = {}) =>
+    service.saveSound({
+      inputPath: input(),
+      outputPath: output(),
+      ...overrides,
+    });
+  const withSound =
+    (codec: string, channels = 2) =>
+    () => ({
+      streams: [
+        { index: 0, codec_type: 'video', codec_name: 'h264' },
+        { index: 1, codec_type: 'audio', codec_name: codec, channels },
+      ],
+      format: { format_name: 'mov,mp4', duration: '10.0' },
+    });
+  /** ffprobe answers with this child (held until the test ends it). */
+  const holdProbes = () => {
+    const spawn = deps.spawn;
+    const held: FakeChild[] = [];
+    deps.spawn = ((command: string, args: string[], options) => {
+      if (!command.endsWith('ffprobe')) return spawn(command, args, options);
+      const child = new FakeChild(command, args);
+      children.push(child);
+      held.push(child);
+      return child as never;
+    }) as VideoToolDeps['spawn'];
+    return held;
+  };
+  const codecOf = (run: FakeChild) => run.args[run.args.indexOf('-c:a') + 1];
+
+  it('knows whether this ffmpeg writes M4A', async () => {
+    // The publisher's writers only: no AAC encoder.
+    expect(await service.canSaveSound()).toBe(false);
+    withAac();
+    const withEncoder = new VideoToolService(deps);
+    expect(await withEncoder.canSaveSound()).toBe(true);
+    withEncoder.shutdown();
+    muxersList = '';
+    const noMuxer = new VideoToolService(deps);
+    expect(await noMuxer.canSaveSound()).toBe(false);
+    noMuxer.shutdown();
+  });
+
+  it("asks again after a look-up that didn't answer, and not once it did", async () => {
+    withAac();
+    encodersCode = 1;
+    await expect(service.canSaveSound()).rejects.toThrow('-encoders');
+    encodersCode = 0;
+    expect(await service.canSaveSound()).toBe(true);
+    const asked = children.length;
+    expect(await service.canSaveSound()).toBe(true);
+    expect(children).toHaveLength(asked);
+  });
+
+  it('says no without ffmpeg and ffprobe, and saves nothing', async () => {
+    withAac();
+    await fs.rm(path.join(binDir, 'ffprobe'));
+    expect(await service.canSaveSound()).toBe(false);
+    expect(await rejectionCode(save())).toBe('not-supported');
+    expect(children).toEqual([]);
+    expect(await exists(output())).toBe(false);
+  });
+
+  it('keeps AAC sound as it is, at the chosen path, with progress, keeping no files', async () => {
+    withAac();
+    probeOf = withSound('aac');
+    const started: { converts: boolean; knowsLength: boolean }[] = [];
+    const progress: number[] = [];
+    expect(
+      await save({
+        title: 'Song',
+        artist: 'Publisher',
+        onStart: (start) => started.push(start),
+        onProgress: ({ percent }) => progress.push(percent),
+      })
+    ).toEqual({ bytes: 1000 });
+    expect((await fs.stat(output())).size).toBe(1000);
+    const run = soundRun();
+    expect(fileArgs(run.args)[0]).toBe(input());
+    expect(codecOf(run)).toBe('copy');
+    expect(run.args).toEqual(
+      expect.arrayContaining(['0:1', 'title=Song', 'artist=Publisher', 'M4A '])
+    );
+    expect(started).toEqual([{ converts: false, knowsLength: true }]);
+    expect(progress).toEqual([50, 100]);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('keeps Opus sound as it is too', async () => {
+    withAac();
+    probeOf = withSound('opus');
+    const started: boolean[] = [];
+    await save({ onStart: ({ converts }) => started.push(converts) });
+    expect(codecOf(soundRun())).toBe('copy');
+    expect(started).toEqual([false]);
+  });
+
+  it('converts other sound to stereo AAC, and says so as it starts', async () => {
+    withAac();
+    // The film's sound: AC-3, 5.1.
+    const started: boolean[] = [];
+    expect(
+      await save({ onStart: ({ converts }) => started.push(converts) })
+    ).toEqual({ bytes: 1000 });
+    const run = soundRun();
+    expect(codecOf(run)).toBe('aac');
+    expect(run.args[run.args.indexOf('-ac') + 1]).toBe('2');
+    expect(started).toEqual([true]);
+  });
+
+  it("says when a video's length isn't known, and gives no percent", async () => {
+    withAac();
+    probeOf = () => ({
+      ...withSound('mp3')(),
+      format: { format_name: 'matroska,webm' },
+    });
+    const started: { converts: boolean; knowsLength: boolean }[] = [];
+    const progress: number[] = [];
+    expect(
+      await save({
+        onStart: (start) => started.push(start),
+        onProgress: ({ percent }) => progress.push(percent),
+      })
+    ).toEqual({ bytes: 1000 });
+    expect(started).toEqual([{ converts: true, knowsLength: false }]);
+    expect(progress).toEqual([]);
+  });
+
+  it('runs next to a conversion the publisher is running, outside its queue', async () => {
+    withAac();
+    const source = await addFilm();
+    const held: FakeChild[] = [];
+    encode = (child) => {
+      if (isSoundRun(child)) void writeOutputs()(child);
+      else held.push(child);
+    };
+    const job = service.startJob(OWNER, {
+      sourceId: source.id,
+      quality: '720',
+      subtitles: [],
+      sizeLimitBytes: 2 * 1024 * MiB,
+    });
+    await waitFor(() => held.length === 1);
+    expect(await save()).toEqual({ bytes: 1000 });
+    expect(lastState(job.jobId)?.phase).not.toBe('done');
+    await writeOutputs()(held[0]);
+    expect((await finished(job.jobId)).phase).toBe('done');
+  });
+
+  it("runs two at a time, leaving the publisher's own file reads free", async () => {
+    withAac();
+    const held: FakeChild[] = [];
+    encode = (child) => {
+      if (isSoundRun(child)) held.push(child);
+      else void writeOutputs()(child);
+    };
+    const saves = [1, 2, 3].map((count) =>
+      save({ outputPath: path.join(mediaDir, `song-${count}.m4a`) })
+    );
+    await waitFor(() => held.length === 2);
+    // A video added to the publisher meanwhile is read at once.
+    const source = await addFilm();
+    expect((await service.probe(OWNER, source.id)).durationSec).toBe(10);
+    expect(held).toHaveLength(2);
+    for (const child of held.splice(0)) void writeOutputs()(child);
+    await waitFor(() => held.length === 1);
+    void writeOutputs()(held[0]);
+    expect(await Promise.all(saves)).toEqual([
+      { bytes: 1000 },
+      { bytes: 1000 },
+      { bytes: 1000 },
+    ]);
+  });
+
+  it('ends a save waiting for its turn at once when cancelled', async () => {
+    withAac();
+    const held: FakeChild[] = [];
+    encode = (child) => {
+      if (isSoundRun(child)) held.push(child);
+      else void writeOutputs()(child);
+    };
+    const running = [1, 2].map((count) =>
+      save({ outputPath: path.join(mediaDir, `song-${count}.m4a`) })
+    );
+    await waitFor(() => held.length === 2);
+    const controller = new AbortController();
+    const third = save({
+      outputPath: path.join(mediaDir, 'song-3.m4a'),
+      signal: controller.signal,
+    });
+    controller.abort();
+    // While the other two still hold both turns.
+    expect(await settledWithin(third, 500)).toBe('cancelled');
+    for (const child of held) void writeOutputs()(child);
+    expect(await Promise.all(running)).toEqual([
+      { bytes: 1000 },
+      { bytes: 1000 },
+    ]);
+    // Its turn came and it started nothing.
+    expect(children.filter(isSoundRun)).toHaveLength(2);
+    expect(await exists(path.join(mediaDir, 'song-3.m4a'))).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('ends a cancelled save once its ffmpeg has exited', async () => {
+    withAac();
+    let exited = false;
+    encode = (child) => {
+      if (!isSoundRun(child)) return void writeOutputs()(child);
+      child.on('close', () => {
+        exited = true;
+      });
+      // A process takes a moment to go after SIGKILL.
+      child.kill = (signal?: string) => {
+        child.killedWith = signal ?? 'SIGTERM';
+        setTimeout(() => child.exit(null, child.killedWith), 100);
+        return true;
+      };
+    };
+    const controller = new AbortController();
+    const saving = save({ signal: controller.signal });
+    await waitFor(() => soundRun());
+    controller.abort();
+    expect(await rejectionCode(saving)).toBe('cancelled');
+    expect(soundRun().killedWith).toBe('SIGKILL');
+    expect(exited).toBe(true);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('refuses a file without sound and writes nothing', async () => {
+    withAac();
+    probeOf = () => ({
+      streams: [{ index: 0, codec_type: 'video', codec_name: 'h264' }],
+      format: { duration: '5' },
+    });
+    expect(await rejectionCode(save())).toBe('no-audio');
+    expect(children.some(isSoundRun)).toBe(false);
+    expect(await exists(output())).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('says when ffprobe could not read the file', async () => {
+    withAac();
+    const probes = holdProbes();
+    const saving = save();
+    await waitFor(() => probes.length === 1);
+    probes[0].stderr.write('Invalid data found when processing input\n');
+    probes[0].exit(1);
+    expect(await rejectionCode(saving)).toBe('probe-failed');
+    expect(children.some(isSoundRun)).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('stops ffmpeg when cancelled, writing nothing and keeping no files', async () => {
+    withAac();
+    let running: FakeChild | undefined;
+    encode = async (child) => {
+      const [, out] = fileArgs(child.args);
+      await fs.writeFile(out, 'partial');
+      running = child;
+    };
+    const controller = new AbortController();
+    const saving = save({ signal: controller.signal });
+    await waitFor(() => running);
+    controller.abort();
+    expect(await rejectionCode(saving)).toBe('cancelled');
+    expect(running.killedWith).toBe('SIGKILL');
+    expect(await exists(output())).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('stops ffprobe when cancelled while the file is read', async () => {
+    withAac();
+    const probes = holdProbes();
+    const controller = new AbortController();
+    const saving = save({ signal: controller.signal });
+    await waitFor(() => probes.length === 1);
+    controller.abort();
+    expect(await rejectionCode(saving)).toBe('cancelled');
+    expect(probes[0].killedWith).toBe('SIGKILL');
+    expect(children.some(isSoundRun)).toBe(false);
+  });
+
+  it('starts no ffmpeg for a save cancelled before or as it starts', async () => {
+    withAac();
+    const before = new AbortController();
+    before.abort();
+    expect(await rejectionCode(save({ signal: before.signal }))).toBe(
+      'cancelled'
+    );
+    expect(children).toEqual([]);
+    // Cancelled once the file was read, just before its sound is written.
+    const starting = new AbortController();
+    expect(
+      await rejectionCode(
+        save({ signal: starting.signal, onStart: () => starting.abort() })
+      )
+    ).toBe('cancelled');
+    expect(children.some(isSoundRun)).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('stops when Hub quits, while the file is read or its sound written', async () => {
+    withAac();
+    let running: FakeChild | undefined;
+    encode = (child) => {
+      running = child;
+    };
+    const saving = save();
+    await waitFor(() => running);
+    service.shutdown();
+    expect(await rejectionCode(saving)).toBe('cancelled');
+    expect(await exists(output())).toBe(false);
+
+    service = new VideoToolService(deps);
+    const probes = holdProbes();
+    const reading = save();
+    await waitFor(() => probes.length === 1);
+    service.shutdown();
+    expect(await rejectionCode(reading)).toBe('cancelled');
+  });
+
+  it('tells a full disk apart from other failures', async () => {
+    withAac();
+    encode = (child) => {
+      child.stderr.write('Error writing trailer: No space left on device\n');
+      child.exit(1);
+    };
+    expect(await rejectionCode(save())).toBe('disk-full');
+    // The user's quota used up is no room too.
+    encode = (child) => {
+      child.stderr.write('Error writing trailer: Disk quota exceeded\n');
+      child.exit(1);
+    };
+    expect(await rejectionCode(save())).toBe('disk-full');
+    encode = (child) => {
+      child.stderr.write('Invalid data found when processing input\n');
+      child.exit(1);
+    };
+    expect(await rejectionCode(save())).toBe('sound-failed');
+    // ffmpeg ended well but wrote nothing.
+    encode = (child) => child.exit(0);
+    expect(await rejectionCode(save())).toBe('sound-failed');
+    expect(await exists(output())).toBe(false);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('leaves no cut-short file where the dialog said when the disk fills up', async () => {
+    withAac();
+    for (const code of ['ENOSPC', 'EDQUOT']) {
+      const copy = vi
+        .spyOn(fs, 'copyFile')
+        .mockImplementation(async (_from, to) => {
+          await fs.writeFile(to as string, 'part of it');
+          throw Object.assign(new Error(`${code}: no room, copyfile`), {
+            code,
+          });
+        });
+      try {
+        expect(await rejectionCode(save())).toBe('disk-full');
+      } finally {
+        copy.mockRestore();
+      }
+      expect(await exists(output())).toBe(false);
+      expect(await passingFiles()).toEqual([]);
+      expect(await soundFolders()).toEqual([]);
+    }
+  });
+
+  it('keeps a file the user chose to replace until the new one is whole', async () => {
+    withAac();
+    await fs.writeFile(output(), 'the old one');
+    const copy = vi
+      .spyOn(fs, 'copyFile')
+      .mockImplementation(async (_from, to) => {
+        await fs.writeFile(to as string, 'part of it');
+        throw Object.assign(new Error('EIO: i/o error, copyfile'), {
+          code: 'EIO',
+        });
+      });
+    try {
+      expect(await rejectionCode(save())).toBe('save-failed');
+    } finally {
+      copy.mockRestore();
+    }
+    expect(await fs.readFile(output(), 'utf8')).toBe('the old one');
+    expect(await passingFiles()).toEqual([]);
+
+    // Written whole, it takes the old one's place.
+    expect(await save()).toEqual({ bytes: 1000 });
+    expect((await fs.stat(output())).size).toBe(1000);
+    expect(await passingFiles()).toEqual([]);
+  });
+
+  it('leaves nothing new when Cancel comes during the copy', async () => {
+    withAac();
+    await fs.writeFile(output(), 'the old one');
+    const controller = new AbortController();
+    const realCopy = fs.copyFile.bind(fs);
+    const copy = vi
+      .spyOn(fs, 'copyFile')
+      .mockImplementation(async (from, to) => {
+        await realCopy(from as string, to as string);
+        controller.abort();
+      });
+    try {
+      expect(await rejectionCode(save({ signal: controller.signal }))).toBe(
+        'cancelled'
+      );
+    } finally {
+      copy.mockRestore();
+    }
+    expect(await fs.readFile(output(), 'utf8')).toBe('the old one');
+    expect(await passingFiles()).toEqual([]);
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it("fails when the sound can't be written where the dialog said", async () => {
+    withAac();
+    expect(
+      await rejectionCode(
+        save({ outputPath: path.join(mediaDir, 'gone', 'song.m4a') })
+      )
+    ).toBe('save-failed');
+    expect(await soundFolders()).toEqual([]);
+  });
+
+  it('refuses paths that are not whole ones', async () => {
+    withAac();
+    for (const paths of [
+      { inputPath: 'film.mkv' },
+      { outputPath: 'song.m4a' },
+      { outputPath: `${output()}\0.txt` },
+      { inputPath: undefined },
+    ]) {
+      expect(await rejectionCode(save(paths))).toBe('invalid-request');
+    }
+    expect(children).toEqual([]);
   });
 });

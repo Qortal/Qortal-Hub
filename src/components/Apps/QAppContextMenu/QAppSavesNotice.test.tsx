@@ -80,6 +80,32 @@ describe('QAppSavesNotice', () => {
     expect(screen.getAllByText('picture.png')).toHaveLength(1);
   });
 
+  it("says what saving a video's sound is doing", () => {
+    renderNotice();
+    const sound = { saveId: 's1', name: 'song.m4a', state: 'saving' } as const;
+    send({ ...sound, step: 'downloading' });
+    expect(screen.getByText('Getting the video…')).toBeInTheDocument();
+    send({ ...sound, step: 'downloading', percent: 30 });
+    expect(screen.getByText('Getting the video… 30%')).toBeInTheDocument();
+    // Then its sound is written: as it is, or converted.
+    send(sound);
+    expect(screen.getByText('Saving…')).toBeInTheDocument();
+    send({ ...sound, step: 'converting', percent: 55 });
+    expect(screen.getByText('Converting… 55%')).toBeInTheDocument();
+    send({ ...sound, step: 'converting', state: 'done', percent: 100 });
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+  });
+
+  it("says why a video's sound wasn't saved", () => {
+    renderNotice();
+    send({ saveId: 's1', name: 'a.m4a', state: 'failed', error: 'no-sound' });
+    send({ saveId: 's2', name: 'b.m4a', state: 'failed', error: 'disk-full' });
+    send({ saveId: 's3', name: 'c.m4a', state: 'failed' });
+    expect(screen.getByText('This video has no sound')).toBeInTheDocument();
+    expect(screen.getByText('Not enough free space')).toBeInTheDocument();
+    expect(screen.getByText("Couldn't save")).toBeInTheDocument();
+  });
+
   it('cancels a save that is still going', () => {
     renderNotice();
     send({ saveId: 's1', name: 'film.mp4', state: 'saving', percent: 3 });
