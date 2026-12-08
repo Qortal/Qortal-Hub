@@ -22,7 +22,7 @@ import {
   createPoll,
   createSellOrder,
   decryptAESGCMRequest,
-  decryptData,
+  decryptDataForQapp,
   decryptDataWithSharingKey,
   decryptQortalGroupData,
   deleteHostedData,
@@ -1065,7 +1065,7 @@ function setupMessageListenerQortalRequest() {
 
       case 'DECRYPT_DATA': {
         try {
-          const res = await decryptData(request.payload);
+          const res = await decryptDataForQapp(request.payload);
           event.source.postMessage(
             {
               requestId: request.requestId,

@@ -113,6 +113,7 @@ import {
   dmFriendsByAddressAtom,
   unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
+  muteExpiryTickAtom,
 } from '../../atoms/global';
 import { mergeDirectsWithFriends } from '../../lib/dm/mergeDirectsWithFriends';
 import { validateAddress } from '../../utils/validateAddress';
@@ -121,14 +122,14 @@ import {
   migrateNotificationSettings,
   getEffectiveNotificationSettings,
   getGroupNotificationStore,
-  groupHasUnreadConsideringMute,
-  getWelcomeUnreadCount,
+  getAppBadgeCountConsideringMute,
+  getNextMuteExpiry,
   isScopeMuted,
+  NOTIFICATION_SETTINGS_UPDATED_EVENT,
   addWelcomeUnreadEventId,
   removeWelcomeUnreadEventId,
   clearWelcomeUnreadForGroup,
   reconcileWelcomeUnreadForGroup,
-  type GroupNotificationStore,
 } from '../../utils/qChatNotificationSettings';
 import { resolveChannelReadWatermarkFromSummaries } from '../../utils/qChatReadWatermark';
 import { planReticulumNotifications } from './reticulumNotificationPlan';
@@ -145,7 +146,7 @@ import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard
 import { ReturningUserCaughtUpState } from './ReturningUserCaughtUpState';
 import { startReticulumGroupScoreScheduler } from './reticulumGroupScore';
 import { reticulumVisibleSearchTextFromPayload } from './reticulumSearchText';
-import { useAtom, useSetAtom, useAtomValue } from 'jotai';
+import { useAtom, useSetAtom, useAtomValue, useStore } from 'jotai';
 import { useGroupCallContext } from '../../contexts/GroupCallContext';
 import { useCallSwitchGuard } from '../../contexts/CallSwitchGuardContext';
 import { traceGcallAudioSurface } from '../../lib/group-call/gcallAudioSurfaceTrace';
@@ -155,8 +156,14 @@ import {
   TIME_DAYS_1_IN_MILLISECONDS,
 } from '../../constants/constants';
 import { useWebsocketStatus } from './useWebsocketStatus';
+import {
+  openGroupAdmins,
+  useOpenGroupRoles,
+  type OpenGroupRoles,
+} from './useOpenGroupRoles';
 import { useNotificationSettingsCache } from '../../hooks/useNotificationSettingsCache';
 import { useBumpNewlyJoinedGroups } from '../../hooks/useBumpNewlyJoinedGroups';
+import { useGroupCreationWatcher } from '../../hooks/useGroupCreationWatcher';
 import { DirectsSidebar } from './DirectsSidebar';
 import { GlobalChatWidget } from './GlobalChatWidget';
 import { openQChatTab, QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
@@ -921,6 +928,7 @@ export const Group = ({
 }: GroupProps) => {
   useNotificationSettingsCache();
   useBumpNewlyJoinedGroups();
+  useGroupCreationWatcher(myAddress);
   const [desktopSideView, setDesktopSideView] = useState('groups');
   const [chatWidgetClosed, setChatWidgetClosed] = useAtom(chatWidgetClosedAtom);
   const [lastQappViewMode, setLastQappViewMode] = useState('apps');
@@ -1037,9 +1045,6 @@ export const Group = ({
   const setUnreadWelcomeEventIds = useSetAtom(unreadWelcomeEventIdsAtom);
   const unreadWelcomeEventIdsRef = useRef(setUnreadWelcomeEventIds);
   unreadWelcomeEventIdsRef.current = setUnreadWelcomeEventIds;
-  const unreadWelcomeValue = useAtomValue(unreadWelcomeEventIdsAtom);
-  const unreadWelcomeValueRef = useRef(unreadWelcomeValue);
-  unreadWelcomeValueRef.current = unreadWelcomeValue;
   const [reticulumChatEnabled, setReticulumChatEnabled] = useAtom(
     reticulumChatEnabledAtom
   );
@@ -1069,6 +1074,20 @@ export const Group = ({
     typeof setTimeout
   > | null>(null);
   const reticulumSummariesRefreshSequenceRef = useRef(0);
+  // The summaries the app's badge was last computed from, and the refresh
+  // sequence they belong to. Muting or unmuting recomputes the badge from
+  // them without asking main again, while that sequence is still current:
+  // a newer refresh and every path that clears the badge move it on.
+  const appBadgeSourceRef = useRef<{
+    sequence: number;
+    summaries: Record<string, any>;
+  } | null>(null);
+  const appBadgeComputationRef = useRef(0);
+  // When the first timed mute the badge left out runs out.
+  const appBadgeMuteExpiryRef = useRef(Number.POSITIVE_INFINITY);
+  const appBadgeRecomputeTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1609,6 +1628,45 @@ export const Group = ({
     []
   );
 
+  // The app's badge (dock, taskbar) adds up the numbers the group badges
+  // show: mentions of you and replies to you, in channels that aren't muted.
+  // Other unread messages add nothing, as they show only a dot.
+  const writeAppBadge = useCallback(
+    async (
+      summaries: Record<string, any>,
+      isCurrent: () => boolean
+    ): Promise<void> => {
+      const computation = ++appBadgeComputationRef.current;
+      let nextMuteExpiry = Number.POSITIVE_INFINITY;
+      const total = await getAppBadgeCountConsideringMute(
+        summaries,
+        async (groupId) => {
+          const store = await getGroupNotificationStore(groupId);
+          nextMuteExpiry = Math.min(nextMuteExpiry, getNextMuteExpiry(store));
+          return store;
+        }
+      );
+      // Reading each group's settings takes a while. A later computation
+      // (settings changed meanwhile), a newer refresh or a path that cleared
+      // the badge (Reticulum chat turned off) has the right number by then.
+      if (computation !== appBadgeComputationRef.current || !isCurrent()) {
+        return;
+      }
+      appBadgeMuteExpiryRef.current = nextMuteExpiry;
+      void window.reticulumChat?.updateMentionBadge?.(total);
+    },
+    []
+  );
+
+  const recomputeAppBadge = useCallback(() => {
+    const source = appBadgeSourceRef.current;
+    if (!source) return;
+    const isCurrent = () =>
+      source.sequence === reticulumSummariesRefreshSequenceRef.current;
+    if (!isCurrent()) return;
+    void writeAppBadge(source.summaries, isCurrent);
+  }, [writeAppBadge]);
+
   const refreshReticulumChatSummaries =
     useCallback(async (): Promise<boolean> => {
       const refreshWasSuperseded = beginReticulumSummaryRefresh(
@@ -1683,66 +1741,11 @@ export const Group = ({
           return updated;
         });
         syncReticulumMentionNotifications(next);
-        const welcomeMap = unreadWelcomeValueRef.current;
-        let totalBadge = 0;
-        // Subtracted per group, and only for groups that actually count toward
-        // the badge. Summing the whole welcome set and subtracting it once let
-        // ids belonging to an excluded group (muted, or welcome-only-unread)
-        // eat into another group's real unread, and let a stale set drive the
-        // total to zero. `getGroupUnreadCountConsideringMute` applies the same
-        // bound the red dot uses, so the two can never disagree.
-        let totalWelcomeUnreads = 0;
-        for (const [groupIdStr, summary] of Object.entries(next)) {
-          const groupId = Number(groupIdStr);
-          if (!Number.isInteger(groupId) || groupId <= 0) continue;
-          const welcomeUnreadCount = getWelcomeUnreadCount(
-            welcomeMap,
-            groupIdStr
-          );
-          let settings: GroupNotificationStore | null = null;
-          try {
-            settings = await getGroupNotificationStore(groupId);
-            if (
-              !groupHasUnreadConsideringMute(
-                settings,
-                summary,
-                welcomeUnreadCount,
-                globalNotifFormRef.current
-              )
-            ) {
-              continue;
-            }
-          } catch {
-            // Cannot load settings — include the group's counts to be safe
-          }
-          const groupUnread = Math.max(
-            0,
-            Number((summary as any)?.unreadCount) || 0
-          );
-          const groupMention = Math.max(
-            0,
-            Number((summary as any)?.mentionCount) || 0
-          );
-          totalBadge += groupUnread + groupMention;
-          const rawWelcome = Math.max(0, welcomeUnreadCount);
-          if (rawWelcome > 0) {
-            const notifyOnWelcomePosts =
-              settings?.notifyOnWelcomePosts ??
-              globalNotifFormRef.current.notifyOnWelcomePosts ??
-              true;
-            // A set at or above the unread total is ambiguous or stale — it
-            // cannot be told apart from a set that has absorbed already-read
-            // welcome posts — so it is not subtracted, matching
-            // `resolveEffectiveWelcomeUnread`. Erring here shows a badge rather
-            // than hiding one.
-            if (!notifyOnWelcomePosts && rawWelcome < groupUnread) {
-              totalWelcomeUnreads += rawWelcome;
-            }
-          }
-        }
-        void window.reticulumChat?.updateMentionBadge?.(
-          Math.max(0, totalBadge - totalWelcomeUnreads)
-        );
+        appBadgeSourceRef.current = {
+          sequence: reticulumSummariesRefreshSequenceRef.current,
+          summaries: next,
+        };
+        await writeAppBadge(next, () => !refreshWasSuperseded());
         return true;
       } catch (error) {
         if (refreshWasSuperseded()) return true;
@@ -1757,7 +1760,47 @@ export const Group = ({
       setReticulumChatEnabled,
       setReticulumChatSummaries,
       syncReticulumMentionNotifications,
+      writeAppBadge,
     ]);
+
+  // Muting, unmuting and the other notification settings change the group
+  // badges at once, so the app's badge follows them. A group- or
+  // section-wide change saves each group in turn: one recompute for all.
+  useEffect(() => {
+    const scheduleRecompute = () => {
+      if (appBadgeRecomputeTimerRef.current) {
+        clearTimeout(appBadgeRecomputeTimerRef.current);
+      }
+      appBadgeRecomputeTimerRef.current = setTimeout(() => {
+        appBadgeRecomputeTimerRef.current = null;
+        recomputeAppBadge();
+      }, 150);
+    };
+    subscribeToEvent(NOTIFICATION_SETTINGS_UPDATED_EVENT, scheduleRecompute);
+    return () => {
+      unsubscribeFromEvent(
+        NOTIFICATION_SETTINGS_UPDATED_EVENT,
+        scheduleRecompute
+      );
+      if (appBadgeRecomputeTimerRef.current) {
+        clearTimeout(appBadgeRecomputeTimerRef.current);
+        appBadgeRecomputeTimerRef.current = null;
+      }
+    };
+  }, [recomputeAppBadge]);
+
+  // A timed mute running out shows its group's number again at the next mute
+  // tick, and the app's badge follows at the same tick. Ticks before that
+  // read no settings, and none of them renders this view again.
+  const jotaiStore = useStore();
+  useEffect(
+    () =>
+      jotaiStore.sub(muteExpiryTickAtom, () => {
+        if (Date.now() < appBadgeMuteExpiryRef.current) return;
+        recomputeAppBadge();
+      }),
+    [jotaiStore, recomputeAppBadge]
+  );
 
   const scheduleReticulumChatSummariesRefresh = useCallback(() => {
     scheduleReticulumSummaryRefresh(
@@ -3353,22 +3396,46 @@ export const Group = ({
     processReticulumBackgroundEvent,
   ]);
 
-  const getAdminsForGroup = useCallback(async (selectedGroup) => {
-    try {
-      const groupId = selectedGroup?.groupId;
-      const { names, addresses, both } = await getGroupAdmins(groupId);
-      if (
-        String(selectedGroupRef.current?.groupId || '') !==
-        String(groupId || '')
-      ) {
-        return;
-      }
-      setAdmins(addresses);
-      setAdminsWithNames(both);
-    } catch (error) {
-      console.log(error);
-    }
+  // The open group's members and roles, kept current while it stays open:
+  // its admin list here, the role badges in the chat and the members panel.
+  const applyOpenGroupAdmins = useCallback((roles: OpenGroupRoles) => {
+    const { addresses, both } = openGroupAdmins(roles);
+    setAdmins((current) =>
+      JSON.stringify(current) === JSON.stringify(addresses)
+        ? current
+        : addresses
+    );
+    setAdminsWithNames((current) =>
+      JSON.stringify(current) === JSON.stringify(both) ? current : both
+    );
   }, []);
+  // Another group opened: its admin list comes from its own read, never the
+  // last group's (also when that read fails).
+  useEffect(() => {
+    setAdmins((current) => (current.length ? [] : current));
+    setAdminsWithNames((current) => (current.length ? [] : current));
+  }, [selectedGroup?.groupId]);
+  // The open group's chat or members are on screen: the Q-Chat tab shows the
+  // group (no direct chat over it), or the members dialog is open.
+  const openGroupRolesShown =
+    !!selectedGroup &&
+    ((isQChatTabActive &&
+      desktopSideView !== 'directs' &&
+      (reticulumChatEnabled || (!selectedDirect && !newChat))) ||
+      (openManageMembers && !reticulumChatEnabled));
+  const { roles: openGroupRoles, refresh: refreshOpenGroupRoles } =
+    useOpenGroupRoles(selectedGroup?.groupId, {
+      onRead: applyOpenGroupAdmins,
+      shown: openGroupRolesShown,
+    });
+
+  // A read started before the call is not taken: a change Hub has just
+  // learned of (the account's admin groups) is never undone by it.
+  const getAdminsForGroup = useCallback(
+    (selectedGroup) =>
+      refreshOpenGroupRoles(selectedGroup?.groupId, { fresh: true }),
+    [refreshOpenGroupRoles]
+  );
 
   useEffect(() => {
     if (selectedGroup && isPrivate !== null) {
@@ -5301,6 +5368,7 @@ export const Group = ({
                   <ReticulumChatGroup
                     myAddress={myAddress}
                     adminsWithNames={adminsWithNames}
+                    groupRoles={openGroupRoles}
                     isReticulumChannelAdmin={canManageReticulumGroup}
                     reticulumChannelAccessReady={
                       reticulumAdminGroupsLoadedAddress === myAddress &&
@@ -5376,6 +5444,7 @@ export const Group = ({
                 >
                   <ChatGroup
                     myAddress={myAddress}
+                    groupRoles={openGroupRoles}
                     selectedGroup={selectedGroup?.groupId}
                     selectedGroupName={
                       selectedGroup?.groupName || selectedGroup?.name || ''
@@ -5639,6 +5708,8 @@ export const Group = ({
                       <LazyManageMembers
                         inline
                         selectedGroup={selectedGroup}
+                        groupRoles={openGroupRoles}
+                        refreshGroupRoles={refreshOpenGroupRoles}
                         address={myAddress}
                         open
                         setOpen={setOpenManageMembers}
@@ -5732,6 +5803,8 @@ export const Group = ({
                       inline
                       reticulumSidebar
                       selectedGroup={selectedGroup}
+                      groupRoles={openGroupRoles}
+                      refreshGroupRoles={refreshOpenGroupRoles}
                       address={myAddress}
                       open
                       setOpen={setOpenManageMembers}
@@ -5751,6 +5824,8 @@ export const Group = ({
               <Suspense fallback={null}>
                 <LazyManageMembers
                   selectedGroup={selectedGroup}
+                  groupRoles={openGroupRoles}
+                  refreshGroupRoles={refreshOpenGroupRoles}
                   address={myAddress}
                   open={openManageMembers}
                   setOpen={setOpenManageMembers}

@@ -55,13 +55,17 @@ import {
   sendChatGroup,
 } from '../background/background.ts';
 import {
+  balanceToAtomic,
   checkSignedTransactionFee,
   checkValueTransferFee,
+  feeToAtomic,
   formatAtomicAmount,
   parseAssetId,
   parseDecimalAmount,
   type ParsedAmount,
   InvalidRecipientError,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   RecipientInvisibleCharactersError,
   recipientDisplayLabel,
 } from '../transactions/paymentSafety';
@@ -162,6 +166,7 @@ import { executeEvent } from '../utils/events.ts';
 import { getElectronPersistentStorage } from '../utils/electronPersistentStorage';
 import { fileToBase64 } from '../utils/fileReading/index.ts';
 import { isQAppFile } from './qapp-file-reference';
+import { holdsGroupKeyList } from './group-key-list';
 import { mimeToExtensionMap } from '../utils/memeTypes.ts';
 import { RequestQueueWithPromise } from '../utils/queue/queue.ts';
 import { normalizeQappIdentityContext } from './qapp-identity.ts';
@@ -1666,6 +1671,21 @@ export const decryptData = async (data) => {
       postProcess: 'capitalizeFirstChar',
     })
   );
+};
+
+// DECRYPT_DATA for a Q-App: decryptData, except that a group's key list stays
+// in Hub. Q-Apps use those keys through ENCRYPT_QORTAL_GROUP_DATA and
+// DECRYPT_QORTAL_GROUP_DATA.
+export const decryptDataForQapp = async (data) => {
+  const decrypted = await decryptData(data);
+  if (holdsGroupKeyList(decrypted)) {
+    throw new Error(
+      i18n.t('question:message.error.group_key_not_for_apps', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  return decrypted;
 };
 
 export const getListItems = async (data, appInfo, isFromExtension) => {
@@ -8509,7 +8529,9 @@ export const multiPaymentWithPrivateData = async (
   const additionalArbitraryTxsWithoutPayment =
     data?.additionalArbitraryTxsWithoutPayment || [];
   let totalAtomic = BigInt(0);
-  let fee = 0;
+  let feeAtomic = BigInt(0);
+  const paymentFeeAtomic = feeToAtomic(paymentFee);
+  const arbitraryFeeAtomic = feeToAtomic(arbitraryFee);
   for (const payment of payments) {
     const paymentRefId = uid.rnd();
     const requiredFieldsPayment = ['recipient', 'amount'];
@@ -8551,7 +8573,7 @@ export const multiPaymentWithPrivateData = async (
       paymentRefId,
     });
 
-    fee = fee + +paymentFee;
+    feeAtomic = feeAtomic + paymentFeeAtomic;
     totalAtomic = totalAtomic + parsedAmount.atomic;
 
     if (payment.arbitraryTxs && payment.arbitraryTxs.length > 0) {
@@ -8604,7 +8626,7 @@ export const multiPaymentWithPrivateData = async (
           publicKeys: [receiverPublicKey, ...additionalPublicKeys],
         });
 
-        fee = fee + +arbitraryFee;
+        feeAtomic = feeAtomic + arbitraryFeeAtomic;
       }
     }
   }
@@ -8661,7 +8683,7 @@ export const multiPaymentWithPrivateData = async (
         publicKeys: additionalPublicKeys,
       });
 
-      fee = fee + +arbitraryFee;
+      feeAtomic = feeAtomic + arbitraryFeeAtomic;
     }
   }
 
@@ -8673,7 +8695,10 @@ export const multiPaymentWithPrivateData = async (
     );
   const balance = await getBalanceInfo();
 
-  if (+balance < fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, totalAtomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
@@ -8682,19 +8707,9 @@ export const multiPaymentWithPrivateData = async (
   const totalAmountText = formatAtomicAmount(totalAtomic);
   const assetBalance = await getAssetBalanceInfo(assetId);
   const assetInfo = await getAssetInfo(assetId);
-  // `getAssetBalanceInfo` answers atomic units (it reads /assets/balances) and
-  // `totalAtomic` is atomic too, so they are compared as such. Comparing the
-  // atomic balance against the decimal text reduced this guard to
-  // `100000000 < 3.25`, which is false for every request: an under-funded
-  // multi-payment was approved and only failed at the first transfer.
-  //
-  // A balance that did not parse is treated as insufficient, not as "unknown,
-  // carry on": BigInt(NaN) would throw a RangeError here, and skipping the check
-  // would approve a payment that cannot fund itself.
-  const assetBalanceAtomic = Number.isFinite(assetBalance)
-    ? BigInt(Math.trunc(assetBalance))
-    : BigInt(0);
-  if (assetBalanceAtomic < totalAtomic)
+  // Core answers the balance as decimal text. Both sides are compared in atomic
+  // units, and a balance that cannot be read is treated as insufficient.
+  if (balanceToAtomic(assetBalance) < totalAtomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
@@ -8731,7 +8746,7 @@ export const multiPaymentWithPrivateData = async (
         amount: totalAmountText,
         postProcess: 'capitalizeFirstChar',
       }),
-      fee: fee,
+      fee: formatAtomicAmount(feeAtomic),
       confirmCheckbox: true,
     },
     isFromExtension,
@@ -8921,16 +8936,20 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
   // The fee the dialog shows: no fee above the ceiling is shown, and the
   // transfer refuses a node fee higher than this one.
   checkValueTransferFee(fee);
+  const feeAtomic = feeToAtomic(fee);
   const balance = await getBalanceInfo();
 
-  if (+balance < +fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, parsedAmount.atomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
       })
     );
   const assetBalance = await getAssetBalanceInfo(assetId);
-  if (assetBalance < amount)
+  if (balanceToAtomic(assetBalance) < parsedAmount.atomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',

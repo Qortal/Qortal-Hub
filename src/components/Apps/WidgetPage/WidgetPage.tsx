@@ -1,15 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Box } from '@mui/material';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { getBaseApiReact } from '../../../App';
-import { allQappsAtom } from '../../../atoms/appsAtoms';
+import { allQappsAtom, shownAppPageAtom } from '../../../atoms/appsAtoms';
 import { userInfoAtom } from '../../../atoms/global';
 import { executeEvent } from '../../../utils/events';
 import { useWidgetOnHome } from '../../HomeWidgets/useWidgetOnHome';
 import { CustomizedSnackbars } from '../../Snackbar/Snackbar';
 import { AppAboutSection } from '../AppPage/AppAboutSection';
 import { useWidth, WIDE_PAGE } from '../AppPage/AppPage';
+import { LauncherTabShownContext } from '../launcherTabs';
 import { AppRatingsPanel } from '../AppPage/AppRatingsPanel';
 import { AppReviewsSection } from '../AppPage/AppReviewsSection';
 import { appIconUrl } from '../AppPage/appPageQdn';
@@ -53,6 +54,19 @@ export const WidgetPage = ({
     }),
     [widget.identifier, widget.name]
   );
+
+  // On screen: the top bar shows this page's link, with the widget's
+  // identifier, as an app's page does. Not while its launcher tab is hidden,
+  // nor for a widget published as its name's default APP: the app's link
+  // would open the app's page, which has no Add to Home.
+  const isTabShown = useContext(LauncherTabShownContext);
+  const setShownAppPage = useSetAtom(shownAppPageAtom);
+  useEffect(() => {
+    if (!ref.name || !ref.identifier || !isTabShown) return;
+    setShownAppPage(ref);
+    return () =>
+      setShownAppPage((current) => (current === ref ? null : current));
+  }, [isTabShown, ref, setShownAppPage]);
 
   const votes = useAppVotes(ref, { address: myAddress, name: myName });
   const reviews = useAppReviews(ref, { name: myName });

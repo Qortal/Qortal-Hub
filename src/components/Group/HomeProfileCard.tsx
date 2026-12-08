@@ -101,6 +101,7 @@ import { useBlockedAddresses } from '../../hooks/useBlockUsers';
 import { HOME_WIDE_DASHBOARD_MIN_WIDTH_PX } from './HomeDesktop/homeDesktopConstants';
 import { HomeLayoutSettings } from './HomeDesktop/HomeLayoutSettings';
 import { homeWindowWiderThan } from './HomeDesktop/homeWindows';
+import { REDUCED_UI_ANIMATIONS_CSS } from './reducedUiAnimations';
 import {
   AUTO_LOCK_TIMEOUT_OPTIONS,
   DEFAULT_AUTO_LOCK_TIMEOUT_MINUTES,
@@ -715,17 +716,7 @@ export const HomeProfileCard = ({
 
     styleElement.textContent = areUiAnimationsEnabled
       ? ''
-      : `
-        html[data-hub-ui-animations="off"] *,
-        html[data-hub-ui-animations="off"] *::before,
-        html[data-hub-ui-animations="off"] *::after {
-          animation-duration: 0.001s !important;
-          animation-delay: 0s !important;
-          scroll-behavior: auto !important;
-          transition-duration: 0.001s !important;
-          transition-delay: 0s !important;
-        }
-      `;
+      : REDUCED_UI_ANIMATIONS_CSS;
   }, [areUiAnimationsEnabled]);
 
   const loadAppNotificationsPreference = useCallback(async () => {
