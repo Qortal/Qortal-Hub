@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
+  groupChatHasMentionOrReplyAtom,
   groupChatHasUnreadAtom,
+  groupChatWantsAttentionAtom,
   memberGroupsAtom,
+  unreadWelcomeEventIdsAtom,
   memberGroupsWithReticulumChatAtom,
   reticulumChatSummariesAtom,
   reticulumChatEnabledAtom,
@@ -16,11 +19,7 @@ import {
   DEFAULT_GLOBAL_NOTIF_FORM,
   groupJoinBumpTimestampsAtom,
 } from './global';
-import {
-  type GroupNotificationStore,
-  groupHasUnreadConsideringMute,
-  getGroupUnreadCountConsideringMute,
-} from '../utils/qChatNotificationSettings';
+import { type GroupNotificationStore } from '../utils/qChatNotificationSettings';
 
 function setupStore(overrides: {
   groups?: any[];
@@ -309,73 +308,31 @@ describe('groupChatHasUnreadAtom', () => {
   });
 });
 
-describe('groupHasUnreadConsideringMute with globalNotificationFormAtom fallback', () => {
-  /**
-   * A welcome set equal to the unread total is ambiguous — it cannot be told
-   * apart from a set that has absorbed already-read welcome posts — so it is no
-   * longer subtracted. The boolean therefore no longer hides a group whose only
-   * unread posts are welcome posts; it errs toward showing the dot. The count
-   * helper still reflects the setting, which is what the companion test below
-   * pins.
-   */
-  it('uncustomized group unread dot stays visible when the welcome set is ambiguous', () => {
-    const store = createStore();
-    store.set(memberGroupsAtom, []);
-    store.set(reticulumChatSummariesAtom, null as any);
-    store.set(reticulumChatEnabledAtom, true);
-    store.set(userInfoAtom, { address: 'test-address' });
-    store.set(notificationSettingsCacheAtom, { '1': {} });
-    store.set(muteExpiryTickAtom, 0);
-    store.set(groupChatTimestampsAtom, {});
-    store.set(timestampEnterDataAtom, {});
-    store.set(globalNotificationFormAtom, {
-      ...DEFAULT_GLOBAL_NOTIF_FORM,
-      notifyOnWelcomePosts: false,
-    });
-
-    const globalForm = store.get(globalNotificationFormAtom);
-    const groupSettings: GroupNotificationStore = { channels: {} };
-    const summary = { unreadCount: 1, mentionCount: 0 };
-
-    // Welcome set equals the unread total -> ambiguous -> not subtracted.
-    expect(
-      groupHasUnreadConsideringMute(groupSettings, summary, 1, globalForm)
-    ).toBe(true);
-
-    // But the global setting still applies when the set is unambiguously
-    // smaller than the unread total: 3 unread, 1 welcome post -> 2 remain.
-    expect(
-      getGroupUnreadCountConsideringMute(
-        groupSettings,
-        { unreadCount: 3, mentionCount: 0 },
-        1,
-        globalForm
-      )
-    ).toBe(2);
-  });
-
-  it('uncustomized group unread dot reflects global notifyOnWelcomePosts=true', () => {
-    const store = createStore();
-    store.set(memberGroupsAtom, []);
-    store.set(reticulumChatSummariesAtom, null as any);
-    store.set(reticulumChatEnabledAtom, true);
-    store.set(userInfoAtom, { address: 'test-address' });
-    store.set(notificationSettingsCacheAtom, { '1': {} });
-    store.set(muteExpiryTickAtom, 0);
-    store.set(groupChatTimestampsAtom, {});
-    store.set(timestampEnterDataAtom, {});
-    store.set(globalNotificationFormAtom, {
-      ...DEFAULT_GLOBAL_NOTIF_FORM,
-      notifyOnWelcomePosts: true,
-    });
-
-    const globalForm = store.get(globalNotificationFormAtom);
-    const groupSettings: GroupNotificationStore = { channels: {} };
-    const summary = { unreadCount: 1, mentionCount: 0 };
-
-    expect(
-      groupHasUnreadConsideringMute(groupSettings, summary, 1, globalForm)
-    ).toBe(true);
+describe('groupChatHasUnreadAtom and welcome posts', () => {
+  it('shows the dot for an unread welcome post, whatever the welcome setting', () => {
+    for (const notifyOnWelcomePosts of [false, true]) {
+      const store = setupStore({
+        groups: [
+          {
+            groupId: '1',
+            reticulumChatSummary: {
+              unreadCount: 1,
+              mentionCount: 0,
+              channels: [
+                { channelId: 'general', unreadCount: 1, mentionCount: 0 },
+              ],
+            },
+          },
+        ],
+        muteCache: { '1': { channels: {} } },
+      });
+      store.set(globalNotificationFormAtom, {
+        ...DEFAULT_GLOBAL_NOTIF_FORM,
+        notifyOnWelcomePosts,
+      });
+      store.set(unreadWelcomeEventIdsAtom, { '1': new Set(['welcome-one']) });
+      expect(store.get(groupChatHasUnreadAtom)).toBe(true);
+    }
   });
 });
 
@@ -457,5 +414,87 @@ describe('memberGroupsWithReticulumChatAtom — join bump', () => {
     expect(String(result[0].groupId)).toBe('2');
     expect(String(result[1].groupId)).toBe('3');
     expect(String(result[2].groupId)).toBe('1');
+  });
+});
+
+// What the Q-Chat dot outside Q-Chat counts for groups: mentions of the user
+// and replies to them, as the numbers on the group icons do.
+describe('groupChatHasMentionOrReplyAtom', () => {
+  const summary = (mentionCount: number, replyCount: number) => ({
+    unreadCount: 6,
+    mentionCount,
+    replyCount,
+    hasUnreadMention: mentionCount > 0,
+    channels: [
+      {
+        channelId: 'general',
+        unreadCount: 6,
+        mentionCount,
+        replyCount,
+        hasUnreadMention: mentionCount > 0,
+      },
+    ],
+  });
+
+  it('is false for plain unread messages', () => {
+    const store = setupStore({
+      groups: [{ groupId: '1', reticulumChatSummary: summary(0, 0) }],
+    });
+    expect(store.get(groupChatHasMentionOrReplyAtom)).toBe(false);
+    expect(store.get(groupChatHasUnreadAtom)).toBe(true);
+  });
+
+  it('is true for a mention or a reply', () => {
+    const mention = setupStore({
+      groups: [{ groupId: '1', reticulumChatSummary: summary(1, 0) }],
+    });
+    expect(mention.get(groupChatHasMentionOrReplyAtom)).toBe(true);
+    const reply = setupStore({
+      groups: [{ groupId: '1', reticulumChatSummary: summary(0, 2) }],
+    });
+    expect(reply.get(groupChatHasMentionOrReplyAtom)).toBe(true);
+  });
+
+  it("counts a mention of you while other members' welcome posts are unread", () => {
+    // A welcome post mentions only the member who joined, so unread ones
+    // take nothing off the reader's mentions.
+    const store = setupStore({
+      groups: [{ groupId: '1', reticulumChatSummary: summary(1, 0) }],
+    });
+    store.set(globalNotificationFormAtom, {
+      ...DEFAULT_GLOBAL_NOTIF_FORM,
+      notifyOnWelcomePosts: false,
+    });
+    store.set(unreadWelcomeEventIdsAtom, {
+      '1': new Set(['welcome-one', 'welcome-two']),
+    });
+    expect(store.get(groupChatHasMentionOrReplyAtom)).toBe(true);
+  });
+
+  it('ignores the general group (id 0)', () => {
+    const store = setupStore({
+      groups: [{ groupId: '0', reticulumChatSummary: summary(2, 2) }],
+    });
+    expect(store.get(groupChatHasMentionOrReplyAtom)).toBe(false);
+  });
+
+  it('is what the dot uses with Reticulum chat; legacy chat keeps any unread', () => {
+    const reticulum = setupStore({
+      groups: [{ groupId: '1', reticulumChatSummary: summary(0, 0) }],
+    });
+    expect(reticulum.get(groupChatWantsAttentionAtom)).toBe(false);
+    const legacy = setupStore({
+      groups: [
+        {
+          groupId: '1',
+          data: 'chat-data',
+          sender: 'someone-else',
+          timestamp: Date.now() - 1_000,
+        },
+      ],
+      reticulumChatEnabled: false,
+    });
+    legacy.set(groupChatTimestampsAtom, { '1': Date.now() - 1_000 });
+    expect(legacy.get(groupChatWantsAttentionAtom)).toBe(true);
   });
 });

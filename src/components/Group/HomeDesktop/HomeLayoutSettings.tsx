@@ -5,8 +5,7 @@ import { useAtomValue } from 'jotai';
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { userInfoAtom } from '../../../atoms/global';
-import { executeEvent } from '../../../utils/events';
-import { HOME_EDIT_LAYOUT_EVENT } from './homeDesktopConstants';
+import { requestHomeLayoutEdit } from './homeEditRequest';
 import {
   HOME_LAYOUT_DEFAULT,
   HOME_STACK_PANEL_IDS,
@@ -142,7 +141,7 @@ export const HomeLayoutSettings = ({
           disabled={!address}
           onClick={() => {
             onCloseSettings?.();
-            executeEvent(HOME_EDIT_LAYOUT_EVENT, {});
+            requestHomeLayoutEdit();
           }}
           size="small"
           startIcon={<DashboardCustomizeRoundedIcon />}
