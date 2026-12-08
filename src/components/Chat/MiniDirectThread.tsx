@@ -449,9 +449,9 @@ export function MiniDirectThread({
       if (replyMessage?.chatReference) repliedTo = replyMessage.chatReference;
       const chatReference = onEditMessage?.signature;
       // An edit keeps the name its message was sent as.
-      const sentAs: { asName?: string } = chatReference
-        ? {}
-        : sentAsNamePayload(myAddress, myName);
+      const sentAs = sentAsNamePayload(myAddress, myName, {
+        isEdit: Boolean(chatReference),
+      });
       const otherData = {
         ...(onEditMessage?.decryptedData || {}),
         specialId: uid.rnd(),

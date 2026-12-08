@@ -58,9 +58,14 @@ const longDoc = () =>
   );
 
 // Stand-in for the legacy private-group rule (encrypt the base64 of the HTML
-// as JSON, plus 200): base64 twice, so about 16/9 of the JSON bytes.
-const fakeEncryptedSize = async (html: string) =>
-  Math.ceil((utf8ByteLength(JSON.stringify(html)) * 16) / 9) + 200;
+// as JSON, plus 200): base64 twice, so about 16/9 of the JSON bytes, with
+// `extraBytes` more beside them.
+const fakeEncryptedSize = async (html: string, extraBytes = 0) =>
+  Math.ceil(((utf8ByteLength(JSON.stringify(html)) + extraBytes) * 16) / 9) +
+  200;
+
+// What a name of 40 characters adds to each part (sentAsNameBytes).
+const NAME_BYTES = 52;
 
 const editors: Editor[] = [];
 const editorHtml = (content: ChatDocNode) => {
@@ -130,7 +135,7 @@ describe('measureChatGroupComposer', () => {
 
     expect(measured.parts?.[0]).toBe(short);
     expect(encryptedSize).toHaveBeenCalledTimes(1);
-    expect(encryptedSize).toHaveBeenCalledWith('<p>hello</p>');
+    expect(encryptedSize).toHaveBeenCalledWith('<p>hello</p>', 0);
     expect(measured.size).toBe(await fakeEncryptedSize('<p>hello</p>'));
   });
 
@@ -161,6 +166,82 @@ describe('measureChatGroupComposer', () => {
     expect(nonWhitespace(parts.map(chatDocumentText).join(''))).toBe(
       nonWhitespace(chatDocumentText(source))
     );
+  });
+});
+
+describe('measureChatGroupComposer, for a text sent as a chosen name', () => {
+  // The fewest words in one paragraph that one part holds only without the
+  // name, by the rule `sizeOf` gives.
+  const wordsThatFitAloneOnly = async (
+    sizeOf: (source: ChatDocNode) => Promise<number>
+  ) => {
+    const sourceOf = (count: number) => doc(paragraph(text(words(count))));
+    let count = 1;
+    while ((await sizeOf(sourceOf(count))) <= MAX_SIZE_MESSAGE - NAME_BYTES) {
+      count += 1;
+    }
+    expect(await sizeOf(sourceOf(count))).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    return sourceOf(count);
+  };
+
+  it('counts the name in a plain text’s size, and splits one it tips over the limit', async () => {
+    const source = await wordsThatFitAloneOnly(async (part) =>
+      jsonPayloadSize(part)
+    );
+    const alone = await measureChatGroupComposer({ doc: source, schema });
+    expect(alone.parts).toEqual([source]);
+
+    const named = await measureChatGroupComposer({
+      doc: source,
+      schema,
+      sentAsBytes: NAME_BYTES,
+    });
+    expect(named.size).toBe(jsonPayloadSize(source) + NAME_BYTES);
+    const parts = named.parts as ChatDocNode[];
+    expect(parts).toHaveLength(2);
+    for (const part of parts) {
+      expect(jsonPayloadSize(part) + NAME_BYTES).toBeLessThanOrEqual(
+        MAX_SIZE_MESSAGE
+      );
+    }
+    expect(nonWhitespace(parts.map(chatDocumentText).join(''))).toBe(
+      nonWhitespace(chatDocumentText(source))
+    );
+  });
+
+  it('encrypts the name’s bytes with every part it measures', async () => {
+    const htmlOf = (part: ChatDocNode) => chatDocumentToHtml(part, schema);
+    const source = await wordsThatFitAloneOnly((part) =>
+      fakeEncryptedSize(htmlOf(part))
+    );
+    const encryptedSize = vi.fn(fakeEncryptedSize);
+    const alone = await measureChatGroupComposer({
+      doc: source,
+      encryptedSize,
+      schema,
+    });
+    expect(alone.parts).toEqual([source]);
+
+    encryptedSize.mockClear();
+    const named = await measureChatGroupComposer({
+      doc: source,
+      encryptedSize,
+      schema,
+      sentAsBytes: NAME_BYTES,
+    });
+    expect(named.size).toBe(
+      await fakeEncryptedSize(htmlOf(source), NAME_BYTES)
+    );
+    const parts = named.parts as ChatDocNode[];
+    expect(parts).toHaveLength(2);
+    for (const [, extraBytes] of encryptedSize.mock.calls) {
+      expect(extraBytes).toBe(NAME_BYTES);
+    }
+    for (const part of parts) {
+      expect(
+        await fakeEncryptedSize(htmlOf(part), NAME_BYTES)
+      ).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
   });
 });
 

@@ -20,8 +20,8 @@ import {
   directMessageHtmlSize,
   planDirectMessageParts,
   sendDirectMessagePartsInOrder,
-  sentAsNameBytes,
 } from './directMessageParts';
+import { sentAsNameBytes } from './sentAsName';
 
 // The node and mark types the chat composer (TipTap.tsx) produces.
 const composerExtensions = [

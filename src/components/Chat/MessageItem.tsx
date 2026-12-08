@@ -407,9 +407,11 @@ const ReactorOnHover = ({
               )}/qortal_avatar?async=true`
             : undefined
         }
+        // In the tooltip's own text colour, so the letter shown without a
+        // picture reads on whatever the tooltip is drawn on.
         sx={{
-          backgroundColor: alpha(theme.palette.common.white, 0.2),
-          color: theme.palette.common.white,
+          backgroundColor: 'color-mix(in srgb, currentColor 20%, transparent)',
+          color: 'inherit',
           flexShrink: 0,
           fontSize: '11px',
           fontWeight: 600,

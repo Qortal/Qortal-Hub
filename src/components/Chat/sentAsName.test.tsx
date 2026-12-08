@@ -1,7 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cachedNameOwner,
   chooseName,
+  chosenNameFor,
+  confirmedChosenName,
   rememberAccountNames,
   resetChosenNameMemory,
 } from '../../utils/chosenName';
@@ -81,6 +84,17 @@ describe('what a new message carries', () => {
     chooseName(SENDER, 'Primary Name', 'Primary Name');
     expect(sentAsNamePayload(SENDER, 'Primary Name')).toEqual({});
   });
+
+  it('carries nothing for an edit, which keeps the name its message was sent as', () => {
+    rememberAccountNames(SENDER, ['Primary Name', 'Second Name']);
+    chooseName(SENDER, 'Second Name', 'Primary Name');
+    expect(sentAsNamePayload(SENDER, 'Primary Name', { isEdit: true })).toEqual(
+      {}
+    );
+    expect(
+      sentAsNamePayload(SENDER, 'Primary Name', { isEdit: false })
+    ).toEqual({ asName: 'Second Name' });
+  });
 });
 
 describe('the name a message says it was sent as', () => {
@@ -92,6 +106,14 @@ describe('the name a message says it was sent as', () => {
   ])('is ignored when %s', (_, asName) => {
     expect(sentAsNameClaim(message(asName))).toBeNull();
   });
+
+  it.each(['名', '名前', '🙂'])(
+    'takes a name of one or two characters: %s',
+    (name) => {
+      // Core counts a name's UTF-8 bytes, 3 to 40: one character can be 3.
+      expect(sentAsNameClaim(message(name))).toEqual({ name, sender: SENDER });
+    }
+  );
 
   it('needs a sender', () => {
     expect(sentAsNameClaim({ asName: 'Second Name' })).toBeNull();
@@ -276,10 +298,96 @@ describe('useMessageSentAs', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('asks Core again once the account’s names show it no longer owns the name', async () => {
+    names['second name'] = { name: 'Second Name', owner: SENDER };
+    const first = renderHook(() => useMessageSentAs(message('Second Name')));
+    await waitFor(() =>
+      expect(first.result.current.senderName).toBe('Second Name')
+    );
+
+    // The name went to someone else, and the account panel read the
+    // account's names again.
+    names['second name'] = { name: 'Second Name', owner: SOMEONE };
+    rememberAccountNames(SENDER, ['Primary Name']);
+    const second = renderHook(() => useMessageSentAs(message('Second Name')));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(second.result.current.senderName).toBe('Primary Name');
+  });
+
+  it('takes the account panel’s answer without asking Core again', async () => {
+    rememberAccountNames(SENDER, ['Primary Name', 'Second Name']);
+    chooseName(SENDER, 'Second Name', 'Primary Name');
+    const nameOwnerOf = vi.fn(async () => SENDER);
+    expect(await confirmedChosenName(SENDER, nameOwnerOf)).toBe('Second Name');
+
+    const { result } = renderHook(() =>
+      useMessageSentAs(message('Second Name'))
+    );
+    expect(result.current.senderName).toBe('Second Name');
+    expect(nameOwnerOf).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a one-character name once Core says the sender owns it', async () => {
+    names['名'] = { name: '名', owner: SENDER };
+    const { result } = renderHook(() => useMessageSentAs(message('名')));
+    await waitFor(() => expect(result.current.senderName).toBe('名'));
+  });
+
+  it('asks Core about no name that would not stay one part of its path', async () => {
+    const { result } = renderHook(() => useMessageSentAs(message('..;x')));
+    await act(async () => {});
+    expect(result.current.senderName).toBe('Primary Name');
+    expect(fetchMock).not.toHaveBeenCalled();
+    // No answer is kept for it: the account panel, which reads the same
+    // answers, asks Core in its own way.
+    expect(cachedNameOwner('..;x')).toBeUndefined();
+  });
+
   it('leaves a message without one as it is', () => {
     const plain = message();
     const { result } = renderHook(() => useMessageSentAs(plain));
     expect(result.current).toBe(plain);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a name the account got after a chat showed it under someone else', () => {
+  /**
+   * A chat showed a message the name's earlier owner sent as it; then the
+   * account got the name, the account panel read the account's names, and
+   * the account chose it.
+   */
+  const getNameAfterSeeingItInChat = async () => {
+    names['second name'] = { name: 'Second Name', owner: SOMEONE };
+    const seen = renderHook(() =>
+      useMessageSentAs({ ...message('Second Name'), sender: SOMEONE })
+    );
+    await waitFor(() =>
+      expect(seen.result.current.senderName).toBe('Second Name')
+    );
+    seen.unmount();
+
+    names['second name'] = { name: 'Second Name', owner: SENDER };
+    rememberAccountNames(SENDER, ['Primary Name', 'Second Name']);
+    chooseName(SENDER, 'Second Name', 'Primary Name');
+  };
+
+  it('stays chosen when a Q-App asks for the account’s name', async () => {
+    await getNameAfterSeeingItInChat();
+    const nameOwnerOf = vi.fn(async () => SENDER);
+    await expect(confirmedChosenName(SENDER, nameOwnerOf)).resolves.toBe(
+      'Second Name'
+    );
+    expect(chosenNameFor(SENDER)).toBe('Second Name');
+  });
+
+  it('shows on the account’s own message sent as it', async () => {
+    await getNameAfterSeeingItInChat();
+    const { result } = renderHook(() =>
+      useMessageSentAs(message('Second Name'))
+    );
+    await waitFor(() => expect(result.current.senderName).toBe('Second Name'));
   });
 });

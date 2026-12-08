@@ -118,7 +118,7 @@ import { ReticulumLargeImageDialog } from './ReticulumLargeImageDialog';
 import { shouldBlockChatForLowBalance } from './chatTransportBalance';
 import { ReticulumMessageExpiryButton } from './ReticulumMessageExpiryButton';
 import { ReactionPicker } from '../ReactionPicker';
-import { sentAsNamePayload } from './sentAsName';
+import { sentAsNameBytes, sentAsNamePayload } from './sentAsName';
 import { useChosenName } from '../../hooks/useAccountNames';
 
 const uid = new ShortUniqueId({ length: 5 });
@@ -517,13 +517,18 @@ export const ChatDirect = ({
   const [messageSplit, setMessageSplit] =
     useState<DirectMessageSplitState>(NO_MESSAGE_SPLIT);
   // Counted as the send plans it: each message with room for the name it
-  // goes out as, which can change in the account panel.
+  // goes out as (none for an edit, which keeps its message's name), which
+  // can change in the account panel. The size shown counts that name too.
   useChosenName(myAddress);
-  const partMaximum = directMessagePartMaximum(
-    sentAsNamePayload(myAddress, myName)
-  );
+  const composerSentAs = sentAsNamePayload(myAddress, myName, {
+    isEdit: Boolean(onEditMessage?.signature),
+  });
+  const sentAsBytes = sentAsNameBytes(composerSentAs);
+  const partMaximum = directMessagePartMaximum(composerSentAs);
   const partMaximumRef = useRef(partMaximum);
   partMaximumRef.current = partMaximum;
+  const sentAsBytesRef = useRef(sentAsBytes);
+  sentAsBytesRef.current = sentAsBytes;
   const [showDmExpiryNotice, setShowDmExpiryNotice] = useState(false);
   const groupSocketTimeoutRef = useRef(null);
   const [replyMessage, setReplyMessage] = useState(null);
@@ -947,10 +952,15 @@ export const ChatDirect = ({
       // Restoring emits no editor update: measure the text that came in.
       const restoredHtml = editor.getHTML();
       const size = html ? directMessageHtmlSize(restoredHtml) : 0;
-      setMessageSize(size);
+      setMessageSize(size ? size + sentAsBytesRef.current : 0);
       setMessageSplit(
         nextMessageSplit(
-          measureDirectComposerSplit(editor, restoredHtml, size, partMaximum)
+          measureDirectComposerSplit(
+            editor,
+            restoredHtml,
+            size,
+            partMaximumRef.current
+          )
         )
       );
     },
@@ -2810,8 +2820,8 @@ export const ChatDirect = ({
     }, 400);
     const handleUpdate = () => {
       const size = directMessageHtmlSize(editorRef?.current.getHTML());
-      setMessageSize(size);
-      if (size > MAX_SIZE_MESSAGE) {
+      setMessageSize(size + sentAsBytesRef.current);
+      if (size > partMaximumRef.current) {
         measureSplit();
       } else {
         measureSplit.cancel();
@@ -2829,19 +2839,19 @@ export const ChatDirect = ({
     };
   }, [editorRef?.current]);
 
-  // Another name chosen while the text is over the limit: count it again.
+  // Another name chosen, or an edit started or ended: count the text again.
   useEffect(() => {
     const editor = editorRef?.current;
     if (!editor || editor.isDestroyed) return;
     const html = editor.getHTML();
     const size = directMessageHtmlSize(html);
-    if (size <= MAX_SIZE_MESSAGE) return;
+    setMessageSize(size + sentAsBytes);
     setMessageSplit(
       nextMessageSplit(
         measureDirectComposerSplit(editor, html, size, partMaximum)
       )
     );
-  }, [partMaximum]);
+  }, [partMaximum, sentAsBytes]);
 
   useEffect(() => {
     if (!editorRef?.current) return;
@@ -2928,9 +2938,9 @@ export const ChatDirect = ({
           return;
         // Every message of the text goes out as the chosen name; an edit
         // keeps the name its message was sent as.
-        const sentAs: { asName?: string } = onEditMessage?.signature
-          ? {}
-          : sentAsNamePayload(myAddress, myName);
+        const sentAs = sentAsNamePayload(myAddress, myName, {
+          isEdit: Boolean(onEditMessage?.signature),
+        });
         // A text over the limit goes out as consecutive messages. Planned from
         // the editor itself, since the size shown can lag behind the text,
         // with room in each message for that name.
@@ -2941,7 +2951,9 @@ export const ChatDirect = ({
           directMessagePartMaximum(sentAs)
         );
         if (messagePlan.error) {
-          setMessageSize(directMessageHtmlSize(htmlContent));
+          setMessageSize(
+            directMessageHtmlSize(htmlContent) + sentAsNameBytes(sentAs)
+          );
           if (messagePlan.error !== 'edit') {
             setMessageSplit(
               nextMessageSplit({ parts: null, error: messagePlan.error })

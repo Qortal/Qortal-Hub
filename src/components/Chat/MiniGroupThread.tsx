@@ -680,9 +680,9 @@ export function MiniGroupThread({
       const specialId = uid.rnd();
       const publicData = isPrivate ? {} : { isEdited: !!chatReference };
       // An edit keeps the name its message was sent as.
-      const sentAs: { asName?: string } = chatReference
-        ? {}
-        : sentAsNamePayload(myAddress, myName);
+      const sentAs = sentAsNamePayload(myAddress, myName, {
+        isEdit: Boolean(chatReference),
+      });
       let messageText: string;
       if (isPrivate === false) {
         messageText = JSON.stringify({

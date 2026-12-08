@@ -15,6 +15,7 @@ import {
   utf8ByteLength,
 } from '../../utils/chat/splitLongMessage';
 import type { MessageSplitError } from './MessageSizeLimitLip';
+import { sentAsNameBytes } from './sentAsName';
 
 // What a DM carries beyond its HTML (the message JSON fields, the encryption
 // MAC), as the composer has always counted it.
@@ -25,16 +26,10 @@ export const directMessageHtmlSize = (html: string): number =>
   utf8ByteLength(JSON.stringify(html)) + DIRECT_MESSAGE_ENVELOPE_BYTES;
 
 /**
- * The bytes the name a DM is sent as (sentAsName.ts) adds to each of its
- * messages, beyond the envelope: its `"asName"` field and the comma before
- * it. A reply's first message has no room left in the envelope for it.
- */
-export const sentAsNameBytes = (sentAs: { asName?: string }): number =>
-  sentAs.asName ? utf8ByteLength(JSON.stringify(sentAs)) - 1 : 0;
-
-/**
  * The most each message of a text sent as `sentAs` may take, as the send
- * plans it and the line under the composer counts it.
+ * plans it and the line under the composer counts it. The name's bytes
+ * (sentAsNameBytes) come on top of the envelope: a reply's first message
+ * has no room left in it.
  */
 export const directMessagePartMaximum = (sentAs: { asName?: string }): number =>
   MAX_SIZE_MESSAGE - sentAsNameBytes(sentAs);

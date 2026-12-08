@@ -22,7 +22,9 @@ import {
   rememberAccountNames,
   resetChosenNameMemory,
 } from '../../utils/chosenName';
+import { utf8ByteLength } from '../../utils/chat/splitLongMessage';
 import { ChatGroup } from './ChatGroup';
+import { sentAsNameBytes } from './sentAsName';
 
 // A text over the size limit, sent from ChatGroup's composer the way Group
 // mounts it: a real editor, the real message queue, and the node's answers
@@ -719,5 +721,128 @@ describe('ChatGroup: a long text sent as another of the account’s names', () =
     for (const text of captured.chatTexts) {
       expect(text.length).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
     }
+  }, 20000);
+});
+
+describe('ChatGroup: the size line of a private on-chain group, sent as a long name', () => {
+  // Registered names take up to 40 characters.
+  const LONG_NAME = 'A Name Forty Characters Long For Testing';
+  const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+
+  beforeEach(() => {
+    resetChosenNameMemory();
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    getDefaultStore().set(balanceAtom, 100);
+    rememberAccountNames(ME, ['Primary Name', LONG_NAME]);
+    captured.reticulumEnabled = false;
+  });
+
+  afterEach(() => {
+    getDefaultStore().set(userInfoAtom, RESET);
+    resetChosenNameMemory();
+  });
+
+  const showGroup = async () => {
+    show({
+      getSecretKey: () => Promise.resolve(KEY),
+      secretKey: KEY,
+      isPrivate: true,
+    });
+    await settle(300);
+  };
+
+  // The legacy private-group rule with this test's encryption, which leaves
+  // the base64 as it is: the HTML as JSON, as JSON again with `extraBytes`
+  // beside it, in base64, plus 200.
+  const ruleSize = (html: string, extraBytes: number) =>
+    4 *
+      Math.ceil(
+        utf8ByteLength(
+          JSON.stringify(JSON.stringify(html) + ' '.repeat(extraBytes))
+        ) / 3
+      ) +
+    200;
+
+  // The fewest words one message holds only without the name.
+  const wordsThatFitAloneOnly = () => {
+    const nameBytes = sentAsNameBytes({ asName: LONG_NAME });
+    const htmlOf = (count: number) =>
+      `<p>${ALL_WORDS.slice(0, count).join(' ')}</p>`;
+    let count = 1;
+    while (ruleSize(htmlOf(count), nameBytes) <= MAX_SIZE_MESSAGE) count += 1;
+    expect(ruleSize(htmlOf(count), 0)).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    return ALL_WORDS.slice(0, count);
+  };
+
+  const sizeLineSays = (text: string | RegExp) =>
+    waitUntil(() => Boolean(screen.queryByText(text)));
+  const SPLIT_IN_TWO = 'Long message: it will be sent as 2 messages.';
+
+  /** The payloads of the CHAT texts sent (the base64 is left as it is). */
+  const sent = () =>
+    captured.chatTexts.map((text) =>
+      JSON.parse(
+        new TextDecoder().decode(
+          Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+        )
+      )
+    );
+
+  it('says a text the name tips over the limit goes out as two messages, and sends two', async () => {
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    type([words.join(' ')]);
+    await sizeLineSays(SPLIT_IN_TWO);
+
+    await captured.tiptap.onEnter();
+    await waitUntil(
+      () =>
+        sent().flatMap((json) => wordsOfHtml(json.message)).length >=
+        words.length,
+      10000
+    );
+    await settle(300);
+
+    expect(sent().flatMap((json) => wordsOfHtml(json.message))).toEqual(words);
+    expect(sent().map((json) => json.asName)).toEqual([LONG_NAME, LONG_NAME]);
+    for (const text of captured.chatTexts) {
+      expect(text.length).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
+  }, 20000);
+
+  it('counts no name for an edit, which keeps its message’s name', async () => {
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    captured.chatList.onEdit({
+      signature: 'sig-earlier',
+      sender: ME,
+      messageText: '<p>earlier message</p>',
+      text: '<p>earlier message</p>',
+      decryptedData: { specialId: 'earlier', type: '' },
+    });
+    await settle(200);
+    type([words.join(' ')]);
+    // Within the limit, as the edit is sent: one message, no name.
+    await sizeLineSays(/^Your message size is of /);
+    expect(screen.queryByText(/^Edited messages cannot be split/)).toBeNull();
+
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.chatTexts.length === 1);
+    await settle(300);
+    expect(captured.chatTexts).toHaveLength(1);
+    expect(sent()[0].asName).toBeUndefined();
+    expect(wordsOfHtml(sent()[0].message)).toEqual(words);
+  }, 20000);
+
+  it('counts again when the name is chosen while the text is in the composer', async () => {
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    type([words.join(' ')]);
+    await sizeLineSays(/^Your message size is of /);
+
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    await sizeLineSays(SPLIT_IN_TWO);
   }, 20000);
 });

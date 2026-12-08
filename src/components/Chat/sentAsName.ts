@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { chosenNameFor, NAME_OWNER_TTL_MS } from '../../utils/chosenName';
+import { utf8ByteLength } from '../../utils/chat/splitLongMessage';
+import {
+  cachedNameOwner,
+  chosenNameFor,
+  readNameOwner,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { getBaseApiReact } from '../../utils/globalApi';
+import { nodePathSegment } from '../../utils/nodeEndpointPath';
 
 /**
  * Q-Chat messages and reactions sent while the account uses another of its
@@ -10,21 +17,41 @@ import { getBaseApiReact } from '../../utils/globalApi';
  * field and keep showing the primary name.
  */
 
-/** Payload fields for a new message or reaction: the sender's chosen name. */
+/**
+ * Payload fields for a new message or reaction: the sender's chosen name. An
+ * edit carries none: it keeps the name its message was sent as.
+ */
 export const sentAsNamePayload = (
   address: string | null | undefined,
-  primaryName: string | null | undefined
+  primaryName: string | null | undefined,
+  { isEdit = false }: { isEdit?: boolean } = {}
 ): { asName?: string } => {
+  if (isEdit) return {};
   const chosen = chosenNameFor(address);
   return chosen && chosen !== primaryName ? { asName: chosen } : {};
 };
 
-/** Registered names are 3 to 40 characters. */
+/**
+ * The bytes the name a message is sent as adds to its payload: its
+ * `"asName"` field and the comma before it.
+ */
+export const sentAsNameBytes = (sentAs: { asName?: string }): number =>
+  sentAs.asName ? utf8ByteLength(JSON.stringify(sentAs)) - 1 : 0;
+
+/**
+ * Core registers names of 3 to 40 UTF-8 bytes, so a claim longer than 40
+ * characters is longer than any of them. A shorter claim is left to Core:
+ * one character can be three bytes.
+ */
 const MAX_NAME_LENGTH = 40;
 
 type SentAsClaim = { name: string; sender: string };
 
-/** The name a message says it was sent as, and who sent it. */
+/**
+ * The name a message says it was sent as, and who sent it. A legacy message's
+ * fields must already sit under its transaction's own (sender included,
+ * mergeChatPayloadUnderTransaction), so its content can't name its sender.
+ */
 export const sentAsNameClaim = (message: unknown): SentAsClaim | null => {
   const item = message as Record<string, unknown> | null | undefined;
   const name = item?.asName;
@@ -46,54 +73,53 @@ export const sentAsNameClaim = (message: unknown): SentAsClaim | null => {
 
 type NameOwner = { name: string; owner: string } | null;
 
-// Core's answers by name: who owns it, or null for no such name, trusted as
-// long as chosenName's (NAME_OWNER_TTL_MS). This one also keeps Core's
-// spelling, which messages show. A read that failed is not kept, so the next
-// message asks again.
-const owners = new Map<string, { at: number; value: NameOwner }>();
-const reads = new Map<string, Promise<NameOwner | undefined>>();
+// Who owns a name is chosenName's answer (readNameOwner), shared with the
+// account panel, so a name that changes hands is asked about again here too.
+// Kept here: Core's spelling of each name asked about, which messages show.
+const spellings = new Map<string, string>();
 
 const nameKey = (name: string) => name.toLocaleLowerCase();
 
-const cachedOwner = (name: string): NameOwner | undefined => {
-  const cached = owners.get(nameKey(name));
-  if (!cached || Date.now() - cached.at > NAME_OWNER_TTL_MS) return undefined;
-  return cached.value;
+/** Asks Core who owns `name` (NameOwnerOf) and keeps its spelling. */
+const askCore = async (name: string): Promise<string | null | undefined> => {
+  let segment: string;
+  try {
+    segment = nodePathSegment(name);
+  } catch {
+    // Not asked about, and no answer kept for it: the account panel, which
+    // reads the same answers, asks Core in its own way.
+    return undefined;
+  }
+  const response = await fetch(`${getBaseApiReact()}/names/${segment}`);
+  if (response.status === 404) return null;
+  if (!response.ok) return undefined;
+  const data = (await response.json()) as Record<string, unknown> | null;
+  if (
+    typeof data?.name !== 'string' ||
+    typeof data?.owner !== 'string' ||
+    !data.owner
+  ) {
+    return undefined;
+  }
+  spellings.set(nameKey(name), data.name);
+  return data.owner;
 };
 
-/** Who owns `name`: null for no such name, undefined when Core couldn't say. */
-const readOwner = (name: string): Promise<NameOwner | undefined> => {
-  const key = nameKey(name);
-  const cached = cachedOwner(name);
-  if (cached !== undefined) return Promise.resolve(cached);
-  const pending = reads.get(key);
-  if (pending) return pending;
-  const read = (async (): Promise<NameOwner | undefined> => {
-    try {
-      const response = await fetch(
-        `${getBaseApiReact()}/names/${encodeURIComponent(name)}`
-      );
-      if (response.status === 404) {
-        owners.set(key, { at: Date.now(), value: null });
-        return null;
-      }
-      if (!response.ok) return undefined;
-      const data = (await response.json()) as Record<string, unknown> | null;
-      if (typeof data?.name !== 'string' || typeof data?.owner !== 'string') {
-        return undefined;
-      }
-      const value = { name: data.name, owner: data.owner };
-      owners.set(key, { at: Date.now(), value });
-      return value;
-    } catch {
-      return undefined;
-    } finally {
-      reads.delete(key);
-    }
-  })();
-  reads.set(key, read);
-  return read;
+const withSpelling = (
+  name: string,
+  owner: string | null | undefined
+): NameOwner | undefined => {
+  if (owner === undefined) return undefined;
+  if (owner === null) return null;
+  return { name: spellings.get(nameKey(name)) ?? name, owner };
 };
+
+const cachedOwner = (name: string): NameOwner | undefined =>
+  withSpelling(name, cachedNameOwner(name));
+
+/** Who owns `name`: null for no such name, undefined when Core couldn't say. */
+const readOwner = async (name: string): Promise<NameOwner | undefined> =>
+  withSpelling(name, await readNameOwner(name, askCore));
 
 const ownedName = (owner: NameOwner | undefined, claim: SentAsClaim) =>
   owner && owner.owner === claim.sender ? owner.name : null;
@@ -194,8 +220,8 @@ export const useMessageSentAs = <T>(message: T): T => {
   );
 };
 
-/** For tests: forgets Core's answers. */
+/** For tests: forgets Core's answers, here and in chosenName. */
 export const resetSentAsNameCache = () => {
-  owners.clear();
-  reads.clear();
+  spellings.clear();
+  resetChosenNameMemory();
 };

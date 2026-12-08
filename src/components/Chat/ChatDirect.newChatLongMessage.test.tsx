@@ -27,10 +27,8 @@ import {
   useMessageQueue,
 } from '../../messaging/MessageQueueContext';
 import { ChatDirect } from './ChatDirect';
-import {
-  planDirectComposerMessages,
-  sentAsNameBytes,
-} from './directMessageParts';
+import { planDirectComposerMessages } from './directMessageParts';
+import { sentAsNameBytes } from './sentAsName';
 
 // The first message to someone new, on-chain (no Reticulum), over the size
 // limit. Group shows the new-chat composer in its own overlay and, once the
@@ -559,9 +557,10 @@ describe('ChatDirect: a long message sent as another of the account’s names, o
     ).toEqual(sends.map(() => LONG_NAME));
   });
 
-  // The fewest words that need three messages with room in each for the
-  // name, planned as the send plans them: two hold them at 4,000 bytes.
-  const wordsTippedOverByTheName = () => {
+  // The fewest words that need `parts` messages with room in each for the
+  // name, planned as the send plans them: one fewer holds them at 4,000
+  // bytes.
+  const wordsTippedOverByTheName = (parts = 3) => {
     const scratch = new Editor({ extensions: [StarterKit], content: '' });
     const partsOf = (count: number, maximum: number) => {
       scratch.commands.setContent(
@@ -580,11 +579,11 @@ describe('ChatDirect: a long message sent as another of the account’s names, o
     let most = ALL_WORDS.length;
     while (count < most) {
       const middle = Math.floor((count + most) / 2);
-      if (partsOf(middle, withRoom) >= 3) most = middle;
+      if (partsOf(middle, withRoom) >= parts) most = middle;
       else count = middle + 1;
     }
-    expect(partsOf(count, withRoom)).toBe(3);
-    expect(partsOf(count, MAX_SIZE_MESSAGE)).toBe(2);
+    expect(partsOf(count, withRoom)).toBe(parts);
+    expect(partsOf(count, MAX_SIZE_MESSAGE)).toBe(parts - 1);
     scratch.destroy();
     return ALL_WORDS.slice(0, count);
   };
@@ -645,6 +644,59 @@ describe('ChatDirect: a long message sent as another of the account’s names, o
     expect(sends.map((send) => send.otherData?.asName)).toEqual(
       sends.map(() => LONG_NAME)
     );
+  });
+
+  it('says it goes out as two messages when the name tips a text that fits alone', async () => {
+    chooseOtherName(LONG_NAME);
+    const words = wordsTippedOverByTheName(2);
+    await typeInOpenChat(words);
+    expect(await sizeLine(2)).toBeInTheDocument();
+
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+    await act(async () => {
+      void captured.onEnter!();
+    });
+    await waitFor(
+      () =>
+        expect(sends.flatMap((send) => wordsOfHtml(send.messageText))).toEqual(
+          words
+        ),
+      { timeout: 3000 }
+    );
+    expect(sends).toHaveLength(2);
+    expect(sends.map((send) => send.otherData?.asName)).toEqual([
+      LONG_NAME,
+      LONG_NAME,
+    ]);
+  });
+
+  it('counts no name for an edit, which keeps its message’s name', async () => {
+    chooseOtherName(LONG_NAME);
+    const words = wordsTippedOverByTheName(2);
+    await openChat();
+    await act(async () => {
+      captured.chatList.onEdit({
+        signature: 'sig-earlier',
+        sender: ME,
+        text: '<p>earlier message</p>',
+        decryptedData: { specialId: 'earlier', type: '' },
+      });
+    });
+    await act(async () => {
+      captured.editor.commands.setContent(`<p>${words.join(' ')}</p>`, true);
+    });
+    // Within the limit, as the edit is sent: one message, no name.
+    expect(
+      await screen.findByText(/^Your message size is of /)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Edited messages cannot be split/)).toBeNull();
+
+    await act(async () => {
+      void captured.onEnter!();
+    });
+    await waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0].otherData?.asName).toBeUndefined();
+    expect(wordsOfHtml(sends[0].messageText)).toEqual(words);
   });
 
   it('counts again when the name is chosen while the text is in the composer', async () => {

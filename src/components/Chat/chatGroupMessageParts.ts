@@ -36,8 +36,9 @@ export type ChatGroupComposerMeasure =
  * Plain payloads (Reticulum and public legacy groups) count the UTF-8 bytes
  * of the TipTap JSON plus 300. Encrypted payloads (legacy private groups)
  * pass `encryptedSize`, which encrypts a part's HTML and returns its length
- * plus overhead. A document within the limit comes back as `parts: [doc]`,
- * the same object, without going through the splitter.
+ * plus overhead. Either way `sentAsBytes` more are counted in each part (see
+ * below). A document within the limit comes back as `parts: [doc]`, the same
+ * object, without going through the splitter.
  */
 export async function measureChatGroupComposer({
   doc,
@@ -45,18 +46,30 @@ export async function measureChatGroupComposer({
   encryptedSize = null,
   maxBytes = MAX_SIZE_MESSAGE,
   schema,
+  sentAsBytes = 0,
 }: {
   doc: ChatDocNode;
   /** editor.getHTML() for `doc`; rendered from `doc` when missing. */
   html?: string | null;
-  encryptedSize?: ((html: string) => Promise<number>) | null;
+  /** Encrypts `html` with `extraBytes` more beside it, and gives its size. */
+  encryptedSize?:
+    | ((html: string, extraBytes: number) => Promise<number>)
+    | null;
   maxBytes?: number;
   schema: Schema;
+  /**
+   * The bytes the name the text is sent as adds to each part's payload
+   * (sentAsNameBytes): Core's CHAT limit counts them on legacy groups.
+   */
+  sentAsBytes?: number;
 }): Promise<ChatGroupComposerMeasure> {
   if (!encryptedSize) {
-    const size = jsonPayloadSize(doc);
+    const size = jsonPayloadSize(doc) + sentAsBytes;
     if (size <= maxBytes) return { size, parts: [doc] };
-    const split = splitChatDocument(doc, jsonPayloadFits(maxBytes));
+    const split = splitChatDocument(
+      doc,
+      jsonPayloadFits(maxBytes - sentAsBytes)
+    );
     return split.error
       ? { size, error: split.error }
       : { size, parts: split.parts };
@@ -65,12 +78,14 @@ export async function measureChatGroupComposer({
     part === doc && typeof html === 'string'
       ? html
       : chatDocumentToHtml(part, schema);
-  const size = await encryptedSize(htmlOf(doc));
+  const size = await encryptedSize(htmlOf(doc), sentAsBytes);
   if (size <= maxBytes) return { size, parts: [doc] };
   // Every part is checked with the real encryption, so what is enqueued is
   // what was measured.
   const split = await splitChatDocumentAsync(doc, async (part) =>
-    part === doc ? false : (await encryptedSize(htmlOf(part))) <= maxBytes
+    part === doc
+      ? false
+      : (await encryptedSize(htmlOf(part), sentAsBytes)) <= maxBytes
   );
   return split.error
     ? { size, error: split.error }
