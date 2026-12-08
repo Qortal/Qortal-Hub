@@ -4,6 +4,7 @@ import type {
   AppBookmarkFolder,
   AppBookmarksForAddress,
 } from '../AppBookmarks/bookmarkTypes';
+import { privateAppBookmarkTarget } from '../AppBookmarks/privateAppBookmarks';
 import {
   applyLauncherDrop,
   bookmarkItemKey,
@@ -16,6 +17,7 @@ import {
   type LauncherArrangement,
   type LauncherChangeContext,
   type LauncherDrop,
+  type LauncherFolderItem,
   type LauncherItem,
   type LauncherView,
   launcherViewStorageKey,
@@ -47,6 +49,22 @@ const privatePin = (name: string): LauncherPin => ({
   isMine: false,
 });
 
+/** A private app with what decrypts it, so it can have a bookmark. */
+const helperPin: LauncherPin = {
+  key: 'private-DOCUMENT-Publisher-tool',
+  app: {
+    isPrivate: true,
+    privateAppProperties: {
+      name: 'Publisher',
+      service: 'DOCUMENT',
+      identifier: 'tool',
+      groupId: 7,
+      appName: 'Helper',
+    },
+  },
+  isMine: false,
+};
+
 const bookmark = (
   id: string,
   appName: string,
@@ -63,6 +81,19 @@ const bookmark = (
   updatedAt: 1,
   ...extra,
 });
+
+/** The private app's own bookmark, as the launcher makes it. */
+const helperBookmark = (
+  id: string,
+  extra: Partial<AppBookmark> = {}
+): AppBookmark =>
+  bookmark(id, 'Publisher', {
+    name: 'Helper',
+    service: 'DOCUMENT',
+    identifier: 'tool',
+    privateApp: { groupId: 7 },
+    ...extra,
+  });
 
 const folder = (id: string, name = id): AppBookmarkFolder => ({
   id,
@@ -98,8 +129,17 @@ const contextFor = (
     data,
     view: currentView,
     newFolder: { id: 'new', name: 'New folder' },
-    makeBookmark: (made_for) =>
-      bookmark(`made${++made}`, String(made_for.app.name)),
+    // As the launcher makes them: a private app's is of itself.
+    makeBookmark: (madeFor) => {
+      made += 1;
+      if (!madeFor.app.isPrivate) {
+        return bookmark(`made${made}`, String(madeFor.app.name));
+      }
+      const target = privateAppBookmarkTarget(madeFor.app.privateAppProperties);
+      return target
+        ? bookmark(`made${made}`, target.appName, { ...target, name: 'Made' })
+        : null;
+    },
     now: 100,
   };
 };
@@ -221,6 +261,64 @@ describe('buildLauncherItems', () => {
       secret.key,
       'folder:f1[bookmark:b1]',
     ]);
+  });
+
+  it('shows a pinned private app in the folder its own bookmark is in', () => {
+    const data = store(
+      [folder('f1')],
+      [helperBookmark('p1', { folderId: 'f1' })]
+    );
+    const items = buildLauncherItems([A, helperPin], data, null);
+    expect(layoutOf(items)).toEqual([keyA, 'folder:f1[bookmark:p1]']);
+    expect((items[1] as LauncherFolderItem).children[0].pin).toBe(helperPin);
+  });
+
+  it('finds a private app by its bookmark however its service and name are written', () => {
+    const data = store(
+      [folder('f1')],
+      [
+        helperBookmark('p1', {
+          service: 'document',
+          appName: ' publisher ',
+          folderId: 'f1',
+        }),
+      ]
+    );
+    const items = buildLauncherItems([helperPin], data, null);
+    expect(layoutOf(items)).toEqual(['folder:f1[bookmark:p1]']);
+    expect((items[0] as LauncherFolderItem).children[0].pin).toBe(helperPin);
+  });
+
+  it('takes neither a page of its resource nor another private app for a private app', () => {
+    const data = store(
+      [folder('f1')],
+      [
+        // The same resource bookmarked as a page, with nothing to decrypt it.
+        bookmark('b1', 'Publisher', {
+          service: 'DOCUMENT',
+          identifier: 'tool',
+          folderId: 'f1',
+        }),
+        helperBookmark('p2', { identifier: 'other', folderId: 'f1' }),
+      ]
+    );
+    const items = buildLauncherItems([helperPin], data, null);
+    expect(layoutOf(items)).toEqual([
+      helperPin.key,
+      'folder:f1[bookmark:b1, bookmark:p2]',
+    ]);
+    const children = (items[1] as LauncherFolderItem).children;
+    expect(children.map((child) => child.pin)).toEqual([null, null]);
+  });
+
+  it('shows a private app that isn’t pinned as its bookmark', () => {
+    const data = store(
+      [folder('f1')],
+      [helperBookmark('p1', { folderId: 'f1' })]
+    );
+    const items = buildLauncherItems([A], data, null);
+    expect(layoutOf(items)).toEqual([keyA, 'folder:f1[bookmark:p1]']);
+    expect((items[1] as LauncherFolderItem).children[0].pin).toBe(null);
   });
 
   it('shows a bookmark in the row when its folder is gone', () => {
@@ -608,7 +706,83 @@ describe('applyLauncherDrop', () => {
     ).toBe(null);
   });
 
-  it('keeps a private app in the row: it cannot be bookmarked', () => {
+  it('puts a private app into a folder as a bookmark of itself, and keeps it pinned', () => {
+    const data = store(
+      [folder('f1')],
+      [bookmark('b1', 'X', { folderId: 'f1' })]
+    );
+    const items = buildLauncherItems([A, helperPin], data, null);
+    const result = applyLauncherDrop(
+      items,
+      helperPin.key,
+      merge('folder:f1'),
+      contextFor(data)
+    );
+    expect(result?.pinOrder).toEqual([keyA, helperPin.key]);
+    expect(result?.data.bookmarks).toContainEqual(
+      expect.objectContaining({
+        id: 'made1',
+        service: 'DOCUMENT',
+        appName: 'Publisher',
+        identifier: 'tool',
+        path: '',
+        folderId: 'f1',
+        privateApp: { groupId: 7 },
+      })
+    );
+    expect(rebuilt([A, helperPin], result!)).toEqual([
+      keyA,
+      'folder:f1[bookmark:b1, bookmark:made1]',
+    ]);
+  });
+
+  it('makes a folder of a private app dropped onto an app', () => {
+    const data = store();
+    const items = buildLauncherItems([A, helperPin], data, null);
+    const result = applyLauncherDrop(
+      items,
+      helperPin.key,
+      merge(keyA),
+      contextFor(data)
+    );
+    expect(rebuilt([A, helperPin], result!)).toEqual([
+      'folder:new[bookmark:made1, bookmark:made2]',
+    ]);
+    expect(result?.view.openFolders).toEqual(['new']);
+  });
+
+  it('moves a private app’s own bookmark into the folder, rather than make another', () => {
+    // Bookmarked outside a folder, the tile is the pinned app.
+    const data = store([folder('f1')], [helperBookmark('p1')]);
+    const items = buildLauncherItems([helperPin], data, null);
+    expect(layoutOf(items)).toEqual([helperPin.key, 'folder:f1[]']);
+    const result = applyLauncherDrop(
+      items,
+      helperPin.key,
+      merge('folder:f1'),
+      contextFor(data)
+    );
+    expect(result?.data.bookmarks).toEqual([
+      { ...helperBookmark('p1'), folderId: 'f1', updatedAt: 100 },
+    ]);
+  });
+
+  it('takes a private app out of its folder into the row, without its bookmark', () => {
+    const data = store(
+      [folder('f1')],
+      [helperBookmark('p1', { folderId: 'f1' })]
+    );
+    const items = buildLauncherItems([A, helperPin], data, null);
+    const result = removeItemFromFolder(items, 'bookmark:p1', contextFor(data));
+    expect(result?.data.bookmarks).toEqual([]);
+    expect(rebuilt([A, helperPin], result!)).toEqual([
+      keyA,
+      'folder:f1[]',
+      helperPin.key,
+    ]);
+  });
+
+  it('keeps a private app whose group isn’t known in the row: no bookmark could open it', () => {
     const secret = privatePin('S');
     const data = store(
       [folder('f1')],

@@ -1,4 +1,7 @@
-import { openAppPage } from '../../components/Apps/AppPage/appPageLink';
+import {
+  openAppPage,
+  type AppPageRef,
+} from '../../components/Apps/AppPage/appPageLink';
 import { executeEvent } from '../events';
 import { openHttpUrlExternally } from '../openExternalHttp';
 import { openQortalUseGroupLink } from '../openQortalUseGroupLink';
@@ -24,8 +27,8 @@ import {
 export type OpenQortalLinkOptions = {
   /** How a Q-App or website opens from here; by default in a tab of its own. */
   openResource?: (resource: QortalResource) => void;
-  /** How an app's page opens from here; by default in the apps view. */
-  openPage?: (page: { service: string; name: string }) => void;
+  /** How an app's or widget's page opens from here; by default in the apps view. */
+  openPage?: (page: AppPageRef) => void;
   /** An app that is open already shows the link's page in its tab. */
   navigateIfAlreadyOpen?: boolean;
   /**
@@ -72,6 +75,7 @@ export async function openQortalLink(
     (options.openPage ?? openAppPage)({
       service: link.service,
       name: link.name,
+      ...(link.identifier ? { identifier: link.identifier } : {}),
     });
     return true;
   }

@@ -206,8 +206,7 @@
         "aria": "إظهار Threads القديمة",
         "description": "يعرض أيقونة Threads القديمة.",
         "label": "Threads"
-      },
-      "warning": "ستتم إزالة Threads في الإصدار القادم. انقل أي معلومات مهمة من المواضيع إلى مكان آمن أو إلى قناة جديدة في Q-Chat قبل التحديث."
+      }
     },
     "messages": {
       "description": "اضبط طريقة ظهور رسائلك في Reticulum Q-Chat.",

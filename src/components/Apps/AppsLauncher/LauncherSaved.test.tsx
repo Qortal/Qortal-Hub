@@ -612,8 +612,90 @@ describe('LauncherSaved', () => {
       expect(screen.getByRole('menuitem', { name: MOVE_OUT })).toBeVisible();
     });
 
-    it('offers a private app no folder: it has no bookmark', () => {
+    it('puts a private app into a folder as a bookmark of itself, and keeps it pinned', async () => {
+      const user = userEvent.setup();
+      const { store } = renderSaved([...threePins, privatePin], {
+        bookmarks: bookmarkStore([folder('f1', 'Media')]),
+      });
+
+      await chooseFromMenu(user, 'Minter Helper', 'Media');
+
+      expect(rowTiles()).toEqual(['Q-Mail', 'Q-Tube', 'Q-Trade', 'Media · 1']);
+      expect(savedBookmarks().bookmarks).toEqual([
+        expect.objectContaining({
+          name: 'Minter Helper',
+          service: 'DOCUMENT',
+          appName: 'Q-Minter',
+          identifier: 'helper',
+          path: '',
+          folderId: 'f1',
+          privateApp: { groupId: 5 },
+        }),
+      ]);
+      // The pin list saved on QDN still has it.
+      expect(store.get(sortablePinnedAppsAtom)).toContainEqual(
+        expect.objectContaining({
+          isPrivate: true,
+          privateAppProperties: privatePin.privateAppProperties,
+        })
+      );
+    });
+
+    it('opens a private app from its folder decrypted, not as a page', async () => {
+      const user = userEvent.setup();
       renderSaved([privatePin], {
+        bookmarks: bookmarkStore([folder('f1', 'Media')]),
+      });
+      await chooseFromMenu(user, 'Minter Helper', 'Media');
+      await user.click(tile('Media · 1'));
+      expect(folderTiles('Media')).toEqual(['Minter Helper']);
+
+      await user.click(
+        within(screen.getByRole('group', { name: 'Media' })).getByRole(
+          'button',
+          { name: 'Minter Helper' }
+        )
+      );
+
+      expect(openPrivateApp).toHaveBeenCalledWith(
+        privatePin.privateAppProperties,
+        false,
+        undefined
+      );
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+    });
+
+    it('makes a folder of a private app, and takes it out again without its bookmark', async () => {
+      const user = userEvent.setup();
+      renderSaved([...threePins, privatePin]);
+      await startFolder(user, 'Minter Helper', 'Minting');
+      expect(rowTiles()).toEqual([
+        'Q-Mail',
+        'Q-Tube',
+        'Q-Trade',
+        'Minting · 1',
+      ]);
+      expect(folderTiles('Minting')).toEqual(['Minter Helper']);
+
+      await chooseFromMenu(user, 'Minter Helper', MOVE_OUT);
+
+      expect(rowTiles()).toEqual([
+        'Q-Mail',
+        'Q-Tube',
+        'Q-Trade',
+        'Minting · 0',
+        'Minter Helper',
+      ]);
+      expect(savedBookmarks().bookmarks).toEqual([]);
+    });
+
+    it('offers no folder to a private app whose group isn’t known', () => {
+      const { groupId: _groupId, ...withoutGroup } =
+        privatePin.privateAppProperties;
+      renderSaved([{ ...privatePin, privateAppProperties: withoutGroup }], {
         bookmarks: bookmarkStore([folder('f1', 'Media')]),
       });
 
@@ -624,6 +706,44 @@ describe('LauncherSaved', () => {
       expect(
         screen.getByRole('menuitem', { name: 'core:action.unpin_app' })
       ).toBeVisible();
+    });
+
+    it('shows a private app that is no longer pinned in its folder, and opens it decrypted', async () => {
+      const user = userEvent.setup();
+      const helper = bookmark('p1', 'Q-Minter', {
+        name: 'Minter Helper',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        folderId: 'f1',
+        privateApp: { groupId: 5 },
+      });
+      renderSaved(threePins, {
+        bookmarks: bookmarkStore([folder('f1', 'Media')], [helper]),
+      });
+      await user.click(tile('Media · 1'));
+
+      await user.click(
+        within(screen.getByRole('group', { name: 'Media' })).getByRole(
+          'button',
+          { name: 'Minter Helper' }
+        )
+      );
+
+      expect(openPrivateApp).toHaveBeenCalledWith(
+        {
+          name: 'Q-Minter',
+          service: 'DOCUMENT',
+          identifier: 'helper',
+          groupId: 5,
+          appName: 'Minter Helper',
+        },
+        false,
+        undefined
+      );
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
     });
 
     it('keeps each account’s open folders apart', async () => {
