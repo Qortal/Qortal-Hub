@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { darkTheme } from '../../styles/theme-dark';
 // A real i18n instance, so `t` keeps its identity between renders.
 import '../../i18n/i18n';
-import { MAX_SIZE_MESSAGE } from '../../constants/constants';
+import {
+  GROUP_MESSAGE_LIMIT_WARNING,
+  MAX_SIZE_MESSAGE,
+} from '../../constants/constants';
+import { jsonPayloadSize } from '../../utils/chat/splitLongMessage';
 import {
   MessageQueueProvider,
   useMessageQueue,
@@ -54,6 +58,8 @@ const captured = vi.hoisted(() => ({
   keyLoad: null as null | Promise<unknown>,
   // What the thread (discussion) dialog was given last.
   discussion: null as any,
+  // How encryption answers, when set; by default it leaves the data as it is.
+  encryptAnswer: null as null | ((data: string) => unknown),
 }));
 
 function none() {
@@ -282,6 +288,7 @@ beforeEach(() => {
   captured.chatTexts = [];
   captured.keyLoad = null;
   captured.discussion = null;
+  captured.encryptAnswer = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   stubReticulum(101);
   (window as any).sendMessage = async (type: string, payload: any) => {
@@ -293,7 +300,11 @@ beforeEach(() => {
       };
     }
     // Encryption leaves the base64 as it is, so what was sent can be read.
-    if (type === 'encryptSingle') return payload.data;
+    if (type === 'encryptSingle') {
+      return captured.encryptAnswer
+        ? captured.encryptAnswer(payload.data)
+        : payload.data;
+    }
     if (type === 'sendChatGroup') {
       captured.chatTexts.push(payload.messageText);
       return { signature: `signature-${captured.chatTexts.length}` };
@@ -402,6 +413,25 @@ const wordsOfHtml = (html: string) =>
     .replace(/<[^>]*>/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
+
+// The line under the composer: the text's size in bytes, or over the limit
+// how many messages the text will be sent as.
+const sizeLine = () => screen.queryByText(/bytes out of a maximum of/);
+const SPLIT_LINE = /it will be sent as \d+ messages/;
+
+/** A one-paragraph document the group composer counts as `size` bytes. */
+const docOfSize = (size: number) => {
+  const docOf = (letters: number) => ({
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'a'.repeat(letters) }],
+      },
+    ],
+  });
+  return docOf(1 + size - jsonPayloadSize(docOf(1)));
+};
 
 describe('ChatGroup: a text over the size limit', () => {
   it('goes out as consecutive messages, in order, each within the limit', async () => {
@@ -516,6 +546,33 @@ describe('ChatGroup: a text over the size limit', () => {
   });
 });
 
+describe('ChatGroup: the size line under the composer', () => {
+  const typeOfSize = (size: number) => {
+    captured.editor.commands.setContent(docOfSize(size), true);
+    expect(jsonPayloadSize(captured.editor.getJSON())).toBe(size);
+  };
+
+  it('shows the size only once the text is over GROUP_MESSAGE_LIMIT_WARNING bytes', async () => {
+    await showReady();
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING + 1);
+    await waitUntil(
+      () =>
+        sizeLine()?.textContent ===
+        `Your message size is of ${GROUP_MESSAGE_LIMIT_WARNING + 1} bytes out of a maximum of ${MAX_SIZE_MESSAGE}`
+    );
+
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING);
+    await waitUntil(
+      () =>
+        !sizeLine()?.textContent?.includes(
+          `${GROUP_MESSAGE_LIMIT_WARNING + 1} bytes`
+        )
+    );
+
+    expect(sizeLine()).toBeNull();
+  });
+});
+
 describe('ChatGroup: a text over the size limit in a private on-chain group', () => {
   const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
 
@@ -578,6 +635,58 @@ describe('ChatGroup: a text over the size limit in a private on-chain group', ()
     await settle(300);
 
     expect(sentWords()).toEqual(ALL_WORDS);
+  }, 20000);
+
+  it('shows no size or message count of an earlier text once measuring fails', async () => {
+    showPrivateGroup();
+    await settle(300);
+    type(PARAGRAPHS);
+    // The composer measures by encrypting the text, as sending does.
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+
+    // From now on encrypting fails, and the text changes.
+    let failures = 0;
+    captured.encryptAnswer = () => {
+      failures += 1;
+      return { error: 'Encryption failed' };
+    };
+    type(PARAGRAPHS.slice(0, 6));
+    await waitUntil(() => failures > 0);
+    await settle(200);
+
+    expect(screen.queryByText(SPLIT_LINE)).toBeNull();
+    expect(sizeLine()).toBeNull();
+
+    // Once encrypting works again, the text the composer holds is measured.
+    captured.encryptAnswer = null;
+    type(PARAGRAPHS.slice(0, 5));
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+  }, 20000);
+
+  it('keeps the count of a later text when measuring an earlier one fails after it', async () => {
+    showPrivateGroup();
+    await settle(300);
+    // The first encryption answers only when released, and with a failure.
+    let releaseFirst!: () => void;
+    let calls = 0;
+    captured.encryptAnswer = (data) => {
+      calls += 1;
+      if (calls > 1) return data;
+      return new Promise((done) => {
+        releaseFirst = () => done({ error: 'Encryption failed' });
+      });
+    };
+    type(PARAGRAPHS.slice(0, 6));
+    await waitUntil(() => calls === 1);
+    // The text changes while that measurement waits; the next one is shown.
+    type(PARAGRAPHS);
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+    const line = screen.getByText(SPLIT_LINE).textContent;
+
+    releaseFirst();
+    await settle(300);
+
+    expect(screen.queryByText(SPLIT_LINE)?.textContent).toBe(line);
   }, 20000);
 });
 

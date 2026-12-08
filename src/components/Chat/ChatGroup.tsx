@@ -53,6 +53,7 @@ import {
 } from '../../App';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
 import {
+  GROUP_MESSAGE_LIMIT_WARNING,
   MAX_SIZE_MESSAGE,
   MIN_REQUIRED_QORTS,
   PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY,
@@ -3867,7 +3868,7 @@ export const ChatGroup = ({
       : null;
   const composerSplitParts = composerSplitError ? null : messageSplit.parts;
   const composerSizeLine =
-    messageSize >= 3200
+    messageSize > GROUP_MESSAGE_LIMIT_WARNING
       ? getComposerSizeLine({
           maximum: MAX_SIZE_MESSAGE,
           size: messageSize,
@@ -7315,8 +7316,15 @@ export const ChatGroup = ({
             ? { parts: null, error: measured.error }
             : { parts: measured.parts.length, error: null }
       );
-    } catch (error) {
-      // calc size error
+    } catch {
+      // Measuring failed, as when a legacy private group's text cannot be
+      // encrypted. The size and message count shown are an older text's, so
+      // the composer shows none until a measurement works; sending measures
+      // again.
+      if (token <= seq.applied) return;
+      seq.applied = token;
+      setMessageSize(0);
+      setMessageSplit(COMPOSER_MESSAGE_SPLIT_NONE);
     }
   };
   const measureComposerRef = useRef(measureComposer);

@@ -403,6 +403,16 @@ const ListOfMembers = ({
     }
   }, [categorizedRows, openPopoverMember]);
 
+  // The account stopped being the owner while the actions were open (Core
+  // shows another owner): they close, rather than open again by themselves
+  // if it becomes the owner again.
+  useEffect(() => {
+    if (!isOwner) {
+      setPopoverAnchor(null);
+      setOpenPopoverMember(null);
+    }
+  }, [isOwner]);
+
   const handleKick = async (address) => {
     try {
       const fee = await getFee('GROUP_KICK');
