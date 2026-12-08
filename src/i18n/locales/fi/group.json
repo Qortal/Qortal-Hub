@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Ryhmän salainen avain (GSK)",
+    "public_group_note": "Tämä ryhmä on julkinen, joten sen viestejä ei salata eikä Q-Chat tarvitse ryhmän salaista avainta eikä ylläpitäjien salaista avainta. Q-Appit voivat silti käyttää niitä omiin tietoihinsa.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Salainen avain on julkaistu. Sen ilmestymiseen voi kulua muutama minuutti."
+    "published": "Salainen avain on julkaistu. Sen ilmestymiseen voi kulua muutama minuutti.",
+    "qapp_keys_toggle": "Avaimet Q-Appeille"
   },
   "advanced_options": "lisäasetukset",
   "announcement_placeholder": "Write an announcement...",

@@ -1372,7 +1372,7 @@ export const Group = ({
     if (groupsProperties[selectedGroup?.groupId]?.isOpen === true) return false;
     if (groupsProperties[selectedGroup?.groupId]?.isOpen === false) return true;
     return null;
-  }, [selectedGroup]);
+  }, [selectedGroup, groupsProperties]);
 
   const setSelectedGroupId = useSetAtom(selectedGroupIdAtom);
 
@@ -1400,7 +1400,7 @@ export const Group = ({
   useEffect(() => {
     selectedGroupRef.current = selectedGroup;
     setSelectedGroupId(selectedGroup?.groupId);
-  }, [selectedGroup]);
+  }, [selectedGroup, groupsProperties]);
   useEffect(() => {
     selectedDirectRef.current = selectedDirect;
   }, [selectedDirect]);
@@ -5634,6 +5634,7 @@ export const Group = ({
                       hide={groupSection !== 'adminSpace'}
                       isAdmin={admins.includes(myAddress)}
                       isOwner={isOpenGroupOwner}
+                      isPrivate={isPrivate}
                       selectedGroup={selectedGroup?.groupId}
                     />
                   )}

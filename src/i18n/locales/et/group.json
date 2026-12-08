@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Grupi salajane võti (GSK)",
+    "public_group_note": "See rühm on avalik, seega selle sõnumeid ei krüpteerita ja Q-Chat ei vaja grupi salajast võtit ega administraatorite salajast võtit. Q-Appid saavad neid siiski oma andmete jaoks kasutada.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut."
+    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut.",
+    "qapp_keys_toggle": "Võtmed Q-Appidele"
   },
   "advanced_options": "lisavalikud",
   "announcement_placeholder": "Write an announcement...",

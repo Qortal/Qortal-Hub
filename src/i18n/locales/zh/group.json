@@ -97,9 +97,11 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "群组密钥 (GSK)",
+    "public_group_note": "这是公共群组，其消息不会加密，Q-Chat 不需要群组密钥或管理员密钥。Q-App 仍可将它们用于自己的数据。",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "密钥已发布，可能需要几分钟才能显示。"
+    "published": "密钥已发布，可能需要几分钟才能显示。",
+    "qapp_keys_toggle": "Q-App 密钥"
   },
   "advanced_options": "高级选项",
   "announcement_placeholder": "Write an announcement...",
