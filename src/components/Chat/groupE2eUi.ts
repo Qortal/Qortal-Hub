@@ -89,10 +89,14 @@ export function adminKeyFileExists(
 /** Main's code for an event refused because its channel is admins only. */
 export const CHANNEL_ADMINS_ONLY_ERROR = 'channel_admins_only';
 
+/** Main's code for an admins-only event's notice that no admin's Hub took. */
+export const ADMIN_NOTICE_UNDELIVERED_ERROR = 'admin_notice_undelivered';
+
 /**
  * The message for a send main refused: its own text, except where that would
  * say why a channel is closed to this account (it was made admins only):
- * then only that the channel is no longer available, as for an archived one.
+ * then only that the channel is no longer available, as for an archived one;
+ * and except main's codes, which get a message of their own.
  */
 export function groupPublishErrorMessage(
   result: { error?: unknown; code?: unknown } | null | undefined,
@@ -103,6 +107,13 @@ export function groupPublishErrorMessage(
     result?.code === CHANNEL_ADMINS_ONLY_ERROR
   ) {
     return t('group:chat_e2e.channel_unavailable');
+  }
+  // A code, not words: the generic failure.
+  if (
+    result?.error === ADMIN_NOTICE_UNDELIVERED_ERROR ||
+    result?.code === ADMIN_NOTICE_UNDELIVERED_ERROR
+  ) {
+    return t('reticulum:chat_group.publish_failed');
   }
   return typeof result?.error === 'string' && result.error
     ? result.error

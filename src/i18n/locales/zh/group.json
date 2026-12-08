@@ -894,7 +894,7 @@
     "create_admin_key_fee": "创建管理员密钥（{{fee}} QORT）",
     "turn_on": "开启加密",
     "turn_on_fee": "开启加密（{{fee}} QORT）",
-    "turn_on_with_admin_key_fee": "开启加密（{{fee}} QORT + {{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "开启加密（{{groupFee}} QORT + {{adminFee}} QORT）",
     "turn_on_with_admin_key_hint": "这会创建群组密钥和管理员密钥：各收一笔费用。",
     "update_admin_key": "更新管理员密钥",
     "update_admin_key_fee": "更新管理员密钥（{{fee}} QORT）",

@@ -284,12 +284,14 @@ export function GroupKeyPublishButton({
             { postProcess: 'capitalizeFirstChar' }
           )
         : fee
-          ? t(
-              withAdminKey
-                ? 'group:key_publish.turn_on_with_admin_key_fee'
-                : labelWithFee,
-              { fee, postProcess: 'capitalizeFirstChar' }
-            )
+          ? withAdminKey
+            ? // One slot per publish: today both are the same ARBITRARY fee.
+              t('group:key_publish.turn_on_with_admin_key_fee', {
+                groupFee: fee,
+                adminFee: fee,
+                postProcess: 'capitalizeFirstChar',
+              })
+            : t(labelWithFee, { fee, postProcess: 'capitalizeFirstChar' })
           : t(label, { postProcess: 'capitalizeFirstChar' })}
     </Button>
   );

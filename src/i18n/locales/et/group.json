@@ -894,7 +894,7 @@
     "create_admin_key_fee": "loo administraatorite võti ({{fee}} QORT)",
     "turn_on": "lülita krüpteerimine sisse",
     "turn_on_fee": "lülita krüpteerimine sisse ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "lülita krüpteerimine sisse ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "lülita krüpteerimine sisse ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "see loob rühmavõtme ja administraatorite võtme: kummagi eest üks tasu.",
     "update_admin_key": "uuenda administraatorite võtit",
     "update_admin_key_fee": "uuenda administraatorite võtit ({{fee}} QORT)",

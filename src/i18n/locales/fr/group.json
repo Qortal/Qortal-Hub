@@ -894,7 +894,7 @@
     "create_admin_key_fee": "créer la clé des administrateurs ({{fee}} QORT)",
     "turn_on": "activer le chiffrement",
     "turn_on_fee": "activer le chiffrement ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "activer le chiffrement ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "activer le chiffrement ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "cela crée la clé du groupe et la clé des administrateurs : des frais pour chacune.",
     "update_admin_key": "mettre à jour la clé des administrateurs",
     "update_admin_key_fee": "mettre à jour la clé des administrateurs ({{fee}} QORT)",

@@ -17,6 +17,7 @@ import { assertAllowedReticulumSigningPayload } from '../../src/background/retic
 import {
   buildReticulumChatSignedFields,
   hashReticulumChatPayload,
+  RETICULUM_CHAT_ADMIN_NOTICE_UNDELIVERED_ERROR,
   ReticulumChatManager,
   type ReticulumChatEvent,
   type ReticulumChatManagerOptions,
@@ -438,6 +439,24 @@ describe('the admin notice', () => {
     );
     return { alice, bob, carol, dave, admins, members, ...net };
   }
+
+  it("answers a code, not words, when no admin's Hub took the notice; the publish still stands", async () => {
+    const { alice, hub } = fourHubs();
+    await settle(200);
+    const manager = hub(alice).manager as any;
+    // Bob's Hub is known, but nothing reaches it.
+    manager.sendDirectToPeers = async () => 0;
+    const event = adminsOnly(hub(alice), 'notice-lost-1');
+    // The publish keeps the event and only logs the failed notice.
+    await expect(hub(alice).manager.publishEvent(event)).resolves.toEqual({
+      ok: true,
+    });
+    await expect(manager.sendAdminEventNotice(event)).resolves.toEqual({
+      ok: false,
+      reason: 'send-command-failed',
+      error: RETICULUM_CHAT_ADMIN_NOTICE_UNDELIVERED_ERROR,
+    });
+  });
 
   it("goes straight to admins' Hubs only, and the group digest doesn't move", async () => {
     const { alice, bob, carol, dave, router, hub } = fourHubs();

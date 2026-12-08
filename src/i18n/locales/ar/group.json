@@ -909,7 +909,7 @@
     "create_admin_key_fee": "إنشاء مفتاح المشرفين ({{fee}} QORT)",
     "turn_on": "تشغيل التشفير",
     "turn_on_fee": "تشغيل التشفير ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "تشغيل التشفير ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "تشغيل التشفير ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "ينشئ هذا مفتاح المجموعة ومفتاح المشرفين: رسوم لكل منهما.",
     "update_admin_key": "تحديث مفتاح المشرفين",
     "update_admin_key_fee": "تحديث مفتاح المشرفين ({{fee}} QORT)",

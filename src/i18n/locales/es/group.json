@@ -894,7 +894,7 @@
     "create_admin_key_fee": "crear la clave de administradores ({{fee}} QORT)",
     "turn_on": "activar el cifrado",
     "turn_on_fee": "activar el cifrado ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "activar el cifrado ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "activar el cifrado ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "esto crea la clave del grupo y la clave de administradores: una comisión por cada una.",
     "update_admin_key": "actualizar la clave de administradores",
     "update_admin_key_fee": "actualizar la clave de administradores ({{fee}} QORT)",

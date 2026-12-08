@@ -894,7 +894,7 @@
     "create_admin_key_fee": "Admin-Schlüssel erstellen ({{fee}} QORT)",
     "turn_on": "Verschlüsselung einschalten",
     "turn_on_fee": "Verschlüsselung einschalten ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "Verschlüsselung einschalten ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "Verschlüsselung einschalten ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "Das erstellt den Gruppenschlüssel und den Admin-Schlüssel: je eine Gebühr.",
     "update_admin_key": "Admin-Schlüssel aktualisieren",
     "update_admin_key_fee": "Admin-Schlüssel aktualisieren ({{fee}} QORT)",

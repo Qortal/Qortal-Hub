@@ -27,8 +27,15 @@ vi.mock('./groupKeyPublish', () => ({
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { fee?: string }) =>
-      options?.fee ? `${key}:${options.fee}` : key,
+    t: (
+      key: string,
+      options?: { fee?: string; groupFee?: string; adminFee?: string }
+    ) =>
+      options?.groupFee
+        ? `${key}:${options.groupFee}+${options.adminFee}`
+        : options?.fee
+          ? `${key}:${options.fee}`
+          : key,
   }),
 }));
 
@@ -116,7 +123,7 @@ describe('"Turn on encryption" and the admin key', () => {
       const store = view(adminKey, { onPublished });
       fireEvent.click(
         await screen.findByRole('button', {
-          name: 'group:key_publish.turn_on_with_admin_key_fee:0.01',
+          name: 'group:key_publish.turn_on_with_admin_key_fee:0.01+0.01',
         })
       );
       await waitFor(() => expect(onPublished).toHaveBeenCalled());
@@ -193,7 +200,7 @@ describe('"Turn on encryption" and the admin key', () => {
     const store = view(NO_KEY);
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01',
+        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01+0.01',
       })
     );
     await waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(2));
@@ -210,7 +217,7 @@ describe('"Turn on encryption" and the admin key', () => {
     const store = view(NO_KEY);
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01',
+        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01+0.01',
       })
     );
     await waitFor(() =>
@@ -232,7 +239,7 @@ describe('"Turn on encryption" and the admin key', () => {
     const store = view(NO_KEY);
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01',
+        name: 'group:key_publish.turn_on_with_admin_key_fee:0.01+0.01',
       })
     );
     await waitFor(() =>
@@ -260,7 +267,7 @@ describe('"Turn on encryption" and the admin key', () => {
   it('says why there are two fees', async () => {
     view(NO_KEY);
     const button = await screen.findByRole('button', {
-      name: 'group:key_publish.turn_on_with_admin_key_fee:0.01',
+      name: 'group:key_publish.turn_on_with_admin_key_fee:0.01+0.01',
     });
     fireEvent.mouseOver(button);
     expect(

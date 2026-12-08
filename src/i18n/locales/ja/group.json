@@ -894,7 +894,7 @@
     "create_admin_key_fee": "管理者の鍵を作成（{{fee}} QORT）",
     "turn_on": "暗号化をオンにする",
     "turn_on_fee": "暗号化をオンにする（{{fee}} QORT）",
-    "turn_on_with_admin_key_fee": "暗号化をオンにする（{{fee}} QORT + {{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "暗号化をオンにする（{{groupFee}} QORT + {{adminFee}} QORT）",
     "turn_on_with_admin_key_hint": "グループ鍵と管理者の鍵を作成します。それぞれに手数料がかかります。",
     "update_admin_key": "管理者の鍵を更新",
     "update_admin_key_fee": "管理者の鍵を更新（{{fee}} QORT）",

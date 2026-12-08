@@ -902,7 +902,7 @@
     "create_admin_key_fee": "create the admin key ({{fee}} QORT)",
     "turn_on": "turn on encryption",
     "turn_on_fee": "turn on encryption ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "turn on encryption ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "turn on encryption ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "this makes the group key and the admin key: one fee for each.",
     "update_admin_key": "update the admin key",
     "update_admin_key_fee": "update the admin key ({{fee}} QORT)",

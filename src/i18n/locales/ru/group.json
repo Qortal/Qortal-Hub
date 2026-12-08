@@ -904,7 +904,7 @@
     "create_admin_key_fee": "создать ключ администраторов ({{fee}} QORT)",
     "turn_on": "включить шифрование",
     "turn_on_fee": "включить шифрование ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "включить шифрование ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "включить шифрование ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "создаёт ключ группы и ключ администраторов: по одной комиссии за каждый.",
     "update_admin_key": "обновить ключ администраторов",
     "update_admin_key_fee": "обновить ключ администраторов ({{fee}} QORT)",

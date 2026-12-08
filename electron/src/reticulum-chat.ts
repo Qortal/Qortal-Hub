@@ -1343,6 +1343,14 @@ export type ReticulumChatAdminDigestWire = {
  */
 export const RETICULUM_CHAT_CHANNEL_ADMINS_ONLY_ERROR = 'channel_admins_only';
 
+/**
+ * The error an admins-only event's notice answers when no admin's Hub took
+ * it: a code, never words. The publish only logs it (the event is stored,
+ * and admins' Hubs fetch it through their admin digests).
+ */
+export const RETICULUM_CHAT_ADMIN_NOTICE_UNDELIVERED_ERROR =
+  'admin_notice_undelivered';
+
 export const RETICULUM_CHAT_ADMIN_NOTICE_KIND = 'admin_notice_v1';
 export const RETICULUM_CHAT_ADMIN_DIGEST_KIND = 'admin_digest_v1';
 
@@ -38585,7 +38593,7 @@ export class ReticulumChatManager extends EventEmitter {
       : {
           ok: false,
           reason: 'send-command-failed',
-          error: 'No admin Hub took the admin notice',
+          error: RETICULUM_CHAT_ADMIN_NOTICE_UNDELIVERED_ERROR,
         };
   }
 
@@ -39074,6 +39082,13 @@ export class ReticulumChatManager extends EventEmitter {
       `admin_digest_received group=${groupId} peer=${peer.slice(0, 16)} root=${root.slice(0, 12)} count=${count} local_root=${local.root.slice(0, 12)} local_count=${local.count}`
     );
     if (differs) {
+      // The answer lets that Hub fetch what it lacks here; the sync fetches
+      // what this Hub lacks there. The sync starts at once, also when the
+      // minimum interval holds the answer back: that Hub serves admin streams
+      // to an admin's Hub that said in its hello that it opens envelopes, or
+      // that sent it an admin digest lately (a held answer means this Hub
+      // sent or tried one within the interval). If it refuses, it asks for a
+      // hello, and the next digests start the sync again.
       await this.answerAdminDigest(groupId, peer);
       this.enqueueAuthorManifestSync(peer, groupId, root, local, 'admin');
     } else {

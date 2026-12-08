@@ -894,7 +894,7 @@
     "create_admin_key_fee": "luo ylläpitäjien avain ({{fee}} QORT)",
     "turn_on": "ota salaus käyttöön",
     "turn_on_fee": "ota salaus käyttöön ({{fee}} QORT)",
-    "turn_on_with_admin_key_fee": "ota salaus käyttöön ({{fee}} QORT + {{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "ota salaus käyttöön ({{groupFee}} QORT + {{adminFee}} QORT)",
     "turn_on_with_admin_key_hint": "tämä luo ryhmäavaimen ja ylläpitäjien avaimen: kummastakin oma maksu.",
     "update_admin_key": "päivitä ylläpitäjien avain",
     "update_admin_key_fee": "päivitä ylläpitäjien avain ({{fee}} QORT)",
