@@ -23,6 +23,7 @@ import {
 } from './reticulum-chat';
 import {
   hashReticulumChatMentionAddress,
+  RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT,
   ReticulumChatDatabase,
 } from './reticulum-chat-db';
 import {
@@ -441,6 +442,61 @@ describe('read state with an own device that sends no read coverage', () => {
     later();
     await account.replay(hub);
 
+    expect(account.badges(laptop)).toEqual(CLEAR);
+  });
+
+  it('passes the read on with coverage at signedAt 1, which the other Hub takes for no receipt', async () => {
+    const hub = account.add('hub', { sendsCoverage: true });
+    const laptop = account.add('laptop', { sendsCoverage: true });
+    const phone = account.add('phone', { sendsCoverage: false });
+
+    const seen = friend.message();
+    account.receive(seen, hub, laptop, phone);
+    laptop.online = false;
+    later();
+    await account.read(phone, seen.timestamp);
+
+    const coverage: Array<Extract<ReticulumChatWire, { k: 'read_cov' }>> = [];
+    let receipt: Extract<ReticulumChatWire, { k: 'read_sync' }> | undefined;
+    account.fate = (from, to, wire) => {
+      if (from === hub && to === laptop && wire.k === 'read_cov') {
+        coverage.push(wire);
+      }
+      if (from === hub && to === laptop && wire.k === 'read_sync') {
+        receipt = wire;
+      }
+      return 'deliver';
+    };
+    phone.online = false;
+    laptop.online = true;
+    expect(account.badges(laptop)).toEqual({ ...CLEAR, unread: 1 });
+    later();
+    await account.replay(hub);
+
+    // The Hub sends the value the database relies on, and it is 1 on the wire.
+    expect(RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT).toBe(1);
+    expect(coverage.map((wire) => wire.w.n)).toEqual([
+      RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT,
+    ]);
+    // The laptop takes the coverage in, but not as the coverage of the phone's
+    // receipt.
+    const db = (laptop.manager as any).db as ReticulumChatDatabase;
+    expect(
+      db.getReadAuthorCoverage(GROUP_ID, CHANNEL_ID, owner.address)
+    ).toEqual(
+      new Map([[`${friend.address}|${'a'.repeat(32)}`, seen.authorSeq]])
+    );
+    expect(receipt?.w.n).toBeGreaterThan(
+      RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT
+    );
+    expect(
+      db.hasAuthorCoverageFromReceipt(
+        GROUP_ID,
+        CHANNEL_ID,
+        owner.address,
+        receipt!.w.n
+      )
+    ).toBe(false);
     expect(account.badges(laptop)).toEqual(CLEAR);
   });
 
