@@ -45,6 +45,7 @@ import {
   cancelSellName,
   buyName,
   getBaseApi,
+  getNameOwner,
   getAssetBalanceInfo,
   getAssetInfo,
   getPublicKey,
@@ -54,13 +55,17 @@ import {
   sendChatGroup,
 } from '../background/background.ts';
 import {
+  balanceToAtomic,
   checkSignedTransactionFee,
   checkValueTransferFee,
+  feeToAtomic,
   formatAtomicAmount,
   parseAssetId,
   parseDecimalAmount,
   type ParsedAmount,
   InvalidRecipientError,
+  qortBalanceToAtomic,
+  qortNeededForTransfer,
   RecipientInvisibleCharactersError,
   recipientDisplayLabel,
 } from '../transactions/paymentSafety';
@@ -81,6 +86,11 @@ import {
   USER_DECLINED_REQUEST_CODE,
 } from './qortal-request-errors.ts';
 import { refuseWhileHubLocked } from './hubLocked';
+import {
+  confirmedChosenName,
+  nameForNamelessPublish,
+  noteNameGivenToTab,
+} from '../utils/chosenName';
 import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
 import { openQortalLink } from '../utils/qortalLink/openQortalLink';
 import {
@@ -156,6 +166,7 @@ import { executeEvent } from '../utils/events.ts';
 import { getElectronPersistentStorage } from '../utils/electronPersistentStorage';
 import { fileToBase64 } from '../utils/fileReading/index.ts';
 import { isQAppFile } from './qapp-file-reference';
+import { holdsGroupKeyList } from './group-key-list';
 import { mimeToExtensionMap } from '../utils/memeTypes.ts';
 import { RequestQueueWithPromise } from '../utils/queue/queue.ts';
 import { normalizeQappIdentityContext } from './qapp-identity.ts';
@@ -696,6 +707,44 @@ export const getWhichUI = async () => {
   }
 };
 
+/**
+ * The name a Q-App's publish goes under when it names none: the name its tab
+ * was given, else the name chosen in the account panel, while Core confirms
+ * the account owns it; or else the account's primary name.
+ */
+const nameToPublishUnder = async (
+  tabId: string | number | null | undefined
+): Promise<string> => {
+  const wallet = await getSaveWallet();
+  return (
+    (await nameForNamelessPublish(wallet?.address0, tabId, getNameOwner)) ||
+    (await getNameInfo())
+  );
+};
+
+/**
+ * The names a signed-in Q-App gets with the account: `name`, the one chosen
+ * in the account panel while Core confirms the account owns it (else the
+ * primary), and `primaryName`, Core's. An app
+ * with its own name switch can then mark the primary name and start on the
+ * chosen one. A failed lookup leaves them out rather than the sign-in.
+ */
+const accountNamesForApp = async (
+  address: string,
+  tabId: string | number | null | undefined
+): Promise<{ name?: string; primaryName?: string }> => {
+  try {
+    const primaryName = (await getNameInfo()) || '';
+    const name =
+      (await confirmedChosenName(address, getNameOwner)) || primaryName;
+    noteNameGivenToTab(address, tabId, name);
+    return { name, primaryName };
+  } catch (error) {
+    console.error('Unable to read the account names for a Q-App:', error);
+    return {};
+  }
+};
+
 export const getUserAccount = async ({ isFromExtension, appInfo }) => {
   try {
     const value =
@@ -771,6 +820,7 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
       return {
         address,
         publicKey,
+        ...(await accountNamesForApp(address, appInfo?.tabId)),
       };
     } else {
       throw new Error(
@@ -1623,6 +1673,21 @@ export const decryptData = async (data) => {
   );
 };
 
+// DECRYPT_DATA for a Q-App: decryptData, except that a group's key list stays
+// in Hub. Q-Apps use those keys through ENCRYPT_QORTAL_GROUP_DATA and
+// DECRYPT_QORTAL_GROUP_DATA.
+export const decryptDataForQapp = async (data) => {
+  const decrypted = await decryptData(data);
+  if (holdsGroupKeyList(decrypted)) {
+    throw new Error(
+      i18n.t('question:message.error.group_key_not_for_apps', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  return decrypted;
+};
+
 export const getListItems = async (data, appInfo, isFromExtension) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
@@ -2013,7 +2078,8 @@ export const publishQDNResource = async (
   // Use "default" if user hasn't specified an identifier
   const service = data.service;
   const { appFee, hasAppFee } = readAppFee(data);
-  const registeredName = data?.name || (await getNameInfo());
+  const registeredName =
+    data?.name || (await nameToPublishUnder(appInfo?.tabId));
   const name = registeredName;
   if (!name) {
     throw new Error(
@@ -2442,7 +2508,7 @@ export const publishMultipleQDNResources = async (
   }
 
   const fee = await getFee('ARBITRARY');
-  const registeredName = await getNameInfo();
+  const registeredName = await nameToPublishUnder(appInfo?.tabId);
 
   const name = registeredName;
 
@@ -8463,7 +8529,9 @@ export const multiPaymentWithPrivateData = async (
   const additionalArbitraryTxsWithoutPayment =
     data?.additionalArbitraryTxsWithoutPayment || [];
   let totalAtomic = BigInt(0);
-  let fee = 0;
+  let feeAtomic = BigInt(0);
+  const paymentFeeAtomic = feeToAtomic(paymentFee);
+  const arbitraryFeeAtomic = feeToAtomic(arbitraryFee);
   for (const payment of payments) {
     const paymentRefId = uid.rnd();
     const requiredFieldsPayment = ['recipient', 'amount'];
@@ -8505,7 +8573,7 @@ export const multiPaymentWithPrivateData = async (
       paymentRefId,
     });
 
-    fee = fee + +paymentFee;
+    feeAtomic = feeAtomic + paymentFeeAtomic;
     totalAtomic = totalAtomic + parsedAmount.atomic;
 
     if (payment.arbitraryTxs && payment.arbitraryTxs.length > 0) {
@@ -8524,7 +8592,7 @@ export const multiPaymentWithPrivateData = async (
         }
 
         if (!name) {
-          const getName = await getNameInfo();
+          const getName = await nameToPublishUnder(appInfo?.tabId);
           if (!getName)
             throw new Error(
               i18n.t('question:message.error.registered_name', {
@@ -8558,7 +8626,7 @@ export const multiPaymentWithPrivateData = async (
           publicKeys: [receiverPublicKey, ...additionalPublicKeys],
         });
 
-        fee = fee + +arbitraryFee;
+        feeAtomic = feeAtomic + arbitraryFeeAtomic;
       }
     }
   }
@@ -8582,7 +8650,7 @@ export const multiPaymentWithPrivateData = async (
       }
 
       if (!name) {
-        const getName = await getNameInfo();
+        const getName = await nameToPublishUnder(appInfo?.tabId);
         if (!getName)
           throw new Error(
             i18n.t('question:message.error.registered_name', {
@@ -8615,7 +8683,7 @@ export const multiPaymentWithPrivateData = async (
         publicKeys: additionalPublicKeys,
       });
 
-      fee = fee + +arbitraryFee;
+      feeAtomic = feeAtomic + arbitraryFeeAtomic;
     }
   }
 
@@ -8627,7 +8695,10 @@ export const multiPaymentWithPrivateData = async (
     );
   const balance = await getBalanceInfo();
 
-  if (+balance < fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, totalAtomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
@@ -8636,19 +8707,9 @@ export const multiPaymentWithPrivateData = async (
   const totalAmountText = formatAtomicAmount(totalAtomic);
   const assetBalance = await getAssetBalanceInfo(assetId);
   const assetInfo = await getAssetInfo(assetId);
-  // `getAssetBalanceInfo` answers atomic units (it reads /assets/balances) and
-  // `totalAtomic` is atomic too, so they are compared as such. Comparing the
-  // atomic balance against the decimal text reduced this guard to
-  // `100000000 < 3.25`, which is false for every request: an under-funded
-  // multi-payment was approved and only failed at the first transfer.
-  //
-  // A balance that did not parse is treated as insufficient, not as "unknown,
-  // carry on": BigInt(NaN) would throw a RangeError here, and skipping the check
-  // would approve a payment that cannot fund itself.
-  const assetBalanceAtomic = Number.isFinite(assetBalance)
-    ? BigInt(Math.trunc(assetBalance))
-    : BigInt(0);
-  if (assetBalanceAtomic < totalAtomic)
+  // Core answers the balance as decimal text. Both sides are compared in atomic
+  // units, and a balance that cannot be read is treated as insufficient.
+  if (balanceToAtomic(assetBalance) < totalAtomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',
@@ -8685,7 +8746,7 @@ export const multiPaymentWithPrivateData = async (
         amount: totalAmountText,
         postProcess: 'capitalizeFirstChar',
       }),
-      fee: fee,
+      fee: formatAtomicAmount(feeAtomic),
       confirmCheckbox: true,
     },
     isFromExtension,
@@ -8875,16 +8936,20 @@ export const transferAssetRequest = async (data, isFromExtension, appInfo?) => {
   // The fee the dialog shows: no fee above the ceiling is shown, and the
   // transfer refuses a node fee higher than this one.
   checkValueTransferFee(fee);
+  const feeAtomic = feeToAtomic(fee);
   const balance = await getBalanceInfo();
 
-  if (+balance < +fee)
+  if (
+    qortBalanceToAtomic(balance) <
+    qortNeededForTransfer(assetId, parsedAmount.atomic, feeAtomic)
+  )
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',
       })
     );
   const assetBalance = await getAssetBalanceInfo(assetId);
-  if (assetBalance < amount)
+  if (balanceToAtomic(assetBalance) < parsedAmount.atomic)
     throw new Error(
       i18n.t('question:message.error.insufficient_balance', {
         postProcess: 'capitalizeFirstChar',

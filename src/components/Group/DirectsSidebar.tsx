@@ -37,6 +37,9 @@ import { effectivePresenceStatusAtomFamily } from '../../atoms/presence';
 import type { DmFriendStored } from '../../atoms/global';
 import { PresenceStatusBadge } from '../common/PresenceStatusBadge';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
+import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import { directDraftKey } from '../../utils/chatDrafts';
+import { DraftBadge } from '../Chat/DraftBadge';
 import qortalWhiteLogo from '../../assets/sidebar/qortal-logo-white.png';
 
 const RETICULUM_ACTIVE_BLUE_DARK = '#2563eb';
@@ -123,6 +126,7 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
 
   const theme = useTheme();
   const { t } = useTranslation();
+  const draftKeys = useChatDraftKeys(myAddress);
 
   return (
     <Box
@@ -454,6 +458,9 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
             const hasUnsafeName = Boolean(
               direct?.name && hasInvisibleCharacters(direct.name)
             );
+            const hasDraft = Boolean(
+              direct?.address && draftKeys.has(directDraftKey(direct.address))
+            );
 
             return (
               <ListItem
@@ -582,7 +589,34 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
                   </ListItemAvatar>
 
                   <ListItemText
-                    primary={directName}
+                    primary={
+                      hasDraft ? (
+                        <Box
+                          component="span"
+                          sx={{
+                            alignItems: 'center',
+                            display: 'flex',
+                            gap: '6px',
+                            minWidth: 0,
+                          }}
+                        >
+                          <Box
+                            component="span"
+                            sx={{
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {directName}
+                          </Box>
+                          <DraftBadge />
+                        </Box>
+                      ) : (
+                        directName
+                      )
+                    }
                     secondary={
                       !direct?.timestamp
                         ? t('core:message.generic.no_messages', {

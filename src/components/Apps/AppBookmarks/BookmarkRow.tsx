@@ -9,6 +9,8 @@ import {
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
 import { useTranslation } from 'react-i18next';
+import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
+import { LauncherPinIcon } from '../AppsLauncher/LauncherPinTile';
 import {
   type FolderPicture,
   LauncherAppIcon,
@@ -112,27 +114,36 @@ export const BookmarkListRow = ({
   </ButtonBase>
 );
 
-/** A bookmark's row: the app's own picture, with the page under the name. */
+/**
+ * A bookmark's row: the app's own picture, with the page under the name. A
+ * private app's shows the app as its pin does: its logo, or a lock.
+ */
 export const BookmarkRow = ({
   appName,
   badge,
   name,
+  privateApp,
   subtitle,
   ...rowProps
 }: {
   appName: string;
   badge?: ReactNode;
   name: string;
+  privateApp?: PinnedApp | null;
   subtitle: string;
 } & Omit<RowProps, 'icon' | 'title' | 'subtitle'>) => (
   <BookmarkListRow
     {...rowProps}
     icon={
-      <LauncherAppIcon
-        appName={appName}
-        badge={badge}
-        size={BOOKMARK_ROW_ICON_PX}
-      />
+      privateApp ? (
+        <LauncherPinIcon app={privateApp} size={BOOKMARK_ROW_ICON_PX} />
+      ) : (
+        <LauncherAppIcon
+          appName={appName}
+          badge={badge}
+          size={BOOKMARK_ROW_ICON_PX}
+        />
+      )
     }
     subtitle={subtitle}
     title={name}

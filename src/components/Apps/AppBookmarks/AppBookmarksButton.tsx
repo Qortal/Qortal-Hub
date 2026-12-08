@@ -41,14 +41,17 @@ import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import ShortUniqueId from 'short-unique-id';
 import { atomWithStorage } from 'jotai/utils';
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { sortablePinnedAppsAtom } from '../../../atoms/global';
 import {
   executeEvent,
   subscribeToEvent,
   unsubscribeFromEvent,
 } from '../../../utils/events';
+import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
 import { useAppsBarSettings } from '../../Desktop/AppsBar/useAppsBar';
+import { useOpenLauncherPin } from '../AppsLauncher/LauncherPinTile';
 import type {
   AppBookmark,
   AppBookmarkFolder,
@@ -77,6 +80,12 @@ import {
   searchFolders,
 } from './bookmarkList';
 import { BookmarkFolderRow, BookmarkRow } from './BookmarkRow';
+import {
+  findPinnedPrivateApp,
+  isPrivateAppBookmark,
+  type PrivateAppBookmarkTarget,
+  privateAppOfBookmark,
+} from './privateAppBookmarks';
 
 const uid = new ShortUniqueId({ length: 10 });
 const BOOKMARK_VIEW_STORAGE_KEY = 'qortal_app_bookmark_view_by_address';
@@ -99,7 +108,29 @@ type BookmarkFormState = {
   link: string;
   folderId: string | null;
   createdAt?: number;
+  /**
+   * A private app's bookmark keeps where it points: it has no link to edit,
+   * and what decrypts it goes with it.
+   */
+  privateTarget?: PrivateAppBookmarkTarget | null;
 };
+
+/** Where a private app's bookmark, or a private tab's candidate, points. */
+const privateTargetOf = (
+  bookmark:
+    | Pick<AppBookmark, 'appName' | 'identifier' | 'privateApp' | 'service'>
+    | null
+    | undefined
+): PrivateAppBookmarkTarget | null =>
+  bookmark && isPrivateAppBookmark(bookmark)
+    ? {
+        service: bookmark.service,
+        appName: bookmark.appName,
+        identifier: bookmark.identifier ?? '',
+        path: '',
+        privateApp: bookmark.privateApp,
+      }
+    : null;
 
 const emptyData: AppBookmarksForAddress = {
   folders: [],
@@ -157,6 +188,18 @@ export function AppBookmarksButton({
   // title bar. It is turned on from here.
   const { settings: appsBarSettings, change: changeAppsBar } =
     useAppsBarSettings(address);
+  const pinnedApps = useAtomValue(sortablePinnedAppsAtom);
+  const openPin = useOpenLauncherPin();
+
+  /**
+   * The private app a bookmark is of, opened decrypted: the pinned app, with
+   * its logo, or one made from the bookmark. Null for a page.
+   */
+  const privateAppOf = (bookmark: AppBookmark): PinnedApp | null =>
+    isPrivateAppBookmark(bookmark)
+      ? (findPinnedPrivateApp(pinnedApps as PinnedApp[], bookmark) ??
+        privateAppOfBookmark(bookmark))
+      : null;
 
   const currentFolderId = address ? viewByAddress[address] || null : null;
 
@@ -340,6 +383,7 @@ export function AppBookmarksButton({
           name: '',
           link: candidate.link,
           folderId: null,
+          privateTarget: privateTargetOf(candidate),
         });
       }
     } finally {
@@ -362,6 +406,15 @@ export function AppBookmarksButton({
   };
 
   const openBookmark = (bookmark: AppBookmark) => {
+    const privateApp = privateAppOf(bookmark);
+    if (privateApp) {
+      // A private app opens decrypted, as its pin does.
+      closePopover();
+      void openPin(privateApp).then((opened) => {
+        if (opened) executeEvent('open-apps-mode', {});
+      });
+      return;
+    }
     executeEvent('addTab', {
       data: {
         service: bookmark.service,
@@ -381,6 +434,7 @@ export function AppBookmarksButton({
       name: '',
       link: candidate.link,
       folderId: currentFolderId,
+      privateTarget: privateTargetOf(candidate),
     });
   };
 
@@ -392,13 +446,16 @@ export function AppBookmarksButton({
       link: bookmark.link || buildBookmarkLink(bookmark),
       folderId: bookmark.folderId,
       createdAt: bookmark.createdAt,
+      privateTarget: privateTargetOf(bookmark),
     });
   };
 
   const saveBookmark = async () => {
     if (!form) return;
 
-    const parsed = parseBookmarkLink(form.link);
+    // A private app's bookmark keeps where it points; any other is where its
+    // link says.
+    const parsed = form.privateTarget ?? parseBookmarkLink(form.link);
     if (!form.name.trim()) {
       setBookmarkNameError(true);
       return;
@@ -417,6 +474,9 @@ export function AppBookmarksButton({
       folderId: form.folderId,
       createdAt: form.createdAt || now,
       updatedAt: now,
+      ...(form.privateTarget
+        ? { privateApp: form.privateTarget.privateApp }
+        : {}),
     };
 
     await persist(upsertBookmark(data, bookmark));
@@ -539,6 +599,13 @@ export function AppBookmarksButton({
       ? t('core:website', { postProcess: 'capitalizeFirstChar' })
       : t('core:app', { postProcess: 'capitalizeFirstChar' });
 
+  const subtitleOf = (bookmark: AppBookmark) =>
+    bookmarkSubtitle(
+      bookmark,
+      labelOfService,
+      t('core:app_private', { postProcess: 'capitalizeFirstChar' })
+    );
+
   const renderBookmarkRow = (
     bookmark: AppBookmark,
     folder?: AppBookmarkFolder | null
@@ -555,11 +622,12 @@ export function AppBookmarksButton({
         openItemContextMenu(event, { type: 'bookmark', bookmark })
       }
       onMore={(event) => openItemMenu(event, { type: 'bookmark', bookmark })}
+      privateApp={privateAppOf(bookmark)}
       subtitle={
         // While searching, where it was found matters more than what it is.
         folder
-          ? `${folder.name} · ${bookmarkSubtitle(bookmark, labelOfService)}`
-          : bookmarkSubtitle(bookmark, labelOfService)
+          ? `${folder.name} · ${subtitleOf(bookmark)}`
+          : subtitleOf(bookmark)
       }
     />
   );
@@ -936,19 +1004,24 @@ export function AppBookmarksButton({
                 />
               </Box>
 
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-                <Typography sx={bookmarkFieldLabelSx}>
-                  {t('core:bookmarks.qortal_link')}
-                </Typography>
-                <TextField
-                  fullWidth
-                  placeholder={t('core:bookmarks.qortal_link_placeholder')}
-                  size="small"
-                  sx={bookmarkTextFieldSx}
-                  value={form.link}
-                  onChange={(e) => setForm({ ...form, link: e.target.value })}
-                />
-              </Box>
+              {/* A private app has no link: it opens decrypted. */}
+              {!form.privateTarget && (
+                <Box
+                  sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}
+                >
+                  <Typography sx={bookmarkFieldLabelSx}>
+                    {t('core:bookmarks.qortal_link')}
+                  </Typography>
+                  <TextField
+                    fullWidth
+                    placeholder={t('core:bookmarks.qortal_link_placeholder')}
+                    size="small"
+                    sx={bookmarkTextFieldSx}
+                    value={form.link}
+                    onChange={(e) => setForm({ ...form, link: e.target.value })}
+                  />
+                </Box>
+              )}
 
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
                 <Typography sx={bookmarkFieldLabelSx}>
@@ -1179,7 +1252,11 @@ export function AppBookmarksButton({
                       onMore={(event) =>
                         openItemMenu(event, { type: 'folder', folder })
                       }
-                      pictures={folderPictures(folder, data.bookmarks)}
+                      pictures={folderPictures(
+                        folder,
+                        data.bookmarks,
+                        privateAppOf
+                      )}
                       subtitle={t('core:bookmarks.bookmark_count', { count })}
                     />
                   );

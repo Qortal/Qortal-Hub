@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Box,
   ButtonBase,
@@ -11,7 +11,10 @@ import {
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded';
+import HubRoundedIcon from '@mui/icons-material/HubRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
+import FolderSharedRoundedIcon from '@mui/icons-material/FolderSharedRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -21,10 +24,7 @@ import {
   selectedNodeInfoAtom,
 } from '../../atoms/global';
 import { appLockedAtom, isHubLocked } from '../../atoms/presence';
-import {
-  EXT_NODE_QORTAL_LINK,
-  HTTPS_EXT_NODE_QORTAL_LINK,
-} from '../../constants/constants';
+import { HTTPS_EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 import {
   executeEvent,
   subscribeToEvent,
@@ -35,6 +35,10 @@ import qortalLogoMinting from '../../assets/sidebar/qortal-logo-official-minting
 import { NodeStateLogo } from '../Desktop/NodeStateLogo';
 import { nodeStateFor } from '../Desktop/nodeState';
 import mintingWatermark from '../../assets/minting/blue-grey-menu-button2-1.png';
+import { DataSection, type DataFocus } from './DataSection';
+import { cleanFollowName } from './followedNames';
+import { isPublicNode } from './nodeAdmin';
+import { NodeControlSection } from './NodeControlSection';
 import {
   quietSurfaceSx,
   sectionLabelSx,
@@ -44,6 +48,7 @@ import {
   type Tone,
 } from './nodeManagerLook';
 import { NodeOverview } from './NodeOverview';
+import { PeersSection } from './PeersSection';
 import {
   isNodeManagerSection,
   nodeManagerOpenAtom,
@@ -64,14 +69,24 @@ import {
 export const NodeManagerHost = () => {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<NodeManagerSection>('overview');
+  const [focus, setFocus] = useState<DataFocus | null>(null);
+  const focusCount = useRef(0);
   const isLocked = useAtomValue(appLockedAtom);
 
   useEffect(() => {
-    const onOpen = (event: CustomEvent<{ section?: unknown }>) => {
+    const onOpen = (
+      event: CustomEvent<{ name?: unknown; section?: unknown }>
+    ) => {
       // Nothing opens over the lock screen or behind it.
       if (isHubLocked()) return;
       const next = event?.detail?.section;
-      setSection(isNodeManagerSection(next) ? next : 'overview');
+      const shownSection = isNodeManagerSection(next) ? next : 'overview';
+      const name =
+        shownSection === 'data' ? cleanFollowName(event?.detail?.name) : null;
+      setSection(shownSection);
+      // Each open at a name shows it, also when it's the one shown already.
+      focusCount.current += 1;
+      setFocus(name ? { name, seq: focusCount.current } : null);
       setOpen(true);
     };
     subscribeToEvent(OPEN_NODE_MANAGER_EVENT, onOpen);
@@ -91,6 +106,7 @@ export const NodeManagerHost = () => {
 
   return (
     <NodeManager
+      focus={focus}
       onClose={() => setOpen(false)}
       onSectionChange={setSection}
       open={open}
@@ -100,11 +116,14 @@ export const NodeManagerHost = () => {
 };
 
 export const NodeManager = ({
+  focus = null,
   onClose,
   onSectionChange,
   open,
   section,
 }: {
+  /** A name to open the Data section at. */
+  focus?: DataFocus | null;
   onClose: () => void;
   onSectionChange: (section: NodeManagerSection) => void;
   open: boolean;
@@ -117,7 +136,7 @@ export const NodeManager = ({
   const status = useAtomValue(nodeInfosAtom) as NodeStatus;
   const setOpenCoreSetup = useSetAtom(isOpenCoreSetup);
   const nodeBase = selectedNode?.url || HTTPS_EXT_NODE_QORTAL_LINK;
-  const isPublic = nodeBase.includes(EXT_NODE_QORTAL_LINK);
+  const isPublic = isPublicNode(nodeBase);
   const capitalize = { postProcess: 'capitalizeFirstChar' } as const;
   // Only a status from this node counts: none until it sends one.
   const nodeStatus = statusFromNode(status, nodeBase);
@@ -132,6 +151,28 @@ export const NodeManager = ({
     onClose();
     setOpenCoreSetup(true);
   }, [onClose, setOpenCoreSetup]);
+
+  // The public node has only the Overview and Peers. Changed to it from
+  // another section (Node control), the Overview shows, and stays shown when
+  // Hub changes back.
+  const onPublicSection = section === 'overview' || section === 'peers';
+  useEffect(() => {
+    if (open && isPublic && !onPublicSection) onSectionChange('overview');
+  }, [isPublic, onPublicSection, onSectionChange, open]);
+
+  // A change of node mounts the sections afresh, and the control that made
+  // it (Change node) goes with them: focus moves to the section shown in the
+  // list, not to the window's frame.
+  const navRef = useRef<HTMLElement>(null);
+  const focusedNode = useRef(nodeBase);
+  useEffect(() => {
+    if (focusedNode.current === nodeBase) return;
+    focusedNode.current = nodeBase;
+    if (!open) return;
+    navRef.current
+      ?.querySelector<HTMLElement>('[aria-current="page"]')
+      ?.focus();
+  }, [nodeBase, open]);
 
   const sync = syncStateOf(nodeStatus);
   const syncTone: Tone | undefined =
@@ -160,10 +201,26 @@ export const NodeManager = ({
       id: 'overview',
       label: t('node:manager.section.overview', capitalize),
     },
-    // The minting window refuses the public node: no way in from here.
+    {
+      icon: HubRoundedIcon,
+      id: 'peers',
+      label: t('node:manager.section.peers', capitalize),
+    },
+    // The public node takes no admin actions, and the minting window
+    // refuses it: no way in from here.
     ...(isPublic
       ? []
       : [
+          {
+            icon: TuneRoundedIcon,
+            id: 'control' as const,
+            label: t('node:manager.section.control', capitalize),
+          },
+          {
+            icon: FolderSharedRoundedIcon,
+            id: 'data' as const,
+            label: t('node:manager.section.data', capitalize),
+          },
           {
             icon: BoltRoundedIcon,
             id: 'minting' as const,
@@ -171,6 +228,11 @@ export const NodeManager = ({
           },
         ]),
   ];
+  // Node control and Data aren't there for the public node.
+  const shown: NodeManagerSection =
+    isPublic && (section === 'control' || section === 'data')
+      ? 'overview'
+      : section;
 
   return (
     <Dialog
@@ -345,6 +407,7 @@ export const NodeManager = ({
         <Box
           aria-label={t('node:manager.sections', capitalize)}
           component="nav"
+          ref={navRef}
           sx={{
             ...quietSurfaceSx(theme),
             borderBottom: {
@@ -396,7 +459,7 @@ export const NodeManager = ({
             {t('node:manager.sections')}
           </Typography>
           {navItems.map(({ icon: Icon, id, label }) => {
-            const selected = id === section;
+            const selected = id === shown;
             const opensWindow = id === 'minting';
             return (
               <ButtonBase
@@ -469,18 +532,86 @@ export const NodeManager = ({
             py: { md: 2.75, xs: 2.25 },
           }}
         >
-          {section === 'overview' ? (
-            <NodeOverview
-              // A new node starts over.
-              isPublic={isPublic}
-              key={nodeBase}
-              nodeBase={nodeBase}
-              onOpenMinting={openMinting}
-              onSetUpNode={setUpNode}
-            />
-          ) : null}
+          <Sections
+            focus={focus}
+            isPublic={isPublic}
+            // A new node starts over.
+            key={nodeBase}
+            nodeBase={nodeBase}
+            onOpenMinting={openMinting}
+            onSetUpNode={setUpNode}
+            shown={shown}
+          />
         </Box>
       </Box>
     </Dialog>
+  );
+};
+
+/**
+ * The sections, each mounted when first shown and kept until the window
+ * closes or another node is chosen. What one has under way (a force sync, a
+ * restart) carries on while another is shown, and says how it ended when
+ * it's shown again. Only the shown section reads from the node.
+ */
+const Sections = ({
+  focus,
+  isPublic,
+  nodeBase,
+  onOpenMinting,
+  onSetUpNode,
+  shown,
+}: {
+  focus: DataFocus | null;
+  isPublic: boolean;
+  nodeBase: string;
+  onOpenMinting: () => void;
+  onSetUpNode: () => void;
+  shown: NodeManagerSection;
+}) => {
+  const [visited, setVisited] = useState<NodeManagerSection[]>([shown]);
+  if (!visited.includes(shown)) setVisited([...visited, shown]);
+  const kept = (id: NodeManagerSection) => visited.includes(id) || id === shown;
+
+  return (
+    <>
+      {kept('overview') ? (
+        <Box hidden={shown !== 'overview'}>
+          <NodeOverview
+            active={shown === 'overview'}
+            isPublic={isPublic}
+            nodeBase={nodeBase}
+            onOpenMinting={onOpenMinting}
+            onSetUpNode={onSetUpNode}
+          />
+        </Box>
+      ) : null}
+      {kept('peers') ? (
+        <Box hidden={shown !== 'peers'}>
+          <PeersSection
+            active={shown === 'peers'}
+            isPublic={isPublic}
+            nodeBase={nodeBase}
+          />
+        </Box>
+      ) : null}
+      {kept('control') && !isPublic ? (
+        <Box hidden={shown !== 'control'}>
+          <NodeControlSection
+            active={shown === 'control'}
+            nodeBase={nodeBase}
+          />
+        </Box>
+      ) : null}
+      {kept('data') && !isPublic ? (
+        <Box hidden={shown !== 'data'}>
+          <DataSection
+            active={shown === 'data'}
+            focus={focus}
+            nodeBase={nodeBase}
+          />
+        </Box>
+      ) : null}
+    </>
   );
 };

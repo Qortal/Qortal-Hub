@@ -15026,6 +15026,10 @@ export class ReticulumChatManager extends EventEmitter {
           (total, channel) => total + channel.mentionCount,
           0
         );
+        const mentionOrReplyCount = channels.reduce(
+          (total, channel) => total + channel.mentionOrReplyCount,
+          0
+        );
         return {
           ...summary,
           channels,
@@ -15034,6 +15038,7 @@ export class ReticulumChatManager extends EventEmitter {
           unreadCount,
           replyCount,
           mentionCount,
+          mentionOrReplyCount,
           hasUnreadMention: mentionCount > 0,
         };
       })
@@ -15042,13 +15047,18 @@ export class ReticulumChatManager extends EventEmitter {
       );
   }
 
-  getTotalUnreadMentionCount(onlineSince = 0): number {
+  /**
+   * Unread messages that mention the local accounts or reply to them, each
+   * message once, in every group: the number the group badges show before
+   * the user's mutes, which only Hub's window knows.
+   */
+  getTotalUnreadMentionOrReplyCount(onlineSince = 0): number {
     let total = 0;
     for (const ownerAddress of new Set(this.localGroupAddresses.values())) {
       for (const summary of this.getChatSummaries(ownerAddress, onlineSince)) {
         if (this.localGroupAddresses.get(summary.groupId) !== ownerAddress)
           continue;
-        total += Math.max(0, Number(summary.mentionCount) || 0);
+        total += Math.max(0, Number(summary.mentionOrReplyCount) || 0);
       }
     }
     return total;

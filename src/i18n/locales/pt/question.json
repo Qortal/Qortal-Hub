@@ -79,6 +79,7 @@
       "gateway_retrieve_balance": "recuperar o saldo de {{ token }} não é permitido através de um gateway",
       "gateway_wallet_local_node": "não é possível visualizar a carteira de {{ token }} pelo gateway. Por favor, use seu nó local.",
       "get_foreign_fee": "erro ao obter taxa externa",
+      "group_key_not_for_apps": "Esta é a chave de criptografia de um grupo, que os aplicativos não podem ler. Use ENCRYPT_QORTAL_GROUP_DATA e DECRYPT_QORTAL_GROUP_DATA em vez disso.",
       "hub_locked": "O Qortal Hub está bloqueado. Desbloqueie-o e tente novamente.",
       "insufficient_balance": "seu saldo do ativo é insuficiente",
       "insufficient_balance_qort": "seu saldo de QORT é insuficiente",
