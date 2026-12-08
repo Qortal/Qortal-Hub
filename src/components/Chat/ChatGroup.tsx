@@ -14,6 +14,7 @@ import {
   useId,
   useState,
 } from 'react';
+import { mergeChatPayloadUnderTransaction } from '../../utils/chatPayloadMerge';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { Rnd } from 'react-rnd';
 import {
@@ -4193,10 +4194,9 @@ export const ChatGroup = ({
               ];
 
               const combineUIAndExtensionMsgs = processWithNewMessages(
-                combineUIAndExtensionMsgsBefore.map((item) => ({
-                  ...item,
-                  ...(item?.decryptedData || {}),
-                })),
+                combineUIAndExtensionMsgsBefore.map((item) =>
+                  mergeChatPayloadUnderTransaction(item, item?.decryptedData)
+                ),
                 selectedGroup
               );
 
