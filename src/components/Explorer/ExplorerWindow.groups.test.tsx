@@ -2,6 +2,7 @@ import { createContext, useState, type ReactNode } from 'react';
 import { ThemeProvider } from '@mui/material/styles';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -24,6 +25,12 @@ import { memberGroupsAtom, txListAtom, userInfoAtom } from '../../atoms/global';
 import { getFee } from '../../background/background.ts';
 import { useModal } from '../../hooks/useModal';
 import { NULL_ACCOUNT } from '../../lib/explorer/reads';
+import { forgetGroupAvatarSearches } from '../Group/groupAvatarName';
+import {
+  GROUP_PICTURE_RETRY_DELAYS_MS,
+  forgetGroupPictures,
+} from '../Group/groupAvatarPicture';
+import { installFakeImages } from '../../test/fakeImages';
 import { darkTheme } from '../../styles/theme-dark';
 import { lightTheme } from '../../styles/theme-light';
 import {
@@ -139,8 +146,16 @@ function quietAccount(address: string, name: string | null): Route {
   };
 }
 
+/** The search for every group's pictures, as a group owned by the null account needs. */
+const AVATAR_SEARCH = '/arbitrary/resources/search?';
+const isAvatarSearch = (path: string) =>
+  path.startsWith(AVATAR_SEARCH) &&
+  path.includes('identifier=qortal_group_avatar_');
+
 const commonRoutes: Route = (path) => {
   if (path === '/addresses/online') return { body: [] };
+  // No group has a picture from its admins unless a test says so.
+  if (isAvatarSearch(path)) return { body: [] };
   if (path.startsWith('/groups/members/1?')) return { body: { members: [] } };
   if (path.startsWith('/names/search?')) return { body: [] };
   if (path.startsWith('/transactions/creator/')) return { body: [] };
@@ -336,6 +351,8 @@ beforeEach(() => {
   calls = [];
   joinsOpened = [];
   window.localStorage.clear();
+  forgetGroupAvatarSearches();
+  forgetGroupPictures();
   stubNode();
   vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as never);
   window.sendMessage = vi.fn(async () => ({
@@ -346,8 +363,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Unmount first: forgetting the pictures re-renders the views shown.
+  cleanup();
   unsubscribeFromEvent('globalActionJoinGroup', onJoinOpened);
   delete window.sendMessage;
+  forgetGroupPictures();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -880,7 +901,8 @@ describe("a group card's avatar", () => {
     // beta: its owner has no name, so there is no picture, and nothing more is read.
     expect(picture('beta')).toBeNull();
     expect(avatar('beta')).toHaveTextContent(/^B$/);
-    // MINTER: Core's null account has no name either.
+    // MINTER: Core's null account has no name either, and none of its
+    // admins published a picture for it.
     expect(picture('MINTER')).toBeNull();
     expect(avatar('MINTER')).toHaveTextContent(/^M$/);
     // A group without a name: a groups icon in place of an initial.
@@ -897,6 +919,90 @@ describe("a group card's avatar", () => {
           path !== `/names/primary/${READER}`
       )
     ).toEqual([]);
+  });
+
+  it("is, for a group owned by Core's null account, the newest picture one of its current admins published, under that name, encoded", async () => {
+    const searches: string[] = [];
+    routes.push(
+      ...reader(),
+      ...publisher([MINTER_ROW, DEV_ROW, ALPHA]),
+      (path) => {
+        if (!isAvatarSearch(path)) return undefined;
+        searches.push(path);
+        return {
+          body: [
+            // Newest, but under a name no admin of MINTER owns.
+            {
+              name: 'Passer By',
+              identifier: 'qortal_group_avatar_694',
+              updated: 300,
+            },
+            // A longer identifier the prefix search matches too: not MINTER's.
+            {
+              name: 'Second Room/?',
+              identifier: 'qortal_group_avatar_6941',
+              updated: 250,
+            },
+            {
+              name: 'Second Room/?',
+              identifier: 'qortal_group_avatar_694',
+              updated: 200,
+            },
+            // The dev group's, from someone who isn't its admin.
+            {
+              name: 'Passer By',
+              identifier: 'qortal_group_avatar_1',
+              updated: 100,
+            },
+          ],
+        };
+      },
+      (path) => {
+        if (path === '/groups/members/694?onlyAdmins=true&limit=0')
+          return {
+            body: {
+              members: [
+                { member: NULL_ACCOUNT, isAdmin: true },
+                { member: SECOND, isAdmin: true, primaryName: 'Second' },
+              ],
+            },
+          };
+        if (path === '/groups/members/1?onlyAdmins=true&limit=0')
+          return {
+            body: { members: [{ member: THIRD, isAdmin: true }] },
+          };
+        if (path === '/names/Passer%20By')
+          return { body: { name: 'Passer By', owner: PUBLISHER } };
+        // Another of Second's names.
+        if (path === '/names/Second%20Room%2F%3F')
+          return { body: { name: 'Second Room/?', owner: SECOND } };
+        return undefined;
+      }
+    );
+    renderWindow(signedIn());
+    await openPublisher();
+    const picture = (name: string) => card(name).querySelector('img');
+
+    await waitFor(() =>
+      expect(picture('MINTER')).toHaveAttribute(
+        'src',
+        'http://node.test/arbitrary/THUMBNAIL/Second%20Room%2F%3F/qortal_group_avatar_694?async=true'
+      )
+    );
+    // alpha's owner has a name: its picture is under it, as before.
+    expect(picture('alpha')).toHaveAttribute(
+      'src',
+      'http://node.test/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true'
+    );
+    await settle();
+    // The dev group's only picture isn't from one of its admins.
+    expect(picture('dev-group')).toBeNull();
+    expect(
+      (card('dev-group').querySelector('[data-avatar]') as HTMLElement)
+        .textContent
+    ).toBe('D');
+    // One search for both groups.
+    expect(searches).toHaveLength(1);
   });
 
   it("tries the picture under the owner's new name when Refresh brings one", async () => {
@@ -930,6 +1036,51 @@ describe("a group card's avatar", () => {
         'http://node.test/arbitrary/THUMBNAIL/Second%20Room/qortal_group_avatar_7?async=true'
       )
     );
+  });
+
+  it('tries a picture Core is still building again, and shows it once it loads', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const images = installFakeImages();
+    routes.push(
+      ...reader(),
+      (path) =>
+        path.startsWith('/arbitrary/resource/status/THUMBNAIL/')
+          ? { body: { status: 'BUILDING' } }
+          : undefined,
+      ...publisher()
+    );
+    renderWindow(signedIn());
+    await openPublisher();
+    const avatar = () =>
+      card('alpha').querySelector('[data-avatar]') as HTMLElement;
+    const picture = () => card('alpha').querySelector('img');
+    const first =
+      'http://node.test/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true';
+    await waitFor(() => expect(picture()).toHaveAttribute('src', first));
+
+    // Core answers 404 while it builds the picture: the initial meanwhile.
+    images.fail(first);
+    expect(picture()).toBeNull();
+    expect(avatar()).toHaveAttribute('data-avatar', 'initial');
+    await waitFor(() =>
+      expect(
+        calls.some(({ path }) =>
+          path.startsWith(
+            '/arbitrary/resource/status/THUMBNAIL/Second/qortal_group_avatar_7'
+          )
+        )
+      ).toBe(true)
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
+    });
+    expect(images.load(`${first}&_retry=1`)).toBe(1);
+    await waitFor(() =>
+      expect(picture()).toHaveAttribute('src', `${first}&_retry=1`)
+    );
+    fireEvent.load(picture() as HTMLImageElement);
+    expect(avatar()).toHaveAttribute('data-avatar', 'picture');
   });
 
   it('loads nothing for a card that never nears the screen', async () => {
@@ -973,6 +1124,8 @@ describe("a group card's avatar", () => {
     await openPublisher();
     await settle();
     expect(groupsRegion().querySelectorAll('img')).toHaveLength(0);
+    // Nor is anything searched for MINTER, whose owner is the null account.
+    expect(calls.filter(({ path }) => isAvatarSearch(path))).toEqual([]);
 
     near(card('alpha'));
     await waitFor(() =>

@@ -308,8 +308,10 @@ const RETICULUM_DM_EVENT_WIRE_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof ReticulumDmEvent>;
 
 function pickFields<T>(candidate: unknown, fields: ReadonlyArray<string>): T {
+  // Only the signed fields ever come out: anything that isn't an object
+  // gives an empty one, which every caller's checks then refuse.
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-    return candidate as T;
+    return {} as T;
   }
   const source = candidate as Record<string, unknown>;
   const picked: Record<string, unknown> = {};
@@ -46333,13 +46335,12 @@ export function readReticulumChatCategoriesFromDb(
 }
 
 export function applyReticulumChatChannelMetadataInDb(
-  eventId: string,
-  payload: unknown
+  eventId: string
 ): Promise<boolean> {
   const manager = new ReticulumChatManager({
     dbPath: defaultReticulumChatDbPath(),
   });
-  return manager.applyChannelMetadataEvent(eventId, payload).finally(() => {
+  return manager.applyChannelMetadataEvent(eventId).finally(() => {
     manager.close();
   });
 }
