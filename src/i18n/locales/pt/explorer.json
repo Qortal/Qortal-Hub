@@ -1033,8 +1033,8 @@
     "paid_other": "Nos pagamentos lidos, pagou {{shown}} contas.",
     "read_all_one": "todos os seus {{shown}} pagamentos em QORT enviados",
     "read_all_other": "todos os seus {{shown}} pagamentos em QORT enviados",
-    "read_ceiling_one": "seus primeiros {{shown}} pagamentos em QORT enviados (enviou mais; o Explorador lê até 1.000)",
-    "read_ceiling_other": "seus primeiros {{shown}} pagamentos em QORT enviados (enviou mais; o Explorador lê até 1.000)",
+    "read_ceiling_one": "seus primeiros {{shown}} pagamentos em QORT enviados (enviou mais; o Explorador lê até {{max}})",
+    "read_ceiling_other": "seus primeiros {{shown}} pagamentos em QORT enviados (enviou mais; o Explorador lê até {{max}})",
     "read_first_one": "seus primeiros {{shown}} pagamentos em QORT enviados (pode ter enviado mais)",
     "read_first_other": "seus primeiros {{shown}} pagamentos em QORT enviados (pode ter enviado mais)",
     "read_later": "ler pagamentos posteriores",
@@ -1396,11 +1396,11 @@
     "stopped": "Parado após {{done}} de {{total}}.",
     "title": "verificações nestas contas",
     "went": {
-      "about": "Os pagamentos em QORT enviados por cada conta (no máximo seus primeiros 1.000), agrupados por quem os recebeu. Duas contas por vez.",
+      "about": "Os pagamentos em QORT enviados por cada conta (no máximo seus primeiros {{max}}), agrupados por quem os recebeu. Duas contas por vez.",
       "ats_one": "Os pagamentos para {{shown}} endereço de AT (um programa na cadeia) ficam de fora.",
       "ats_other": "Os pagamentos para {{shown}} endereços de AT (programas na cadeia) ficam de fora.",
-      "beyond_one": "{{shown}} delas enviou mais do que o Explorador lê (1.000 cada): seus pagamentos posteriores não são contados.",
-      "beyond_other": "{{shown}} delas enviaram mais do que o Explorador lê (1.000 cada): seus pagamentos posteriores não são contados.",
+      "beyond_one": "{{shown}} delas enviou mais do que o Explorador lê ({{max}} cada): seus pagamentos posteriores não são contados.",
+      "beyond_other": "{{shown}} delas enviaram mais do que o Explorador lê ({{max}} cada): seus pagamentos posteriores não são contados.",
       "empty": "Nenhum pagamento em QORT enviado entre as verificadas.",
       "title": "para onde foram seus QORT"
     }

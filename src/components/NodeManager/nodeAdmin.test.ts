@@ -6,7 +6,9 @@ vi.mock('../../background/background', () => ({
   getApiKeyFromStorage: vi.fn(async () => stored.value),
 }));
 
+import { HTTPS_EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 import {
+  isPublicNode,
   NodeAdminError,
   nodeAdminRequest,
   parsePeerAddress,
@@ -203,6 +205,35 @@ describe('nodeAdminRequest', () => {
       'ok'
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('isPublicNode', () => {
+  it('takes every address of the public node for it', () => {
+    for (const url of [
+      // Hub's node when none is chosen.
+      HTTPS_EXT_NODE_QORTAL_LINK,
+      'https://ext-node.qortal.link/',
+      'https://ext-node.qortal.link:443/',
+      // Another scheme or port is still the public node, as Hub's own check
+      // says. Compared by origin, these two would count as your own node.
+      'http://ext-node.qortal.link',
+      'http://ext-node.qortal.link:12391',
+    ]) {
+      expect(isPublicNode(url)).toBe(true);
+    }
+  });
+
+  it("doesn't take a node of your own for it", () => {
+    for (const url of [
+      'http://127.0.0.1:12391',
+      'https://127.0.0.1:12391',
+      'http://localhost:12391',
+      'http://[::1]:12391',
+      'https://node.example.org:12391',
+    ]) {
+      expect(isPublicNode(url)).toBe(false);
+    }
   });
 });
 

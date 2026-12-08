@@ -16,6 +16,7 @@ import {
   summariseAssetTrades,
   tradeSums,
   tradesByAccount,
+  tradesWithItself,
   type AssetTrade,
 } from './assetTrades';
 import { CoreHttpError } from './core';
@@ -308,6 +309,46 @@ describe('assetTradesRead', () => {
     await expect(assetTradesRead(ME).load()).rejects.toBeTruthy();
   });
 
+  it('a trade between two of its own orders is read under each of them, and counted once', async () => {
+    // Its order 3 came in against its own waiting order 2. Core lists its
+    // orders by creator, and an order's trades by either of a trade's two
+    // orders: both orders, and the one trade under each.
+    route = (path) => {
+      if (path.startsWith(`/assets/orders/${ME}?`))
+        return {
+          body:
+            params(path).get('includeFulfilled') === 'true'
+              ? [order(3, '23.00000000'), order(2, '23.00000000')]
+              : [],
+        };
+      if (
+        path.startsWith(`/assets/order/${id(2)}/trades?`) ||
+        path.startsWith(`/assets/order/${id(3)}/trades?`)
+      )
+        return { body: [oneTrade(3, 2)] };
+      if (path === `/assets/order/${id(2)}`)
+        return { body: order(2, '23.00000000') };
+      if (path === `/assets/order/${id(3)}`)
+        return { body: order(3, '23.00000000') };
+      return undefined;
+    };
+    const read = await assetTradesRead(ME).load();
+    expect(read.orders).toBe(2);
+    expect(
+      read.trades.map((trade) => [
+        trade.orderId,
+        trade.otherOrderId,
+        trade.other,
+        trade.initiated,
+      ])
+    ).toEqual([
+      [id(3), id(2), ME, true],
+      [id(2), id(3), ME, false],
+    ]);
+    expect(tradesWithItself(read.trades, ME)).toBe(1);
+    expect(leftOutTrades(read.trades, ME)).toBe(1);
+  });
+
   it('an answer that isn’t a list is a failure, never “no trades”', async () => {
     // Its orders.
     route = (path) =>
@@ -574,6 +615,22 @@ describe('Q-Asset trades in words', () => {
       id(102),
     ]);
     expect(found[0].evidenceKind).toBe('orders');
+  });
+
+  it('each trade it leaves out is counted once: one with itself is read under both of its orders', () => {
+    // Orders 6 and 7 are both its own: the one trade between them, from
+    // each side.
+    const once = trade(ME, 6, [0, 'QORT', '1'], [28, 'GBQ', '1']);
+    const trades = [
+      { ...once, otherOrderId: id(7) },
+      { ...once, orderId: id(7), otherOrderId: id(6), initiated: false },
+      // Another trade with itself, and one with an order the node doesn't know.
+      trade(ME, 8, [0, 'QORT', '1'], [28, 'GBQ', '1']),
+      trade(null, 9, [0, 'QORT', '1'], [28, 'GBQ', '1']),
+      trade(A, 10, [0, 'QORT', '1'], [28, 'GBQ', '1']),
+    ];
+    expect(tradesWithItself(trades, ME)).toBe(2);
+    expect(leftOutTrades(trades, ME)).toBe(3);
   });
 });
 

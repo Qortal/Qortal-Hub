@@ -49,14 +49,6 @@ export function fullExplorerByRole(viewer: ExplorerViewer): boolean {
   );
 }
 
-/** By role, or as a Dev Admin. */
-export function fullExplorerAccess(
-  viewer: ExplorerViewer,
-  isDevAdmin: boolean
-): boolean {
-  return fullExplorerByRole(viewer) || isDevAdmin;
-}
-
 /** A read's outcome: what it answered, or that it failed. */
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 

@@ -14,12 +14,14 @@ import {
   PublicKeyMismatchError,
 } from '../encryption/addressKeyCheck';
 import {
+  BalanceReadFailedError,
   checkValueTransferFee,
   InvalidRecipientError,
   isLookupSafeName,
   isValidPaymentAddress,
   parseAssetId,
   parseDecimalAmount,
+  qortBalanceToAtomic,
   RecipientInvisibleCharactersError,
   RecipientLookupFailedError,
   RecipientNameNotFoundError,
@@ -718,15 +720,26 @@ async function connection(hostname: string) {
   return isConnected;
 }
 
+/**
+ * The account's QORT balance as the node answers it: a JSON number, 0 for an
+ * address that never held QORT. When the node gives no balance (no answer, an
+ * error answer, or one that isn't a balance) it throws BalanceReadFailedError:
+ * no caller takes a failed read for an empty wallet, or lets a payment go
+ * ahead on it.
+ */
 export async function getBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
 
-  const response = await fetch(validApi + '/addresses/balance/' + address);
+  const response = await fetch(
+    validApi + '/addresses/balance/' + address
+  ).catch(() => null);
 
-  if (!response?.ok) throw new Error('0 QORT in your balance');
-  const data = await response.json();
+  if (!response?.ok) throw new BalanceReadFailedError();
+  const data = await response.json().catch(() => undefined);
+  // Throws BalanceReadFailedError for anything that isn't a balance.
+  qortBalanceToAtomic(data);
   return data;
 }
 

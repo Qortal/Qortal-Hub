@@ -84,7 +84,10 @@ export function TradesTab({ account }: { account: AccountInfo }) {
     Boolean(assets.data) &&
     assets.status !== 'error' &&
     !assets.data?.trades.length &&
-    !assets.data?.truncated;
+    !assets.data?.truncated &&
+    // Trades between two of its own orders are left out, not none: the
+    // Q-Asset list says how many, as Connections does.
+    !assets.selfTrades;
   if (none)
     return (
       <Box sx={panelSx}>

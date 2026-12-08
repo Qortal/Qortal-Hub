@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "Este é o teu próprio perfil."
   },
   "account_names": {
-    "apps_note": "As Q-Apps que pedem o seu nome ao Hub recebem o escolhido aqui. Qualquer pessoa pode ver que estes nomes pertencem a uma mesma conta.",
+    "apps_note": "As suas novas mensagens do Q-Chat, e as Q-Apps que pedem o seu nome ao Hub, usam o escolhido aqui. Qualquer pessoa pode ver que estes nomes pertencem a uma mesma conta.",
     "apps_use_other_name": "Algumas Q-Apps abertas ainda não usam o seu nome atual.",
     "list": "os seus nomes",
     "load_failed": "Não foi possível carregar os seus nomes.",

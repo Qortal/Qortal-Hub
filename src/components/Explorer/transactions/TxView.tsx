@@ -35,19 +35,11 @@ import {
   tileSx,
 } from '../parts';
 import { RawAnswer } from './RawJson';
-import { typeTitle } from './sentenceText';
+import { approvalText, typeTitle } from './sentenceText';
 import { TxFields, TxPeople } from './TxDetails';
 import { OutcomeNote } from './TxListRow';
 import { TxSentence } from './TxSentence';
 import { useTxWords } from './txLook';
-
-const APPROVAL_WORDS = new Set([
-  'PENDING',
-  'APPROVED',
-  'REJECTED',
-  'EXPIRED',
-  'INVALID',
-]);
 
 function Fact({
   label,
@@ -148,9 +140,7 @@ function Facts({ tx }: { tx: TxRow }) {
         ) : null}
         {approval ? (
           <Fact label={t('explorer:tx.field.group_approval', cap)}>
-            {APPROVAL_WORDS.has(approval)
-              ? t(`explorer:tx.approval.${approval.toLowerCase()}`, cap)
-              : approval}
+            {approvalText(approval, t, true)}
           </Fact>
         ) : null}
         <Fact label={t('explorer:tx_page.signature', cap)} wide>

@@ -42,7 +42,11 @@ import {
 import { taskWindowOpenAtom, taskWindowSeenAtom } from './taskWindowState';
 import { TxStateIcon } from './TxStateIcon';
 import { ringProgressOf, timeLeftOf, timeLeftText } from './txTimer';
-import { useTxChainStatus } from './useTxChainStatus';
+import {
+  CHAIN_READ_TIMEOUT_MS,
+  timedSignal,
+  useTxChainStatus,
+} from './useTxChainStatus';
 import { useTxTimer } from './useTxTimer';
 
 /** How often a sent transaction is checked for its block. */
@@ -226,7 +230,8 @@ export const TaskManager = ({
   /**
    * A sent transaction (useSentTransactions) is done once it is in a block,
    * or when the node no longer knows it long after it was sent: dropped, so
-   * it never happened.
+   * it never happened. A check the node doesn't answer is dropped after a
+   * while (`CHAIN_READ_TIMEOUT_MS`), so the next one asks again.
    */
   const watchUntilInBlock = (record: Record<string, any>) => {
     const signature = record.signature;
@@ -237,8 +242,13 @@ export const TaskManager = ({
     const check = async () => {
       if (busy) return;
       busy = true;
+      const timed = timedSignal(undefined, CHAIN_READ_TIMEOUT_MS);
       try {
-        const read = await readTransaction(getBaseApiReact(), signature);
+        const read = await readTransaction(
+          getBaseApiReact(),
+          signature,
+          timed.signal
+        );
         const dropped =
           read.state === 'unknown' &&
           Date.now() - sentAt > SENT_DROPPED_AFTER_MS;
@@ -257,6 +267,7 @@ export const TaskManager = ({
           );
         }
       } finally {
+        timed.done();
         busy = false;
       }
     };

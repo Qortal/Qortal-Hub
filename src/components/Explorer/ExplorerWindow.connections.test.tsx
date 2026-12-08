@@ -1885,6 +1885,71 @@ describe('Connections: the search, and what it couldn’t read', () => {
     );
     expect(panel).not.toHaveTextContent(/nothing found: [^.]*Q-Asset trades/);
   });
+
+  it('a trade between two of its own orders is one trade it can’t list, though Core lists it under both orders', async () => {
+    // Its order came in against its own waiting order. Core lists both
+    // orders (by creator) and the one trade under each of them.
+    const MATCHED = sig(30_000);
+    const own = (orderId: string, timestamp: number) => ({
+      orderId,
+      creator: PUBLISHER,
+      fulfilled: '23.00000000',
+      timestamp,
+    });
+    const filled = [
+      own(MY_ORDER.signature as string, MY_ORDER.timestamp as number),
+      own(MATCHED, (MY_ORDER.timestamp as number) - 60_000),
+    ];
+    routes.push(
+      viewer(LEVEL_FIVE),
+      (path) => {
+        if (path.startsWith(`/assets/orders/${PUBLISHER}?`)) {
+          const query = params(path);
+          return {
+            body:
+              query.get('includeClosed') === 'true' &&
+              query.get('includeFulfilled') === 'true' &&
+              query.get('offset') === '0'
+                ? filled
+                : [],
+          };
+        }
+        if (
+          path.startsWith(`/assets/order/${MY_ORDER.signature}/trades?`) ||
+          path.startsWith(`/assets/order/${MATCHED}/trades?`)
+        )
+          return {
+            body: [
+              {
+                initiatingOrderId: MY_ORDER.signature,
+                targetOrderId: MATCHED,
+                initiatorAmount: '529.00000000',
+                initiatorAmountAssetId: 0,
+                initiatorAmountAssetName: 'QORT',
+                targetAmount: '23.00000000',
+                targetAmountAssetId: 28,
+                targetAmountAssetName: 'GBQ',
+                timestamp: MY_ORDER.timestamp,
+              },
+            ],
+          };
+        const read = filled.find(
+          (each) => path === `/assets/order/${each.orderId}`
+        );
+        return read ? { body: read } : undefined;
+      },
+      ...publisherNode()
+    );
+    renderWindow();
+    await lookUp(PUBLISHER);
+    const panel = await openConnections();
+    await waitFor(
+      () =>
+        expect(panel).toHaveTextContent(/1 of its Q-Asset trades isn't listed/),
+      T
+    );
+    expect(panel).not.toHaveTextContent(/nothing found: [^.]*Q-Asset trades/);
+  });
 });
 
 describe('the Overview’s Direct links', () => {

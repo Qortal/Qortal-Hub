@@ -39,6 +39,22 @@ export const QAPP_GUEST_ISOLATED_WORLD = 999;
  * closes it a moment before.
  */
 export const QAPP_MENU_TTL_MS = 2 * 60_000;
+/**
+ * The longest picture or video address handed over (a big data: one can be
+ * longer): the app's preload sends a longer one as empty, and main refuses a
+ * picture or video sent with a longer one. Both use this one limit, so main
+ * never refuses what the preload sends for the length of its address.
+ */
+export const MAX_MEDIA_SRC = 1_000_000;
+/**
+ * The longest link handed over, as the page wrote it: the app's preload
+ * doesn't send a longer one, main takes no longer one from the preload,
+ * opens no link written longer (a web link can come out longer once its
+ * characters are escaped) and reads no profile picture's name from a longer
+ * address. Both use this one limit, so main never refuses a link the preload
+ * sends for its length.
+ */
+export const MAX_LINK = 4_096;
 
 export type QAppMenuAction =
   | 'replaceMisspelling'
