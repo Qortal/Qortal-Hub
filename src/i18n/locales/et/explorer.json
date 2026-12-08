@@ -1033,8 +1033,8 @@
     "paid_other": "Loetud maksetes maksis see {{shown}} kontole.",
     "read_all_one": "kõik selle saadetud QORT-maksed ({{shown}})",
     "read_all_other": "kõik selle saadetud QORT-maksed ({{shown}})",
-    "read_ceiling_one": "selle esimesed saadetud QORT-maksed ({{shown}}; see saatis rohkem, Explorer loeb kuni 1000)",
-    "read_ceiling_other": "selle esimesed saadetud QORT-maksed ({{shown}}; see saatis rohkem, Explorer loeb kuni 1000)",
+    "read_ceiling_one": "selle esimesed saadetud QORT-maksed ({{shown}}; see saatis rohkem, Explorer loeb kuni {{max}})",
+    "read_ceiling_other": "selle esimesed saadetud QORT-maksed ({{shown}}; see saatis rohkem, Explorer loeb kuni {{max}})",
     "read_first_one": "selle esimesed saadetud QORT-maksed ({{shown}}; see võis saata rohkem)",
     "read_first_other": "selle esimesed saadetud QORT-maksed ({{shown}}; see võis saata rohkem)",
     "read_later": "loe hilisemaid makseid",
@@ -1396,11 +1396,11 @@
     "stopped": "Peatatud pärast {{done}}/{{total}}.",
     "title": "kontrollid nende kontode kohta",
     "went": {
-      "about": "Iga konto saadetud QORT-maksed (kõige rohkem selle esimesed 1000), saaja järgi rühmitatud. Kaks kontot korraga.",
+      "about": "Iga konto saadetud QORT-maksed (kõige rohkem selle esimesed {{max}}), saaja järgi rühmitatud. Kaks kontot korraga.",
       "ats_one": "Maksed {{shown}} AT-aadressile (programm plokiahelas) on välja jäetud.",
       "ats_other": "Maksed {{shown}} AT-aadressile (programmid plokiahelas) on välja jäetud.",
-      "beyond_one": "{{shown}} neist saatis rohkem, kui Explorer loeb (1000 igaühelt): selle hilisemaid makseid ei arvestata.",
-      "beyond_other": "{{shown}} neist saatsid rohkem, kui Explorer loeb (1000 igaühelt): nende hilisemaid makseid ei arvestata.",
+      "beyond_one": "{{shown}} neist saatis rohkem, kui Explorer loeb ({{max}} igaühelt): selle hilisemaid makseid ei arvestata.",
+      "beyond_other": "{{shown}} neist saatsid rohkem, kui Explorer loeb ({{max}} igaühelt): nende hilisemaid makseid ei arvestata.",
       "empty": "Kontrollitute hulgas pole saadetud QORT-makseid.",
       "title": "kuhu nende QORT läks"
     }

@@ -600,7 +600,6 @@
     "member": "member",
     "member_number": "number of members",
     "member_other": "members",
-    "messaging": "messaging",
     "name": "group name",
     "no_groups_found": "no groups found",
     "open": "open (public)",
@@ -786,8 +785,6 @@
   "join_requests": "join requests",
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "You",
   "latest_mails": "latest Q-Mails",
   "member_category": {
     "admins": "admins",
@@ -797,6 +794,9 @@
     "members": "members",
     "offline": "offline",
     "park": "park"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -808,6 +808,7 @@
       "group_promotion": "error publishing the promotion. Please try again",
       "group_secret_key": "cannot get group secret key",
       "name_required": "please provide a name",
+      "no_admin_names": "no admin of this group has a registered name, so it has no key file",
       "notify_admins": "try notifying an admin from the list of admins below:",
       "qortals_required": "you need at least {{ quantity }} QORT to send a message",
       "thread_id": "unable to locate thread Id",
@@ -922,6 +923,10 @@
     "open_failed": "The operating system could not open this file.",
     "open_file": "Open file",
     "quick_reactions": "Quick reactions",
+    "reactors": {
+      "more": "and {{number}} more",
+      "you": "You"
+    },
     "replied_to_deleted": "Replied to deleted message",
     "replying_to_you": "Replying to you",
     "try_again": "Try again",

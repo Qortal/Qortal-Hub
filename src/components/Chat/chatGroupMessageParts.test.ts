@@ -58,9 +58,14 @@ const longDoc = () =>
   );
 
 // Stand-in for the legacy private-group rule (encrypt the base64 of the HTML
-// as JSON, plus 200): base64 twice, so about 16/9 of the JSON bytes.
-const fakeEncryptedSize = async (html: string) =>
-  Math.ceil((utf8ByteLength(JSON.stringify(html)) * 16) / 9) + 200;
+// as JSON, plus 200): base64 twice, so about 16/9 of the JSON bytes, with
+// `extraBytes` more beside them.
+const fakeEncryptedSize = async (html: string, extraBytes = 0) =>
+  Math.ceil(((utf8ByteLength(JSON.stringify(html)) + extraBytes) * 16) / 9) +
+  200;
+
+// What a name of 40 characters adds to each part (sentAsNameBytes).
+const NAME_BYTES = 52;
 
 const editors: Editor[] = [];
 const editorHtml = (content: ChatDocNode) => {
@@ -130,7 +135,7 @@ describe('measureChatGroupComposer', () => {
 
     expect(measured.parts?.[0]).toBe(short);
     expect(encryptedSize).toHaveBeenCalledTimes(1);
-    expect(encryptedSize).toHaveBeenCalledWith('<p>hello</p>');
+    expect(encryptedSize).toHaveBeenCalledWith('<p>hello</p>', 0);
     expect(measured.size).toBe(await fakeEncryptedSize('<p>hello</p>'));
   });
 
@@ -161,6 +166,82 @@ describe('measureChatGroupComposer', () => {
     expect(nonWhitespace(parts.map(chatDocumentText).join(''))).toBe(
       nonWhitespace(chatDocumentText(source))
     );
+  });
+});
+
+describe('measureChatGroupComposer, for a text sent as a chosen name', () => {
+  // The fewest words in one paragraph that one part holds only without the
+  // name, by the rule `sizeOf` gives.
+  const wordsThatFitAloneOnly = async (
+    sizeOf: (source: ChatDocNode) => Promise<number>
+  ) => {
+    const sourceOf = (count: number) => doc(paragraph(text(words(count))));
+    let count = 1;
+    while ((await sizeOf(sourceOf(count))) <= MAX_SIZE_MESSAGE - NAME_BYTES) {
+      count += 1;
+    }
+    expect(await sizeOf(sourceOf(count))).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    return sourceOf(count);
+  };
+
+  it('counts the name in a plain text’s size, and splits one it tips over the limit', async () => {
+    const source = await wordsThatFitAloneOnly(async (part) =>
+      jsonPayloadSize(part)
+    );
+    const alone = await measureChatGroupComposer({ doc: source, schema });
+    expect(alone.parts).toEqual([source]);
+
+    const named = await measureChatGroupComposer({
+      doc: source,
+      schema,
+      sentAsBytes: NAME_BYTES,
+    });
+    expect(named.size).toBe(jsonPayloadSize(source) + NAME_BYTES);
+    const parts = named.parts as ChatDocNode[];
+    expect(parts).toHaveLength(2);
+    for (const part of parts) {
+      expect(jsonPayloadSize(part) + NAME_BYTES).toBeLessThanOrEqual(
+        MAX_SIZE_MESSAGE
+      );
+    }
+    expect(nonWhitespace(parts.map(chatDocumentText).join(''))).toBe(
+      nonWhitespace(chatDocumentText(source))
+    );
+  });
+
+  it('encrypts the name’s bytes with every part it measures', async () => {
+    const htmlOf = (part: ChatDocNode) => chatDocumentToHtml(part, schema);
+    const source = await wordsThatFitAloneOnly((part) =>
+      fakeEncryptedSize(htmlOf(part))
+    );
+    const encryptedSize = vi.fn(fakeEncryptedSize);
+    const alone = await measureChatGroupComposer({
+      doc: source,
+      encryptedSize,
+      schema,
+    });
+    expect(alone.parts).toEqual([source]);
+
+    encryptedSize.mockClear();
+    const named = await measureChatGroupComposer({
+      doc: source,
+      encryptedSize,
+      schema,
+      sentAsBytes: NAME_BYTES,
+    });
+    expect(named.size).toBe(
+      await fakeEncryptedSize(htmlOf(source), NAME_BYTES)
+    );
+    const parts = named.parts as ChatDocNode[];
+    expect(parts).toHaveLength(2);
+    for (const [, extraBytes] of encryptedSize.mock.calls) {
+      expect(extraBytes).toBe(NAME_BYTES);
+    }
+    for (const part of parts) {
+      expect(
+        await fakeEncryptedSize(htmlOf(part), NAME_BYTES)
+      ).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
   });
 });
 
@@ -246,7 +327,8 @@ describe('buildChatGroupPartPayload', () => {
     repliedTo: 'reply-target',
   };
 
-  // The payload as sendMessage built it before messages could be split.
+  // The payload as sendMessage built it before messages could be split, the
+  // name it is sent as (sentAsName.ts) last.
   const singleMessagePayload = ({
     attachments,
     decryptedData,
@@ -259,6 +341,7 @@ describe('buildChatGroupPartPayload', () => {
     plainPayload,
     publicData,
     repliedTo,
+    sentAs = {},
     specialId,
   }: Omit<Parameters<typeof buildChatGroupPartPayload>[0], 'partIndex'>) => {
     const otherData = {
@@ -271,6 +354,7 @@ describe('buildChatGroupPartPayload', () => {
       mentionedAddresses,
       mentionTargets,
       ...publicData,
+      ...sentAs,
     };
     return {
       ...(otherData || {}),
@@ -302,6 +386,22 @@ describe('buildChatGroupPartPayload', () => {
         isEdit: true,
         messageExpiryPayload: {},
         publicData: { isEdited: true },
+      },
+    ],
+    [
+      'a Reticulum reply sent as a chosen name',
+      { ...shared, sentAs: { asName: 'Second Name' } },
+    ],
+    [
+      'a legacy private message sent as a chosen name',
+      {
+        ...shared,
+        attachments: [],
+        messageExpiryPayload: {},
+        plainPayload: false,
+        publicData: {},
+        repliedTo: undefined,
+        sentAs: { asName: 'Second Name' },
       },
     ],
   ])('builds %s as one part exactly as before', (_label, fields) => {
@@ -377,6 +477,27 @@ describe('buildChatGroupPartPayload', () => {
       )
     ).toEqual(['one', 'two', 'three']);
   });
+
+  it('sends every part as the name the text is sent as', () => {
+    const payloads = ['one', 'two', 'three'].map((word, partIndex) =>
+      buildChatGroupPartPayload({
+        ...shared,
+        mentionedAddresses: [],
+        mentionTargets: [],
+        message: { type: 'doc', content: [paragraph(text(word))] },
+        partIndex,
+        sentAs: { asName: 'Second Name' },
+        specialId: `id-${partIndex}`,
+      })
+    );
+
+    for (const { objectMessage, otherData } of payloads) {
+      expect(otherData.asName).toBe('Second Name');
+      expect(JSON.parse(JSON.stringify(objectMessage)).asName).toBe(
+        'Second Name'
+      );
+    }
+  });
 });
 
 describe('fitChatGroupPartsToWire', () => {
@@ -434,7 +555,12 @@ describe('fitChatGroupPartsToWire', () => {
     );
 
   const buildWire =
-    (source: ChatDocNode, html: string, plainPayload: boolean) =>
+    (
+      source: ChatDocNode,
+      html: string,
+      plainPayload: boolean,
+      sentAs?: { asName?: string }
+    ) =>
     async (parts: ChatDocNode[]) => {
       const messageParts = buildChatGroupMessageParts({
         doc: source,
@@ -458,6 +584,7 @@ describe('fitChatGroupPartsToWire', () => {
           plainPayload,
           publicData: plainPayload ? { isEdited: false } : {},
           repliedTo: replySignature,
+          sentAs,
           specialId: 'abcde',
         });
         built.push(
@@ -539,6 +666,35 @@ describe('fitChatGroupPartsToWire', () => {
       expect(utf8ByteLength(payload)).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
       // The payload still carries the part's text as TipTap JSON.
       expect(JSON.parse(payload).messageText.type).toBe('doc');
+    }
+    expect(
+      nonWhitespace(
+        (fitted.parts as ChatDocNode[]).map(chatDocumentText).join('')
+      )
+    ).toBe(nonWhitespace(chatDocumentText(source)));
+  });
+
+  it('keeps every plain legacy part sent as a chosen name within the CHAT limit, each with the name', async () => {
+    const source = longMentionDoc();
+    const html = chatDocumentToHtml(source, schema);
+    const measured = await measureChatGroupComposer({ doc: source, schema });
+    // Registered names take up to 40 characters.
+    const asName = 'A Name Forty Characters Long For Testing';
+    const build = buildWire(source, html, true, { asName });
+
+    const fitted = await fitChatGroupPartsToWire({
+      build,
+      parts: measured.parts as ChatDocNode[],
+      split: (budget) =>
+        measureChatGroupComposer({ doc: source, maxBytes: budget, schema }),
+      wireSize: (payload) => utf8ByteLength(payload),
+    });
+
+    expect(fitted.error).toBeUndefined();
+    expect((fitted.built as string[]).length).toBeGreaterThan(1);
+    for (const payload of fitted.built as string[]) {
+      expect(utf8ByteLength(payload)).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+      expect(JSON.parse(payload).asName).toBe(asName);
     }
     expect(
       nonWhitespace(

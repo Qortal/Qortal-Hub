@@ -592,7 +592,6 @@
     "member": "membre",
     "member_number": "nombre de membres",
     "member_other": "membres",
-    "messaging": "messagerie",
     "name": "nom du groupe",
     "no_groups_found": "aucun groupe trouvé",
     "open": "ouvert (public)",
@@ -778,8 +777,6 @@
   "join_requests": "demandes d’adhésion",
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Vous",
   "latest_mails": "derniers Q-Mails",
   "member_category": {
     "admins": "administrateurs",
@@ -789,6 +786,9 @@
     "members": "membres",
     "offline": "hors ligne",
     "park": "parc"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "erreur lors de la publication de la promotion. Veuillez réessayer",
       "group_secret_key": "impossible d’obtenir la clé secrète du groupe",
       "name_required": "veuillez fournir un nom",
+      "no_admin_names": "aucun administrateur de ce groupe n’a de nom enregistré, il n’a donc pas de fichier de clés",
       "notify_admins": "essayez de notifier un admin dans la liste ci-dessous :",
       "qortals_required": "vous avez besoin d’au moins {{ quantity }} QORT pour envoyer un message",
       "thread_id": "ID du fil introuvable",
@@ -914,6 +915,10 @@
     "open_failed": "Le système d'exploitation n'a pas pu ouvrir ce fichier.",
     "open_file": "Ouvrir le fichier",
     "quick_reactions": "Réactions rapides",
+    "reactors": {
+      "more": "et {{number}} de plus",
+      "you": "Vous"
+    },
     "replied_to_deleted": "A répondu à un message supprimé",
     "replying_to_you": "Vous répond",
     "try_again": "Réessayer",

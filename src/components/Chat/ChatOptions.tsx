@@ -35,6 +35,7 @@ import { generateHTML } from '@tiptap/react';
 import ErrorBoundary from '../../common/ErrorBoundary';
 import { useTranslation } from 'react-i18next';
 import { isHtmlString } from '../../utils/chat';
+import { useMessageSentAs } from './sentAsName';
 import TextStyle from '@tiptap/extension-text-style';
 
 const normalizeMessageHtmlContent = (raw: unknown): string => {
@@ -209,9 +210,17 @@ export const ChatOptions = ({
             const event = result?.event || result;
             if (!event?.eventId) return null;
             const loadedMessage = messagesBySignature.get(event.eventId);
+            let payload: { asName?: unknown } | null = null;
+            try {
+              payload = JSON.parse(String(event.encryptedPayload || ''));
+            } catch {
+              // Not JSON: no name it was sent as.
+            }
             const fallbackMessage = {
               signature: event.eventId,
               sender: event.authorAddress,
+              // Shown once Core confirms the sender owns it.
+              asName: payload?.asName,
               senderName:
                 event.senderName ||
                 event.authorPrimaryName ||
@@ -903,8 +912,10 @@ export const ChatOptions = ({
   );
 };
 
-const ShowMessage = ({ message, goToMessage, messages }) => {
+const ShowMessage = ({ message: rawMessage, goToMessage, messages }) => {
   const theme = useTheme();
+  // Sent as another of the sender's names: shown once Core confirms it.
+  const message = useMessageSentAs(rawMessage);
 
   return (
     <Box

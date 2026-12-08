@@ -592,7 +592,6 @@
     "member": "عضو",
     "member_number": "عدد الأعضاء",
     "member_other": "أعضاء",
-    "messaging": "المراسلة",
     "name": "اسم الجروب",
     "no_groups_found": "لم يتم العثور على مجموعات",
     "open": "مفتوح (عام)",
@@ -778,8 +777,6 @@
   "join_requests": "طلبات الانضمام",
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "أنت",
   "latest_mails": "آخر Q-Mails",
   "member_category": {
     "admins": "أدمنز",
@@ -789,6 +786,9 @@
     "members": "الأعضاء",
     "offline": "غير متصل",
     "park": "الحديقة"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "غلط في نشر الترويجة، حاول تاني",
       "group_secret_key": "مش قادر اجيب المفتاح السري للجروب",
       "name_required": "مطلوب اسم",
+      "no_admin_names": "مفيش أدمن في الجروب ده عنده اسم مسجل، فمفيش ملف مفاتيح للجروب",
       "notify_admins": "حاول توصل لأدمن من قائمة الأدمنز دي:",
       "qortals_required": "محتاج على الأقل {{ quantity }}  عشان ترسل رسالة عملة كورتال",
       "thread_id": "مش قادر ألاقي رقم الموضوع",
@@ -914,6 +915,10 @@
     "open_failed": "تعذّر على نظام التشغيل فتح هذا الملف.",
     "open_file": "فتح الملف",
     "quick_reactions": "تفاعلات سريعة",
+    "reactors": {
+      "more": "و{{number}} آخرون",
+      "you": "أنت"
+    },
     "replied_to_deleted": "ردّ على رسالة محذوفة",
     "replying_to_you": "يردّ عليك",
     "try_again": "حاول مرة أخرى",

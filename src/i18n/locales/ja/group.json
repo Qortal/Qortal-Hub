@@ -592,7 +592,6 @@
     "member": "メンバー",
     "member_number": "メンバー数",
     "member_other": "メンバー",
-    "messaging": "メッセージ",
     "name": "グループ名",
     "no_groups_found": "グループが見つかりません",
     "open": "公開（誰でも参加可）",
@@ -778,8 +777,6 @@
   "join_requests": "参加リクエスト",
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "あなた",
   "latest_mails": "最新のQメール",
   "member_category": {
     "admins": "管理者",
@@ -789,6 +786,9 @@
     "members": "メンバー",
     "offline": "オフライン",
     "park": "パーク"
+  },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
       "name_required": "名前を入力してください",
+      "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
       "notify_admins": "以下の管理者に通知してみてください：",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",
@@ -914,6 +915,10 @@
     "open_failed": "オペレーティングシステムがこのファイルを開けませんでした。",
     "open_file": "ファイルを開く",
     "quick_reactions": "クイックリアクション",
+    "reactors": {
+      "more": "ほか {{number}} 人",
+      "you": "あなた"
+    },
     "replied_to_deleted": "削除されたメッセージに返信しました",
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",

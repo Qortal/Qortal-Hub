@@ -592,7 +592,6 @@
     "member": "成员",
     "member_number": "成员数量",
     "member_other": "成员",
-    "messaging": "消息",
     "name": "群组名称",
     "no_groups_found": "未找到群组",
     "open": "开放（公共）",
@@ -778,8 +777,6 @@
   "join_requests": "加入请求",
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "你",
   "latest_mails": "最新 Q 邮件",
   "member_category": {
     "admins": "管理员",
@@ -789,6 +786,9 @@
     "members": "成员",
     "offline": "离线",
     "park": "公园"
+  },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
       "name_required": "请提供名称",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
       "notify_admins": "请尝试联系以下管理员：",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
@@ -914,6 +915,10 @@
     "open_failed": "操作系统无法打开此文件。",
     "open_file": "打开文件",
     "quick_reactions": "快捷回应",
+    "reactors": {
+      "more": "还有 {{number}} 人",
+      "you": "你"
+    },
     "replied_to_deleted": "回复了一条已删除的消息",
     "replying_to_you": "正在回复你",
     "try_again": "重试",

@@ -592,7 +592,6 @@
     "member": "membro",
     "member_number": "número de membros",
     "member_other": "membors",
-    "messaging": "mensagens",
     "name": "nome do grupo",
     "no_groups_found": "nenhum grupo encontrado",
     "open": "aberto (público)",
@@ -778,8 +777,6 @@
   "join_requests": "pedidos de entrada",
   "last_message": "última mensagem",
   "last_message_date": "última mensagem: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Você",
   "latest_mails": "últimos Q-Mails",
   "member_category": {
     "admins": "administradores",
@@ -789,6 +786,9 @@
     "members": "membros",
     "offline": "offline",
     "park": "parque"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "erro ao publicar a promoção. Por favor, tente novamente",
       "group_secret_key": "não é possível obter a chave secreta do grupo",
       "name_required": "por favor, forneça um nome",
+      "no_admin_names": "nenhum administrador deste grupo tem um nome registrado, então ele não tem arquivo de chaves",
       "notify_admins": "tente notificar um administrador da lista abaixo:",
       "qortals_required": "você precisa de pelo menos {{ quantity }} QORTs para enviar uma mensagem",
       "thread_id": "não foi possível localizar o ID do tópico",
@@ -914,6 +915,10 @@
     "open_failed": "O sistema operativo não conseguiu abrir este ficheiro.",
     "open_file": "Abrir ficheiro",
     "quick_reactions": "Reações rápidas",
+    "reactors": {
+      "more": "e mais {{number}}",
+      "you": "Você"
+    },
     "replied_to_deleted": "Respondeu a uma mensagem eliminada",
     "replying_to_you": "Está a responder-te",
     "try_again": "Tentar novamente",

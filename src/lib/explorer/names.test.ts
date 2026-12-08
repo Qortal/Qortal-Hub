@@ -11,6 +11,7 @@ import {
   positionOf,
   sortNames,
   unchangedSince,
+  type NameSort,
 } from './names';
 import type { TxRow } from './reads';
 
@@ -218,6 +219,12 @@ describe('the orders of the Names tab', () => {
     expect(isNameSort('az')).toBe(true);
     expect(isNameSort('size')).toBe(false);
     expect(isNameSort(undefined)).toBe(false);
+  });
+
+  it('keeps Core’s order for an order it has no case for', () => {
+    const sorted = sortNames(names, 'size' as NameSort, 'gamma', null);
+    expect(sorted).toEqual(names);
+    expect(sorted).not.toBe(names);
   });
 
   it('never changes the list it is given', () => {

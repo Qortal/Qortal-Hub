@@ -592,7 +592,6 @@
     "member": "membro",
     "member_number": "numero di membri",
     "member_other": "membri",
-    "messaging": "chat",
     "name": "nome del gruppo",
     "no_groups_found": "nessun gruppo trovato",
     "open": "aperto (pubblico)",
@@ -778,8 +777,6 @@
   "join_requests": "richieste di adesione",
   "last_message": "ultimo messaggio",
   "last_message_date": "ultimo messaggio: {{ date }}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Tu",
   "latest_mails": "ultimi Q-Mail",
   "member_category": {
     "admins": "amministratori",
@@ -789,6 +786,9 @@
     "members": "membri",
     "offline": "offline",
     "park": "parco"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "errore di pubblicazione della promozione. Per favore riprovare",
       "group_secret_key": "impossibile ottenere la chiave segreta del gruppo",
       "name_required": "si prega di fornire un nome",
+      "no_admin_names": "nessun amministratore di questo gruppo ha un nome registrato, quindi il gruppo non ha un file di chiavi",
       "notify_admins": "prova a notificare un amministratore dall'elenco degli amministratori seguente:",
       "qortals_required": "occorrono almeno {{ quantity }} QORT per inviare un messaggio",
       "thread_id": "impossibile individuare il thread ID",
@@ -914,6 +915,10 @@
     "open_failed": "Il sistema operativo non è riuscito ad aprire questo file.",
     "open_file": "Apri file",
     "quick_reactions": "Reazioni rapide",
+    "reactors": {
+      "more": "e altri {{number}}",
+      "you": "Tu"
+    },
     "replied_to_deleted": "Ha risposto a un messaggio eliminato",
     "replying_to_you": "Ti sta rispondendo",
     "try_again": "Riprova",

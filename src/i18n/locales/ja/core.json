@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "これはあなた自身のプロフィールです。"
   },
   "account_names": {
-    "apps_note": "Hub に名前を問い合わせる Q-App は、ここで選んだ名前を受け取ります。これらの名前が同じアカウントのものであることは誰でも確認できます。",
+    "apps_note": "新しい Q-Chat のメッセージと、Hub に名前を問い合わせる Q-App は、ここで選んだ名前を使います。これらの名前が同じアカウントのものであることは誰でも確認できます。",
     "apps_use_other_name": "開いている一部の Q-App は、まだ現在の名前を使っていません。",
     "list": "あなたの名前",
     "load_failed": "名前を読み込めませんでした。",
@@ -96,7 +96,6 @@
     "notify": "通知します",
     "open": "開ける",
     "open_as_qortal_link": "Qortal リンクとして開く",
-    "open_in_new": "新しいウィンドウで開く",
     "pin": "ピン留め",
     "pin_app": "アプリをピン留め",
     "pin_to_dashboard": "ダッシュボードにピン留め",
@@ -1052,7 +1051,6 @@
       "replied_to": "{{ person }} に返信",
       "replied_to_deleted_message": "削除されたメッセージに返信しました",
       "replied_to_you": "↩ あなたに返信しました",
-      "replying_to": "{{name}} に返信中",
       "revert_default": "デフォルトに戻します",
       "revert_qdn": "QDNに戻ります",
       "revoke_permission": "取り消す",

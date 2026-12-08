@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "Das ist dein eigenes Profil."
   },
   "account_names": {
-    "apps_note": "Q-Apps, die Hub nach Ihrem Namen fragen, erhalten den hier gewählten. Jeder kann sehen, dass diese Namen zu einem Konto gehören.",
+    "apps_note": "Ihre neuen Q-Chat-Nachrichten und Q-Apps, die Hub nach Ihrem Namen fragen, verwenden den hier gewählten. Jeder kann sehen, dass diese Namen zu einem Konto gehören.",
     "apps_use_other_name": "Einige geöffnete Q-Apps verwenden Ihren aktuellen Namen noch nicht.",
     "list": "Ihre Namen",
     "load_failed": "Ihre Namen konnten nicht geladen werden.",
@@ -96,7 +96,6 @@
     "notify": "benachrichtigen",
     "open": "öffnen",
     "open_as_qortal_link": "Als Qortal-Link öffnen",
-    "open_in_new": "in neuem fenster öffnen",
     "pin": "anheften",
     "pin_app": "App anheften",
     "pin_to_dashboard": "ans Dashboard anheften",
@@ -1052,7 +1051,6 @@
       "replied_to": "antwortete {{ person }}",
       "replied_to_deleted_message": "hat auf eine gelöschte Nachricht geantwortet",
       "replied_to_you": "↩ hat dir geantwortet",
-      "replying_to": "antwortet auf {{name}}",
       "revert_default": "zurück zu Standard zurückkehren",
       "revert_qdn": "zurück zu QDN zurückkehren",
       "revoke_permission": "Widerrufen",

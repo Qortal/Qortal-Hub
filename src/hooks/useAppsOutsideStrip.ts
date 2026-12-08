@@ -53,7 +53,13 @@ export const reloadAppOutsideStrip = (tabId: string): boolean => {
   return found;
 };
 
-/** For tests: forgets every app listed here and every listener. */
+/**
+ * For tests: forgets every app listed here and every listener, without
+ * calling the listeners. A component still mounted hears of no change, and
+ * reads the emptied list when it next renders; its own clean-ups, run when
+ * it unmounts, find nothing left to remove. The chosen names are kept apart,
+ * in chosenName.ts: resetChosenNameMemory empties its memory.
+ */
 export const resetAppsOutsideStrip = () => {
   appsOutsideStrip.clear();
   appTabIdsOutside = [];

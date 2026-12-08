@@ -124,9 +124,9 @@ export const muteExpiryTickAtom = atom(0);
 /**
  * Tracks unread welcome-post event IDs per group (groupId → Set<eventId>).
  * Populated in processReticulumBackgroundEvent when qchatSystem.type ===
- * 'group-welcome' is detected. Used by derived red-dot atoms to subtract
- * welcome-post unreads when notifyOnWelcomePosts is false. Cleared when
- * a group's summary drops to zero unread.
+ * 'group-welcome' is detected. The bell reads it to take welcome posts out
+ * of a group's mention count when notifyOnWelcomePosts is false. Cleared
+ * when a group's summary drops to zero unread.
  */
 export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
@@ -301,24 +301,11 @@ export const qWalletsWorkspaceFullScreenAtom = atomWithStorage<boolean>(
   false
 );
 
-/** Persisted: true = chat widget is closed (hidden). Reopen via right sidebar. */
-export const chatWidgetClosedAtom = atomWithStorage<boolean>(
-  'qortal_chat_widget_closed',
-  false
-);
-
 export const disableDevLogsAtom = atomWithStorage<boolean>(
   'qortal_disable_dev_logs',
   true,
   electronStorage as any
 );
-
-/** Persisted: global chat widget position and size. Saved only on drag/resize end. */
-export const globalChatWidgetBoundsAtom = atomWithStorage<{
-  x: number;
-  width: number;
-  height: number;
-} | null>('qortal_chat_widget_bounds', null, undefined, { getOnInit: true });
 
 /** Persisted: group chat Q-Manager popup size. */
 export const groupQManagerPopupSizeAtom = atomWithStorage<{
@@ -947,9 +934,7 @@ export const groupChatHasUnreadAtom = atom((get) => {
       const groupSettings = muteCache[String(group?.groupId)];
       const result = groupHasUnreadConsideringMute(
         groupSettings,
-        group?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        group?.reticulumChatSummary
       );
       return result;
     }
@@ -1034,9 +1019,7 @@ export const isUnreadChatAtomFamily = atomFamily((selectedGroupId: string) =>
       const groupSettings = muteCache[String(selectedGroupId)];
       return groupHasUnreadConsideringMute(
         groupSettings,
-        findGroup?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        findGroup?.reticulumChatSummary
       );
     }
     if (!findGroup?.data || !findGroup?.timestamp) return false;

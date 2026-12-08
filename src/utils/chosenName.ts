@@ -156,10 +156,15 @@ export const rememberAccountNames = (address: string, names: string[]) => {
   if (!address) return;
   const owned = new Set(names.filter(isName));
   knownOwnedNames.set(address, owned);
-  // Answers that gave the account a name it no longer has are out of date.
+  // Answers the list contradicts are out of date: one that gave the account a
+  // name it no longer has, or one that gave one of its names to someone else
+  // or to no one (a chat message read before the account got the name, say).
+  // The next use asks Core again.
   const ownedKeys = new Set([...owned].map(nameKey));
   nameOwners.forEach((answer, key) => {
-    if (answer.owner === address && !ownedKeys.has(key)) nameOwners.delete(key);
+    if ((answer.owner === address) !== ownedKeys.has(key)) {
+      nameOwners.delete(key);
+    }
   });
   const stored = readStored(address);
   if (stored.chosen && !owned.has(stored.chosen)) {
@@ -203,15 +208,30 @@ const noteNameOwner = (name: string, owner: string) => {
   nameOwners.set(nameKey(name), { at: Date.now(), owner });
 };
 
-const readNameOwner = (
+/**
+ * Core's answer on who owns `name` while it is still trusted
+ * (NAME_OWNER_TTL_MS); undefined when there is none.
+ */
+export const cachedNameOwner = (name: string): string | null | undefined => {
+  const cached = nameOwners.get(nameKey(name));
+  return cached && Date.now() - cached.at <= NAME_OWNER_TTL_MS
+    ? cached.owner
+    : undefined;
+};
+
+/**
+ * Who owns `name` (see NameOwnerOf), from the answer kept here while it is
+ * trusted, else from `nameOwnerOf`, asked once for reads that overlap. Every
+ * reader of name owners shares these answers, so a name that changes hands
+ * (rememberAccountNames) is asked about again everywhere.
+ */
+export const readNameOwner = (
   name: string,
   nameOwnerOf: NameOwnerOf
 ): Promise<string | null | undefined> => {
   const key = nameKey(name);
-  const cached = nameOwners.get(key);
-  if (cached && Date.now() - cached.at <= NAME_OWNER_TTL_MS) {
-    return Promise.resolve(cached.owner);
-  }
+  const cached = cachedNameOwner(name);
+  if (cached !== undefined) return Promise.resolve(cached);
   const pending = ownerReads.get(key);
   if (pending) return pending;
   const startedAt = Date.now();
@@ -401,7 +421,11 @@ export const nameForNamelessPublish = async (
   return confirmedChosenName(address, nameOwnerOf);
 };
 
-/** For tests: empties every store this module keeps in memory (at its top). */
+/**
+ * For tests: empties every store this module keeps in memory (at its top).
+ * The Q-Apps listed outside the tab strip are kept apart, in
+ * useAppsOutsideStrip: resetAppsOutsideStrip forgets those.
+ */
 export const resetChosenNameMemory = () => {
   unsavedChoices.clear();
   knownOwnedNames.clear();

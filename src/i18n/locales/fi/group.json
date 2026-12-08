@@ -592,7 +592,6 @@
     "member": "jäsen",
     "member_number": "jäsenten määrä",
     "member_other": "jäsenet",
-    "messaging": "viestintä",
     "name": "ryhmän nimi",
     "no_groups_found": "ryhmiä ei löytynyt",
     "open": "avoin (julkinen)",
@@ -778,8 +777,6 @@
   "join_requests": "liittymispyynnöt",
   "last_message": "viimeinen viesti",
   "last_message_date": "viimeinen viesti: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Sinä",
   "latest_mails": "uusimmat Q-Mailit",
   "member_category": {
     "admins": "ylläpitäjät",
@@ -789,6 +786,9 @@
     "members": "jäsenet",
     "offline": "ei verkossa",
     "park": "puisto"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -800,6 +800,7 @@
       "group_promotion": "virhe julkaistaessa mainosta. Yritä uudelleen",
       "group_secret_key": "ryhmän salaista avainta ei voitu hakea",
       "name_required": "kirjoita nimi",
+      "no_admin_names": "yhdelläkään tämän ryhmän ylläpitäjällä ei ole rekisteröityä nimeä, joten ryhmällä ei ole avaintiedostoa",
       "notify_admins": "kokeile ilmoittaa jollekin alla olevista ylläpitäjistä:",
       "qortals_required": "sinulla on oltava vähintään {{ quantity }} QORT viestin lähettämiseen",
       "thread_id": "ketjun tunnusta ei löytynyt",
@@ -914,6 +915,10 @@
     "open_failed": "Käyttöjärjestelmä ei voinut avata tätä tiedostoa.",
     "open_file": "Avaa tiedosto",
     "quick_reactions": "Pikareaktiot",
+    "reactors": {
+      "more": "ja vielä {{number}}",
+      "you": "Sinä"
+    },
     "replied_to_deleted": "Vastasi poistettuun viestiin",
     "replying_to_you": "Vastaa sinulle",
     "try_again": "Yritä uudelleen",

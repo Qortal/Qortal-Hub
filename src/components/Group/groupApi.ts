@@ -7,6 +7,13 @@ import {
   requestQueueAdminMemberNames,
   requestQueueMemberNames,
 } from './groupQueues';
+import {
+  adminSearchNames,
+  isNoAdminNames,
+  keepAdminKeyFiles,
+  noAdminNames,
+  type NoAdminNames,
+} from './adminKeyFiles';
 
 export async function getNameInfo(address: string): Promise<string> {
   const response = await fetch(`${getBaseApiReact()}/names/primary/` + address);
@@ -77,81 +84,49 @@ export async function getPrimaryNamesForAddresses(
   return primaryNamesByAddress;
 }
 
-export const getPublishesFromAdmins = async (
+/**
+ * This group's key files published by these admins, newest first, or
+ * `NoAdminNames` without searching when no admin name is given: QDN's search
+ * would then match a file of this name from any publisher.
+ */
+const searchGroupKeyFiles = async (
   admins: string[],
   groupId: string
-): Promise<Record<string, unknown> | false> => {
-  const queryString = admins
+): Promise<Record<string, unknown>[] | NoAdminNames> => {
+  const names = adminSearchNames(admins);
+  if (names.length === 0) return noAdminNames();
+  const identifier = `symmetric-qchat-group-${groupId}`;
+  const queryString = names
     .map((name) => `name=${encodeURIComponent(name)}`)
     .join('&');
-  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=symmetric-qchat-group-${groupId}&exactmatchnames=true&limit=0&reverse=true&${queryString}&prefix=true`;
+  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=${identifier}&exactmatchnames=true&limit=0&reverse=true&${queryString}`;
   const response = await fetch(url);
 
   if (!response.ok) {
     throw new Error('network error');
   }
   const adminData = await response.json();
-
-  const filterId = adminData.filter(
-    (data: { identifier?: string }) =>
-      data.identifier === `symmetric-qchat-group-${groupId}`
-  );
-
-  if (filterId?.length === 0) {
-    return false;
+  if (!Array.isArray(adminData)) {
+    throw new Error('network error');
   }
 
-  const sortedData = filterId.sort(
-    (
-      a: { updated?: string; created?: string },
-      b: { updated?: string; created?: string }
-    ) => {
-      const dateA = a.updated ? new Date(a.updated) : new Date(a.created);
-      const dateB = b.updated ? new Date(b.updated) : new Date(b.created);
-      return dateB.getTime() - dateA.getTime();
-    }
-  );
+  return keepAdminKeyFiles(adminData, names, identifier);
+};
 
-  return sortedData[0];
+export const getPublishesFromAdmins = async (
+  admins: string[],
+  groupId: string
+): Promise<Record<string, unknown> | false | NoAdminNames> => {
+  const publishes = await searchGroupKeyFiles(admins, groupId);
+  if (isNoAdminNames(publishes)) return publishes;
+  return publishes[0] ?? false;
 };
 
 export const getAllPublishesFromAdmins = async (
   admins: string[],
   groupId: string
-): Promise<Record<string, unknown>[]> => {
-  const queryString = admins
-    .map((name) => `name=${encodeURIComponent(name)}`)
-    .join('&');
-  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=symmetric-qchat-group-${groupId}&exactmatchnames=true&limit=0&reverse=true&${queryString}&prefix=true`;
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error('network error');
-  }
-  const adminData = await response.json();
-
-  const filterId = adminData.filter(
-    (data: { identifier?: string }) =>
-      data.identifier === `symmetric-qchat-group-${groupId}`
-  );
-
-  if (filterId?.length === 0) {
-    return [];
-  }
-
-  const sortedData = filterId.sort(
-    (
-      a: { updated?: string; created?: string },
-      b: { updated?: string; created?: string }
-    ) => {
-      const dateA = a.updated ? new Date(a.updated) : new Date(a.created);
-      const dateB = b.updated ? new Date(b.updated) : new Date(b.created);
-      return dateB.getTime() - dateA.getTime();
-    }
-  );
-
-  return sortedData;
-};
+): Promise<Record<string, unknown>[] | NoAdminNames> =>
+  searchGroupKeyFiles(admins, groupId);
 
 export const getGroupAdminsAddress = async (
   groupNumber: number

@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "See on sinu enda profiil."
   },
   "account_names": {
-    "apps_note": "Q-Apid, mis küsivad Hubilt sinu nime, saavad siin valitud nime. Igaüks näeb, et need nimed kuuluvad ühele kontole.",
+    "apps_note": "Sinu uued Q-Chati sõnumid ja Q-Apid, mis küsivad Hubilt sinu nime, kasutavad siin valitud nime. Igaüks näeb, et need nimed kuuluvad ühele kontole.",
     "apps_use_other_name": "Mõned avatud Q-Apid ei kasuta veel sinu praegust nime.",
     "list": "sinu nimed",
     "load_failed": "Sinu nimesid ei õnnestunud laadida.",
@@ -96,7 +96,6 @@
     "notify": "teavita",
     "open": "ava",
     "open_as_qortal_link": "Ava Qortal lingina",
-    "open_in_new": "ava uues aknas",
     "pin": "kinnita",
     "pin_app": "kinnita rakendus",
     "pin_to_dashboard": "kinnita juhtpaneelile",
@@ -1052,7 +1051,6 @@
       "replied_to": "vastas kasutajale {{ person }}",
       "replied_to_deleted_message": "vastas kustutatud sõnumile",
       "replied_to_you": "↩ vastas sulle",
-      "replying_to": "vastab kasutajale {{name}}",
       "revert_default": "taasta vaikeseaded",
       "revert_qdn": "taasta QDN-ist",
       "revoke_permission": "Tühista",

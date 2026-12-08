@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "هذا ملفك الشخصي."
   },
   "account_names": {
-    "apps_note": "تحصل تطبيقات Q-App التي تطلب اسمك من Hub على الاسم المختار هنا. يمكن لأي شخص أن يرى أن هذه الأسماء تعود إلى حساب واحد.",
+    "apps_note": "تستخدم رسائلك الجديدة في Q-Chat، وتطبيقات Q-App التي تطلب اسمك من Hub، الاسم المختار هنا. يمكن لأي شخص أن يرى أن هذه الأسماء تعود إلى حساب واحد.",
     "apps_use_other_name": "بعض تطبيقات Q-App المفتوحة لا تستخدم اسمك الحالي بعد.",
     "list": "أسماؤك",
     "load_failed": "تعذّر تحميل أسمائك.",
@@ -96,7 +96,6 @@
     "notify": "تنبيه",
     "open": "فتح",
     "open_as_qortal_link": "فتح كرابط Qortal",
-    "open_in_new": "فتح في نافذة جديدة",
     "pin": "تثبيت",
     "pin_app": "تثبيت التطبيق",
     "pin_to_dashboard": "تثبيت على لوحة التحكم",
@@ -1096,7 +1095,6 @@
       "replied_to": "رد على {{ person }}",
       "replied_to_deleted_message": "ردّ على رسالة محذوفة",
       "replied_to_you": "↩ ردّ عليك",
-      "replying_to": "ردًا على {{name}}",
       "revert_default": "الرجوع للإعدادات الافتراضية",
       "revert_qdn": "الرجوع إلى QDN",
       "revoke_permission": "إبطال",

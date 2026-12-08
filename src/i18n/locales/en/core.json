@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "This is your own profile."
   },
   "account_names": {
-    "apps_note": "Q-Apps that ask Hub for your name get the one chosen here. Anyone can see that these names belong to one account.",
+    "apps_note": "Your new Q-Chat messages, and Q-Apps that ask Hub for your name, use the one chosen here. Anyone can see that these names belong to one account.",
     "apps_use_other_name": "Some open Q-Apps don't use your current name yet.",
     "list": "your names",
     "load_failed": "Couldn't load your names.",
@@ -96,7 +96,6 @@
     "notify": "notify",
     "open": "open",
     "open_as_qortal_link": "Open as Qortal link",
-    "open_in_new": "open in new window",
     "pin": "pin",
     "pin_app": "pin app",
     "pin_to_dashboard": "pin to dashboard",
@@ -1052,7 +1051,6 @@
       "replied_to": "replied to {{ person }}",
       "replied_to_deleted_message": "replied to deleted message",
       "replied_to_you": "↩ replied to you",
-      "replying_to": "replying to {{name}}",
       "revert_default": "revert to default",
       "revert_qdn": "revert to QDN",
       "revoke_permission": "Revoke",

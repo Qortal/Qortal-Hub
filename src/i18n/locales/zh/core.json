@@ -13,7 +13,7 @@
     "tooltip_send_disabled": "这是您自己的资料。"
   },
   "account_names": {
-    "apps_note": "向 Hub 询问你名称的 Q-App 会得到这里选择的名称。任何人都能看出这些名称属于同一个账户。",
+    "apps_note": "你在 Q-Chat 的新消息，以及向 Hub 询问你名称的 Q-App，都会使用这里选择的名称。任何人都能看出这些名称属于同一个账户。",
     "apps_use_other_name": "一些已打开的 Q-App 尚未使用你当前的名称。",
     "list": "你的名称",
     "load_failed": "无法加载你的名称。",
@@ -96,7 +96,6 @@
     "notify": "通知",
     "open": "打开",
     "open_as_qortal_link": "作为 Qortal 链接打开",
-    "open_in_new": "在新窗口中打开",
     "pin": "固定",
     "pin_app": "固定应用",
     "pin_to_dashboard": "固定到仪表板",
@@ -1052,7 +1051,6 @@
       "replied_to": "回复了 {{ person }}",
       "replied_to_deleted_message": "回复了一条已删除的消息",
       "replied_to_you": "↩ 回复了你",
-      "replying_to": "正在回复 {{name}}",
       "revert_default": "还原为默认值",
       "revert_qdn": "还原为QDN",
       "revoke_permission": "撤销",

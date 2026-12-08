@@ -22,6 +22,7 @@ import { useMemo } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import {
+  FUNDED_PAGE,
   FUNDED_PAGES,
   firstReceivedRead,
   fundedPageRead,
@@ -123,8 +124,8 @@ export function FundedPage({
   const counted = (key: string, count: number, extra = {}) =>
     t(key, { count, shown: formatCount(count, language), ...extra, ...cap });
   /** A part of a sentence: not capitalized. */
-  const part = (key: string, count: number) =>
-    t(key, { count, shown: formatCount(count, language) });
+  const part = (key: string, count: number, extra = {}) =>
+    t(key, { count, shown: formatCount(count, language), ...extra });
 
   const reading = read.through < pageCount && !failedPage && !read.unsupported;
   const coverage =
@@ -135,7 +136,9 @@ export function FundedPage({
               ? t('explorer:funded.read_single')
               : part('explorer:funded.read_all', read.rows.length)
             : read.beyond
-              ? part('explorer:funded.read_ceiling', read.rows.length)
+              ? part('explorer:funded.read_ceiling', read.rows.length, {
+                  max: formatCount(FUNDED_PAGE * FUNDED_PAGES, language),
+                })
               : part('explorer:funded.read_first', read.rows.length),
           ...cap,
         })

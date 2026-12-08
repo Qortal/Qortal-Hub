@@ -111,6 +111,8 @@ import {
 import { executeEvent } from '../../utils/events';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
+import { useMessageSentAs } from './sentAsName';
+import { isAppRenderSegment } from '../Apps/appRenderUrl';
 
 const QCHAT_FILE_TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
 const RETICULUM_FILE_UNAVAILABLE_TIMEOUT_MS = 12_000;
@@ -306,6 +308,185 @@ const UserBadge = memo(({ userInfo }) => {
   );
 });
 
+type Reactor = ReactionsMap[string][number];
+
+/**
+ * A reactor's name: the name they reacted as once Core confirms they own it,
+ * like their messages, and otherwise their primary name.
+ */
+const useReactorName = (reaction: Reactor) => {
+  const reactor = useMessageSentAs(reaction);
+  return {
+    // Only a registered name has a picture; an address alone has none, and a
+    // name that isn't one path segment asks the node for none.
+    avatarName: isAppRenderSegment(reactor.senderName)
+      ? reactor.senderName
+      : '',
+    name: reactor.senderName || reactor.sender,
+    unsafe: Boolean(
+      reactor.senderName && hasInvisibleCharacters(reactor.senderName)
+    ),
+  };
+};
+
+/** Someone in a reaction's list. */
+const ReactorListItem = ({ reaction }: { reaction: Reactor }) => {
+  const theme = useTheme();
+  const { name, unsafe: hasUnsafeReactionName } = useReactorName(reaction);
+
+  return (
+    <ListItem
+      disablePadding
+      sx={{
+        borderRadius: '8px',
+        marginBottom: '2px',
+        '&:last-of-type': { marginBottom: 0 },
+        '&:hover': {
+          backgroundColor: theme.palette.action.hover,
+        },
+      }}
+    >
+      <ListItemText
+        primary={name}
+        primaryTypographyProps={{
+          sx: {
+            fontSize: '14px',
+            fontWeight: 500,
+            ...(hasUnsafeReactionName
+              ? {
+                  textDecorationLine: 'line-through',
+                  textDecorationThickness: '2px',
+                  textDecorationColor: theme.palette.error.main,
+                }
+              : {}),
+          },
+        }}
+        sx={{ py: '8px', px: '12px' }}
+      />
+    </ListItem>
+  );
+};
+
+/** Reactors a reaction chip's tooltip names; the rest are counted. */
+const REACTORS_NAMED_ON_HOVER = 10;
+
+/** Size of a reactor's picture in a reaction chip's tooltip, in px. */
+const REACTOR_AVATAR_ON_HOVER = 20;
+const REACTOR_AVATAR_GAP = 6;
+
+/**
+ * Someone in a reaction chip's tooltip: their picture, as the name they
+ * reacted as publishes it, and that name, or `label` in its place.
+ */
+const ReactorOnHover = ({
+  label,
+  reaction,
+}: {
+  label?: string;
+  reaction: Reactor;
+}) => {
+  const theme = useTheme();
+  const { avatarName, name, unsafe } = useReactorName(reaction);
+  return (
+    <Box
+      component="span"
+      sx={{
+        alignItems: 'center',
+        display: 'flex',
+        gap: `${REACTOR_AVATAR_GAP}px`,
+        py: '1px',
+      }}
+    >
+      <Avatar
+        alt=""
+        aria-hidden
+        src={
+          avatarName
+            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
+                avatarName
+              )}/qortal_avatar?async=true`
+            : undefined
+        }
+        // In the tooltip's own text colour, so the letter shown without a
+        // picture reads on whatever the tooltip is drawn on.
+        sx={{
+          backgroundColor: 'color-mix(in srgb, currentColor 20%, transparent)',
+          color: 'inherit',
+          flexShrink: 0,
+          fontSize: '11px',
+          fontWeight: 600,
+          height: `${REACTOR_AVATAR_ON_HOVER}px`,
+          width: `${REACTOR_AVATAR_ON_HOVER}px`,
+        }}
+      >
+        {avatarName ? avatarName.charAt(0) : undefined}
+      </Avatar>
+      <Box
+        component="span"
+        sx={{
+          minWidth: 0,
+          overflowWrap: 'anywhere',
+          ...(unsafe && !label
+            ? {
+                textDecorationLine: 'line-through',
+                textDecorationThickness: '2px',
+                textDecorationColor: theme.palette.error.main,
+              }
+            : {}),
+        }}
+      >
+        {label ?? name}
+      </Box>
+    </Box>
+  );
+};
+
+/**
+ * Who reacted, as a reaction chip shows them on hover and keyboard focus:
+ * the account itself first, as "You", then the others by name, and how many
+ * more there are past the first few.
+ */
+const ReactorsOnHover = ({
+  myAddress,
+  reactors,
+}: {
+  myAddress: string;
+  reactors: Reactor[];
+}) => {
+  const { t } = useTranslation(['group']);
+  const isOwn = (item: Reactor) =>
+    Boolean(myAddress) && item?.sender === myAddress;
+  const myself = reactors.find(isOwn);
+  const others = reactors.filter((item) => !isOwn(item));
+  const named = others.slice(0, REACTORS_NAMED_ON_HOVER - (myself ? 1 : 0));
+  const more = others.length - named.length;
+  return (
+    <Box component="span" sx={{ display: 'block' }}>
+      {myself && (
+        <ReactorOnHover
+          label={t('group:message_item.reactors.you')}
+          reaction={myself}
+        />
+      )}
+      {named.map((item, index) => (
+        <ReactorOnHover key={item?.sender || index} reaction={item} />
+      ))}
+      {more > 0 && (
+        <Box
+          component="span"
+          sx={{
+            display: 'block',
+            // In line with the names above, past their pictures.
+            pl: `${REACTOR_AVATAR_ON_HOVER + REACTOR_AVATAR_GAP}px`,
+          }}
+        >
+          {t('group:message_item.reactors.more', { number: more })}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 const getQchatFileTransfer = (message: any) => {
   if (message?.decryptedData?.type === 'qchat-dm-file-transfer') {
     return {
@@ -381,7 +562,7 @@ export const MessageItemComponent = ({
   isTemp,
   isUpdating,
   lastSignature,
-  message,
+  message: rawMessage,
   myAddress,
   onEdit,
   onDelete,
@@ -393,9 +574,9 @@ export const MessageItemComponent = ({
   secretKeyObject,
   onSeen,
   reactions,
-  reply,
+  reply: rawReply,
   replyIndex,
-  replyExpiredMeta,
+  replyExpiredMeta: rawReplyExpiredMeta,
   reticulumChatEnabled = false,
   reticulumDiscussionReplyCount = 0,
   onOpenReticulumDiscussion,
@@ -410,6 +591,10 @@ export const MessageItemComponent = ({
   reticulumMemberRolesReady = true,
   scrollToItem,
 }: MessageItemProps) => {
+  // Sent as another of the sender's names: shown once Core confirms it.
+  const message = useMessageSentAs(rawMessage);
+  const reply = useMessageSentAs(rawReply);
+  const replyExpiredMeta = useMessageSentAs(rawReplyExpiredMeta);
   const { getIndividualUserInfo } = useContext(QORTAL_APP_CONTEXT);
   const highlightOwnReticulumMessages = useAtomValue(
     reticulumHighlightOwnMessagesAtom
@@ -4014,57 +4199,77 @@ export const MessageItemComponent = ({
                     const isMine = !!reactions[reaction]?.find(
                       (item) => item?.sender === myAddress
                     );
+                    // Right-click opens the full list; the tooltip gives way.
+                    const isListOpen =
+                      Boolean(anchorEl) && selectedReaction === reaction;
                     return (
-                      <ButtonBase
+                      <Tooltip
                         key={reaction}
-                        sx={{
-                          background: isMine
-                            ? `${theme.palette.primary.main}22`
-                            : theme.palette.background.surface,
-                          border: '1px solid',
-                          borderColor: isMine
-                            ? theme.palette.primary.main
-                            : theme.palette.divider,
-                          borderRadius: '14px',
-                          height: '28px',
-                          minWidth: '44px',
-                          padding: '0 10px',
-                          transition:
-                            'background-color 0.1s ease, border-color 0.1s ease',
-                          '&:hover': {
-                            backgroundColor: theme.palette.action.hover,
-                          },
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleReaction(reaction, message, !isMine);
-                        }}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setAnchorEl(event.currentTarget);
-                          setSelectedReaction(reaction);
-                        }}
+                        describeChild
+                        // On touch, a long press opens the list, as before.
+                        disableTouchListener
+                        placement="top"
+                        title={
+                          isListOpen ? (
+                            ''
+                          ) : (
+                            <ReactorsOnHover
+                              myAddress={myAddress}
+                              reactors={reactions[reaction] || []}
+                            />
+                          )
+                        }
                       >
-                        <span style={{ fontSize: '14px', lineHeight: 1 }}>
-                          {reaction}
-                        </span>
-                        {numberOfReactions > 1 && (
-                          <Typography
-                            sx={{
-                              color: isMine
-                                ? theme.palette.primary.main
-                                : theme.palette.text.secondary,
-                              fontFamily: 'Inter',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              marginLeft: '4px',
-                            }}
-                          >
-                            {numberOfReactions}
-                          </Typography>
-                        )}
-                      </ButtonBase>
+                        <ButtonBase
+                          sx={{
+                            background: isMine
+                              ? `${theme.palette.primary.main}22`
+                              : theme.palette.background.surface,
+                            border: '1px solid',
+                            borderColor: isMine
+                              ? theme.palette.primary.main
+                              : theme.palette.divider,
+                            borderRadius: '14px',
+                            height: '28px',
+                            minWidth: '44px',
+                            padding: '0 10px',
+                            transition:
+                              'background-color 0.1s ease, border-color 0.1s ease',
+                            '&:hover': {
+                              backgroundColor: theme.palette.action.hover,
+                            },
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleReaction(reaction, message, !isMine);
+                          }}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setAnchorEl(event.currentTarget);
+                            setSelectedReaction(reaction);
+                          }}
+                        >
+                          <span style={{ fontSize: '14px', lineHeight: 1 }}>
+                            {reaction}
+                          </span>
+                          {numberOfReactions > 1 && (
+                            <Typography
+                              sx={{
+                                color: isMine
+                                  ? theme.palette.primary.main
+                                  : theme.palette.text.secondary,
+                                fontFamily: 'Inter',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                marginLeft: '4px',
+                              }}
+                            >
+                              {numberOfReactions}
+                            </Typography>
+                          )}
+                        </ButtonBase>
+                      </Tooltip>
                     );
                   })}
                 </Box>
@@ -4094,7 +4299,9 @@ export const MessageItemComponent = ({
                 </Tooltip>
               )}
 
-            {/* Reaction popover — zIndex 1400 so it appears above GlobalChatWidget (1300) */}
+            {/* Reaction popover — zIndex 1400 is above the support panels at
+                1300 (SupportChat, AgentSupportDashboard), as it was above the
+                floating chat widget, now removed. */}
             {selectedReaction && (
               <Popper
                 open={Boolean(anchorEl)}
@@ -4196,48 +4403,12 @@ export const MessageItemComponent = ({
                         overflow: 'auto',
                       }}
                     >
-                      {reactions[selectedReaction]?.map((reactionItem) => {
-                        const hasUnsafeReactionName = Boolean(
-                          reactionItem.senderName &&
-                          hasInvisibleCharacters(reactionItem.senderName)
-                        );
-
-                        return (
-                          <ListItem
-                            key={reactionItem.sender}
-                            disablePadding
-                            sx={{
-                              borderRadius: '8px',
-                              marginBottom: '2px',
-                              '&:last-of-type': { marginBottom: 0 },
-                              '&:hover': {
-                                backgroundColor: theme.palette.action.hover,
-                              },
-                            }}
-                          >
-                            <ListItemText
-                              primary={
-                                reactionItem.senderName || reactionItem.sender
-                              }
-                              primaryTypographyProps={{
-                                sx: {
-                                  fontSize: '14px',
-                                  fontWeight: 500,
-                                  ...(hasUnsafeReactionName
-                                    ? {
-                                        textDecorationLine: 'line-through',
-                                        textDecorationThickness: '2px',
-                                        textDecorationColor:
-                                          theme.palette.error.main,
-                                      }
-                                    : {}),
-                                },
-                              }}
-                              sx={{ py: '8px', px: '12px' }}
-                            />
-                          </ListItem>
-                        );
-                      })}
+                      {reactions[selectedReaction]?.map((reactionItem) => (
+                        <ReactorListItem
+                          key={reactionItem.sender}
+                          reaction={reactionItem}
+                        />
+                      ))}
                     </List>
                   </Box>
                 </ClickAwayListener>
