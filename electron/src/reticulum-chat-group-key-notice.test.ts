@@ -966,9 +966,11 @@ describe('Reticulum chat key notice', () => {
         },
       ],
     });
+    // Straight only, as every admin-key notice: the one Hub found is this
+    // account's other Hub.
     await expect(
       sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
-    ).resolves.toMatchObject({ ok: true, routed: true });
+    ).resolves.toEqual({ ok: true, routed: false, direct: 1 });
     await vi.waitFor(() =>
       expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
         OWN_OTHER_HASH,
