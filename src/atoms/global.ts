@@ -17,6 +17,7 @@ import type { QuitterDashboardFeedCache } from '../components/Widgets/quitter/qu
 import type { P2pHealthLevel } from '../lib/p2pHealth';
 import {
   isScopeMuted,
+  getGroupBadgeCountConsideringMute,
   groupHasUnreadConsideringMute,
 } from '../utils/qChatNotificationSettings';
 
@@ -989,6 +990,39 @@ export const hasUnreadGroupsAtom = atom((get) => {
   if (get(reticulumChatEnabledAtom)) return get(groupChatHasUnreadAtom);
   return get(groupChatHasUnreadAtom) || get(groupsAnnHasUnreadAtom);
 });
+
+/**
+ * Derived: a group holds something meant for the user, an unread mention of
+ * them or reply to them in a channel that isn't muted: what the number on the
+ * group's icon in Q-Chat's rail counts. Plain unread messages don't.
+ */
+export const groupChatHasMentionOrReplyAtom = atom((get) => {
+  get(muteExpiryTickAtom);
+  const groups = get(memberGroupsWithReticulumChatAtom);
+  if (!groups?.length || !get(userInfoAtom)?.address) return false;
+  const muteCache = get(notificationSettingsCacheAtom);
+  return groups.some((group: any) => {
+    if (group?.groupId === '0') return false;
+    return (
+      getGroupBadgeCountConsideringMute(
+        muteCache[String(group?.groupId)],
+        group?.reticulumChatSummary
+      ) > 0
+    );
+  });
+});
+
+/**
+ * The groups' part of the Q-Chat dot outside Q-Chat (the side panel). With
+ * Reticulum chat only mentions of the user and replies to them count; other
+ * unread messages wait in Q-Chat, where the group icons show them as dots.
+ * Legacy group chat can't tell those apart, so any unread message counts.
+ */
+export const groupChatWantsAttentionAtom = atom((get) =>
+  get(reticulumChatEnabledAtom)
+    ? get(groupChatHasMentionOrReplyAtom)
+    : get(hasUnreadGroupsAtom)
+);
 
 /** Derived: is the selected group's chat unread? Key: selectedGroupId (string) or empty. */
 export const isUnreadChatAtomFamily = atomFamily((selectedGroupId: string) =>

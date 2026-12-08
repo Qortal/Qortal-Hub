@@ -20,6 +20,7 @@ import { getBaseApiReact } from '../../App';
 import {
   groupsPropertiesAtom,
   groupsOwnerNamesAtom,
+  muteExpiryTickAtom,
   notificationSettingsCacheAtom,
   globalNotificationFormAtom,
 } from '../../atoms/global';
@@ -29,7 +30,10 @@ import {
   subscribeToReticulumGroupOrder,
 } from './reticulumGroupRail';
 import { QChatWhatsNewDialog } from './QChatWhatsNewDialog';
-import { getGroupUnreadCountConsideringMute } from '../../utils/qChatNotificationSettings';
+import {
+  getGroupMentionCountConsideringMute,
+  getGroupUnreadCountConsideringMute,
+} from '../../utils/qChatNotificationSettings';
 
 const RETICULUM_NOTIFICATION_RED = '#f23f42';
 const RETICULUM_UNREAD_BLUE = '#168bff';
@@ -246,6 +250,9 @@ export function ReturningUserActivityDashboard({
   >;
   const muteCache = useAtomValue(notificationSettingsCacheAtom);
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
+  // A timed mute runs out by the clock: the counts below are worked out again
+  // at each tick, as the rail's are.
+  const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
   const [manualGroupOrder, setManualGroupOrder] = useState(
     readReticulumGroupOrder
   );
@@ -286,7 +293,11 @@ export function ReturningUserActivityDashboard({
             globalNotifForm
           )
         );
-        const mentionCount = Math.max(0, Number(summary?.mentionCount) || 0);
+        // Muted channels' mentions are left out, as the rail's @ leaves them.
+        const mentionCount = getGroupMentionCountConsideringMute(
+          groupSettings,
+          summary
+        );
         if (newMessageCount === 0 && mentionCount === 0) return null;
         const name =
           group?.groupName ||
@@ -305,7 +316,15 @@ export function ReturningUserActivityDashboard({
         };
       })
       .filter((group): group is NormalizedActivityGroup => Boolean(group));
-  }, [avatarNames, groups, manualGroupOrder, t]);
+  }, [
+    avatarNames,
+    globalNotifForm,
+    groups,
+    manualGroupOrder,
+    muteCache,
+    muteExpiryTick,
+    t,
+  ]);
 
   const hasMore = activityGroups.length > initialVisibleCount;
   const visibleGroups = expanded

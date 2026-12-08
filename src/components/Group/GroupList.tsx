@@ -92,9 +92,10 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
   groupHasUnreadConsideringMute,
+  getGroupBadgeCountConsideringMute,
   getGroupUnreadCountConsideringMute,
   getWelcomeUnreadCount,
-  shouldShowMentionBadge,
+  groupHasMentionConsideringMute,
   DEFAULT_NOTIFICATION_SETTINGS,
   applyNotificationSettingsToAllGroups,
   setGlobalNotificationSettings,
@@ -2151,10 +2152,6 @@ const GroupItem = memo(
       welcomeUnreadMap,
       String(group?.groupId)
     );
-    const notifyOnWelcomePosts =
-      groupMuteSettings?.notifyOnWelcomePosts ??
-      globalNotifForm.notifyOnWelcomePosts ??
-      true;
     const reticulumFilteredUnreadCount = Math.max(
       0,
       getGroupUnreadCountConsideringMute(
@@ -2164,32 +2161,20 @@ const GroupItem = memo(
         globalNotifForm
       )
     );
-    const reticulumReplyCount = Math.max(
-      0,
-      Number(group?.reticulumChatSummary?.replyCount || 0)
+    // The number in the badge: mentions of you and replies to you only. Other
+    // unread messages show the badge as a dot, without a number. Mute-aware, so
+    // a muted channel never adds to it.
+    const reticulumBadgeCount = getGroupBadgeCountConsideringMute(
+      groupMuteSettings,
+      group?.reticulumChatSummary
     );
-    // What the badge shows. It used the raw `replyCount`, so a muted group still
-    // displayed a number while its dot was correctly suppressed: the two halves
-    // disagreed. Use the mute-aware count, and keep the reply count only as a
-    // floor so a channel with replies but no filtered total still shows a figure.
-    const reticulumBadgeCount =
-      reticulumFilteredUnreadCount > 0
-        ? Math.max(reticulumFilteredUnreadCount, reticulumReplyCount)
-        : 0;
     const hasReticulumUnread = reticulumFilteredUnreadCount > 0;
-    // Welcome posts nobody has read must not mask a real @mention. Subtracting
-    // the welcome count by hand is wrong at the boundary: one stale welcome id
-    // from another device makes `1 - 1 > 0` false and the mention badge
-    // disappears. The decision lives in `shouldShowMentionBadge` so it can be
-    // tested without mounting the row; it applies the same clamp the rest of the
-    // codebase uses.
-    const hasReticulumMention = shouldShowMentionBadge({
-      hasUnreadMention: group?.reticulumChatSummary?.hasUnreadMention,
-      mentionCount: group?.reticulumChatSummary?.mentionCount,
-      notifyOnWelcomePosts,
-      welcomeUnreadCount,
-      unreadCount: group?.reticulumChatSummary?.unreadCount,
-    });
+    // The @ marker: an unread mention of you in the channels the number
+    // counts, so the two agree (a muted channel's mention shows neither).
+    const hasReticulumMention = groupHasMentionConsideringMute(
+      groupMuteSettings,
+      group?.reticulumChatSummary
+    );
     // `isGroupMuted` used to be computed here and never read. It also called
     // isScopeMuted + groupHasUnreadConsideringMute on every row, on every
     // render, for a value nothing consumed — which defeated `memo` on this item.
