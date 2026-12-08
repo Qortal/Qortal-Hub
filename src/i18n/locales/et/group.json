@@ -788,6 +788,9 @@
     "offline": "võrgust väljas",
     "park": "park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "message": {
     "error": {
       "access_name": "ei saa saata sõnumit ilma juurdepääsuta sinu nimele",
@@ -912,6 +915,10 @@
     "open_failed": "Operatsioonisüsteem ei suutnud seda faili avada.",
     "open_file": "Ava fail",
     "quick_reactions": "Kiirreaktsioonid",
+    "reactors": {
+      "more": "ja veel {{number}}",
+      "you": "Sina"
+    },
     "replied_to_deleted": "Vastas kustutatud sõnumile",
     "replying_to_you": "Vastab sulle",
     "try_again": "Proovi uuesti",

@@ -788,6 +788,9 @@
     "offline": "オフライン",
     "park": "パーク"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
   "message": {
     "error": {
       "access_name": "名前にアクセスできないため、メッセージを送信できません",
@@ -912,6 +915,10 @@
     "open_failed": "オペレーティングシステムがこのファイルを開けませんでした。",
     "open_file": "ファイルを開く",
     "quick_reactions": "クイックリアクション",
+    "reactors": {
+      "more": "ほか {{number}} 人",
+      "you": "あなた"
+    },
     "replied_to_deleted": "削除されたメッセージに返信しました",
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",
