@@ -7,7 +7,6 @@ import {
   notificationSettingsCacheAtom,
   reticulumChatEnabledAtom,
   reticulumChatSummariesAtom,
-  unreadWelcomeEventIdsAtom,
 } from '../../atoms/global';
 import { GroupList } from './GroupList';
 
@@ -39,14 +38,12 @@ const renderRail = ({
   groups,
   summaries,
   mutes = {},
-  welcome = {},
   directChatHasUnread = false,
   directChatUnreadCount = 0,
 }: {
   groups: Array<{ groupId: number; groupName: string }>;
   summaries: Record<string, any>;
   mutes?: Record<string, any>;
-  welcome?: Record<string, Set<string>>;
   directChatHasUnread?: boolean;
   directChatUnreadCount?: number;
 }) => {
@@ -55,7 +52,6 @@ const renderRail = ({
   store.set(reticulumChatEnabledAtom, true);
   store.set(reticulumChatSummariesAtom, summaries as any);
   store.set(notificationSettingsCacheAtom, mutes as any);
-  store.set(unreadWelcomeEventIdsAtom, welcome);
   return render(
     <ThemeProvider theme={createTheme()}>
       <Provider store={store}>
@@ -206,16 +202,15 @@ describe('GroupList rail badge numbers', () => {
     expect(railBadgeOf(container, 'E')?.textContent).toBe('1');
   });
 
-  it("numbers your mention while other members' welcome posts are unread", () => {
-    // Welcome posts are set not to notify, two members joined and someone
-    // mentioned you. A welcome post mentions only the member who joined.
+  it('numbers your mention with welcome posts set not to notify', () => {
+    // Two members joined and someone mentioned you. A welcome post mentions
+    // only the member who joined, so the setting takes nothing off.
     const { container } = renderRail({
       groups: [{ groupId: 202, groupName: 'Foxtrot' }],
       summaries: {
         '202': groupSummary(202, [channelSummary('general', 3, 1, 0)]),
       },
       mutes: { '202': { channels: {}, notifyOnWelcomePosts: false } },
-      welcome: { '202': new Set(['welcome-one', 'welcome-two']) },
     });
     expect(railBadgeOf(container, 'F')?.textContent).toBe('1');
     expect(railMentionMarkerOf(container, 'F')).not.toBeNull();

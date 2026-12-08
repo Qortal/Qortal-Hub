@@ -45,19 +45,36 @@ export const REQUIRED_BRIDGE_SURFACE = [
 ];
 
 /**
+ * By default every Hub is every other Hub's overlay neighbour. A scenario
+ * that needs a path through relays declares links with `link(a, b)`: from
+ * then on a fanout reaches only a Hub's linked neighbours. A send to one
+ * destination still reaches any Hub, as Reticulum routes it whatever the
+ * overlay looks like (that is how account leases reach a Hub behind an older
+ * relay).
+ *
+ * `register(identity, { dropsKinds })` makes a Hub that drops wire kinds it
+ * doesn't know before its manager sees them, as Hubs on 3.0.x do with kinds
+ * added later: they neither handle nor forward them.
+ *
  * @returns {{
- *   register(identity: object): object,
+ *   register(identity: object, options?: { dropsKinds?: string[] }): object,
+ *   link(a: object, b: object): void,
  *   bridgeFor(identity: object): object,
  *   route(peerHash: string, wire: unknown): void,
  *   deliverTo(identity: object, wire: unknown): void,
  *   resources: Map<string, object>,
- *   stats: { sent: number, delivered: number, unknownPeer: number },
+ *   stats: { sent: number, delivered: number, unknownPeer: number, dropped: number },
+ *   received: Array<{ to: string, from: string, kind: string, dropped: boolean }>,
  * }}
  */
 export function createRouter() {
-  /** @type {Map<string, { identity: object, bus: EventEmitter }>} */
+  /** @type {Map<string, { identity: object, bus: EventEmitter, dropsKinds: Set<string> }>} */
   const peers = new Map();
   const resources = new Map();
+  /** Overlay links, presence hash -> linked presence hashes; none = all. */
+  const links = new Map();
+  /** Every wire handed to a Hub, in order (kind only). */
+  const received = [];
   const stats = {
     sent: 0,
     delivered: 0,
@@ -65,7 +82,14 @@ export function createRouter() {
     resourceOffers: 0,
     resourceReceived: 0,
     historyPageRequests: 0,
+    dropped: 0,
   };
+
+  /** Whether `a` reaches `b` by fanout (overlay neighbours). */
+  function isNeighbour(a, b) {
+    if (links.size === 0) return true;
+    return links.get(a)?.has(b) === true;
+  }
 
   /**
    * Deliver a wire to `target`, attributed to `sender`.
@@ -78,6 +102,18 @@ export function createRouter() {
   function emitTo(target, wire, sender = target) {
     const entry = peers.get(target.presence);
     if (!entry) return;
+    const kind = String(wire?.k ?? '');
+    const dropped = entry.dropsKinds.has(kind);
+    received.push({
+      to: target.presence,
+      from: sender.presence,
+      kind,
+      dropped,
+    });
+    if (dropped) {
+      stats.dropped += 1;
+      return;
+    }
     setImmediate(() => {
       entry.bus.emit(
         'reticulum-chat-message',
@@ -149,6 +185,7 @@ export function createRouter() {
       let delivered = 0;
       for (const [hash, target] of peers) {
         if (hash === identity.presence || excluded.has(hash)) continue;
+        if (!isNeighbour(identity.presence, hash)) continue;
         for (const wire of wires ?? []) {
           stats.delivered += 1;
           emitTo(target.identity, wire, identity);
@@ -351,12 +388,29 @@ export function createRouter() {
   return {
     resources,
     stats,
+    received,
 
-    register(identity) {
+    register(identity, options = {}) {
       const bus = makeBridge(identity);
       bridges.set(identity.presence, bus);
-      peers.set(identity.presence, { identity, bus });
+      peers.set(identity.presence, {
+        identity,
+        bus,
+        dropsKinds: new Set(options.dropsKinds ?? []),
+      });
       return bus;
+    },
+
+    /** Make `a` and `b` overlay neighbours (see createRouter). */
+    link(a, b) {
+      for (const [from, to] of [
+        [a.presence, b.presence],
+        [b.presence, a.presence],
+      ]) {
+        const set = links.get(from) ?? new Set();
+        set.add(to);
+        links.set(from, set);
+      }
     },
 
     /**

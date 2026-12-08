@@ -118,6 +118,7 @@
       "recipient_invisible_characters": "el nombre del destinatario contiene caracteres invisibles",
       "recipient_lookup_failed": "Hub no pudo consultar el nombre {{ name }} en el nodo, así que este pago no se firmó.",
       "recipient_no_public_key": "esta cuenta aún no tiene clave pública en la cadena, así que no se le puede enviar un mensaje cifrado",
+      "reencrypt_cooldown": "se acaba de añadir una clave para este grupo. Espera {{seconds}} segundos antes de añadir otra.",
       "registered_name": "se necesita un nombre registrado para publicar",
       "resources_publish": "algunos recursos no se pudieron publicar",
       "retrieve_file": "no se pudo recuperar el archivo",

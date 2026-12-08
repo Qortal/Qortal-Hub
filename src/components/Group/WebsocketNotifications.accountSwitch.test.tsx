@@ -149,7 +149,6 @@ vi.mock('../../atoms/global', async () => {
     notificationSeenInAppKeysAtom: atomWithReset([]),
     paymentNotificationsAtom: atomWithReset([]),
     reticulumChatEnabledAtom: atomWithReset(true),
-    unreadWelcomeEventIdsAtom: atomWithReset({}),
   };
 });
 

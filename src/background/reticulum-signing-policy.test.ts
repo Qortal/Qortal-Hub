@@ -926,4 +926,63 @@ describe('Reticulum wallet signing policy', () => {
       })
     ).toThrow('WebRTC signal signing envelope is invalid');
   });
+
+  it('allows only the exact group key notice fields and values', () => {
+    const notice = {
+      type: 'RCHAT_GROUP_KEY_NOTICE_V1',
+      groupId: 1225,
+      scope: 'g',
+      keyNumber: 4,
+      fingerprint: '0123456789abcdef',
+      memberCount: 12,
+      kind: 'n',
+      timestamp: Date.now(),
+    };
+    expectAllowed(assertAllowedReticulumSigningPayload, notice);
+    expectAllowed(assertAllowedReticulumSigningPayload, {
+      ...notice,
+      scope: 'a',
+      kind: 'f',
+      memberCount: 0,
+      keyNumber: 999_999_999,
+    });
+    for (const key of Object.keys(notice)) {
+      const missing: Record<string, unknown> = { ...notice };
+      delete missing[key];
+      expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+    }
+    for (const key of [
+      'authorAddress',
+      'authorPublicKey',
+      'signature',
+      'publisher',
+      'nonce',
+    ]) {
+      expect(() =>
+        assertAllowedReticulumSigningPayload({ ...notice, [key]: 'injected' })
+      ).toThrow();
+    }
+    for (const invalid of [
+      { ...notice, groupId: 0 },
+      { ...notice, groupId: 1.5 },
+      { ...notice, groupId: '1225' },
+      { ...notice, scope: 'd' },
+      { ...notice, keyNumber: 0 },
+      { ...notice, keyNumber: 1_000_000_000 },
+      { ...notice, keyNumber: '4' },
+      { ...notice, keyNumber: 4.5 },
+      { ...notice, fingerprint: '0123456789ABCDEF' },
+      { ...notice, fingerprint: '0123456789abcde' },
+      { ...notice, memberCount: -1 },
+      { ...notice, memberCount: 10_000_001 },
+      { ...notice, memberCount: 1.5 },
+      { ...notice, kind: 'r' },
+      { ...notice, timestamp: Date.now() - 5 * 60_000 },
+      { ...notice, timestamp: Date.now() + 5 * 60_000 },
+      { ...notice, timestamp: String(Date.now()) },
+    ]) {
+      expect(() => assertAllowedReticulumSigningPayload(invalid)).toThrow();
+    }
+    expect(() => assertAllowedPresenceSigningPayload(notice)).toThrow();
+  });
 });

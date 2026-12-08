@@ -15,6 +15,8 @@ import {
   type GroupCallJoinIpcArguments,
 } from './group-call-ipc-contract';
 import { isMainWindowUrl } from './main-window-policy';
+import { VIDEO_TOOL_CHANNELS, VIDEO_TOOL_PAGE_ARG } from './video-tool-types';
+import type { VideoJobEvent, VideoToolBridge } from './video-tool-types';
 import { openExternalHttp } from './desktop-shell';
 import { subscribeTabShortcuts, type TabShortcutAction } from './tab-shortcuts';
 import {
@@ -416,6 +418,16 @@ function addChatScopedSubscriber<T>(
     }
   };
 }
+
+type ReticulumDirectE2eStateResult =
+  | {
+      success: true;
+      conversationId: string;
+      encrypted: boolean;
+      streams: Array<{ streamId: string; lastSeenAt: number; ready: boolean }>;
+      peerPublicKey: string | null;
+    }
+  | { success: false; error?: string };
 
 type ReticulumChatReadinessPayload = {
   state: 'idle' | 'starting' | 'ready' | 'failed';
@@ -1121,6 +1133,86 @@ try {
       ipcRenderer.invoke('file:deleteFile', filePath),
   });
 
+  // Home's Video publisher. Files cross as paths to main only: the page gets
+  // ids back, and no path but the one the user picked in saveOutput's Save
+  // dialog, which the card shows.
+  const videoTool: VideoToolBridge = {
+    status: () => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.status),
+    addFiles: (files: File[], relativePaths?: (string | undefined)[]) => {
+      const picked = Array.from(files ?? []).flatMap((file, index) => {
+        let filePath = '';
+        try {
+          filePath = webUtils.getPathForFile(file);
+        } catch {
+          // Not a file from the disk (made in the page): skipped.
+        }
+        return filePath
+          ? [
+              {
+                path: filePath,
+                name: file.name,
+                size: file.size,
+                relativePath:
+                  relativePaths?.[index] ||
+                  file.webkitRelativePath ||
+                  undefined,
+              },
+            ]
+          : [];
+      });
+      return ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.addFiles, picked);
+    },
+    forgetSource: (sourceId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.forgetSource, sourceId),
+    probe: (sourceId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.probe, sourceId),
+    frames: (target, options) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.frames, target, options),
+    readSubtitleFile: (sourceId, encoding) =>
+      ipcRenderer.invoke(
+        VIDEO_TOOL_CHANNELS.readSubtitleFile,
+        sourceId,
+        encoding
+      ),
+    startJob: (spec) => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.startJob, spec),
+    cancelJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.cancelJob, jobId),
+    pauseJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.pauseJob, jobId),
+    resumeJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.resumeJob, jobId),
+    remakeSubtitles: (jobId, subtitles) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.remakeSubtitles, jobId, subtitles),
+    listJobs: () => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.listJobs),
+    releaseJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.releaseJob, jobId),
+    readText: (jobId, file) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.readText, jobId, file),
+    uploadChunk: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.uploadChunk, request),
+    buildOnNode: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.buildOnNode, request),
+    saveOutput: (jobId, suggestedName) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.saveOutput, jobId, suggestedName),
+    openSaved: (savedId, how) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.openSaved, savedId, how),
+    pickFiles: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.pickFiles, request),
+    estimate: (spec, crfs) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.estimate, spec, crfs),
+    onJobEvent: (listener) => {
+      const handler = (_event: unknown, payload: VideoJobEvent) =>
+        listener(payload);
+      ipcRenderer.on(VIDEO_TOOL_CHANNELS.jobEvent, handler);
+      return () => {
+        ipcRenderer.removeListener(VIDEO_TOOL_CHANNELS.jobEvent, handler);
+      };
+    },
+  };
+  // Only when main found ffmpeg: a Hub built without it shows no window.
+  if (process.argv.includes(VIDEO_TOOL_PAGE_ARG)) {
+    contextBridge.exposeInMainWorld('videoTool', videoTool);
+  }
   // Saved publish profiles (userData/publish-profiles.json), this PC only.
   contextBridge.exposeInMainWorld('publishProfiles', {
     get: (key: unknown) => ipcRenderer.invoke('publishProfiles:get', key),
@@ -1947,6 +2039,118 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -2405,11 +2609,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<
@@ -3143,6 +3346,118 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -3588,11 +3903,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<

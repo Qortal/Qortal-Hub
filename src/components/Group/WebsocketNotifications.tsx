@@ -11,7 +11,6 @@ import {
   notificationSeenInAppKeysAtom,
   filterSeenInAppKeysByRules,
   reticulumChatEnabledAtom,
-  unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
 } from '../../atoms/global';
 import {
@@ -39,7 +38,6 @@ import {
   getNotificationDeliveryMethod,
   isScopeMuted,
   shouldSuppressForMutedChannel,
-  getWelcomeUnreadCount,
   type EffectiveNotificationSettings,
 } from '../../utils/qChatNotificationSettings';
 import {
@@ -70,6 +68,7 @@ import {
 } from '../../utils/qChatViewContextSuppression';
 import { MAX_NOTIFICATION_PREVIEW_CHARS } from '../../constants/notificationConstants';
 import qortPng from '../../assets/qort.png';
+import { reticulumDirectPayloadText } from '../../utils/reticulumOpenedPayload';
 import { useGroupAccessNotifications } from './useGroupAccessNotifications';
 import { useGroupInviteNotifications } from './useGroupInviteNotifications';
 import { isGroupAccessNotification } from '../../utils/groupAccessNotifications';
@@ -201,9 +200,6 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
   const setCustomSubscriptions = useSetAtom(customWebsocketSubscriptionsAtom);
   const seenInAppKeys = useAtomValue(notificationSeenInAppKeysAtom);
   const setSeenInAppKeys = useSetAtom(notificationSeenInAppKeysAtom);
-  const welcomeUnreadMap = useAtomValue(unreadWelcomeEventIdsAtom);
-  const welcomeUnreadMapRef = useRef(welcomeUnreadMap);
-  welcomeUnreadMapRef.current = welcomeUnreadMap;
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const globalNotifFormRef = useRef(globalNotifForm);
   globalNotifFormRef.current = globalNotifForm;
@@ -332,6 +328,8 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
         recipientAddress?: string;
         authorPrimaryName?: string;
         payload?: string;
+        openedPayload?: string;
+        payloadState?: string;
         timestamp?: number;
         readByOwner?: boolean;
         targetEventId?: string;
@@ -391,22 +389,31 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
       }
 
       const friend = dmFriendsByAddressRef.current[directEvent.senderAddress!];
-      const senderName = friend?.name?.trim() || 'a friend';
+      const senderName =
+        friend?.name?.trim() || i18n.t('core:message.generic.dm_from_friend');
+      // An end-to-end envelope main hasn't opened shows a generic text.
+      const dmPayloadText = reticulumDirectPayloadText(directEvent);
       let dmMessageText = '';
-      try {
-        const payloadObj = JSON.parse(String(directEvent.payload || '{}'));
-        if (payloadObj && typeof payloadObj === 'object') {
-          dmMessageText = String(payloadObj.messageText || '').trim();
+      if (dmPayloadText !== null) {
+        try {
+          const payloadObj = JSON.parse(dmPayloadText || '{}');
+          if (payloadObj && typeof payloadObj === 'object') {
+            dmMessageText = String(payloadObj.messageText || '').trim();
+          }
+        } catch {
+          dmMessageText = dmPayloadText.trim();
         }
-      } catch {
-        dmMessageText = String(directEvent.payload || '').trim();
       }
       dmMessageText = dmMessageText
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       const dmPreviewText = truncatePreview(
-        dmMessageText,
+        dmPayloadText === null
+          ? i18n.t('core:message.generic.new_encrypted_dm', {
+              postProcess: 'capitalizeFirstChar',
+            })
+          : dmMessageText,
         MAX_NOTIFICATION_PREVIEW_CHARS
       );
       getNotificationDeliveryMethod().then((dmDeliveryMethod) => {
@@ -416,7 +423,7 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
             appService: 'INTERNAL',
             event: 'RETICULUM_DM_MESSAGE',
           },
-          `${senderName} sent you a DM`,
+          i18n.t('core:message.generic.dm_sent_you', { senderName }),
           dmPreviewText,
           qortPng,
           undefined,
@@ -785,18 +792,10 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
             Number(notification?.data?.groupId) === groupId
         );
         if (isUnreadCountSync) {
-          let mentionCount = Math.max(0, Number(detail?.mentionCount) || 0);
-          if (
-            mentionCount > 0 &&
-            (groupStore?.notifyOnWelcomePosts ??
-              globalNotifFormRef.current.notifyOnWelcomePosts) === false
-          ) {
-            const welcomeCount = getWelcomeUnreadCount(
-              welcomeUnreadMapRef.current,
-              groupId
-            );
-            mentionCount = Math.max(0, mentionCount - welcomeCount);
-          }
+          // Main's count of the group's unread messages that mention you, as
+          // it is. Welcome posts take no part: one is sent by the member who
+          // joined and mentions only them.
+          const mentionCount = Math.max(0, Number(detail?.mentionCount) || 0);
           if (mentionCount === 0) {
             return trimmed.filter(
               (notification) =>

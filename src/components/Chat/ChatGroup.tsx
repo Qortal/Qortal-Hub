@@ -34,6 +34,7 @@ import {
 } from '../../qdn/encryption/group-encryption';
 import { ChatList } from './ChatList';
 import { AdminSpaceInner } from './AdminSpaceInner';
+import { PublicGroupKeysGate } from './PublicGroupKeysGate';
 import { useAdminPopoverDismiss } from './useAdminPopoverDismiss';
 import Tiptap, { type MentionSuggestionItem } from './TipTap';
 import { SpellCheckContextMenu } from './SpellCheckContextMenu';
@@ -127,6 +128,9 @@ import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import MailOutlineIcon from '@mui/icons-material/MailOutline';
 import { ContextMenu } from '../ContextMenu';
+import { GroupAvatarAdminDialog } from '../Group/GroupAvatarAdminDialog';
+import { mayAdminSetGroupAvatar } from '../Group/groupAvatarName';
+import { useGroupAvatarName } from '../Group/useGroupAvatarNames';
 import { NotificationSettingsSubmenu } from '../NotificationSettingsSubmenu';
 import { MuteSubmenu } from '../MuteSubmenu';
 import {
@@ -185,6 +189,7 @@ import {
 } from './composerAttachmentParking';
 import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
 import { useChosenName } from '../../hooks/useAccountNames';
+import { useTimeoutWhileMounted } from '../../hooks/useTimeoutWhileMounted';
 import {
   clearChatDraft,
   groupChannelDraftKey,
@@ -247,9 +252,14 @@ import {
   isSameReticulumEditReference,
   reticulumHistoryEnvelopeNeedsRefresh,
   reticulumHistoryItemSpecialId,
+  reticulumPayloadStateNeedsRefresh,
 } from './reticulumInitialHistory';
 import { normalizeReticulumChatHtmlContent } from './reticulumMessageHtml';
 import { mergeReticulumPayloadWithVerifiedEnvelope } from '../../utils/reticulumEventEnvelope';
+import {
+  reticulumGroupPayloadText,
+  reticulumPayloadState,
+} from '../../utils/reticulumOpenedPayload';
 import {
   buildReticulumMessageExpiryPayload,
   formatReticulumExpiryDuration,
@@ -352,6 +362,8 @@ type ReticulumSearchResult = {
     timestamp?: number;
     eventType?: string;
     encryptedPayload?: string;
+    openedPayload?: string;
+    payloadState?: string;
   };
   snippet?: string;
   cursor?: ReticulumSearchCursor;
@@ -492,7 +504,9 @@ function reticulumAttachmentNamesFromRecord(record: unknown): string[] {
   ];
 }
 
-function reticulumAttachmentNamesFromPayload(payload?: string): string[] {
+function reticulumAttachmentNamesFromPayload(
+  payload?: string | null
+): string[] {
   if (!payload) return [];
   try {
     return reticulumAttachmentNamesFromRecord(JSON.parse(payload));
@@ -1502,6 +1516,9 @@ export const ChatGroup = ({
   reticulumCalendarTarget = null,
   onReticulumCalendarOpenChange,
   isGroupOwner = false,
+  // The private group's key state from Group's key loader (null for a
+  // public group): read by the encrypted-chat states.
+  groupKeyState = null,
 }) => {
   const userInfo = useAtomValue(userInfoAtom);
   const balance = useAtomValue(balanceAtom);
@@ -1564,6 +1581,7 @@ export const ChatGroup = ({
     }[]
   >([]);
   const [reticulumGroupOwnerName, setReticulumGroupOwnerName] = useState('');
+  const [isGroupAvatarDialogOpen, setIsGroupAvatarDialogOpen] = useState(false);
   const [reticulumMemberDataGroupId, setReticulumMemberDataGroupId] = useState<
     number | null
   >(null);
@@ -1729,6 +1747,7 @@ export const ChatGroup = ({
   useEffect(() => {
     setReticulumCalendarOpen(false);
     setActiveReticulumCalendarTarget(null);
+    setIsGroupAvatarDialogOpen(false);
   }, [selectedGroup]);
   useEffect(() => {
     if (
@@ -1980,6 +1999,11 @@ export const ChatGroup = ({
   const handleUpdateRef = useRef(null);
   const iframeRef = useRef(null);
   const appliedReticulumEventIdsRef = useRef<Set<string>>(new Set());
+  // The payload state each applied event had, so one that opens later (or
+  // can't be read any more) is converted again.
+  const appliedReticulumPayloadStatesRef = useRef<Map<string, string>>(
+    new Map()
+  );
   const reticulumInitialHistoryBatchSequenceRef = useRef(0);
   const appliedReticulumChannelMetadataEventIdsRef = useRef<Set<string>>(
     new Set()
@@ -3473,6 +3497,19 @@ export const ChatGroup = ({
   const reticulumMemberRolesReadyForSelectedGroup =
     reticulumMemberRolesReady &&
     reticulumMemberDataGroupId === Number(selectedGroup);
+  // The roles read for the open group hold its owner's address.
+  const reticulumGroupOwnerAddressForSelectedGroup =
+    reticulumMemberDataGroupId === Number(selectedGroup)
+      ? (Object.keys(reticulumPrivilegedMemberRolesByAddress).find(
+          (address) =>
+            reticulumPrivilegedMemberRolesByAddress[address] === 'owner'
+        ) ?? '')
+      : '';
+  const reticulumGroupAvatarName = useGroupAvatarName(
+    selectedGroup,
+    reticulumGroupOwnerAddressForSelectedGroup,
+    reticulumGroupOwnerName
+  );
 
   const reticulumMemberRolesByAddress = useMemo(() => {
     const roles: Record<string, 'owner' | 'admin'> = {
@@ -3485,6 +3522,16 @@ export const ChatGroup = ({
     }
     return roles;
   }, [groupMentionMembers, reticulumPrivilegedMemberRolesByAddress]);
+  // A group owned by the null account has no one to publish its picture, so
+  // its admins choose it (see groupAvatarName.ts).
+  const canChangeAdminGroupAvatar = Boolean(
+    reticulumMemberRolesReadyForSelectedGroup &&
+    myAddress &&
+    mayAdminSetGroupAvatar(
+      reticulumGroupOwnerAddressForSelectedGroup,
+      reticulumMemberRolesByAddress[myAddress]
+    )
+  );
 
   const mentionNameToAddress = useMemo(() => {
     const map = new Map<string, string>();
@@ -3968,6 +4015,7 @@ export const ChatGroup = ({
 
   useEffect(() => {
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
     appliedReticulumChannelMetadataEventIdsRef.current.clear();
   }, [selectedGroup]);
 
@@ -4018,6 +4066,7 @@ export const ChatGroup = ({
     }
     lastReticulumNotificationScrollTargetRef.current = '';
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
   }, [reticulumChatEnabled, selectedGroup, selectedReticulumChannelId]);
 
   useEffect(() => {
@@ -4029,6 +4078,7 @@ export const ChatGroup = ({
       return;
     }
     appliedReticulumEventIdsRef.current.clear();
+    appliedReticulumPayloadStatesRef.current.clear();
     setChatReferences({});
     if (!reticulumVisibilityChange.active) return;
     setMessages((previous) =>
@@ -4871,7 +4921,7 @@ export const ChatGroup = ({
             history.some((event: any) => {
               try {
                 const payload = JSON.parse(
-                  String(event?.encryptedPayload || '')
+                  reticulumGroupPayloadText(event) || ''
                 );
                 return (
                   payload?.qchatSystem?.type === 'group-welcome' &&
@@ -5212,11 +5262,19 @@ export const ChatGroup = ({
         syntheticReticulumCalendarSystem: false,
       };
       let decryptedData = null;
+      const payloadState = reticulumPayloadState(event, event.encryptedPayload);
       if (reticulumChatEnabled || isPrivate === false) {
-        try {
-          decryptedData = JSON.parse(event.encryptedPayload);
-        } catch {
-          decryptedData = { messageText: event.encryptedPayload };
+        // Main opens end-to-end envelopes; their text comes as openedPayload.
+        // An envelope that isn't open is never shown as text.
+        const payloadText = reticulumGroupPayloadText(event);
+        if (payloadText === null) {
+          decryptedData = {};
+        } else {
+          try {
+            decryptedData = JSON.parse(payloadText);
+          } catch {
+            decryptedData = { messageText: payloadText };
+          }
         }
       } else {
         if (!secretKeyRef.current) return null;
@@ -5227,17 +5285,22 @@ export const ChatGroup = ({
         decryptedData = decrypted?.[0]?.decryptedData;
       }
       if (!decryptedData) return null;
+      const payloadPending =
+        payloadState === 'waiting_key' || payloadState === 'unreadable'
+          ? payloadState
+          : null;
       if (isChannelMetadataEvent) {
         const eventId = typeof event.eventId === 'string' ? event.eventId : '';
         if (
-          eventId &&
-          appliedReticulumChannelMetadataEventIdsRef.current.has(eventId)
+          payloadPending ||
+          (eventId &&
+            appliedReticulumChannelMetadataEventIdsRef.current.has(eventId))
         ) {
           return null;
         }
+        // Main reads the settings from its own stored copy of the event.
         const result = await window.reticulumChat?.applyChannelMetadata?.(
-          event.eventId,
-          decryptedData
+          event.eventId
         );
         if (result?.success) {
           if (eventId)
@@ -5245,6 +5308,30 @@ export const ChatGroup = ({
           await refreshReticulumChannels();
         }
         return null;
+      }
+      if (payloadPending) {
+        // A delete needs only its signed target. Other changes wait until
+        // they can be read; a message shows that it is waiting.
+        if (
+          event.eventType !== 'message' &&
+          event.eventType !== 'attachment_manifest' &&
+          event.eventType !== 'delete'
+        ) {
+          return null;
+        }
+        if (event.eventType !== 'delete') {
+          return {
+            ...baseItem,
+            decryptedData: {},
+            message: '',
+            messageText: '',
+            text: '',
+            reticulumPayloadPending: payloadPending,
+            reticulumPayloadState: payloadState,
+            isNotEncrypted: false,
+            unread: event.authorAddress === myAddress ? false : true,
+          };
+        }
       }
       const normalizedText = normalizeReticulumChatHtmlContent(
         decryptedData.message || decryptedData.messageText
@@ -5318,7 +5405,10 @@ export const ChatGroup = ({
         message: normalizedText,
         messageText: normalizedText,
         text: normalizedText,
-        isNotEncrypted: reticulumChatEnabled || isPrivate === false,
+        reticulumPayloadState: payloadState,
+        isNotEncrypted:
+          (reticulumChatEnabled || isPrivate === false) &&
+          payloadState === 'plain',
         unread: event.authorAddress === myAddress ? false : true,
       };
     },
@@ -6007,10 +6097,15 @@ export const ChatGroup = ({
         events.map(async (event) => {
           const eventId =
             typeof event?.eventId === 'string' ? event.eventId : '';
+          const payloadState = reticulumPayloadState(
+            event,
+            event?.encryptedPayload
+          );
           try {
             return {
               eventId,
               item: await convertReticulumEventToChatItem(event),
+              payloadState,
               succeeded: true,
             };
           } catch (error) {
@@ -6018,7 +6113,7 @@ export const ChatGroup = ({
               `[ReticulumChat] Failed to convert event ${eventId || 'unknown'}`,
               error
             );
-            return { eventId, item: null, succeeded: false };
+            return { eventId, item: null, payloadState, succeeded: false };
           }
         })
       );
@@ -6065,12 +6160,17 @@ export const ChatGroup = ({
         }
 
         const appliedEventIds = new Set(nextHistory.appliedEventIds);
+        const appliedPayloadStates = new Map<string, string>();
         for (const result of conversionResults) {
           if (result.succeeded && result.eventId) {
             appliedEventIds.add(result.eventId);
           }
+          if (result.eventId && appliedEventIds.has(result.eventId)) {
+            appliedPayloadStates.set(result.eventId, result.payloadState);
+          }
         }
         appliedReticulumEventIdsRef.current = appliedEventIds;
+        appliedReticulumPayloadStatesRef.current = appliedPayloadStates;
         setMessages(nextHistory.messages);
         setChatReferences(nextHistory.chatReferences);
         setReticulumProcessedHistoryKey(eventContext);
@@ -6094,6 +6194,17 @@ export const ChatGroup = ({
         eventId && appliedReticulumEventIdsRef.current.has(eventId)
       );
       if (!alreadyApplied) return true;
+      if (
+        reticulumPayloadStateNeedsRefresh(
+          appliedReticulumPayloadStatesRef.current.get(eventId),
+          reticulumPayloadState(
+            event,
+            (event as { encryptedPayload?: unknown } | null)?.encryptedPayload
+          )
+        )
+      ) {
+        return true;
+      }
 
       const eventSenderName =
         event?.authorPrimaryName ||
@@ -6171,6 +6282,15 @@ export const ChatGroup = ({
       for (const result of conversionResults) {
         if (result.succeeded && result.eventId) {
           appliedReticulumEventIdsRef.current.add(result.eventId);
+        }
+        if (
+          result.eventId &&
+          appliedReticulumEventIdsRef.current.has(result.eventId)
+        ) {
+          appliedReticulumPayloadStatesRef.current.set(
+            result.eventId,
+            result.payloadState
+          );
         }
       }
       if (!conversionResults.some((result) => result.item)) return;
@@ -6557,6 +6677,10 @@ export const ChatGroup = ({
     },
     []
   );
+
+  // The chat list hears of a sent message a moment later, only while this
+  // chat is still shown.
+  const setTimeoutWhileMounted = useTimeoutWhileMounted();
 
   const sendMessage = async () => {
     try {
@@ -7207,7 +7331,7 @@ export const ChatGroup = ({
           );
         });
         if (!onEditMessage) {
-          setTimeout(() => {
+          setTimeoutWhileMounted(() => {
             executeEvent('sent-new-message-group', {});
           }, 150);
         }
@@ -7389,6 +7513,8 @@ export const ChatGroup = ({
   );
 
   const onEdit = useCallback((message) => {
+    // A message still sealed for its key can't be edited: its text isn't here.
+    if (message?.reticulumPayloadPending) return;
     setOnEditMessage(message);
     setReplyMessage(null);
     // The draft's own picked files and pictures step aside for the edit (an
@@ -7431,6 +7557,7 @@ export const ChatGroup = ({
       if (message.sender !== myAddress) continue;
       if (message.isTemp) continue;
       if (message.chatReference) continue;
+      if (message.reticulumPayloadPending) continue;
 
       const signature = message.signature || message.id;
       if (!signature) continue;
@@ -8395,9 +8522,9 @@ export const ChatGroup = ({
       let published = false;
       if (result?.event) {
         published = true;
+        // Main reads the settings from its own stored copy of the event.
         const applyResult = window.reticulumChat?.applyChannelMetadata?.(
-          result.event.eventId,
-          payload
+          result.event.eventId
         );
         if (options.refresh === false) {
           await applyResult;
@@ -9333,6 +9460,7 @@ export const ChatGroup = ({
           setMessages([]);
           setChatReferences({});
           appliedReticulumEventIdsRef.current.clear();
+          appliedReticulumPayloadStatesRef.current.clear();
           // Persist explicit channel selection
           try {
             const storageKey = `qchat_last_channel_per_group_${myAddress}`;
@@ -9672,6 +9800,11 @@ export const ChatGroup = ({
                         setUpdateGroupId(selectedGroup);
                         setIsUpdateGroupModalOpen(true);
                       }
+                    : undefined
+                }
+                onChangeGroupAvatar={
+                  canChangeAdminGroupAvatar
+                    ? () => setIsGroupAvatarDialogOpen(true)
                     : undefined
                 }
                 onCreateCategory={
@@ -10592,7 +10725,7 @@ export const ChatGroup = ({
                   initialMessages={renderedMessages}
                   isPrivate={isPrivate}
                   members={members}
-                  reticulumGroupAvatarOwnerName={reticulumGroupOwnerName}
+                  reticulumGroupAvatarOwnerName={reticulumGroupAvatarName}
                   reticulumGroupDisplayName={selectedGroupName}
                   reticulumMentionUsers={reticulumMentionUsers}
                   reticulumChannelLinkAccess={reticulumChannelLinkAccess}
@@ -11892,7 +12025,7 @@ export const ChatGroup = ({
               const authorName = reticulumSearchAuthorName(event);
               const timestamp = Number(event.timestamp || 0);
               const attachmentNames = reticulumAttachmentNamesFromPayload(
-                event.encryptedPayload
+                reticulumGroupPayloadText(event)
               );
               return (
                 <ButtonBase
@@ -13693,13 +13826,19 @@ export const ChatGroup = ({
           }}
         >
           {isReticulumChannelAdmin ? (
-            <AdminSpaceInner
+            <PublicGroupKeysGate
               key={selectedGroup}
-              adminsWithNames={adminsWithNames}
               compact
-              isOwner={isGroupOwner}
-              selectedGroup={selectedGroup}
-            />
+              isPrivate={isPrivate}
+            >
+              <AdminSpaceInner
+                key={selectedGroup}
+                adminsWithNames={adminsWithNames}
+                compact
+                isOwner={isGroupOwner}
+                selectedGroup={selectedGroup}
+              />
+            </PublicGroupKeysGate>
           ) : (
             <Typography
               sx={{
@@ -14107,7 +14246,7 @@ export const ChatGroup = ({
         open={Boolean(reticulumDiscussionRootId)}
         preparingFile={isPreparingReticulumDiscussionFile}
         replyCount={activeReticulumDiscussionReplyCount}
-        reticulumGroupAvatarOwnerName={reticulumGroupOwnerName}
+        reticulumGroupAvatarOwnerName={reticulumGroupAvatarName}
         reticulumGroupDisplayName={selectedGroupName}
         reticulumMemberJoinedByAddress={reticulumMemberJoinedByAddress}
         reticulumMemberRolesByAddress={reticulumMemberRolesByAddress}
@@ -14129,6 +14268,19 @@ export const ChatGroup = ({
             balance={balance}
           />
         </Suspense>
+      )}
+
+      {isGroupAvatarDialogOpen && canChangeAdminGroupAvatar && (
+        <GroupAvatarAdminDialog
+          balance={balance}
+          currentAvatarName={reticulumGroupAvatarName}
+          groupId={Number(selectedGroup)}
+          groupName={selectedGroupName}
+          myAddress={myAddress}
+          myName={myName}
+          onClose={() => setIsGroupAvatarDialogOpen(false)}
+          open
+        />
       )}
 
       <CustomizedSnackbars

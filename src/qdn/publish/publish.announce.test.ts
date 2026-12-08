@@ -26,6 +26,7 @@ import naclUntyped from '../../encryption/nacl-fast';
 import { executeEvent } from '../../utils/events';
 import publicKeyToAddressUntyped from '../../utils/generateWallet/publicKeyToAddress';
 import { SENT_TRANSACTION_EVENT } from '../../transactions/sentTransactions';
+import { NodeAnswerError } from './nodeAnswer';
 import { publishData } from './publish';
 
 const Base58 = Base58Untyped as any;
@@ -198,5 +199,116 @@ describe('a QDN publish whose first answer was lost', () => {
     });
     expect(announcedTx()?.timestamp).toBeGreaterThanOrEqual(sentAt);
     expect(announcedTx()?.timestamp).toBeLessThan(sentAt + 25_000);
+  });
+});
+
+describe('a QDN publish whose answers were lost', () => {
+  // Each try's answer is lost on the way (a gateway that gives up, a
+  // connection dropped). Whether the node took the transaction all the same
+  // is what its answer for the signature says: `holdsIt`.
+  let tries = 0;
+  const copyOf = (signature: string) => ({
+    ...TAKEN,
+    signature,
+    creatorAddress: publicKeyToAddress(pair.publicKey),
+    timestamp: 1_700_000_000_000,
+    fee: '0.01000000',
+  });
+  const gatewayTimeOut = () =>
+    new Response('<html>504 Gateway Time-out</html>', { status: 504 });
+  const droppedConnection = (): Response => {
+    throw new TypeError('Failed to fetch');
+  };
+  const alreadyExists = () =>
+    new Response(
+      JSON.stringify({
+        error: 312,
+        message:
+          'transaction invalid: transaction already exists (TRANSACTION_ALREADY_EXISTS)',
+      }),
+      { status: 400 }
+    );
+  /** The node answers the tries in turn, the last one again after that. */
+  const stubLostAnswers = (answers: (() => Response)[], holdsIt: boolean) => {
+    tries = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = String(url).slice(NODE.length);
+        if (path.startsWith('/names/'))
+          return new Response(JSON.stringify({ name: 'Publisher' }));
+        if (path.startsWith('/arbitrary/'))
+          return new Response(Base58.encode(new Uint8Array([1, 2, 3, 4])));
+        if (path === '/transactions/convert')
+          return new Response(Base58.encode(new Uint8Array([5, 6, 7, 8])));
+        if (path.startsWith('/transactions/process')) {
+          tries += 1;
+          return answers[Math.min(tries, answers.length) - 1]();
+        }
+        if (path.startsWith('/transactions/signature/')) {
+          const signature = path.slice('/transactions/signature/'.length);
+          return holdsIt
+            ? new Response(JSON.stringify(copyOf(signature)))
+            : new Response(
+                JSON.stringify({ error: 311, message: 'transaction unknown' }),
+                { status: 404 }
+              );
+        }
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+  };
+  /** The publish's outcome, once its tries, 25 seconds apart, are made. */
+  const publishThroughLostAnswers = async () => {
+    const outcome = publish().then(
+      (value) => ({ published: true as const, value }),
+      (error: unknown) => ({ published: false as const, error })
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    return await outcome;
+  };
+  const announced = () =>
+    vi
+      .mocked(executeEvent)
+      .mock.calls.filter(([event]) => event === SENT_TRANSACTION_EVENT)
+      .map(([, detail]) => detail?.tx);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is published after three gateway time-outs when the node holds it, with the node’s copy as its answer', async () => {
+    stubLostAnswers([gatewayTimeOut], true);
+    const outcome = await publishThroughLostAnswers();
+    expect(tries).toBe(3);
+    // Not a failure: trying again would be a second transaction and fee.
+    const [tx] = announced();
+    expect(announced()).toHaveLength(1);
+    expect(tx).toEqual(copyOf(tx?.signature));
+    expect(outcome).toEqual({ published: true, value: tx });
+  });
+
+  it('is announced once after a dropped connection and “already exists”', async () => {
+    stubLostAnswers([droppedConnection, alreadyExists], true);
+    const outcome = await publishThroughLostAnswers();
+    expect(tries).toBe(2);
+    expect(outcome.published).toBe(true);
+    expect(announced()).toHaveLength(1);
+  });
+
+  it('fails with a plain error, and is not announced, after three gateway time-outs when the node doesn’t hold it', async () => {
+    stubLostAnswers([gatewayTimeOut], false);
+    const outcome = await publishThroughLostAnswers();
+    expect(tries).toBe(3);
+    expect(outcome.published).toBe(false);
+    // Not an answer worth retrying: a caller that tried again by itself
+    // would pay a second fee if the node takes the first one after all.
+    const { error } = outcome as { error?: unknown };
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(NodeAnswerError);
+    expect(announced()).toEqual([]);
   });
 });

@@ -1,3 +1,10 @@
+import {
+  groupKeyFromEntry,
+  isValidGroupKeyNumber,
+  keyFingerprint,
+  validGroupKeyEntries,
+  type GroupKeyEntry,
+} from '../../electron/src/reticulum-e2e';
 import { getBaseApi } from '../background/background.ts';
 import i18n from '../i18n/i18n.ts';
 import {
@@ -6,6 +13,11 @@ import {
   encryptDataGroup,
   objectToBase64,
 } from '../qdn/encryption/group-encryption.ts';
+import { errorCode } from '../qdn/encryption/groupKeyFileErrors.ts';
+import {
+  isRetryableStatus,
+  NodeAnswerError,
+} from '../qdn/publish/nodeAnswer.ts';
 import { publishData } from '../qdn/publish/publish.ts';
 import { getData } from '../utils/chromeStorage.ts';
 import { RequestQueueWithPromise } from '../utils/queue/queue.ts';
@@ -49,13 +61,19 @@ export async function getAllUserNames() {
   return nameData.map((item) => item.name);
 }
 
+/** A busy node (5xx, 408, 429) is worth another try; anything else isn't. */
+const lookupFailed = (message: string, response?: Response) =>
+  response && isRetryableStatus(response.status)
+    ? new NodeAnswerError(message, response.status)
+    : new Error(message);
+
 async function getQortBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
   const response = await fetch(validApi + '/addresses/balance/' + address);
 
-  if (!response?.ok) throw new Error('0 QORT in your balance');
+  if (!response?.ok) throw lookupFailed('0 QORT in your balance', response);
   return await response.json();
 }
 
@@ -66,7 +84,7 @@ async function getArbitraryPublishFee() {
     `${validApi}/transactions/unitfee?txType=ARBITRARY&timestamp=${timestamp}`
   );
 
-  if (!response?.ok) throw new Error('Unable to get fee');
+  if (!response?.ok) throw lookupFailed('Unable to get fee', response);
   const fee = await response.json();
   return Number(fee) / 1e8;
 }
@@ -98,29 +116,88 @@ export const fetchVerifiedAccountPublicKey = async (
   return assertPublicKeyForAddress(resData?.publicKey, address);
 };
 
-const getPublicKeys = async (groupNumber: number) => {
-  const validApi = await getBaseApi();
-  const response = await fetch(
-    `${validApi}/groups/members/${groupNumber}?limit=0`
+const groupListUnreadable = () =>
+  new Error(
+    i18n.t('core:message.error.network_generic', {
+      postProcess: 'capitalizeFirstChar',
+    })
   );
+
+/**
+ * The group's member (or, with `onlyAdmins`, admin) addresses as Core lists
+ * them. A failed or malformed answer throws: a key is never sealed for a
+ * partial list.
+ */
+const getGroupMemberAddresses = async (
+  validApi: string,
+  groupId: number,
+  onlyAdmins = false
+): Promise<string[]> => {
+  const response = await fetch(
+    `${validApi}/groups/members/${groupId}?limit=0${onlyAdmins ? '&onlyAdmins=true' : ''}`
+  );
+  if (!response?.ok) throw groupListUnreadable();
   const groupData = await response.json();
-
-  if (groupData && Array.isArray(groupData.members)) {
-    // Use the request queue for fetching public keys
-    const memberPromises = groupData.members
-      .filter((member) => member.member)
-      .map((member) =>
-        requestQueueGetPublicKeys.enqueue(() =>
-          fetchVerifiedAccountPublicKey(validApi, member.member)
-        )
-      );
-
-    const members = await Promise.all(memberPromises);
-    return members;
+  if (!Array.isArray(groupData?.members)) throw groupListUnreadable();
+  const addresses: string[] = [];
+  for (const member of groupData.members) {
+    if (typeof member?.member === 'string' && member.member)
+      addresses.push(member.member);
   }
-
-  return [];
+  return [...new Set(addresses)];
 };
+
+const accountChanged = () =>
+  new Error(
+    i18n.t('question:message.error.account_changed', {
+      postProcess: 'capitalizeFirstChar',
+    })
+  );
+
+/**
+ * The signed-in account's address, checked with Core to be an admin of the
+ * group. Any admin may publish the group's keys; a failed check refuses, and
+ * so does another account than `account` (the one that asked) signed in.
+ * Answers the group's admin addresses.
+ */
+export const assertSignedInGroupAdmin = async (
+  groupId: number,
+  account?: string
+): Promise<{ address: string; admins: string[] }> => {
+  const wallet = await getSaveWallet();
+  const address = wallet?.address0;
+  if (typeof address !== 'string' || !address) {
+    throw new Error(
+      i18n.t('auth:message.error.fetch_user_account', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  if (account && address !== account) throw accountChanged();
+  const validApi = await getBaseApi();
+  const admins = await getGroupMemberAddresses(validApi, groupId, true);
+  if (!admins.includes(address)) {
+    throw new Error(
+      i18n.t('group:message.error.not_group_admin', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  return { address, admins };
+};
+
+/** Each address with its public key, checked to derive that address. */
+const getVerifiedPublicKeys = async (
+  validApi: string,
+  addresses: string[]
+): Promise<{ address: string; publicKey: string }[]> =>
+  Promise.all(
+    addresses.map((address) =>
+      requestQueueGetPublicKeys
+        .enqueue(() => fetchVerifiedAccountPublicKey(validApi, address))
+        .then((publicKey) => ({ address, publicKey: publicKey as string }))
+    )
+  );
 
 export const getPublicKeysByAddress = async (admins: string[]) => {
   const validApi = await getBaseApi();
@@ -142,142 +219,239 @@ export const getPublicKeysByAddress = async (admins: string[]) => {
   return []; // Return empty array if admins is not an array
 };
 
+const invalidKeyList = () =>
+  new Error(
+    i18n.t('auth:message.error.invalid_secret_key', {
+      postProcess: 'capitalizeFirstChar',
+    })
+  );
+
+const MAX_GROUP_KEY_NUMBER = 999_999_999;
+
+/**
+ * The key list to publish: the earlier keys and a new key numbered one above
+ * the highest, listing the addresses it is sealed for. Earlier keys keep every
+ * field (a 2024 `nonce` included) except their own `recipients`: only the
+ * newest key's list is ever compared with the group, so carrying each earlier
+ * list would grow the file by a member list on every update. The new entry
+ * never has a `nonce` field. `previousData` null starts a list; an object must
+ * hold at least one valid key.
+ */
+export const nextGroupKeyList = (
+  previousData: unknown,
+  recipients: string[]
+): {
+  keys: Record<string, GroupKeyEntry>;
+  keyNumber: number;
+  fingerprint: string;
+  first: boolean;
+} => {
+  const first = previousData === null || previousData === undefined;
+  const earlier: Record<string, GroupKeyEntry> = {};
+  if (!first) {
+    for (const [number, entry] of Object.entries(
+      validGroupKeyEntries(previousData)
+    )) {
+      const { recipients: _recipients, ...kept } = entry;
+      earlier[number] = kept as GroupKeyEntry;
+    }
+  }
+  const numbers = Object.keys(earlier).map(Number);
+  if (!first && numbers.length === 0) throw invalidKeyList();
+  const keyNumber = (numbers.length ? Math.max(...numbers) : 0) + 1;
+  if (keyNumber > MAX_GROUP_KEY_NUMBER || !isValidGroupKeyNumber(keyNumber))
+    throw invalidKeyList();
+  const { messageKey } = createSymmetricKeyAndNonce();
+  const key = groupKeyFromEntry({ messageKey });
+  if (!key) throw invalidKeyList();
+  const fingerprint = keyFingerprint(key);
+  key.fill(0);
+  return {
+    keys: {
+      ...earlier,
+      [keyNumber]: { messageKey, recipients: [...recipients] },
+    },
+    keyNumber,
+    fingerprint,
+    first,
+  };
+};
+
+export type PublishedGroupKey = {
+  data: any;
+  /** Recipients other than the publisher (legacy notice count). */
+  numberOfMembers: number;
+  keyNumber: number;
+  fingerprint: string;
+  /** How many accounts the new key was sealed for. */
+  memberCount: number;
+  /** The addresses the new key was sealed for (its `recipients`). */
+  recipients: string[];
+  first: boolean;
+};
+
+/**
+ * The signed-in account's registered name, which a key file is published
+ * under: checked right after the admin check, before the member list is
+ * read, so an admin without one is told so at once.
+ */
+const registeredNameForKeyFile = async (): Promise<string> => {
+  const name = await getNameInfo();
+  if (typeof name !== 'string' || name.length === 0)
+    throw new Error(
+      i18n.t('core:message.generic.name_publish', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  return name;
+};
+
+/**
+ * Seals the key list and publishes it as `address`, the account checked to be
+ * an admin: another account signed in meanwhile seals, signs and pays for
+ * nothing.
+ */
+const sealAndPublishKeyList = async ({
+  address,
+  identifier,
+  keys,
+  publicKeys,
+  registeredName,
+}: {
+  address: string;
+  identifier: string;
+  keys: Record<string, GroupKeyEntry>;
+  publicKeys: string[];
+  registeredName: string;
+}) => {
+  // Never a publish under no name (a path with an empty part).
+  if (!registeredName)
+    throw new Error(
+      i18n.t('core:message.generic.name_publish', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  const data64 = await objectToBase64(keys);
+  const { privateKey, publicKey: userPublicKey } = await getKeyPair();
+  const wallet = await getSaveWallet().catch(() => null);
+  if (wallet?.address0 !== address) throw accountChanged();
+  const encryptedData = encryptDataGroup({
+    data64,
+    publicKeys,
+    privateKey,
+    userPublicKey,
+  });
+  if (!encryptedData) {
+    throw new Error(
+      i18n.t('auth:message.error.encrypt_content', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
+  return publishData({
+    data: encryptedData,
+    file: encryptedData,
+    identifier,
+    registeredName,
+    service: 'DOCUMENT_PRIVATE',
+    uploadType: 'base64',
+    withFee: true,
+    // Signed with the key pair that sealed it, or not at all.
+    beforeSigning: (signingKey: string) => {
+      if (signingKey !== userPublicKey) throw accountChanged();
+    },
+  });
+};
+
+/**
+ * Publishes the group key file (`symmetric-qchat-group-<id>`) with a new key
+ * added to `previousData` (null for the group's first key), sealed for every
+ * member Core lists. Only an admin of the group (checked with Core) may, and
+ * only while `account` (the one that asked), when given, is signed in.
+ */
 export const encryptAndPublishSymmetricKeyGroupChat = async ({
   groupId,
   previousData,
-  addKey = true,
+  account,
 }: {
   groupId: number;
-  previousData: Object;
-  addKey?: boolean;
-}) => {
+  previousData: Object | null;
+  account?: string;
+}): Promise<PublishedGroupKey> => {
   try {
-    let shouldAddKey = addKey || false;
-    let highestKey = 0;
-    if (previousData) {
-      highestKey = Math.max(
-        ...Object.keys(previousData || {})
-          .filter((item) => !isNaN(+item))
-          .map(Number)
-      );
-    }
-
-    if (!previousData) {
-      shouldAddKey = true;
-    }
-
-    const resKeyPair = await getKeyPair();
-    const parsedData = resKeyPair;
-    const privateKey = parsedData.privateKey;
-    const userPublicKey = parsedData.publicKey;
-    const groupmemberPublicKeys = await getPublicKeys(groupId);
-    const symmetricKey = createSymmetricKeyAndNonce();
-    const nextNumber = highestKey + 1;
-    const objectToSave = shouldAddKey
-      ? {
-          ...(previousData || {}),
-          [nextNumber]: symmetricKey,
-        }
-      : previousData;
-
-    const symmetricKeyAndNonceBase64 = await objectToBase64(objectToSave);
-
-    const encryptedData = encryptDataGroup({
-      data64: symmetricKeyAndNonceBase64,
-      publicKeys: groupmemberPublicKeys,
-      privateKey,
-      userPublicKey,
+    const { address } = await assertSignedInGroupAdmin(groupId, account);
+    const registeredName = await registeredNameForKeyFile();
+    const validApi = await getBaseApi();
+    const members = await getVerifiedPublicKeys(
+      validApi,
+      await getGroupMemberAddresses(validApi, groupId)
+    );
+    const recipients = [
+      ...new Set([...members.map((member) => member.address), address]),
+    ];
+    const next = nextGroupKeyList(previousData, recipients);
+    const data = await sealAndPublishKeyList({
+      address,
+      identifier: `symmetric-qchat-group-${groupId}`,
+      keys: next.keys,
+      publicKeys: members.map((member) => member.publicKey),
+      registeredName,
     });
-    if (encryptedData) {
-      const registeredName = await getNameInfo();
-      const data = await publishData({
-        data: encryptedData,
-        file: encryptedData,
-        identifier: `symmetric-qchat-group-${groupId}`,
-        registeredName,
-        service: 'DOCUMENT_PRIVATE',
-        uploadType: 'base64',
-        withFee: true,
-      });
-      return {
-        data,
-        numberOfMembers: groupmemberPublicKeys.length,
-      };
-    } else {
-      throw new Error(
-        i18n.t('auth:message.error.encrypt_content', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
-    }
+    return {
+      data,
+      numberOfMembers: members.length,
+      keyNumber: next.keyNumber,
+      fingerprint: next.fingerprint,
+      memberCount: recipients.length,
+      recipients,
+      first: next.first,
+    };
   } catch (error: any) {
     throw new Error(error.message);
   }
 };
 
+/**
+ * Publishes the admin key file (`admins-symmetric-qchat-group-<id>`) with a
+ * new key added to `previousData`, sealed for every admin Core lists, with or
+ * without a registered name. Only an admin of the group may, and only while
+ * `account`, when given, is signed in.
+ */
 export const encryptAndPublishSymmetricKeyGroupChatForAdmins = async ({
   groupId,
   previousData,
-  admins,
+  account,
 }: {
   groupId: number;
-  previousData: Object;
-}) => {
+  previousData: Object | null;
+  account?: string;
+}): Promise<PublishedGroupKey> => {
   try {
-    let highestKey = 0;
-    if (previousData) {
-      highestKey = Math.max(
-        ...Object.keys(previousData || {})
-          .filter((item) => !isNaN(+item))
-          .map(Number)
-      );
-    }
-
-    const resKeyPair = await getKeyPair();
-    const parsedData = resKeyPair;
-    const privateKey = parsedData.privateKey;
-    const userPublicKey = parsedData.publicKey;
-    const groupmemberPublicKeys = await getPublicKeysByAddress(
-      admins.map((admin) => admin.address)
+    const { address, admins } = await assertSignedInGroupAdmin(
+      groupId,
+      account
     );
-
-    const symmetricKey = createSymmetricKeyAndNonce();
-    const nextNumber = highestKey + 1;
-    const objectToSave = {
-      ...previousData,
-      [nextNumber]: symmetricKey,
-    };
-
-    const symmetricKeyAndNonceBase64 = await objectToBase64(objectToSave);
-
-    const encryptedData = encryptDataGroup({
-      data64: symmetricKeyAndNonceBase64,
-      publicKeys: groupmemberPublicKeys,
-      privateKey,
-      userPublicKey,
+    const registeredName = await registeredNameForKeyFile();
+    const validApi = await getBaseApi();
+    const recipients = await getVerifiedPublicKeys(validApi, admins);
+    const addresses = recipients.map((admin) => admin.address);
+    const next = nextGroupKeyList(previousData, addresses);
+    const data = await sealAndPublishKeyList({
+      address,
+      identifier: `admins-symmetric-qchat-group-${groupId}`,
+      keys: next.keys,
+      publicKeys: recipients.map((admin) => admin.publicKey),
+      registeredName,
     });
-    if (encryptedData) {
-      const registeredName = await getNameInfo();
-      const data = await publishData({
-        data: encryptedData,
-        file: encryptedData,
-        identifier: `admins-symmetric-qchat-group-${groupId}`,
-        registeredName,
-        service: 'DOCUMENT_PRIVATE',
-        uploadType: 'base64',
-        withFee: true,
-      });
-      return {
-        data,
-        numberOfMembers: groupmemberPublicKeys.length,
-      };
-    } else {
-      throw new Error(
-        i18n.t('auth:message.error.encrypt_content', {
-          postProcess: 'capitalizeFirstChar',
-        })
-      );
-    }
+    return {
+      data,
+      numberOfMembers: recipients.length,
+      keyNumber: next.keyNumber,
+      fingerprint: next.fingerprint,
+      memberCount: recipients.length,
+      recipients: addresses,
+      first: next.first,
+    };
   } catch (error: any) {
     throw new Error(error.message);
   }
@@ -322,9 +496,12 @@ export const publishOnQDN = async ({
   category,
   data,
   description,
+  filename,
   identifier,
   name,
+  onProgress,
   service,
+  signal,
   tag1,
   tag2,
   tag3,
@@ -332,6 +509,26 @@ export const publishOnQDN = async ({
   tag5,
   title,
   uploadType = 'base64',
+}: {
+  category?: string;
+  data: unknown;
+  description?: string;
+  /** The file name the node stores the resource under. */
+  filename?: string;
+  identifier?: string;
+  name?: string;
+  /** Upload progress: chunks sent so far, of all. */
+  onProgress?: (done: number, total: number) => void;
+  service: string;
+  /** Stops the publish between chunks and before it's signed. */
+  signal?: AbortSignal;
+  tag1?: string;
+  tag2?: string;
+  tag3?: string;
+  tag4?: string;
+  tag5?: string;
+  title?: string;
+  uploadType?: 'base64' | 'file' | 'zip';
 }) => {
   const [balance, fee] = await Promise.all([
     getQortBalanceInfo(),
@@ -359,6 +556,7 @@ export const publishOnQDN = async ({
       registeredName,
       data,
       file: data,
+      filename,
       service,
       identifier,
       uploadType,
@@ -366,6 +564,8 @@ export const publishOnQDN = async ({
       title,
       description,
       category,
+      onProgress,
+      signal,
       tag1,
       tag2,
       tag3,
@@ -417,7 +617,11 @@ export const decryptGroupEncryption = async ({ data }: { data: string }) => {
       count: encryptedData.count,
     };
   } catch (error: any) {
-    throw new Error(error.message);
+    // Keep a typed error's code (the account not in the key file).
+    const rethrown = new Error(error.message) as Error & { code?: string };
+    const code = errorCode(error);
+    if (code) rethrown.code = code;
+    throw rethrown;
   }
 };
 

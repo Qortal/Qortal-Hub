@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,14 +14,28 @@ import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { nodeManagerOpenAtom } from '../NodeManager/nodeManagerEvents';
 import { darkTheme } from '../../styles/theme-dark';
+import { stubResizeObserver } from '../../test/fakeResizeObserver';
 import { executeEvent } from '../../utils/events';
 import { DesktopSideBar } from './DesktopLeftSideBar';
 import { ARC_OUTER_PX } from './SidePanelArc';
 import { sidePanelStorageKey } from './sidePanel';
 
 vi.mock('../CoreSyncStatus', () => ({
-  CoreSyncStatus: ({ renderIcon }: { renderIcon?: React.ReactNode }) => (
-    <span data-testid="core-sync-status">{renderIcon ?? null}</span>
+  CoreSyncStatus: ({
+    onOpenNodeManager,
+    renderIcon,
+  }: {
+    onOpenNodeManager?: () => void;
+    renderIcon?: React.ReactNode;
+  }) => (
+    <span data-testid="core-sync-status">
+      {renderIcon ?? null}
+      {onOpenNodeManager ? (
+        <button onClick={onOpenNodeManager} type="button">
+          card: open node manager
+        </button>
+      ) : null}
+    </span>
   ),
 }));
 vi.mock('../Language/LanguageSelector', () => ({
@@ -60,6 +75,7 @@ const renderPanel = (settings?: unknown, { nodeManagerOpen = false } = {}) => {
       </ThemeProvider>
     </Provider>
   );
+  return store;
 };
 
 afterEach(() => {
@@ -339,12 +355,13 @@ describe('DesktopSideBar', () => {
 
   it("shows the node's information on hover, but not over the Node Manager", async () => {
     renderPanel({ items: [{ kind: 'home' }, { kind: 'info' }] });
+    fireEvent.mouseEnter(screen.getByLabelText('Move sidebar handle'));
     fireEvent.mouseOver(screen.getByText('Node'));
     expect(await screen.findByRole('tooltip')).toBeInTheDocument();
     cleanup();
 
     renderPanel(
-      { items: [{ kind: 'home' }, { kind: 'info' }] },
+      { items: [{ kind: 'home' }, { kind: 'info' }], show: 'always' },
       { nodeManagerOpen: true }
     );
     fireEvent.mouseOver(screen.getByText('Node'));
@@ -352,6 +369,205 @@ describe('DesktopSideBar', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  describe("the node's card", () => {
+    const INFO = { items: [{ kind: 'home' }, { kind: 'info' }] };
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    const logo = () => screen.getByText('Node').closest('button') as Element;
+    const column = () =>
+      document.querySelector('[data-side-panel="hover"]') as HTMLElement;
+    const openManagerFromCard = async (
+      store: ReturnType<typeof renderPanel>
+    ) => {
+      fireEvent.mouseOver(screen.getByText('Node'));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'card: open node manager' })
+      );
+      expect(executeEvent).toHaveBeenCalledWith('openNodeManager', {
+        section: 'overview',
+      });
+      // The window opens over the card, which goes from under the pointer.
+      act(() => {
+        store.set(nodeManagerOpenAtom, true);
+      });
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    };
+
+    it('stays shut once the Node Manager opened from it closes', async () => {
+      const store = renderPanel({ ...INFO, show: 'always' });
+      await openManagerFromCard(store);
+
+      act(() => {
+        store.set(nodeManagerOpenAtom, false);
+      });
+      await settle();
+
+      expect(screen.queryByRole('tooltip')).toBeNull();
+      // Pointed at again, it opens as before.
+      fireEvent.mouseOver(screen.getByText('Node'));
+      expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+    });
+
+    it("doesn't come back beside the hidden panel, nor when it shows again", async () => {
+      const store = renderPanel(INFO);
+      const handle = screen.getByLabelText('Move sidebar handle');
+      fireEvent.mouseEnter(handle);
+      await openManagerFromCard(store);
+      await waitFor(() =>
+        expect(column()).toHaveStyle({ pointerEvents: 'none' })
+      );
+
+      act(() => {
+        store.set(nodeManagerOpenAtom, false);
+      });
+      await settle();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+
+      fireEvent.mouseEnter(handle);
+      await settle();
+      expect(column()).toHaveStyle({ pointerEvents: 'auto' });
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+
+    it('shuts when the panel hides while the logo has the focus', async () => {
+      renderPanel(INFO);
+      const handle = screen.getByLabelText('Move sidebar handle');
+      fireEvent.mouseEnter(handle);
+      act(() => {
+        (logo() as HTMLElement).focus();
+      });
+      expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+
+      // Onto the page: the panel goes, the logo keeps the focus.
+      fireEvent.pointerMove(document.body);
+      await waitFor(() =>
+        expect(column()).toHaveStyle({ pointerEvents: 'none' })
+      );
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+
+      fireEvent.mouseEnter(handle);
+      await settle();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+
+    it("doesn't open for the hidden panel's logo given the focus", async () => {
+      renderPanel(INFO);
+      // The keyboard still reaches the buttons of the hidden panel.
+      act(() => {
+        (logo() as HTMLElement).focus();
+      });
+      await settle();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+
+      fireEvent.mouseEnter(screen.getByLabelText('Move sidebar handle'));
+      await settle();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+
+    it('stays inside the window by a logo near its bottom, as its information loads', async () => {
+      // A window 1,048 high, the logo 40 high at 860, and a card that is 200
+      // high as it opens and 353 once the node's information is in.
+      const sizes = stubResizeObserver();
+      let cardHeight = 200;
+      const isCard = (element: HTMLElement) =>
+        element.getAttribute('role') === 'tooltip';
+      const html = document.documentElement;
+      Object.defineProperty(html, 'clientWidth', {
+        configurable: true,
+        value: 1728,
+      });
+      Object.defineProperty(html, 'clientHeight', {
+        configurable: true,
+        value: 1048,
+      });
+      const height = vi
+        .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          return isCard(this) ? cardHeight : 0;
+        });
+      const width = vi
+        .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          return isCard(this) ? 379 : 0;
+        });
+      const cardTop = () => {
+        const card = screen.getByRole('tooltip');
+        const match = /translate(?:3d)?\([^,]+,\s*(-?[\d.]+)px/.exec(
+          card.style.transform
+        );
+        return match ? Number(match[1]) : NaN;
+      };
+      try {
+        renderPanel({ ...INFO, show: 'always' });
+        const anchor = logo().parentElement as HTMLElement;
+        vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({
+          bottom: 900,
+          height: 40,
+          left: 0,
+          right: 76,
+          top: 860,
+          width: 76,
+          x: 0,
+          y: 860,
+          toJSON: () => ({}),
+        });
+
+        fireEvent.mouseOver(screen.getByText('Node'));
+        await screen.findByRole('tooltip');
+        await waitFor(() => expect(cardTop()).toBe(780));
+
+        cardHeight = 353;
+        sizes.resize(screen.getByRole('tooltip'));
+
+        // 8 off the window's bottom edge: 1,048 - 8 - 353.
+        await waitFor(() => expect(cardTop()).toBe(687));
+      } finally {
+        height.mockRestore();
+        width.mockRestore();
+        delete (html as { clientWidth?: number }).clientWidth;
+        delete (html as { clientHeight?: number }).clientHeight;
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("doesn't open as the closing Node Manager gives the logo its focus back", async () => {
+      const store = renderPanel(
+        { ...INFO, show: 'always' },
+        { nodeManagerOpen: true }
+      );
+      // The window gives the focus back before it says it has closed.
+      act(() => {
+        (logo() as HTMLElement).focus();
+      });
+      act(() => {
+        store.set(nodeManagerOpenAtom, false);
+      });
+      await settle();
+
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+
+    it("isn't kept for later when pointed at under the Node Manager", async () => {
+      const store = renderPanel(
+        { ...INFO, show: 'always' },
+        {
+          nodeManagerOpen: true,
+        }
+      );
+      fireEvent.mouseOver(screen.getByText('Node'));
+      await settle();
+
+      act(() => {
+        store.set(nodeManagerOpenAtom, false);
+      });
+      await settle();
+
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
   });
 
   it('opens the Node Manager from the half circle too', () => {
