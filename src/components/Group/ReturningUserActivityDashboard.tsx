@@ -20,7 +20,6 @@ import {
   groupsOwnerNamesAtom,
   muteExpiryTickAtom,
   notificationSettingsCacheAtom,
-  globalNotificationFormAtom,
 } from '../../atoms/global';
 import {
   orderReticulumGroups,
@@ -246,7 +245,6 @@ export function ReturningUserActivityDashboard({
     string | undefined
   >;
   const muteCache = useAtomValue(notificationSettingsCacheAtom);
-  const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   // A timed mute runs out by the clock: the counts below are worked out again
   // at each tick, as the rail's are.
   const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
@@ -268,12 +266,7 @@ export function ReturningUserActivityDashboard({
         const groupSettings = muteCache[groupId];
         const newMessageCount = Math.max(
           0,
-          getGroupUnreadCountConsideringMute(
-            groupSettings,
-            summary,
-            0,
-            globalNotifForm
-          )
+          getGroupUnreadCountConsideringMute(groupSettings, summary)
         );
         // Muted channels' mentions are left out, as the rail's @ leaves them.
         const mentionCount = getGroupMentionCountConsideringMute(
@@ -298,15 +291,7 @@ export function ReturningUserActivityDashboard({
         };
       })
       .filter((group): group is NormalizedActivityGroup => Boolean(group));
-  }, [
-    globalNotifForm,
-    groups,
-    manualGroupOrder,
-    muteCache,
-    muteExpiryTick,
-    ownerNames,
-    t,
-  ]);
+  }, [groups, manualGroupOrder, muteCache, muteExpiryTick, ownerNames, t]);
 
   const hasMore = activityGroups.length > initialVisibleCount;
   const visibleGroups = expanded

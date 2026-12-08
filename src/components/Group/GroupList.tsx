@@ -81,7 +81,6 @@ import {
   timestampEnterDataSelector,
   notificationSettingsCacheAtom,
   muteExpiryTickAtom,
-  unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
   DEFAULT_GLOBAL_NOTIF_FORM,
 } from '../../atoms/global';
@@ -92,7 +91,6 @@ import {
   groupHasUnreadConsideringMute,
   getGroupBadgeCountConsideringMute,
   getGroupUnreadCountConsideringMute,
-  getWelcomeUnreadCount,
   groupHasMentionConsideringMute,
   DEFAULT_NOTIFICATION_SETTINGS,
   applyNotificationSettingsToAllGroups,
@@ -2059,9 +2057,7 @@ const GroupItem = memo(
     const theme = useTheme();
     const { t } = useTranslation(['core', 'group']);
     const muteSettingsCache = useAtomValue(notificationSettingsCacheAtom);
-    const welcomeUnreadMap = useAtomValue(unreadWelcomeEventIdsAtom);
     useAtomValue(muteExpiryTickAtom);
-    const globalNotifForm = useAtomValue(globalNotificationFormAtom);
     const { attributes, listeners, setNodeRef, isDragging } = useSortable({
       id: String(group?.groupId),
       disabled: !railMode,
@@ -2135,17 +2131,11 @@ const GroupItem = memo(
 
     const isSelected = group?.groupId === selectedGroupId;
     const groupMuteSettings = muteSettingsCache[String(group?.groupId)];
-    const welcomeUnreadCount = getWelcomeUnreadCount(
-      welcomeUnreadMap,
-      String(group?.groupId)
-    );
     const reticulumFilteredUnreadCount = Math.max(
       0,
       getGroupUnreadCountConsideringMute(
         groupMuteSettings,
-        group?.reticulumChatSummary,
-        welcomeUnreadCount,
-        globalNotifForm
+        group?.reticulumChatSummary
       )
     );
     // The number in the badge: mentions of you and replies to you only. Other
@@ -2429,9 +2419,7 @@ const GroupItem = memo(
 
                 {(groupHasUnreadConsideringMute(
                   groupMuteSettings,
-                  group?.reticulumChatSummary,
-                  welcomeUnreadCount,
-                  globalNotifForm
+                  group?.reticulumChatSummary
                 ) ||
                   (!reticulumChatEnabled &&
                     group?.data &&
@@ -2458,9 +2446,7 @@ const GroupItem = memo(
                 {hasReticulumMention &&
                   groupHasUnreadConsideringMute(
                     groupMuteSettings,
-                    group?.reticulumChatSummary,
-                    welcomeUnreadCount,
-                    globalNotifForm
+                    group?.reticulumChatSummary
                   ) && (
                     <AlternateEmailIcon
                       sx={{
@@ -2761,9 +2747,7 @@ const GroupItem = memo(
             >
               {(groupHasUnreadConsideringMute(
                 groupMuteSettings,
-                group?.reticulumChatSummary,
-                welcomeUnreadCount,
-                globalNotifForm
+                group?.reticulumChatSummary
               ) ||
                 (!reticulumChatEnabled &&
                   group?.data &&
@@ -2787,9 +2771,7 @@ const GroupItem = memo(
               {hasReticulumMention &&
                 groupHasUnreadConsideringMute(
                   groupMuteSettings,
-                  group?.reticulumChatSummary,
-                  welcomeUnreadCount,
-                  globalNotifForm
+                  group?.reticulumChatSummary
                 ) && (
                   <AlternateEmailIcon
                     sx={{

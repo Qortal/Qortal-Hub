@@ -124,9 +124,9 @@ export const muteExpiryTickAtom = atom(0);
 /**
  * Tracks unread welcome-post event IDs per group (groupId → Set<eventId>).
  * Populated in processReticulumBackgroundEvent when qchatSystem.type ===
- * 'group-welcome' is detected. Used by derived red-dot atoms to subtract
- * welcome-post unreads when notifyOnWelcomePosts is false. Cleared when
- * a group's summary drops to zero unread.
+ * 'group-welcome' is detected. The bell reads it to take welcome posts out
+ * of a group's mention count when notifyOnWelcomePosts is false. Cleared
+ * when a group's summary drops to zero unread.
  */
 export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
@@ -947,9 +947,7 @@ export const groupChatHasUnreadAtom = atom((get) => {
       const groupSettings = muteCache[String(group?.groupId)];
       const result = groupHasUnreadConsideringMute(
         groupSettings,
-        group?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        group?.reticulumChatSummary
       );
       return result;
     }
@@ -1034,9 +1032,7 @@ export const isUnreadChatAtomFamily = atomFamily((selectedGroupId: string) =>
       const groupSettings = muteCache[String(selectedGroupId)];
       return groupHasUnreadConsideringMute(
         groupSettings,
-        findGroup?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        findGroup?.reticulumChatSummary
       );
     }
     if (!findGroup?.data || !findGroup?.timestamp) return false;

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   appTabIdsOutsideStrip,
   reloadAppOutsideStrip,
+  resetAppsOutsideStrip,
 } from '../../hooks/useAppsOutsideStrip';
 import AppViewerContainer from './AppViewerContainer';
 
@@ -23,6 +24,7 @@ const onRefresh = (event: Event) =>
 afterEach(() => {
   refreshed.length = 0;
   document.removeEventListener('refreshApp', onRefresh);
+  resetAppsOutsideStrip();
 });
 
 describe('a Q-App viewer shown outside the tab strip', () => {
