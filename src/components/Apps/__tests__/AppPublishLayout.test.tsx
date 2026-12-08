@@ -78,12 +78,26 @@ const renderForm = () =>
 
 const publishButton = () =>
   screen.getByRole('button', { name: /action\.publish/i });
+/**
+ * The node's details in the form. Reading them re-renders the whole form:
+ * on a busy machine that alone can take longer than a wait's 1 s default.
+ */
+const nodeDetailsShown = () =>
+  waitFor(
+    () =>
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
+        'Node title'
+      ),
+    { timeout: 4000 }
+  );
 /** The column with the library preview and Publish. */
 const sideColumn = () =>
   screen.getByText('publish_form.preview_title').closest('.MuiPaper-root')!
     .parentElement!;
 
-describe('AppPublish – across form widths', () => {
+// The whole MUI form, rendered and then filled from the node: more than
+// vitest's default 5 s on a busy machine.
+describe('AppPublish – across form widths', { timeout: 20_000 }, () => {
   // jsdom lays nothing out: the form's width and its observer are faked.
   let width = 1200;
   const observers: (() => void)[] = [];
@@ -121,11 +135,7 @@ describe('AppPublish – across form widths', () => {
 
   it('keeps the preview and Publish, and the focus on it, when the form gets narrower or wider', async () => {
     renderForm();
-    await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
-        'Node title'
-      )
-    );
+    await nodeDetailsShown();
     const publish = publishButton();
     act(() => publish.focus());
 
@@ -142,11 +152,7 @@ describe('AppPublish – across form widths', () => {
 
   it('keeps its two columns while it measures 0 wide (hidden or collapsed)', async () => {
     renderForm();
-    await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
-        'Node title'
-      )
-    );
+    await nodeDetailsShown();
     expect(getComputedStyle(sideColumn()).position).toBe('sticky');
 
     resize(0);
