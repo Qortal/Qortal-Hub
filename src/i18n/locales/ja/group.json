@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "グループ秘密鍵（GSK）",
+    "public_group_note": "このグループは公開グループのため、メッセージは暗号化されず、Q-Chatにはグループ秘密鍵も管理者秘密鍵も必要ありません。Q-Appは引き続き独自のデータにこれらを使用できます。",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "秘密鍵を公開しました。表示されるまで数分かかる場合があります。"
+    "published": "秘密鍵を公開しました。表示されるまで数分かかる場合があります。",
+    "qapp_keys_toggle": "Q-App用の鍵"
   },
   "advanced_options": "高度なオプション",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. アプリ ダッシュボード",
     "navigation": "2. アプリ ナビゲーション"
+  },
+  "avatar_admin": {
+    "check_failed": "グループの管理者を確認できなかったため、何も公開されませんでした。もう一度お試しください。",
+    "not_allowed": "所有者のいないグループのアバターを変更できるのは、そのグループの管理者だけです。",
+    "note": "このグループには所有者がいないため、管理者がアバターを設定します。Hub は現在の管理者が公開した最新のアバターを表示します。"
   },
   "block_delay": {
     "maximum": "最大ブロック遅延",
@@ -464,6 +471,9 @@
     "unavailable": "利用不可",
     "unblock": "ブロック解除",
     "using_node": "使用中のノード",
+    "video_publisher_module": "動画パブリッシャー",
+    "video_publisher_module_desc": "動画をどの Q-App でも再生できる MP4 に変換し、Q-Tube、Subscreen、Torq、Q-Share にまとめて公開するか、保存します。",
+    "video_publisher_module_subtitle": "動画をどの Q-App でも再生できるよう変換し、まとめて公開します。",
     "wallet_activity": "ウォレットの活動",
     "wallet_activity_module_desc": "ホームにアカウントの最近の支払いを表示します。",
     "wallet_activity_relative_days_ago_one": "{{count}}日前",
@@ -590,7 +600,6 @@
     "member": "メンバー",
     "member_number": "メンバー数",
     "member_other": "メンバー",
-    "messaging": "メッセージ",
     "name": "グループ名",
     "no_groups_found": "グループが見つかりません",
     "open": "公開（誰でも参加可）",
@@ -776,8 +785,6 @@
   "join_requests": "参加リクエスト",
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "あなた",
   "latest_mails": "最新のQメール",
   "member_category": {
     "admins": "管理者",
@@ -801,6 +808,7 @@
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
       "name_required": "名前を入力してください",
+      "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
       "notify_admins": "以下の管理者に通知してみてください：",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",

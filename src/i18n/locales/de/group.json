@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Gruppengeheimschlüssel (GSK)",
+    "public_group_note": "Diese Gruppe ist öffentlich, daher werden ihre Nachrichten nicht verschlüsselt und Q-Chat braucht weder einen Gruppengeheimschlüssel noch einen Admin-Geheimschlüssel. Q-Apps können sie weiterhin für ihre eigenen Daten verwenden.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Geheimschlüssel veröffentlicht. Es kann einige Minuten dauern, bis er angezeigt wird."
+    "published": "Geheimschlüssel veröffentlicht. Es kann einige Minuten dauern, bis er angezeigt wird.",
+    "qapp_keys_toggle": "Schlüssel für Q-Apps"
   },
   "advanced_options": "Erweiterte Optionen",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. App-Dashboard",
     "navigation": "2. App-Navigation"
+  },
+  "avatar_admin": {
+    "check_failed": "Die Admins der Gruppe konnten nicht geprüft werden, daher wurde nichts veröffentlicht. Bitte versuche es erneut.",
+    "not_allowed": "Nur Admins einer Gruppe ohne Eigentümer können ihren Avatar ändern.",
+    "note": "Diese Gruppe hat keinen Eigentümer, daher setzen ihre Admins den Avatar. Hub zeigt den neuesten Avatar, den ein aktueller Admin veröffentlicht hat."
   },
   "block_delay": {
     "maximum": "Maximale Blockverzögerung",
@@ -464,6 +471,9 @@
     "unavailable": "Nicht verfuegbar",
     "unblock": "Entsperren",
     "using_node": "Verwendeter Node",
+    "video_publisher_module": "Video-Veröffentlicher",
+    "video_publisher_module_desc": "Wandle Videos in MP4s um, die in jeder Q-App laufen, und veröffentliche sie in einem Durchgang auf Q-Tube, Subscreen, Torq oder Q-Share, oder speichere sie.",
+    "video_publisher_module_subtitle": "Videos für jede Q-App umwandeln und in einem Durchgang veröffentlichen.",
     "wallet_activity": "Wallet-Aktivität",
     "wallet_activity_module_desc": "Zeige die letzten Zahlungen des Kontos auf der Startseite.",
     "wallet_activity_relative_days_ago_one": "vor {{count}} Tag",
@@ -590,7 +600,6 @@
     "member": "Mitglied",
     "member_number": "Anzahl der Mitglieder",
     "member_other": "Mitglieder",
-    "messaging": "Nachrichten",
     "name": "Gruppenname",
     "no_groups_found": "Keine Gruppen gefunden",
     "open": "offen (öffentlich)",
@@ -776,8 +785,6 @@
   "join_requests": "Beitrittsanfragen",
   "last_message": "Letzte Nachricht",
   "last_message_date": "Letzte Nachricht: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Du",
   "latest_mails": "Neueste Q-Mails",
   "member_category": {
     "admins": "Administratoren",
@@ -801,6 +808,7 @@
       "group_promotion": "Fehler beim Veröffentlichen der Promotion. Bitte erneut versuchen",
       "group_secret_key": "Gruppenschlüssel kann nicht abgerufen werden",
       "name_required": "Bitte gib einen Namen an",
+      "no_admin_names": "kein Admin dieser Gruppe hat einen registrierten Namen, daher hat sie keine Schlüsseldatei",
       "notify_admins": "Benachrichtige einen Admin aus der Liste unten:",
       "qortals_required": "Du brauchst mindestens {{ quantity }} QORT, um eine Nachricht zu senden",
       "thread_id": "Thread-ID nicht gefunden",

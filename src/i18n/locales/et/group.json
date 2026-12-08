@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Grupi salajane võti (GSK)",
+    "public_group_note": "See rühm on avalik, seega selle sõnumeid ei krüpteerita ja Q-Chat ei vaja grupi salajast võtit ega administraatorite salajast võtit. Q-Appid saavad neid siiski oma andmete jaoks kasutada.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut."
+    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut.",
+    "qapp_keys_toggle": "Võtmed Q-Appidele"
   },
   "advanced_options": "lisavalikud",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Rakenduste juhtpaneel",
     "navigation": "2. Rakenduste navigeerimine"
+  },
+  "avatar_admin": {
+    "check_failed": "rühma administraatoreid ei õnnestunud kontrollida, seega midagi ei avaldatud. Palun proovi uuesti.",
+    "not_allowed": "omanikuta rühma avatari saavad muuta ainult selle administraatorid.",
+    "note": "Sellel rühmal pole omanikku, seega määravad selle avatari administraatorid. Hub näitab uusimat avatari, mille praegune administraator on avaldanud."
   },
   "block_delay": {
     "maximum": "maksimaalne ploki viivitus",
@@ -464,6 +471,9 @@
     "unavailable": "Pole saadaval",
     "unblock": "Eemalda blokeering",
     "using_node": "Kasutatav sõlm",
+    "video_publisher_module": "Videote avaldaja",
+    "video_publisher_module_desc": "Teisenda videod MP4-deks, mis mängivad igas Q-Appis, ja avalda need ühe korraga Q-Tube'i, Subscreeni, Torqi või Q-Share'i või salvesta need.",
+    "video_publisher_module_subtitle": "Teisenda videod igale Q-Appile ja avalda need ühe korraga.",
     "wallet_activity": "Rahakoti tegevus",
     "wallet_activity_module_desc": "Kuva avalehel konto hiljutised maksed.",
     "wallet_activity_relative_days_ago_one": "{{count}} päev tagasi",
@@ -590,7 +600,6 @@
     "member": "liige",
     "member_number": "liikmete arv",
     "member_other": "liikmed",
-    "messaging": "sõnumivahetus",
     "name": "rühma nimi",
     "no_groups_found": "rühmad ei leitud",
     "open": "avatud (avalik)",
@@ -776,8 +785,6 @@
   "join_requests": "liitumistaotlused",
   "last_message": "viimane sõnum",
   "last_message_date": "viimane sõnum: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Sina",
   "latest_mails": "viimased Q-kirjad",
   "member_category": {
     "admins": "adminid",
@@ -801,6 +808,7 @@
       "group_promotion": "reklaami avaldamine ebaõnnestus. Palun proovi uuesti",
       "group_secret_key": "rühma salavõtit ei saa kätte",
       "name_required": "palun anna nimi",
+      "no_admin_names": "selle rühma ühelgi administraatoril pole registreeritud nime, seega pole rühmal võtmefaili",
       "notify_admins": "proovi teavitada administraatorit allolevast administraatorite nimekirjast:",
       "qortals_required": "sõnumi saatmiseks vajad sa vähemalt {{ quantity }} QORT-i",
       "thread_id": "ei suuda teema ID-d leida",
