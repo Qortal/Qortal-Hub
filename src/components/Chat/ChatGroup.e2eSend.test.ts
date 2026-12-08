@@ -1615,6 +1615,7 @@ const composer = (over: Record<string, unknown> = {}) => {
     setReplyMessage: vi.fn(),
     setReticulumMessageExpiryDurationMs: vi.fn(),
     setTimeout: () => 0,
+    setTimeoutWhileMounted: () => 0,
     shouldBlockChatForLowBalance: () => false,
     stopReticulumTyping: vi.fn(),
     t: (key: string) => key,
