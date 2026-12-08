@@ -173,6 +173,13 @@ describe('normalizeReticulumChatE2eKeysInput', () => {
       { groupId: GROUP_ID, scope: 'd', keyNumber: 1, key: KEY },
       { groupId: GROUP_ID, scope: 'g', keyNumber: 1_000_000_000, key: KEY },
       { groupId: GROUP_ID, scope: 'g', keyNumber: 1.5, key: KEY },
+      // A group key gets the same canonical check as a DM key.
+      {
+        groupId: GROUP_ID,
+        scope: 'g',
+        keyNumber: 1,
+        key: `${KEY.slice(0, 42)}B=`,
+      },
       { groupId: '4242', scope: 'g', keyNumber: 1, key: KEY },
       {
         groupId: GROUP_ID,

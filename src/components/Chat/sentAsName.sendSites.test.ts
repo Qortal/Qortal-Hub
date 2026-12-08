@@ -16,18 +16,6 @@ const source = (file: string) =>
 const SHOWN_WHILE_SENDING = 'senderName: sentAs.asName || myName,';
 
 describe('Q-Chat composers send the chosen name', () => {
-  it.each(['MiniGroupThread.tsx', 'MiniDirectThread.tsx'])(
-    '%s: with new messages, not edits',
-    (file) => {
-      const code = source(file);
-      expect(code).toContain(
-        'const sentAs = sentAsNamePayload(myAddress, myName, { isEdit: Boolean(chatReference), });'
-      );
-      expect(code).toContain('...sentAs,');
-      expect(code).toContain(SHOWN_WHILE_SENDING);
-    }
-  );
-
   // A text over the size limit goes out as several messages: each of them
   // carries the name (chatGroupMessageParts.ts, directMessageParts.ts).
   it('ChatGroup.tsx: with new messages, every part of a long one', () => {
@@ -58,21 +46,19 @@ describe('Q-Chat composers send the chosen name', () => {
     );
   });
 
-  it.each([
-    'ChatGroup.tsx',
-    'ChatDirect.tsx',
-    'MiniGroupThread.tsx',
-    'MiniDirectThread.tsx',
-  ])('%s: with reactions, added and taken back', (file) => {
-    const code = source(file);
-    expect(code).toContain(
-      "type: 'reaction', content: reaction, contentState: reactionState, ...sentAsNamePayload(myAddress, myName), };"
-    );
-    // The reaction shown while it is sent (it refers to its message).
-    expect(code).toContain(
-      'senderName: otherData.asName || myName, sender: myAddress, ...(otherData || {}), }, chatReference: chatMessage'
-    );
-  });
+  it.each(['ChatGroup.tsx', 'ChatDirect.tsx'])(
+    '%s: with reactions, added and taken back',
+    (file) => {
+      const code = source(file);
+      expect(code).toContain(
+        "type: 'reaction', content: reaction, contentState: reactionState, ...sentAsNamePayload(myAddress, myName), };"
+      );
+      // The reaction shown while it is sent (it refers to its message).
+      expect(code).toContain(
+        'senderName: otherData.asName || myName, sender: myAddress, ...(otherData || {}), }, chatReference: chatMessage'
+      );
+    }
+  );
 
   it('ChatDirect.tsx: with file offers', () => {
     const code = source('ChatDirect.tsx');

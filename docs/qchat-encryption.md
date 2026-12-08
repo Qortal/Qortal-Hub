@@ -370,7 +370,9 @@ becomes ready.
   peer's key comes only from this PC, from the peer's own signed DMs: nothing
   is asked of the node, so the DM list isn't revealed to it. A conversation
   it doesn't reach (beyond the 200 newest, or with no signed DM from the peer
-  among its 50 newest events) gets no key from it.
+  among its 50 newest events) gets no key from it. Sealing a DM there derives
+  one, and so does opening the conversation once it encrypts; a DM that waits
+  for a key says so (see "Encrypted DMs").
 - The renderer's keys are dropped and zeroed on lock, sign-out and account
   switch, and derived again after unlock.
 

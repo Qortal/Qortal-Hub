@@ -16,6 +16,7 @@
 
 import type { ReticulumChatEvent, ReticulumDmEvent } from './reticulum-chat';
 import {
+  E2E_KEY_BASE64_PATTERN,
   E2E_KEY_BYTES,
   type E2eEnvelope,
   type E2eGroupScope,
@@ -113,13 +114,12 @@ const MAX_LEGACY_WAITING_EVENTS = 1_000;
 const DEFAULT_MAX_OPENED_CHARS = 8_000_000;
 const MAX_KEYS_PER_LIST = 1_024;
 const MAX_DM_KEYS = 20_000;
-const BASE64_KEY_PATTERN = /^[A-Za-z0-9+/]{43}=$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
 
 function keyBytesFrom(value: unknown): Uint8Array | null {
   let bytes: Uint8Array | null = null;
   if (typeof value === 'string') {
-    if (!BASE64_KEY_PATTERN.test(value)) return null;
+    if (!E2E_KEY_BASE64_PATTERN.test(value)) return null;
     // A small Buffer comes from Node's shared pool: copy it out and zero the
     // pooled bytes (best effort: the string itself can't be zeroed).
     const decoded = Buffer.from(value, 'base64');

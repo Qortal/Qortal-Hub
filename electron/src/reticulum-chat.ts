@@ -175,6 +175,10 @@ import type {
   ReticulumChatWorkerTask,
   SerializedReticulumChatDigestState,
 } from './reticulum-chat.worker';
+import {
+  RETICULUM_DM_E2E_READY_WINDOW_MS,
+  RETICULUM_DM_E2E_REQUIRED_ERROR,
+} from './reticulum-chat-shared';
 
 const RETICULUM_CHAT_TRACE = process.env.QORTAL_RNS_LOCAL_TRACE === '1';
 
@@ -330,8 +334,10 @@ const RETICULUM_DM_EVENT_WIRE_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof ReticulumDmEvent>;
 
 function pickFields<T>(candidate: unknown, fields: ReadonlyArray<string>): T {
+  // Only the signed fields ever come out: anything that isn't an object
+  // gives an empty one, which every caller's checks then refuse.
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-    return candidate as T;
+    return {} as T;
   }
   const source = candidate as Record<string, unknown>;
   const picked: Record<string, unknown> = {};
@@ -4745,11 +4751,7 @@ export function isAcceptableDirectPayloadEnvelope(payload: string): boolean {
   return parseE2eEnvelope(payload)?.s === 'd';
 }
 
-/** publishDirectEvent's error for a plain event in a conversation that encrypts. */
-export const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
-
-/** How far back a peer's author streams count for DM readiness. */
-export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export { RETICULUM_DM_E2E_REQUIRED_ERROR, RETICULUM_DM_E2E_READY_WINDOW_MS };
 
 /**
  * Whether an author stream can read encrypted DMs, from the payloads of its
@@ -46945,13 +46947,12 @@ export function readReticulumChatCategoriesFromDb(
 }
 
 export function applyReticulumChatChannelMetadataInDb(
-  eventId: string,
-  payload: unknown
+  eventId: string
 ): Promise<boolean> {
   const manager = new ReticulumChatManager({
     dbPath: defaultReticulumChatDbPath(),
   });
-  return manager.applyChannelMetadataEvent(eventId, payload).finally(() => {
+  return manager.applyChannelMetadataEvent(eventId).finally(() => {
     manager.close();
   });
 }

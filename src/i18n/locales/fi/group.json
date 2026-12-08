@@ -97,16 +97,23 @@
     "gsk_description": "Tämä avain salaa sen, mitä kaikki ryhmän jäsenet voivat lukea, kuten ryhmächatin ja jaetut tiedot.",
     "gsk_description_compact": "Tämä avain salaa sen, mitä kaikki ryhmän jäsenet voivat lukea.",
     "gsk_title": "Ryhmän avain",
+    "public_group_note": "Tämä ryhmä on julkinen, joten sen viestejä ei salata eikä Q-Chat tarvitse ryhmän salaista avainta eikä ylläpitäjien salaista avainta. Q-Appit voivat silti käyttää niitä omiin tietoihinsa.",
     "publish_ask": "Julkaise ylläpitäjien avain",
     "publish_gsk": "Julkaise ryhmän avain",
     "publish_gsk_confirm": "Julkaistaanko uusi ryhmän avain nykyisille jäsenille? Aiemmat avaimet jäävät tiedostoon, joten aiemmat viestit pysyvät luettavina. QDN-julkaisumaksu peritään.",
-    "published": "Salainen avain on julkaistu. Sen ilmestymiseen voi kulua muutama minuutti."
+    "published": "Salainen avain on julkaistu. Sen ilmestymiseen voi kulua muutama minuutti.",
+    "qapp_keys_toggle": "Avaimet Q-Appeille"
   },
   "advanced_options": "lisäasetukset",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Sovellusten hallintapaneeli",
     "navigation": "2. Sovellusten navigointi"
+  },
+  "avatar_admin": {
+    "check_failed": "ryhmän ylläpitäjiä ei voitu tarkistaa, joten mitään ei julkaistu. Yritä uudelleen.",
+    "not_allowed": "vain omistajattoman ryhmän ylläpitäjät voivat vaihtaa sen profiilikuvan.",
+    "note": "Tällä ryhmällä ei ole omistajaa, joten sen ylläpitäjät asettavat sen profiilikuvan. Hub näyttää uusimman profiilikuvan, jonka nykyinen ylläpitäjä on julkaissut."
   },
   "block_delay": {
     "maximum": "enimmäislohkon viive",
@@ -469,6 +476,9 @@
     "unavailable": "Ei saatavilla",
     "unblock": "Poista esto",
     "using_node": "Käytössä oleva noodi",
+    "video_publisher_module": "Videoiden julkaisija",
+    "video_publisher_module_desc": "Muunna videot MP4-tiedostoiksi, jotka toimivat kaikissa Q-Appeissa, ja julkaise ne kerralla Q-Tubeen, Subscreeniin, Torqiin tai Q-Shareen, tai tallenna ne.",
+    "video_publisher_module_subtitle": "Muunna videot kaikkiin Q-Appeihin ja julkaise ne kerralla.",
     "wallet_activity": "Lompakon toiminta",
     "wallet_activity_module_desc": "Näytä tilin viimeisimmät maksut etusivulla.",
     "wallet_activity_relative_days_ago_one": "{{count}} päivä sitten",
@@ -595,7 +605,6 @@
     "member": "jäsen",
     "member_number": "jäsenten määrä",
     "member_other": "jäsenet",
-    "messaging": "viestintä",
     "name": "ryhmän nimi",
     "no_groups_found": "ryhmiä ei löytynyt",
     "open": "avoin (julkinen)",
@@ -804,8 +813,6 @@
   },
   "last_message": "viimeinen viesti",
   "last_message_date": "viimeinen viesti: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Sinä",
   "latest_mails": "uusimmat Q-Mailit",
   "member_category": {
     "admins": "ylläpitäjät",

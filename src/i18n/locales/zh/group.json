@@ -97,16 +97,23 @@
     "gsk_description": "此密钥加密所有群组成员都能读取的内容，例如群聊和共享数据。",
     "gsk_description_compact": "此密钥加密所有群组成员都能读取的内容。",
     "gsk_title": "群组密钥",
+    "public_group_note": "这是公共群组，其消息不会加密，Q-Chat 不需要群组密钥或管理员密钥。Q-App 仍可将它们用于自己的数据。",
     "publish_ask": "发布管理员密钥",
     "publish_gsk": "发布群组密钥",
     "publish_gsk_confirm": "为当前成员发布新的群组密钥？之前的密钥会保留在文件中，因此之前的消息仍可读取。需支付 QDN 发布费用。",
-    "published": "密钥已发布，可能需要几分钟才能显示。"
+    "published": "密钥已发布，可能需要几分钟才能显示。",
+    "qapp_keys_toggle": "Q-App 密钥"
   },
   "advanced_options": "高级选项",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. 应用仪表盘",
     "navigation": "2. 应用导航"
+  },
+  "avatar_admin": {
+    "check_failed": "无法核实群组管理员，因此没有发布任何内容。请重试。",
+    "not_allowed": "只有无所有者群组的管理员才能更改其头像。",
+    "note": "此群组没有所有者，因此由管理员设置头像。Hub 显示现任管理员发布的最新头像。"
   },
   "block_delay": {
     "maximum": "最大区块延迟",
@@ -469,6 +476,9 @@
     "unavailable": "不可用",
     "unblock": "解除屏蔽",
     "using_node": "当前节点",
+    "video_publisher_module": "视频发布器",
+    "video_publisher_module_desc": "将视频转换为任何 Q-App 都能播放的 MP4，并一次性发布到 Q-Tube、Subscreen、Torq 或 Q-Share，或保存下来。",
+    "video_publisher_module_subtitle": "转换视频以在任何 Q-App 中播放，并一次性发布。",
     "wallet_activity": "钱包动态",
     "wallet_activity_module_desc": "在首页显示此账户最近的付款。",
     "wallet_activity_relative_days_ago_one": "{{count}} 天前",
@@ -595,7 +605,6 @@
     "member": "成员",
     "member_number": "成员数量",
     "member_other": "成员",
-    "messaging": "消息",
     "name": "群组名称",
     "no_groups_found": "未找到群组",
     "open": "开放（公共）",
@@ -804,8 +813,6 @@
   },
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "你",
   "latest_mails": "最新 Q 邮件",
   "member_category": {
     "admins": "管理员",

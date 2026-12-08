@@ -3,7 +3,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appLockedAtom } from '../atoms/presence';
-import { openPayload, sealPayload } from '../../electron/src/reticulum-e2e';
+import {
+  openPayload,
+  parseE2eEnvelope,
+  sealPayload,
+} from '../../electron/src/reticulum-e2e';
 import {
   dropReticulumDmKeys,
   setReticulumDmKeyAccount,
@@ -141,6 +145,10 @@ const send = async (
   return result;
 };
 
+// Whether the event the last send published went out sealed (a DM envelope).
+const lastSentSealed = () =>
+  parseE2eEnvelope(published[published.length - 1]?.payload)?.s === 'd';
+
 const opens = (event: ReticulumDmEvent, sender = ME) =>
   openPayload(event.payload, CONV_KEY, {
     conversationId: event.conversationId,
@@ -156,7 +164,8 @@ describe('sealing with the real conversation key module', () => {
       messageText: '<p>hello</p>',
       peerPublicKey: PEER_KEY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(calls).toEqual(['setE2eKeys', 'publish']);
     expect(handedToMain[0]).toEqual({
       account: ME,
@@ -183,7 +192,8 @@ describe('sealing with the real conversation key module', () => {
       peerPublicKey: WRONG_KEY,
       resolvePeerPublicKey: async () => PEER_KEY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(deriveRequests.map((request) => request.peerPublicKey)).toEqual([
       WRONG_KEY,
       PEER_KEY,
@@ -224,7 +234,8 @@ describe('sealing with the real conversation key module', () => {
       messageText: '<p>hello</p>',
       peerPublicKey: PEER_KEY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     // The kept key is handed over again, not derived again.
     expect(deriveRequests).toHaveLength(1);
     expect(calls).toEqual(['setE2eKeys', 'setE2eKeys', 'publish']);
@@ -275,7 +286,8 @@ describe('sealing with the real conversation key module', () => {
       messageText: '<p>note to self</p>',
       peerPublicKey: 'MyOwnPublicKey',
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(deriveRequests).toEqual([
       { peerAddress: ME, peerPublicKey: 'MyOwnPublicKey' },
     ]);
@@ -393,7 +405,8 @@ describe('the key of an encrypted conversation when it is opened', () => {
     hook.rerender();
     await settle();
     const result = await send(hook, { messageText: '<p>hi</p>' });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(deriveRequests).toHaveLength(1);
     expect(calls).toEqual(['setE2eKeys', 'publish']);
   });
@@ -468,7 +481,8 @@ describe('the key of an encrypted conversation when it is opened', () => {
       messageText: '<p>hi</p>',
       peerPublicKey: PEER_KEY,
     });
-    expect(result).toMatchObject({ success: true, sealed: true });
+    expect(result).toMatchObject({ success: true });
+    expect(lastSentSealed()).toBe(true);
     expect(handedToMain).toHaveLength(1);
   });
 

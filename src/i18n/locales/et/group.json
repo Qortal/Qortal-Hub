@@ -97,16 +97,23 @@
     "gsk_description": "See võti krüpteerib selle, mida kõik grupi liikmed saavad lugeda, näiteks grupivestluse ja jagatud andmed.",
     "gsk_description_compact": "See võti krüpteerib selle, mida kõik grupi liikmed saavad lugeda.",
     "gsk_title": "Grupi võti",
+    "public_group_note": "See rühm on avalik, seega selle sõnumeid ei krüpteerita ja Q-Chat ei vaja grupi salajast võtit ega administraatorite salajast võtit. Q-Appid saavad neid siiski oma andmete jaoks kasutada.",
     "publish_ask": "Avalda administraatorite võti",
     "publish_gsk": "Avalda grupi võti",
     "publish_gsk_confirm": "Kas avaldada praegustele liikmetele uus grupi võti? Varasemad võtmed jäävad faili, nii et varasemad sõnumid jäävad loetavaks. Rakendub QDN-i avaldamistasu.",
-    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut."
+    "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut.",
+    "qapp_keys_toggle": "Võtmed Q-Appidele"
   },
   "advanced_options": "lisavalikud",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Rakenduste juhtpaneel",
     "navigation": "2. Rakenduste navigeerimine"
+  },
+  "avatar_admin": {
+    "check_failed": "rühma administraatoreid ei õnnestunud kontrollida, seega midagi ei avaldatud. Palun proovi uuesti.",
+    "not_allowed": "omanikuta rühma avatari saavad muuta ainult selle administraatorid.",
+    "note": "Sellel rühmal pole omanikku, seega määravad selle avatari administraatorid. Hub näitab uusimat avatari, mille praegune administraator on avaldanud."
   },
   "block_delay": {
     "maximum": "maksimaalne ploki viivitus",
@@ -469,6 +476,9 @@
     "unavailable": "Pole saadaval",
     "unblock": "Eemalda blokeering",
     "using_node": "Kasutatav sõlm",
+    "video_publisher_module": "Videote avaldaja",
+    "video_publisher_module_desc": "Teisenda videod MP4-deks, mis mängivad igas Q-Appis, ja avalda need ühe korraga Q-Tube'i, Subscreeni, Torqi või Q-Share'i või salvesta need.",
+    "video_publisher_module_subtitle": "Teisenda videod igale Q-Appile ja avalda need ühe korraga.",
     "wallet_activity": "Rahakoti tegevus",
     "wallet_activity_module_desc": "Kuva avalehel konto hiljutised maksed.",
     "wallet_activity_relative_days_ago_one": "{{count}} päev tagasi",
@@ -595,7 +605,6 @@
     "member": "liige",
     "member_number": "liikmete arv",
     "member_other": "liikmed",
-    "messaging": "sõnumivahetus",
     "name": "rühma nimi",
     "no_groups_found": "rühmad ei leitud",
     "open": "avatud (avalik)",
@@ -804,8 +813,6 @@
   },
   "last_message": "viimane sõnum",
   "last_message_date": "viimane sõnum: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Sina",
   "latest_mails": "viimased Q-kirjad",
   "member_category": {
     "admins": "adminid",
