@@ -1422,6 +1422,62 @@ describe('reticulum resource store', () => {
     );
   });
 
+  it('lists the live messages that hold a file in one group or DM, newest first', () => {
+    const dir = tempDir();
+    let clock = 100_000;
+    const store = new ReticulumResourceStore({
+      dbPath: path.join(dir, 'resources.db'),
+      rootDir: path.join(dir, 'resources'),
+      now: () => clock,
+    });
+    stores.push(store);
+    const contents = Buffer.from('a file several messages hold');
+    const manifest: ReticulumResourceManifest = {
+      namespace: 'reticulum-group-resource',
+      ownerId: '716:sender',
+      fileName: 'held.bin',
+      mimeType: 'application/octet-stream',
+      sizeBytes: contents.length,
+      fileHash: cryptoHash(contents),
+      encrypted: false,
+      createdAt: 100_000,
+      metadata: { groupId: 716 },
+    };
+    store.storeManifest(manifest);
+    const hold = (
+      scopeType: 'group' | 'dm',
+      scopeId: string | number,
+      eventId: string,
+      extra: { state?: 'deleted'; expiresAt?: number } = {}
+    ) => {
+      store.recordReference({
+        manifest,
+        scopeType,
+        scopeId,
+        eventId,
+        ...extra,
+      });
+      clock += 1_000;
+    };
+    hold('group', 716, 'a-older');
+    hold('group', 716, 'b-newer');
+    hold('group', 716, 'deleted-one', { state: 'deleted' });
+    hold('group', 716, 'expired-one', { expiresAt: clock + 500 });
+    hold('group', 717, 'other-group');
+    hold('dm', '716', 'a-dm');
+    clock += 1_000;
+
+    expect(
+      store.liveReferenceEventIds(manifest.fileHash, 'group', 716)
+    ).toEqual(['b-newer', 'a-older']);
+    expect(store.liveReferenceEventIds(manifest.fileHash, 'dm', '716')).toEqual(
+      ['a-dm']
+    );
+    expect(
+      store.liveReferenceEventIds(manifest.fileHash, 'group', 718)
+    ).toEqual([]);
+  });
+
   it('keeps the earliest resource reference expiry', () => {
     const { store } = tempStore();
     stores.push(store);

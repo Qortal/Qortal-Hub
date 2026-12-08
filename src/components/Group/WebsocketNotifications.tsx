@@ -69,6 +69,10 @@ import {
 import { MAX_NOTIFICATION_PREVIEW_CHARS } from '../../constants/notificationConstants';
 import qortPng from '../../assets/qort.png';
 import { reticulumDirectPayloadText } from '../../utils/reticulumOpenedPayload';
+import { useGroupAccessNotifications } from './useGroupAccessNotifications';
+import { useGroupInviteNotifications } from './useGroupInviteNotifications';
+import { useGroupKeyWaitingNotifications } from './useGroupKeyWaitingNotifications';
+import { isGroupAccessNotification } from '../../utils/groupAccessNotifications';
 
 /**
  * Ask the shared gate whether this handler may present this kind for this event.
@@ -200,6 +204,13 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const globalNotifFormRef = useRef(globalNotifForm);
   globalNotifFormRef.current = globalNotifForm;
+
+  // Join requests and members waiting for the group key, for admins.
+  useGroupAccessNotifications(myAddress);
+  // Invites sent to this account (and requests to join that one accepted).
+  useGroupInviteNotifications(myAddress);
+  // Members waiting for the group key, for the admins who can update it.
+  useGroupKeyWaitingNotifications(myAddress);
 
   const [socketOpen, setSocketOpen] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
@@ -1622,8 +1633,14 @@ export const WebSocketNotifications = ({ myAddress, userName }) => {
                       listOfMyNamesRef.current.includes(n?.data?.name)
                     )
                 );
+                // Hub's own entries from Core's group data aren't in the
+                // history: they stay.
                 setPaymentNotifications((previous) => [
-                  ...previous.filter(isQChatMentionNotification),
+                  ...previous.filter(
+                    (item) =>
+                      isQChatMentionNotification(item) ||
+                      isGroupAccessNotification(item)
+                  ),
                   ...trimNotificationsToLast3Days(filtered),
                 ]);
               }

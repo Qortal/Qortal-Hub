@@ -45,8 +45,8 @@ import {
 } from '../../utils/events';
 import { Spacer } from '../../common/Spacer';
 import InsertLinkIcon from '@mui/icons-material/InsertLink';
-import { useSetAtom } from 'jotai';
-import { txListAtom } from '../../atoms/global';
+import { useAtom, useSetAtom } from 'jotai';
+import { joinRequestsOpenGroupIdAtom, txListAtom } from '../../atoms/global';
 import { useTranslation } from 'react-i18next';
 import { QORTAL_PROTOCOL } from '../../constants/constants.ts';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
@@ -111,6 +111,9 @@ export const ManageMembers = ({
   const { t } = useTranslation(['auth', 'core', 'group', 'question']);
   const { show } = useContext(QORTAL_APP_CONTEXT);
   const setTxList = useSetAtom(txListAtom);
+  const [joinRequestsOpenGroupId, setJoinRequestsOpenGroupId] = useAtom(
+    joinRequestsOpenGroupIdAtom
+  );
   const canManageMembers = Boolean(isAdmin || isOwner);
   const canReviewJoinRequests =
     reticulumSidebar && isPrivate && (isAdmin || isOwner);
@@ -205,14 +208,40 @@ export const ManageMembers = ({
     };
   }, []);
 
+  // The Reticulum panel has a Join Requests tab only for a private group
+  // (canReviewJoinRequests). The members window always has one: join
+  // requests are Core's, so the owner and admins review them there with
+  // Reticulum chat off too.
+  const canOpenJoinRequests =
+    inline && reticulumSidebar ? canReviewJoinRequests : canManageMembers;
+
   useEffect(() => {
     if (
       (!canManageMembers && value !== 0) ||
-      (!canReviewJoinRequests && value === 4)
+      (!canOpenJoinRequests && value === 4)
     ) {
       setValue(0);
     }
-  }, [canManageMembers, canReviewJoinRequests, value]);
+  }, [canManageMembers, canOpenJoinRequests, value]);
+
+  // A join-request notification asked for this group's join requests: open
+  // them once this panel shows that group and they can be reviewed.
+  useEffect(() => {
+    if (
+      joinRequestsOpenGroupId == null ||
+      Number(selectedGroup?.groupId) !== joinRequestsOpenGroupId ||
+      !canOpenJoinRequests
+    ) {
+      return;
+    }
+    setValue(4);
+    setJoinRequestsOpenGroupId(null);
+  }, [
+    canOpenJoinRequests,
+    joinRequestsOpenGroupId,
+    selectedGroup?.groupId,
+    setJoinRequestsOpenGroupId,
+  ]);
 
   if (inline && reticulumSidebar) {
     const iconTabs = [
@@ -240,7 +269,9 @@ export const ManageMembers = ({
         ? [
             {
               icon: <CheckCircleRoundedIcon sx={{ fontSize: 19 }} />,
-              label: 'Join Requests',
+              label: t('group:join_requests', {
+                postProcess: 'capitalizeFirstChar',
+              }),
               showNotificationDot: joinRequestCount > 0,
             },
           ]

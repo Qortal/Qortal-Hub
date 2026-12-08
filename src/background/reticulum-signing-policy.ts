@@ -392,6 +392,14 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
     ],
     []
   ),
+  // "Notify the admins": a user's note to a group's owner and admins. The
+  // signer adds authorAddress and authorPublicKey after this check.
+  RCHAT_GROUP_ACCESS_PING_V1: schema([
+    'type',
+    'groupId',
+    'reason',
+    'timestamp',
+  ]),
   RCHAT_DIRECT_CALL_HISTORY_V1: schema([
     'type',
     'ownerAddress',
@@ -1074,5 +1082,26 @@ export function assertAllowedReticulumSigningPayload(
   }
   if (payload.type === 'RCHAT_RANGE_REQ') {
     assertSafeRchatRangeRequest(payload);
+  }
+  if (payload.type === 'RCHAT_GROUP_ACCESS_PING_V1') {
+    assertSafeGroupAccessPing(payload);
+  }
+}
+
+/** How far a note's timestamp may be from this PC's clock when it is signed. */
+const GROUP_ACCESS_PING_SIGNING_WINDOW_MS = 60_000;
+
+function assertSafeGroupAccessPing(payload: Record<string, unknown>): void {
+  const now = Date.now();
+  if (
+    typeof payload.groupId !== 'number' ||
+    !Number.isSafeInteger(payload.groupId) ||
+    payload.groupId <= 0 ||
+    (payload.reason !== 'j' && payload.reason !== 'r') ||
+    typeof payload.timestamp !== 'number' ||
+    !Number.isSafeInteger(payload.timestamp) ||
+    Math.abs(now - payload.timestamp) > GROUP_ACCESS_PING_SIGNING_WINDOW_MS
+  ) {
+    throw new Error('Group access note signing payload is invalid');
   }
 }

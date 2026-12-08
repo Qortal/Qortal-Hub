@@ -4,12 +4,14 @@ import {
   groupE2eKeyStatesAtom,
   groupKeyPromptHoldsAtom,
 } from '../../atoms/groupE2eKeys';
+import { qchatE2eGroupSend } from '../../constants/featureFlags';
 import {
   getE2eMarkedGroupsResult,
   markE2eGroup,
   sendE2eKeysToMain,
   subscribeE2eKeysNeeded,
   subscribeE2eMainReady,
+  subscribeGroupEnvelopeEvents,
   subscribeGroupKeyNotices,
 } from '../../lib/reticulum/e2eKeysBridge';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
@@ -39,7 +41,8 @@ export const GROUP_KEY_NOTICE_EVENT = 'qchatGroupKeyNotice';
  *
  * Key notices main validated go to the loader; one about a key above the
  * highest held also holds the key prompt back for 10 minutes while the new
- * key file spreads.
+ * key file spreads. A sealed group event, and main becoming ready, make the
+ * loader read main's record of encrypting groups again at once.
  */
 export function useGroupE2eKeyLoader({
   account,
@@ -74,15 +77,23 @@ export function useGroupE2eKeyLoader({
       getMarked: getE2eMarkedGroupsResult,
       mark: markE2eGroup,
       onStates: (states) => setStates({ account, states }),
+      sendSwitchOn: qchatE2eGroupSend,
     });
     loader.setLocked(lockedRef.current);
     loaderRef.current = loader;
     const unsubscribeNeeded = subscribeE2eKeysNeeded((need) =>
       loader.keysNeeded(need)
     );
+    // Main (started again) has no keys, and its record may have changed or
+    // couldn't be read before: hand the keys over and read the record now.
     const unsubscribeReady = subscribeE2eMainReady(() => {
       void loader.resendKeys();
+      void loader.refreshRecord();
     });
+    // A sealed event means main records its group as `envelope_stored`.
+    const unsubscribeEnvelopes = subscribeGroupEnvelopeEvents((groupId) =>
+      loader.envelopeSeen(groupId)
+    );
     const onKeyNotice = (event: CustomEvent<{ groupId?: unknown }>) => {
       const groupId = Number(event?.detail?.groupId);
       if (Number.isSafeInteger(groupId) && groupId > 0)
@@ -139,6 +150,7 @@ export function useGroupE2eKeyLoader({
     return () => {
       unsubscribeNeeded();
       unsubscribeReady();
+      unsubscribeEnvelopes();
       unsubscribeNotices();
       unsubscribeFromEvent(GROUP_KEY_NOTICE_EVENT, onKeyNotice);
       unsubscribeFromEvent(GROUP_KEY_PUBLISHED_EVENT, onPublished);

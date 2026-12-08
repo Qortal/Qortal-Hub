@@ -990,10 +990,14 @@ declare global {
           fingerprint?: string;
         }) => void
       ) => () => void;
-      /** The groups this PC's database records as encrypting. */
+      /**
+       * The groups this PC's database records as encrypting, and those whose
+       * sealed events were stored here.
+       */
       getE2eGroups: () => Promise<{
         success: boolean;
         groupIds: number[];
+        envelopeStoredGroupIds?: number[];
         error?: string;
       }>;
       /** Records that a group encrypts (never removed). */
@@ -1030,6 +1034,13 @@ declare global {
           signer: string;
           receivedAt: number;
         }) => void
+      ) => () => void;
+      /**
+       * Main got what only admins' Hubs get for a group the window doesn't
+       * take `account` for an admin of: read its admin groups again.
+       */
+      onAdminGroupsStale?: (
+        cb: (stale: { groupId: number; account: string }) => void
       ) => () => void;
       getSilence: (
         ownerAddress: string,
@@ -1099,7 +1110,9 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       reserveAuthorSequence: (
         groupId: number,
-        authorAddress: string
+        authorAddress: string,
+        /** `a`: the account's admin stream for the group (admins-only events). */
+        scope?: 'g' | 'a' | null
       ) => Promise<{ authorStreamId: string; authorSeq: number }>;
       releaseAuthorSequence: (
         groupId: number,
@@ -1411,6 +1424,25 @@ declare global {
         cb: (payload: { groupId: number; eventId?: string }) => void
       ) => () => void;
       onCalendarReminderDue: (cb: (payload: unknown) => void) => () => void;
+      /** "Notify the admins": `j` = a join request waits, `r` = waiting for the key. */
+      sendGroupAccessPing?: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) => Promise<
+        | { ok: true; reachedAdmins: number; routed: boolean }
+        | {
+            ok: false;
+            reason:
+              | 'invalid'
+              | 'not-ready'
+              | 'signing-failed'
+              | 'cooldown'
+              | 'unsent';
+            retryAfterMs?: number;
+          }
+      >;
+      onGroupAccessRequest?: (cb: (payload: unknown) => void) => () => void;
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => () => void;
       onDirectCallHistory: (
         cb: (payload: { record: unknown }) => void

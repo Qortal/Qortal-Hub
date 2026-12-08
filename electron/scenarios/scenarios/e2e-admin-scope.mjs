@@ -2,8 +2,12 @@
  * Admins-only events (envelope scope `a`) stay with admins.
  *
  * - The group digest (built by the real chat worker over real SQLite) leaves
- *   a scope-`a` message out, as it leaves out admin-only channels' messages;
- *   settings events with scope `a` stay in (they carry the signal).
+ *   a scope-`a` message out, as it leaves out admin-only channels' messages,
+ *   and so are admins-only settings (members' Hubs never get them).
+ * - Admins-only events travel on the author's admin stream: the group's
+ *   shared author tree and channel heads are the same on an admin's database
+ *   and on one that holds members' events only.
+ * - A member's Hub refuses admins-only settings as any admins-only event.
  * - An admin's Hub serves a scope-`a` event only to an admin requester.
  * - A non-admin's Hub refuses one quietly (an older Hub serves it because it
  *   can't see the scope), and an admins-only target's reply must be one too.
@@ -32,7 +36,7 @@ export default {
   delivery: 'direct',
 
   async run(ctx) {
-    const { buildGroupDigestState } = req(
+    const { buildGroupDigestState, readSharedAuthorTreeHeads } = req(
       './build/src/reticulum-chat.worker.js'
     );
     const alice = ctx.makeIdentity({ label: 'alice-admin' });
@@ -91,16 +95,40 @@ export default {
       authorSeq: 1,
       seal: { scope: 'g', key: key(4), plaintext: '{"messageText":"all"}' },
     });
+    // Alice's admins-only events go on her admin stream.
+    const adminStream = 'a'.repeat(32);
     const adminsOnly = ctx.signEvent(alice, ctx.chat, {
       eventId: 'e2e-scope-a',
       groupId: GROUP,
       timestamp: now - 1_000,
-      authorSeq: 2,
+      authorStreamId: adminStream,
+      authorSeq: 1,
       seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"admins"}' },
+    });
+    const adminsChannel = ctx.signEvent(alice, ctx.chat, {
+      eventId: 'e2e-scope-a-channel',
+      groupId: GROUP,
+      channelId: 'ch-board',
+      eventType: 'channel_create',
+      timestamp: now - 900,
+      authorStreamId: adminStream,
+      authorSeq: 2,
+      seal: {
+        scope: 'a',
+        key: key(5),
+        plaintext: JSON.stringify({
+          channelId: 'ch-board',
+          name: 'Board',
+          position: 3,
+          readMode: 'admins',
+          writeMode: 'admins',
+        }),
+      },
     });
     await ctx.deliverEventDirect(plainManager, members, alice);
     await ctx.deliverEventDirect(bobManager, members, alice);
     await ctx.deliverEventDirect(bobManager, adminsOnly, alice);
+    await ctx.deliverEventDirect(bobManager, adminsChannel, alice);
     await ctx.settle(100);
 
     await ctx.check('the digest leaves a scope-a message out', () => {
@@ -116,6 +144,42 @@ export default {
       }
       return withAdminOnly.snapshot.digestHash.slice(0, 12);
     });
+
+    await ctx.check(
+      'the shared author tree and channel heads match a members-only database',
+      () => {
+        if (!bobManager.db.hasEvent(adminsChannel.eventId)) {
+          throw new Error(
+            "the admin's database lacks the admins-only settings"
+          );
+        }
+        const withAdminOnly = JSON.stringify(
+          readSharedAuthorTreeHeads(adminDbPath, GROUP)
+        );
+        const without = JSON.stringify(
+          readSharedAuthorTreeHeads(plainDbPath, GROUP)
+        );
+        if (withAdminOnly !== without) {
+          throw new Error(`tree ${withAdminOnly} vs ${without}`);
+        }
+        const headsWith = buildGroupDigestState(adminDbPath, GROUP);
+        const headsWithout = buildGroupDigestState(plainDbPath, GROUP);
+        if (headsWith.channelHash !== headsWithout.channelHash) {
+          throw new Error(
+            `heads ${JSON.stringify(headsWith.channelHeads)} vs ${JSON.stringify(headsWithout.channelHeads)}`
+          );
+        }
+        const admin = bobManager.db.getAuthorSequenceHeadsFor(GROUP, 'admin');
+        if (
+          admin.length !== 1 ||
+          admin[0].authorStreamId !== adminStream ||
+          admin[0].maxSeq !== 2
+        ) {
+          throw new Error(`admin streams ${JSON.stringify(admin)}`);
+        }
+        return `${JSON.parse(without).length} shared stream(s), 1 admin stream`;
+      }
+    );
 
     await ctx.check('served only to admin requesters', async () => {
       const toAdmin = await bobManager.canRequesterReadEvent(
@@ -143,6 +207,8 @@ export default {
     await ctx.check("a member's Hub refuses it quietly", async () => {
       const decision = await carolManager.e2eOnlyRefusal(adminsOnly);
       if (decision !== 'refuse_reader') throw new Error(decision);
+      const settings = await carolManager.e2eOnlyRefusal(adminsChannel);
+      if (settings !== 'refuse_reader') throw new Error(`settings ${settings}`);
       const forgedByMember = ctx.signEvent(carol, ctx.chat, {
         eventId: 'e2e-scope-a-by-member',
         groupId: GROUP,
@@ -164,7 +230,7 @@ export default {
       if (replyDecision !== 'refuse_author') {
         throw new Error(`reply ${replyDecision}`);
       }
-      return 'member reader, member author, members reply: refused';
+      return 'member reader (settings too), member author, members reply: refused';
     });
 
     await ctx.check('a quiet refusal is never a peer violation', async () => {
@@ -198,7 +264,8 @@ export default {
       eventId: 'e2e-scope-a-reply',
       groupId: GROUP,
       timestamp: now - 500,
-      authorSeq: 5,
+      authorStreamId: adminStream,
+      authorSeq: 3,
       replyToEventId: carolMessage.eventId,
       seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"hush"}' },
     });
@@ -290,7 +357,8 @@ export default {
       eventId: 'e2e-scope-a-target',
       groupId: GROUP,
       timestamp: now - 400,
-      authorSeq: 6,
+      authorStreamId: adminStream,
+      authorSeq: 4,
       seal: { scope: 'a', key: key(5), plaintext: '{"messageText":"board"}' },
     });
     const plainOn = (eventId, authorSeq, fields) =>

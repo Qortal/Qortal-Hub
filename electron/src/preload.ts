@@ -2091,6 +2091,7 @@ try {
         ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
           success: boolean;
           groupIds: number[];
+          envelopeStoredGroupIds?: number[];
           error?: string;
         }>,
       markE2eGroup: async (
@@ -2149,6 +2150,18 @@ try {
         return () => {
           ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
           ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
         };
       },
       getSilence: async (
@@ -2241,11 +2254,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,
@@ -3398,6 +3416,7 @@ try {
         ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
           success: boolean;
           groupIds: number[];
+          envelopeStoredGroupIds?: number[];
           error?: string;
         }>,
       markE2eGroup: async (
@@ -3456,6 +3475,18 @@ try {
         return () => {
           ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
           ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
         };
       },
       getSilence: async (
@@ -3548,11 +3579,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,
@@ -4067,6 +4103,29 @@ try {
             handler
           );
           ipcRenderer.send('reticulumChat:calendarReminderDue:unsubscribe');
+        };
+      },
+      sendGroupAccessPing: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupAccessPing',
+          groupId,
+          reason,
+          targetAddresses
+        ),
+      onGroupAccessRequest: (cb: (payload: unknown) => void) => {
+        const handler = (_event: unknown, payload: unknown) => cb(payload);
+        ipcRenderer.on('reticulumChat:groupAccessRequest', handler);
+        ipcRenderer.send('reticulumChat:groupAccessRequest:subscribe');
+        return () => {
+          ipcRenderer.removeListener(
+            'reticulumChat:groupAccessRequest',
+            handler
+          );
+          ipcRenderer.send('reticulumChat:groupAccessRequest:unsubscribe');
         };
       },
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => {

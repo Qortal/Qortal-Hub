@@ -272,6 +272,12 @@ account's keys) and hands main copies of the keys it needs.
   of the opened settings: an older Hub sharing the database checks each row
   against its revision before it signs a snapshot, so it signs none for that
   group and keeps serving its older one.
+- **Admins-only channels**: a channel an envelope made admins only reads as
+  `readMode: 'admins'` in main's channel lists whatever its row says (another
+  version's write, a snapshot), and main publishes there only events sealed
+  with the admin key: a group key envelope, or a plain event (a Hub whose
+  record of the group is stale would decide plain), is refused. Settings
+  events may open it to members again.
 - **Hello**: Hubs that open envelopes advertise the optional feature `e2`.
 
 In the renderer, every reader of a payload (the group and DM chat, reactions,
@@ -343,8 +349,20 @@ frame:
   record that a group encrypts (`rchat_e2e_groups`, shared by every account
   and Hub on the PC, never removed). Hub sets it when a group's merged key
   list has an entry with `recipients`, or a validated key notice came, and
-  main sets it when it stores a group envelope. A failed read is kept apart
-  from "not marked" (`getE2eMarkedGroupsResult`).
+  main sets it when it stores a group envelope. The first reason is kept,
+  except that storing a group envelope always makes it `envelope_stored`
+  (also at start and after another instance's notification, for groups that
+  hold sealed rows a version keeping the first reason wrote); the read lists
+  those groups too (`envelopeStoredGroupIds`, the loader's
+  `envelopeStored`). A failed read is kept apart from "not marked"
+  (`getE2eMarkedGroupsResult`). The loader reads the record at sign-in (also
+  while no private group is known yet), when a load starts and the last read
+  is a minute old, within seconds again while it has never been read (5
+  seconds, then twice as late up to a minute), when main becomes ready, when
+  main asks for a key, and when a sealed group event (scope `g` or `a`)
+  reaches the window for a group the record doesn't list as
+  `envelope_stored` yet (`subscribeGroupEnvelopeEvents`; at most once per
+  group every 10 seconds). Each read goes into every list's state at once.
 
 Main drops every key on lock, sign-out and account switch, also when the
 signed-in account is removed without a sign-out. A main process that starts
@@ -481,10 +499,16 @@ becomes ready.
   read. A file whose recipient count doesn't fit its size is refused before
   any decryption is tried. Kept files: at most 256 KiB each and 1 MiB per
   account.
-- The chat gets the selected private group's states (`groupKeyState`). For a
-  group that encrypts, a failed check says "Couldn't check the group key"
-  above the chat, with Retry; `no_file` doesn't (it isn't a failed check: the
-  admins' key prompt asks for the first key). The old key panel
+- The chat gets the selected group's states (`groupKeyState`), also while
+  its privacy isn't known yet: a group this PC records as encrypting whose
+  lists aren't loaded (Core's group list not in yet) has the record alone, a
+  `g` state with `recordOnly` (Find groups never calls a group encrypted from
+  that alone). For a group that encrypts, a failed check is said once, by
+  the chat's composer notice ("Couldn't check the group key" with Retry). A
+  missing file, found by a search that succeeded, isn't a failed check: the
+  header (with the switch on), the composer notice and the admins' key prompt
+  say so; an admin gets Retry and the button that makes the first key,
+  members "Notify the admins". The old key panel
   (`groupSectionUsesSecretKey`) still never covers Reticulum chat.
 
 ### Adding a key
@@ -616,13 +640,14 @@ becomes ready.
   without a newer kept file (whose newest current file, unreadable here, may
   hold a higher key), stays as it is. Only admins whose Hub keeps that file
   know of it, and only they see the prompt (`newest_key_not_current`), while
-  the wait lasts; members get the next PR's wait with "Notify the admins". An
-  admin whose Hub never kept it isn't asked, but its new key ends the wait on
-  members' Hubs too, numbered below the kept key or under the same number
-  (a different key). Two keys under one number are both kept, here and in
-  main, and main opens an event with the key its envelope names (`kf`),
-  trying that number's other keys only after it. An event under such a key
-  that main doesn't hold yet makes main ask for that key by fingerprint
+  the wait lasts; members get a wait that says a current admin makes a new key
+  in the group's admin panel, with "Notify the admins" (whose notice tells the
+  admins the same). An admin whose Hub never kept it isn't asked, but its new
+  key ends the wait on members' Hubs too, numbered below the kept key or under
+  the same number (a different key). Two keys under one number are both kept,
+  here and in main, and main opens an event with the key its envelope names
+  (`kf`), trying that number's other keys only after it. An event under such a
+  key that main doesn't hold yet makes main ask for that key by fingerprint
   (above), so it is looked for every 2 minutes until it comes. The state's
   `currentKeyNumber` stays the highest key a current admin's file holds (also
   while withheld, and when a lower-numbered new key seals). A key named only
@@ -649,7 +674,11 @@ becomes ready.
   known, a list waits at most 4 minutes in any 10, and a running prompt hold
   isn't made longer. A key this window published is waited for the same way
   (the publisher's own notice doesn't come back to it), and its list is loaded
-  at once.
+  at once. While a group key this window published is waited for
+  (`awaitingKey.own`), the group counts as encrypting, first key included:
+  its messages wait for that key rather than go out plain. It is recorded
+  only once a load finds the file (its entry lists recipients); if the wait
+  ends first, nothing is recorded and the group is as it was.
 - The admins' prompt (`GroupKeyPrompt.tsx`, rules in `groupKeyPrompt.ts`)
   compares the newest key's `recipients` with Core's members (or admins) as
   sets; for a key from an older Hub, its sealed-for count, and members who
@@ -777,6 +806,454 @@ How a Hub decides whether a Reticulum DM is sent sealed
   conversation (`reticulumNotEncrypted`, set after the payload's own fields;
   for an edited message, from the edit shown).
 
+## Encrypted group messages
+
+How a Hub sends Reticulum Q-Chat events in a private group
+(`ChatGroup.publishReticulumGroupChatEvent`, `src/components/Chat/groupE2eSend.ts`,
+`groupE2eScope.ts`, `groupE2eSendPolicy.ts`).
+
+- **When a group encrypts**: with the send switch `qchatE2eGroupSend` on,
+  when the group's newest group key entry lists its `recipients` (an updated
+  Hub published a key for it), or this PC records the group as encrypting
+  (`rchat_e2e_groups`, any reason), or while it waits for a group key this
+  window published (until a load finds its file, at most 2 minutes). With
+  the switch off, only when sealed events of the group were stored on this
+  PC (the record's reason
+  `envelope_stored`): off never starts encrypting, and a record from a key or
+  a key notice alone doesn't start it, but a group that already encrypts
+  keeps encrypting. Groups with only older key files stay plain; their admins
+  see "Turn on encryption" (with the switch on, a member the newest of those
+  files leaves out waits all the same: below). Public groups are always
+  plain.
+- **Never plain once a group encrypts.** When a message can't be sealed yet
+  (privacy not known yet, the key list loading or not checkable, no key file,
+  this account not in the newest key, no admin key for an admins-only
+  message, Hub locked), nothing is signed or sent: the composer keeps the
+  draft and says why, with the one action that helps. A reaction that would
+  wait for anything but a newer key on its way isn't queued, and a snack
+  says why; for a newer key it waits at the seal point, as a message does.
+  A message or reaction already queued decides when its turn comes, with its
+  own group's state (also once another group is open); if it must wait
+  then, the queue tries it at most twice more, a moment apart, and shows it
+  as not sent. The "Admins only" mark
+  stays on until its sender turns it off (or the channel changes with an
+  empty composer): while the admin key can't seal, the message waits rather
+  than go to everyone. Taken with its draft into a group that doesn't
+  encrypt, the mark refuses Send there ("admins-only messages can't be sent
+  here"; turning it off sends to everyone), as does an edit of or reply to
+  an encrypted message: the seal point never sends those plain. An event in
+  a channel this group's channel list
+  doesn't hold yet (it is reloading after a group switch) waits as well,
+  since its read mode isn't known. After a key notice
+  names a newer key, new messages wait up to 2 minutes for it ("Getting the
+  new group key…", or "Getting the new admin key…" for an admins-only
+  message, and if the send's own wait runs out first, that key "didn't
+  arrive in time"), then go with the newest key held. A member whom the
+  newest key file doesn't name can't send: the newest key isn't known to it
+  (the loader sets no sending key then), so it waits with "Notify the
+  admins". With the send switch on this holds whether or not the group is
+  recorded here: the file that leaves the member out may be an updated Hub's
+  key that turned encryption on, and only those in it can tell (nothing is
+  sent plain). Where it can't be told whether the group encrypts,
+  nothing is sealed either: an admins-only event waits for the group key
+  too, though the admin key may be held, since a sealed event of either
+  scope records the group as encrypting on every updated Hub that stores it
+  (no admin chose to turn it on). Hub looks for that key every 2 minutes
+  there, as in a group that encrypts: an admin on an older Hub sends no key
+  notice. The cost, accepted: in a group with only older key files, a member
+  who joined after its last key can't send with the switch on until an admin
+  makes a new key. With the switch off nothing changes there (an unrecorded
+  group stays plain, as on develop).
+- **No key file found** (`no_file`, after a successful search: a failed or
+  partial read is "Couldn't check", never this): an admin gets the button
+  that makes the group's first key ("Turn on encryption", its fee on the
+  button) beside Retry, whatever the group's record says, wherever the chat
+  waits for it: the header (with the switch on), the composer notice, a
+  thread's reply box and Q-Land's status line. Members are told an admin
+  needs to make the key, with "Notify the admins" (the `r` note: a member
+  waits for the group key). This is the way out of a group recorded as
+  encrypting (a sealed event was stored here) that has no key file.
+- **The newest key is no longer published by a current admin**
+  (`newest_key_not_current`): when the highest key known is held only in a
+  key file no current admin publishes (kept here: a former admin's, or one
+  whose publisher's name has since changed hands), above every key in the
+  current admins' files, that list has no sending key (the loader's
+  `sendingKeyWithheld`). Every send with that list waits, before any other
+  key rule, in a group that encrypts (with the switch off: one whose sealed
+  events were stored here; an unrecorded group stays plain), until a current
+  admin makes a new key, whatever its number: one no withholding kept file
+  holds, that this Hub first saw after the kept key, in a current admin's file
+  published after every withholding file ("Group keys" above has the whole
+  rule); a key sent again never ends it. The kept key never seals new data
+  (only current admins' keys do), and the lower current key doesn't either
+  (the newer key may have left out someone who holds it). An admin who can put a
+  new key on top (the newest current admin's file covers them, or a newer
+  file they kept holds every key to carry over) gets "Update the group key"
+  (or "Update the admin key" for an admins-only send) in the notice and in
+  Q-Land's status line. Members, and admins who can't, are told a current
+  admin makes a new key in the group's admin panel, with "Notify the admins":
+  only admins whose Hub kept the former admin's file get the key prompt, so
+  where none did, the notice the admins get from "Notify the admins" says
+  that a new key is made in the group's admin panel; on the admin key list,
+  an admin who can't is told another admin can add them to the admin key,
+  with no "Notify the admins" (its `r` note says only that its sender waits
+  for the group key).
+  Q-Apps' `ENCRYPT_QORTAL_GROUP_DATA` keeps the key it picks today, as on
+  develop: a question for the devs.
+- **An admin without a registered name** can't make a key: a key file is
+  published under a name, and the publish refuses without one. Where the
+  button that makes or updates a key would be (the header, the composer
+  notice, a thread's reply box, Q-Land's status line, "Create the admin
+  key"), such an admin sees what members see, is told a registered name is
+  needed and to ask an admin who has one, and gets "Notify the admins", as
+  the admins' key prompt does (not where the wait is for the admin key: the
+  note names only the group key). While the account's name isn't known yet,
+  the button shows.
+- **The key**: the highest key a current admin's key file holds
+  (`getGroupSendingKey`, a copy zeroed after sealing); keys known only from
+  kept files open older messages but never seal new ones.
+- **The seal point**: the sender works out the event's channel ID as main
+  signs it, then seals today's payload string with `sealPayload` for the
+  event's group, channel, ID, author, type and scope, hashes the envelope and
+  signs it. The signed author must be the account it was sealed for, or
+  nothing is published. Main gets only the signed event; the sender's own
+  copy in the chat carries the opened payload locally.
+- **Scopes**: messages, edits, replies, reactions and deletes in a channel
+  members read use the group key (`g`). The admin key (`a`) seals a message
+  an admin marks "Admins only", anything that targets an admins-only message
+  (an edit or delete keeps its message's scope), and everything in a channel
+  only admins read. Channel settings are sealed for their new readers (made
+  admins only: `a`; opened to members: `g`); archive, restore and reorder of
+  an admins-only channel use `a`; a category only admins see uses `a`, any
+  other `g` ("Admins only" below). The built-in `general`
+  and `qortal-land` channels can't be made channels only admins read, but an
+  admins-only message there is still sealed with `a`. A thread reply takes
+  its root's scope, kept once known, also after the root is deleted or has
+  expired while the thread is open. Without the admin key, admins see
+  "Create the admin key" (in place of the "Admins only" choice, or in the
+  composer's notice while a message is marked), and no channel is made
+  admins only: nothing falls back to the group key or to plain.
+- **Mentions**: the mention hashes of a sealed event, and its `user` mention
+  targets, are keyed for that event with the key that seals it
+  (`keyedMentionHash`), so only members can tell who is mentioned. Plain
+  events keep today's hashes.
+- **Expiry**: a sealed message carries `expiryDurationMs` only when its
+  sender chose one (0 for never), and otherwise `expiresInMs` with the
+  channel's expiry when it was sent (0 for none), for Hubs that can't read
+  the channel's settings. A sealed `channel_*` event carries the
+  `expiryDurationMs` its plain payload has (create and update write the
+  channel's expiry, 0 for none). Edits, reactions, deletes and categories
+  carry none.
+- **The automatic welcome** a new member's Hub posts waits until that member
+  holds the group key; it is never sent plain in a group that encrypts. With
+  the send switch on, a plain welcome in a private group goes only where the
+  key list covers the joiner or no key file exists, so it also waits where
+  the newest key file leaves the joiner out (`groupWelcomeMayGo`).
+- **Q-Land chat** (`src/components/QortalLand/qortalLandChatPublish.ts`,
+  `useQortalLandGroupSend.ts`) is a group message in the built-in
+  `qortal-land` channel and follows the same decision (`decideGroupSend`,
+  always the group key: Q-Land is never admins only). A sealed Q-Land message
+  carries `expiresInMs` with the channel's fixed one-day expiry. A send that
+  can't be sealed yet signs and sends nothing: the text stays and the chat
+  panel says why (a member the key leaves out gets "Notify the admins"; where
+  no key file was found an admin gets Retry and the button that makes the
+  group key, a member "Notify the admins"; where the newest key is no longer
+  published by a current admin, an admin who can gets "Update the group
+  key"; an admin without a registered name gets "Notify the admins"); after a
+  key notice it waits for the newer key as other messages do.
+- **Size**: the composer's size meter counts the envelope when the message
+  would be sealed.
+- **What people see** (coverage states only with the send switch on): "End-to-end
+  encrypted" under the group's name, or "Not encrypted yet" (admins: "Turn
+  on encryption") where the key list covers this account or no key file
+  exists; "Waiting for the group key" where the newest key file leaves this
+  account out, recorded or not (its tooltip says only that sending waits:
+  where it can't be told whether the group encrypts, others may still send
+  plain); "No group key yet" (admins: the button that makes the group key)
+  where no key file was found in a group that encrypts; for a member the
+  newest key leaves out, in a group that encrypts, in place of the composer,
+  "You'll be able to read and write here once an admin adds you to the group
+  key" with "Notify the admins" (where it can't be told whether the group
+  encrypts, the composer notice instead: "You'll be able to write here once
+  an admin adds you to the group key", as new messages may be readable);
+  other waits as a notice above the composer; the same in a
+  thread's reply box, worked out with the thread's root's scope (Send
+  refused, the reply kept; "Admins only" said for a reply under an
+  admins-only message); after "Turn on encryption" or "Create the admin key"
+  succeeds, the button says the new key is coming ("Getting the new group
+  key…") and offers nothing until it is loaded or 10 minutes pass (the
+  prompt's hold), so a second click can't pay for another key; "Admins
+  only" badges on admins-only channels, in the channel header and on
+  admins-only messages; "Not encrypted" on plain messages in a group that
+  encrypts. Non-admins never get an admins-only event shown. A chat left open
+  after the account was removed from the group (its group list no longer
+  has the group this view showed it in) says "You're no longer a member of
+  this group, so you can't send messages here." in place of the composer, and
+  sends nothing and marks nothing read (main refuses both for a non-member).
+  In a narrow chat the composer's actions (the send controls, "Admins only",
+  an admin's key button) go to a line of their own rather than squeeze the
+  message editor (at least 240 px, or the whole row).
+- **When it can't be told yet** (`groupEncrypts` answers null): a private
+  group with no key state yet, or whose record of encrypting groups couldn't
+  be read, or (switch on) whose key list is still on its first load or
+  couldn't be checked (network, or no admin with a registered name: a failed
+  check is never taken as "no key") or whose newest key file leaves this
+  account out (that one waits for the group key whatever the scope, "Notify
+  the admins", not "Couldn't check"), or (switch off) that is recorded but
+  whether its sealed events were stored here can't be read, waits ("Checking
+  the group key…" or "Couldn't check the group key" with Retry; with the
+  switch off also where the newest key file leaves this account out). None
+  of these seals, admins-only events included. A group of
+  unknown privacy waits only with the switch on or when sealed events may
+  have been stored here (the record alone tells, before Core's group list is
+  in: messages, edits, replies, reactions, deletes, settings, the welcome
+  and Q-Land chat all wait then). With the record not read at all, a group
+  of unknown privacy stays as the policy says for no record (plain with the
+  switch off): main answers no read only while its chat isn't running, when
+  nothing can be sent either, and the read is tried again within seconds.
+  With the switch on, a private group none of whose admins has a registered
+  name can't send until one registers a name.
+- **A group that starts encrypting here** (switch off: its first sealed
+  events are stored on this PC) stops sending plain as soon as the window
+  sees one of them, or main asks for its key: the record is read again then,
+  not at the next key load.
+- **The marks in a message** (`MessageItem`): "Not encrypted" only on a plain
+  Reticulum group message the chat marks (`isNotEncrypted`), never on an
+  envelope, a DM (DMs have their own mark) or a calendar reminder shown in
+  the chat. "Admins only" only on an envelope sealed with the admin key
+  (`e2eScope` `a`, opened or still waiting): a plain payload can't make itself
+  look admins only. A message whose key hasn't arrived says "Waiting for the
+  key to show this message"; one no held key opens, "This message can't be
+  opened".
+- **"Create the admin key"** is offered to an admin whom the group key covers
+  when no admin key file was found, and who has a registered name; any other
+  admin without the admin key is told another admin can add them (or that a
+  registered name is needed). "Notify the admins" isn't offered there, nor
+  beside the key prompt's "ask another admin" for the admin key alone: its
+  `r` note tells the admins that its sender waits for the group key, and
+  with no admin's Hub reached it also asks the owner for a new group key.
+- **Admins are told who waits for the group key**
+  (`useGroupKeyWaitingNotifications`, `groupKeyWaiting.ts`): an admin's Hub
+  checks each private group it administers whose newest group key covers it,
+  every 5 minutes and at once when the group's keys, its prompt hold or the
+  account's admin groups change. It compares Core's members with the newest
+  key as the key prompt does (`members_waiting`): the members it wasn't
+  sealed for, or with a key from an older Hub, those who joined after its
+  file (a shortfall in its sealed-for count that no late joiner explains is
+  counted without names). The waiting members are named, by name or
+  address, in one bell entry per group ("Alice, Bob and 3 other members are
+  waiting for the group key in G", with the first three's pictures); a click
+  opens the group, where the key prompt is ("Update the group key", or, for
+  an admin without a registered name, to ask an admin who has one). The key
+  prompt lists the same members under its reason, each with their picture
+  and name or address (`GroupKeyWaitingMembers.tsx`; five, then how many
+  more). The entry changes as people start or
+  stop waiting, and goes once nobody waits or the account can no longer
+  update the key (no longer an admin, or a new key leaves it out); it stays
+  while the keys reload (Hub locked). A pop-up comes only when someone
+  starts waiting whom this account wasn't told about at the group's last
+  check on this device (more members without an address count; fewer
+  don't; a group's first check shows the entry alone), or a waiting
+  member's "Notify the admins" note reaches this Hub: that note then pops
+  the group entry up instead of adding one of its own, also while Hub is
+  locked or a hold runs if the entry already names them (an admin Hub that
+  doesn't find them waiting still shows the member's own entry). The
+  members' Hubs send nothing for this, so members on 3.0.x or GO are named
+  too. It follows the group's "Join and group key requests" setting, and
+  nothing is checked while a key notice holds the prompt back.
+- **A note in general for each key update** (`groupKeyUpdateNotice.ts`,
+  `useGroupKeyUpdateNoticeSender.ts`, `GroupKeyUpdateNotice.tsx`): after an
+  admin's Hub publishes a group key or admin key, it keeps a note (per account
+  on this PC, for a day) and the group's chat posts it in general as a
+  message, sealed, once this Hub seals with the new group key (an admin key's
+  note goes with the group key held; a send that would wait isn't tried, a
+  failed post is tried again a minute later, and in a group whose chat
+  doesn't encrypt here the note is dropped, never sent plain). It says
+  who updated which key and its number, why (the first key, members joined
+  or left, admins added or removed, the newest key was a former admin's, or
+  a new key with the same people), who the new key added and who it left out
+  compared with the key it replaced (by name or address, with pictures), and
+  why each one is out: left the group, removed by an admin (a kick for the
+  group since the key it replaced), banned (the group's ban list), or no
+  longer an admin (still a member). With a key file that listed no one, the
+  members who joined after it count as added. Everyone in the group sees
+  both keys' notes. Updated Hubs draw it as the group's, in orange, in the
+  reader's language, only when its sender is an admin of the group and named
+  itself as the updater, with every name read from Core for its address on
+  the reader's Hub (a note's own names are ignored), twelve people per list
+  and then how many more; elsewhere, and on 3.0.x and GO, its English text
+  shows as the sender's message (not translated, as the automatic welcome).
+  A ban that ran out doesn't count as one.
+  A note found among the loaded messages isn't posted again.
+- **Find groups** calls a private group "end-to-end encrypted" only when the
+  signed-in account is in it and this PC knows it encrypts, and (like the
+  chat header) only with the send switch on; every other private group is
+  just "Private group".
+- **A member made an admin** gets the admins-only events sent before: they
+  are in no group digest and are served only to admins, so once Core lists
+  the account as an admin (also when Hub starts as one), its Hub sends its
+  admin digest to admins' Hubs (again 35 s and 2 minutes later, once their
+  cached answer from Core has expired), they answer with theirs, and it
+  fetches the admin streams it lacks, also events written before the
+  promotion with no later event of their author ("Admins only" below: its
+  own streams and sync, promotion and demotion). It doesn't wait for the
+  admin key list: the events it fetches wait sealed and open once the list
+  is handed over; the hand-over sends its admin digest again. An admin's
+  Hub answers a digest that stands elsewhere at once, also when it sent the
+  new admin's Hub one before that Hub knew its account was an admin (it keeps
+  an admin digest meanwhile, for up to 6 minutes, but acts on it only while
+  it is under 2 minutes old, as for any digest; an older one is dropped, and
+  the promotion's own digest announcements bring the catch-up). Scenarios: `e2e-admin-sync`, and `e2e-admin-catch-up` (as on
+  real Hubs: kept answers from Core on both sides, the admins' Hub's digest
+  dropped before the new admin's window knew, no confirmed flag from the
+  window, a Hub of the account that doesn't answer; the admin key list
+  later; an admin's Hub that missed the event holds the same tree, the
+  author's Hub sends it).
+- **What's New** (`QChatWhatsNewDialog.tsx`): with a send switch on, the
+  window's first card, across both columns with the encrypted header's lock,
+  says DMs and private groups can now be end-to-end encrypted, when each
+  switches over, and that photos and files aren't encrypted yet; with only
+  one switch on, it speaks of that one only (`qchatE2eDmSend`: DMs,
+  `qchatE2eGroupSend`: private groups). A DM switches over once the other
+  person's Hub can read encrypted messages only with `'when_ready'`; with
+  `'always'` the card says DMs are now sent encrypted. With both off it
+  isn't shown.
+
+## Admins only
+
+What admins do for admins only (an admins-only message, anything aimed at
+one, and everything in a channel only admins read, its settings and category
+included) reaches admins' Hubs and nothing else. A member's Hub, a former
+admin's Hub and a Hub that only relays the group's traffic get no event, no
+notice, no gap in a sequence, no channel, category or head, no settings
+version, no typing and no file lookup that says admins are doing anything.
+How the Hubs sync it is in `docs/reticulum-chat-sync-architecture.md`,
+"Admins' Own Sync". In short:
+
+- **Their own streams and sync.** Each admin writes admins-only events on an
+  author stream of their own for the group (the window reserves the sequence
+  with the event's scope), so the stream members' Hubs see has no gap for
+  them. After such a publish, a notice goes straight to admins' Hubs (never
+  passed on) and no group digest follows, from the author's Hub or from the
+  admins' Hubs that fetch the event; admins' Hubs compare their admin
+  streams with each other (`admin_digest_v1`). Nothing in the key format,
+  the envelope, the signed fields or the payload hash changes: the notice
+  carries the same signed fields as `event_notice_v3`.
+- **Settings.** Admins-only channel settings reach admins only, and the
+  public settings snapshot's latest event and version count members'
+  settings only, so they don't move when admins change something of their
+  own. Members' Hubs refuse admins-only settings an older Hub serves them.
+- **A members channel made admins-only.** In a group that encrypts, the
+  window sends three settings events, each after the one before (settings
+  apply in time order): an archive sealed with the group key (on the stream
+  members' Hubs see), then a restore and the admins-only settings, both
+  sealed with the admin key (on the admin stream). Members' Hubs get only the
+  archive: to them it is an archived channel. Admins' Hubs see it open and
+  admins only, and serve members its members' events as members' Hubs do,
+  so it looks archived from there too. Nothing goes out unless the admin key can seal at that
+  moment; if the archive fails nothing changed; if a later event fails it is
+  tried again (three times), and Save again goes on from where it stopped.
+  The channel keeps its place in the list admins see, and members' channels
+  keep their numbers, as after an archive. Opened to members again: the
+  settings with the members' read mode, then a restore, both sealed with the
+  group key. In a group that doesn't encrypt, one plain settings change goes
+  out, as on develop (nothing can be hidden there).
+- **Categories and positions.** A category only admins see (an admin key
+  file exists, and every channel in it is admins only or it holds none yet;
+  never the default category) is sealed with the admin key. Before a members
+  channel goes into it, it is sealed again with the group key. In a group
+  that encrypts, what members read is numbered among itself, and admins-only
+  channels and categories by their place in the list admins see, so members'
+  positions skip no number.
+- **Typing.** None is sent while an Admins-only message, a reply to one or an
+  edit of one is written, in a channel only admins read, under an
+  admins-only thread root, or while the channel's read mode or the root's
+  scope isn't known yet. Main refuses such typing too, and a Hub whose
+  account isn't an admin never shows typing for such a channel.
+- **What is served, and to whom.** Admins-only events go only to an admin
+  whose Hub opens envelopes (it said `e2` in its hello, or it took part in
+  admins' own sync, either over a link: a single packet could name any
+  Hub); a Hub not heard from is asked for its hello first.
+  Anyone else is answered as for something this Hub doesn't hold
+  (`unknown_event`, `no_history_events`, `manifest_not_found`), never "admins
+  only", and history pages are refilled past what is held back. Find groups
+  activity, a relay's cache and the window's sync state for an account that
+  isn't an admin leave them out.
+- **Files.** A file of a message only admins read is looked up only at the
+  Hub that served the message and at admins' Hubs, with hop limit 0, so no
+  Hub passes the lookup on. A Hub says it holds a file, or serves it, only to
+  someone who may read a message there that holds it. The bytes are still
+  plain until attachments are encrypted.
+- **Admin key notices** for the admin key go straight to admins' Hubs (those
+  bound to an admin's account).
+- **"Turn on encryption"** also makes the admin key, in the same click (both
+  fees shown), when a search found no admin key file, so its first publish
+  doesn't show when admins first used Admins only. It never publishes over a
+  file that may exist.
+- **A send refused** because its channel turned admins-only says only that
+  the channel is no longer available, as an archived one would.
+- **Promotion and demotion.** A member made an admin catches up on admins-only
+  events written before, through admins' own sync, without waiting for a new
+  one. A demoted admin's Hub stops taking part; it forgets the admin key list
+  and what it opened with it (opened text, search text, mentions; the files
+  are let go), and the open chat drops the admins-only rows. The window
+  sees the demotion when it reads the list of groups the account
+  administers again (every few minutes); it then reads the open group's
+  admin list again, takes the account out of it at once, and drops the rows
+  once main has the new list. The same
+  happens when an admin is removed from the group (kicked, banned, or
+  leaving), as soon as the window's group list no longer holds the group:
+  main asks Core whether the account is still a member (a sign-out or
+  another account signing in forgets nothing), and the open chat drops the
+  rows whatever the admin list read before still says. Read marks go only
+  to groups main holds the account in, so none is sent for a group joined a
+  moment ago or one the account was removed from. The sealed
+  events stay, unopened, for another admin account on the PC, and open again
+  if the account is made an admin again. A mention remembered from an
+  admins-only message never counts for an account that isn't an admin.
+- **Older Hubs.** Hubs on 3.0.x or GO get no admins-only events, even an
+  admin's: they can't open them (they showed as empty messages) and would
+  serve them to anyone. An older admin's Hub, which never says whether it
+  opens envelopes, may be sent the admins' notice, the admin key notice and
+  a file lookup with hop limit 0, as an admin's Hub not heard from yet is: it
+  drops the first two (kinds it doesn't know), stops the lookup and passes
+  nothing on. Admins on older Hubs keep the admin key file for Q-Apps, and
+  can still make admin channels the old way (plain settings, as on develop).
+
+### What stays visible, and why
+
+- **Who the admins are**: Core lists them, on chain.
+- **The admin key file on QDN**: that it exists, who published each version
+  and when, and about how many admins it is sealed for. Hiding it would need
+  another way to find key files, and older Hubs and Q-Apps that use admin
+  encryption would no longer find the key.
+- **Q-App data sealed with the admin key** and published on QDN: the app
+  decides what it publishes.
+- **Traffic between admins' Hubs**, as a Reticulum transport node on the path
+  sees it: encrypted, but its sizes, times and the Hubs it goes between (and
+  Hubs are tied to accounts by their published leases). Hiding it would need
+  padding or cover traffic.
+- **That admins are online**: presence, as for everyone.
+- **What a former admin already read**: it can't be taken back; a new admin
+  key cuts off what comes after.
+- **Someone with access to an admin's disk**: the sealed envelopes, the
+  opened-text cache and, until attachments are encrypted, the plain files,
+  in a store every account on that PC shares.
+- **An older Hub running at the same time as an updated one on an admin's
+  PC**: it reads the shared database, so it can pass on the sealed
+  admins-only events stored there (it can't open them). Rare: it needs two
+  Hub versions running at once on an admin's PC.
+- **Admin channels made the old way**, by an admin on 3.0.x or GO, or in a
+  group that doesn't encrypt: their plain settings name them to every
+  member's Hub, as on develop. Hiding them needs encryption.
+- **A members channel made admins-only**: members see it archived (the
+  archive is theirs: they could read the channel until then).
+- **"Notify the admins"** still goes along the group's routes: it shows that
+  a member waits for a key, not what admins do.
+- **Calls**: an admins' call is the group's one call.
+- **An admins-only channel later opened to members** appears to them from
+  then on: an admin's own choice.
+
 ## What stays readable
 
 | Field                                              | Why                                                    |
@@ -795,6 +1272,9 @@ How a Hub decides whether a Reticulum DM is sent sealed
 Encrypted: message text, edits, reaction emoji, file names, types and sizes,
 image dimensions, mentioned addresses, and channel and category names and
 settings.
+
+An admins-only event's readable fields travel only between admins' Hubs
+("Admins only"): members' Hubs and relays never get the event.
 
 ## Key list entries
 

@@ -6,6 +6,7 @@ import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
+import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import {
   Box,
@@ -17,6 +18,10 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
+import {
+  qchatE2eDmSend,
+  qchatE2eGroupSend,
+} from '../../constants/featureFlags';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -42,6 +47,33 @@ const RELEASE_HIGHLIGHTS: ReleaseHighlight[] = [
   { icon: <LeaderboardRoundedIcon />, id: 'discovery' },
 ];
 
+/**
+ * The encryption card's text, by the send switches (docs/qchat-encryption.md):
+ * only what this build starts to encrypt is said, and nothing while both
+ * switches are off (a build that only reads encrypted messages). A DM
+ * switches over once the other person's Hub can read encrypted messages only
+ * with `'when_ready'`: `'always'` encrypts every DM, and its text says so.
+ */
+export function encryptionHighlightDescriptionKey(switches: {
+  dmSend: string;
+  groupSend: boolean;
+}): string | null {
+  const dms = switches.dmSend === 'when_ready' || switches.dmSend === 'always';
+  const dmsAlways = switches.dmSend === 'always';
+  const groups = switches.groupSend === true;
+  if (dms && groups)
+    return dmsAlways
+      ? 'group:whats_new.highlights.encryption.description_dm_always'
+      : 'group:whats_new.highlights.encryption.description';
+  if (dms)
+    return dmsAlways
+      ? 'group:whats_new.highlights.encryption.description_dm_always_only'
+      : 'group:whats_new.highlights.encryption.description_dm_only';
+  if (groups)
+    return 'group:whats_new.highlights.encryption.description_group_only';
+  return null;
+}
+
 /** Key suffixes under group:whats_new.comparison */
 const COMPARISON_ROW_IDS = [
   'transport',
@@ -56,6 +88,10 @@ export function QChatWhatsNewDialog({
 }: QChatWhatsNewDialogProps) {
   const { t } = useTranslation(['group']);
   const theme = useTheme();
+  const encryptionDescriptionKey = encryptionHighlightDescriptionKey({
+    dmSend: qchatE2eDmSend,
+    groupSend: qchatE2eGroupSend,
+  });
 
   return (
     <Dialog
@@ -164,6 +200,55 @@ export function QChatWhatsNewDialog({
             gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
           }}
         >
+          {encryptionDescriptionKey && (
+            // First, across both columns, with the encrypted chat header's
+            // lock.
+            <Box
+              data-testid="whats-new-encryption"
+              sx={{
+                backgroundColor: 'action.hover',
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: '9px',
+                display: 'flex',
+                gap: 1.5,
+                gridColumn: '1 / -1',
+                p: 1.75,
+              }}
+            >
+              <Box
+                sx={{
+                  alignItems: 'center',
+                  backgroundColor: 'action.selected',
+                  borderRadius: '8px',
+                  color: 'primary.main',
+                  display: 'flex',
+                  flex: '0 0 auto',
+                  height: 36,
+                  justifyContent: 'center',
+                  width: 36,
+                  '& svg': { fontSize: 20 },
+                }}
+              >
+                <LockRoundedIcon aria-hidden />
+              </Box>
+              <Box>
+                <Typography sx={{ fontSize: 14.5, fontWeight: 700 }}>
+                  {t('group:whats_new.highlights.encryption.title')}
+                </Typography>
+                <Typography
+                  sx={{
+                    color: 'text.secondary',
+                    fontSize: 13,
+                    lineHeight: 1.55,
+                    mt: 0.5,
+                  }}
+                >
+                  {t(encryptionDescriptionKey)}
+                </Typography>
+              </Box>
+            </Box>
+          )}
           {RELEASE_HIGHLIGHTS.map((item) => (
             <Box
               key={item.id}

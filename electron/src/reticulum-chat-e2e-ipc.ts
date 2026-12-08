@@ -16,6 +16,9 @@
  * - Key notices: Hub's window asks main to sign and send one for a key file it
  *   just published (`sendGroupKeyNotice`), and gets the notices main checked
  *   (`groupKeyNotice`), an admin-key notice only while it admins that group.
+ * - When admins' Hubs send this Hub what only admins get while the window
+ *   hasn't said the account administers that group, main asks the window to
+ *   read the account's admin groups again (`adminGroupsStale`).
  */
 import type {
   ReticulumChatE2eGroupKeyInput,
@@ -48,6 +51,8 @@ export type ReticulumChatE2eIpcManager = {
     added?: ReticulumChatE2eKeysAdded;
   };
   getE2eGroupIds(): number[];
+  /** The same groups, and whether sealed events of each were stored here. */
+  getE2eGroupRecords?(): Array<{ groupId: number; envelopeStored: boolean }>;
   markE2eGroup(
     groupId: number,
     reason: MarkReason
@@ -310,6 +315,25 @@ export function reticulumChatGroupKeyNoticeForRenderer(
   return { ...notice, signer, receivedAt: receivedAt as number };
 }
 
+/**
+ * Main's ask to read the account's admin groups again, for Hub's window, or
+ * null: never while locked, never one with a bad shape.
+ */
+export function reticulumChatAdminGroupsStaleForRenderer(
+  payload: unknown,
+  manager: Pick<ReticulumChatE2eIpcManager, 'isLocked'>
+): { groupId: number; account: string } | null {
+  if (!isPlainObject(payload) || manager.isLocked()) return null;
+  const { groupId, account } = payload;
+  if (
+    !isGroupId(groupId) ||
+    typeof account !== 'string' ||
+    !ACCOUNT_PATTERN.test(account)
+  )
+    return null;
+  return { groupId, account };
+}
+
 /** Registers the key IPC handlers on `ipc` (ipcMain in setup.ts). */
 export function registerReticulumChatE2eIpc(
   ipc: IpcLike,
@@ -355,7 +379,19 @@ export function registerReticulumChatE2eIpc(
       return { success: false, groupIds: [], error: 'not_running' };
     }
     try {
-      return { success: true, groupIds: manager.getE2eGroupIds() };
+      // One read for both lists. A manager without the records (none in this
+      // build) answers the IDs alone: the flag is then unknown.
+      if (typeof manager.getE2eGroupRecords !== 'function') {
+        return { success: true, groupIds: manager.getE2eGroupIds() };
+      }
+      const records = manager.getE2eGroupRecords();
+      return {
+        success: true,
+        groupIds: records.map((record) => record.groupId),
+        envelopeStoredGroupIds: records
+          .filter((record) => record.envelopeStored)
+          .map((record) => record.groupId),
+      };
     } catch {
       return { success: false, groupIds: [], error: 'read_failed' };
     }

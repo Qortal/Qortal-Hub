@@ -21,6 +21,13 @@ type BuildReticulumInitialHistoryOptions = {
 export const reticulumHistoryItemSpecialId = (item: ReticulumHistoryChatItem) =>
   item?.specialId || item?.decryptedData?.specialId;
 
+const RETICULUM_EDIT_PAYLOAD_STATES = new Set([
+  'plain',
+  'opened',
+  'waiting_key',
+  'unreadable',
+]);
+
 export const buildReticulumEditReference = (
   item: ReticulumHistoryChatItem
 ): ReticulumHistoryChatItem =>
@@ -41,6 +48,16 @@ export const buildReticulumEditReference = (
     eventType: item.eventType,
     repliedTo: item.repliedTo,
     reticulumChat: item.reticulumChat,
+    // The edit's own payload state and "Not encrypted" mark, as the chat set
+    // them from the verified event (a payload can't set either): the mark
+    // shown with an edit follows that edit, and the chat keeps it in step
+    // with the group's state (docs/qchat-encryption.md).
+    ...(RETICULUM_EDIT_PAYLOAD_STATES.has(item.reticulumPayloadState)
+      ? { reticulumPayloadState: item.reticulumPayloadState }
+      : {}),
+    ...(typeof item.isNotEncrypted === 'boolean'
+      ? { isNotEncrypted: item.isNotEncrypted }
+      : {}),
     directMentionAuthorized: item.directMentionAuthorized === true,
     privilegedMentionAuthorized: item.privilegedMentionAuthorized === true,
   });

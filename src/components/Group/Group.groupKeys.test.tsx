@@ -199,6 +199,7 @@ import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import { lightTheme } from '../../styles/theme-light';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
 import { JoinGroup } from '../GlobalActions/JoinGroup';
+import { decideGroupSend } from '../Chat/groupE2eSendPolicy';
 import { Group } from './Group';
 import { getGroupAdmins, getPublishesFromAdmins } from './groupApi';
 
@@ -364,18 +365,31 @@ describe("a private group's keys in Reticulum chat", () => {
     }
   );
 
-  it("says when the key of a group that encrypts couldn't be checked, with Retry", async () => {
-    const store = await openPrivateGroup();
-    await setKeyState(store, {
-      state: 'error',
-      errorReason: 'network',
-      marked: true,
-    });
-    const bar = await screen.findByRole('status');
-    expect(bar.textContent).toMatch(/check_failed/);
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    expect(keys.reload).toHaveBeenCalledWith(GROUP);
-  });
+  it.each([
+    ["couldn't be checked", { errorReason: 'network', envelopeStored: true }],
+    ['has no key file', { errorReason: 'no_file', envelopeStored: true }],
+    [
+      "has no key file, recorded only from a key (doesn't encrypt with the switch off)",
+      { errorReason: 'no_file', envelopeStored: false },
+    ],
+  ])(
+    "leaves a group's key that %s to the chat's composer notice: no bar above the chat, and the chat's Retry loads the keys again",
+    async (_, over) => {
+      const store = await openPrivateGroup();
+      await setKeyState(store, { state: 'error', marked: true, ...over });
+      await waitFor(() =>
+        expect(chat.props?.groupKeyState).toMatchObject({
+          g: { state: 'error', ...over },
+        })
+      );
+      // The chat's composer notice says it once (with Retry), and only
+      // where a send would wait: nothing else is drawn above the chat.
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.queryByText(/check_failed/)).toBeNull();
+      (chat.props?.onRetryGroupKeys as () => void)();
+      expect(keys.reload).toHaveBeenCalledWith(GROUP);
+    }
+  );
 
   it("says nothing about a failed check in a group that doesn't encrypt", async () => {
     const store = await openPrivateGroup();
@@ -432,6 +446,52 @@ describe("a private group's keys in Reticulum chat", () => {
       release();
     });
     await waitFor(() => expect(chat.props?.isPrivate).toBe(true));
+  });
+
+  it("hands the chat the group's record while its privacy isn't known yet: a group whose sealed events were stored here waits, never plain", async () => {
+    const answer = global.fetch;
+    // Core's list of the account's groups doesn't come.
+    global.fetch = vi.fn(async (url: string) =>
+      String(url).includes(`/groups/member/${ME}`) &&
+      !String(url).includes('adminOnly')
+        ? new Response('no', { status: 503 })
+        : answer(url)
+    ) as unknown as typeof fetch;
+    const store = renderHub();
+    await receiveGroups([{ groupId: GROUP, groupName: 'Five', timestamp: 1 }]);
+    await act(async () => {
+      await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+      timeout: 3_000,
+    });
+    await waitFor(() => expect(chat.props).toBeTruthy());
+    // No private group is known, so no key list loads: only the record.
+    expect(keys.props?.groups).toEqual([]);
+    const record = {
+      state: 'loading',
+      recordOnly: true,
+      marked: true,
+      envelopeStored: true,
+    };
+    await setKeyState(store, record);
+    await waitFor(() =>
+      expect(chat.props?.groupKeyState).toEqual({ g: record })
+    );
+    expect(chat.props?.isPrivate).toBeNull();
+    // What the chat decides with it (the send switch off, as shipped).
+    expect(
+      decideGroupSend({
+        sendSwitchOn: false,
+        isPrivate: chat.props?.isPrivate as null,
+        keyState: chat.props?.groupKeyState as never,
+        wantScope: 'g',
+        account: ME,
+        groupId: GROUP,
+        locked: false,
+        now: Date.now(),
+      })
+    ).toEqual({ mode: 'wait', reason: 'privacy_unknown' });
   });
 
   it("ignores another account's key states", async () => {
@@ -515,10 +575,297 @@ describe("a private group's keys in Reticulum chat", () => {
     );
   });
 
+  it("stops treating the account as the open group's admin as soon as the list of groups it administers drops the group, and reads the group's admins again", async () => {
+    // Core says the account administers the group, in both lists.
+    let adminGroups: unknown[] = [{ groupId: GROUP, groupName: 'Five' }];
+    const answer = global.fetch;
+    global.fetch = vi.fn(async (url: string) =>
+      String(url).includes(`/groups/member/${ME}?adminOnly=true`)
+        ? new Response(JSON.stringify(adminGroups))
+        : answer(url)
+    ) as unknown as typeof fetch;
+    vi.mocked(getGroupAdmins).mockResolvedValue({
+      names: ['Me', 'Admin One'],
+      addresses: [ME, 'QadminOne'],
+      both: [
+        { name: 'Me', address: ME },
+        { name: 'Admin One', address: 'QadminOne' },
+      ],
+    });
+    const store = renderHub();
+    const groups = [{ groupId: GROUP, groupName: 'Five', timestamp: 1 }];
+    await receiveGroups(groups);
+    await waitFor(() =>
+      expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: true }])
+    );
+    await act(async () => {
+      await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+    });
+    await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+      timeout: 3_000,
+    });
+    await waitFor(() => expect(chat.props?.isPrivate).toBe(true));
+    await waitFor(() => expect(chat.props?.isReticulumChannelAdmin).toBe(true));
+    const readsBefore = vi.mocked(getGroupAdmins).mock.calls.length;
+
+    // Demoted while the group stays open. The group's admin list, read
+    // again, doesn't come back yet: the list of admin groups is enough.
+    adminGroups = [];
+    vi.mocked(getGroupAdmins).mockImplementation(() => new Promise(() => {}));
+    await receiveGroups([...groups]);
+    await waitFor(() =>
+      expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: false }])
+    );
+    await waitFor(() =>
+      expect(chat.props?.isReticulumChannelAdmin).toBe(false)
+    );
+    expect(chat.props?.adminsWithNames).toEqual([
+      { name: 'Admin One', address: 'QadminOne' },
+    ]);
+    expect(
+      vi.mocked(getGroupAdmins).mock.calls.slice(readsBefore)
+    ).toContainEqual([GROUP]);
+  });
+
   it("shows no key prompt to a member who isn't an admin", async () => {
     const store = await openPrivateGroup();
     await setKeyState(store, { state: 'covered', marked: true });
     await waitFor(() => expect(chat.props?.groupKeyState).toBeTruthy());
     expect(prompt.props).toBeNull();
+  });
+
+  // Main takes the account's admin status from the list of groups it
+  // administers, read every few minutes. A member just made an admin
+  // shouldn't wait for that read.
+  describe('when the account may just have been made an admin', () => {
+    const OTHER = 'QanotherAccountSignedInLater000000';
+    const main = (overrides: Record<string, unknown>) => {
+      (window as unknown as Record<string, unknown>).reticulumChat = new Proxy(
+        {},
+        {
+          get: (_target, prop) =>
+            prop in overrides
+              ? overrides[prop as string]
+              : prop === 'isEnabled'
+                ? async () => true
+                : prop === 'then'
+                  ? undefined
+                  : String(prop).startsWith('on')
+                    ? () => () => undefined
+                    : async () => ({ success: false }),
+        }
+      );
+    };
+    const adminGroupReads = (account = ME) =>
+      vi
+        .mocked(global.fetch)
+        .mock.calls.filter(([url]) =>
+          String(url).includes(`/groups/member/${account}?adminOnly=true`)
+        ).length;
+    const answerAdminGroups = (groups: () => unknown[]) => {
+      const answer = global.fetch;
+      global.fetch = vi.fn(async (url: string) =>
+        String(url).includes('?adminOnly=true')
+          ? new Response(JSON.stringify(groups()))
+          : answer(url)
+      ) as unknown as typeof fetch;
+    };
+    const adminsWithMe = {
+      names: ['Me', 'Admin One'],
+      addresses: [ME, 'QadminOne'],
+      both: [
+        { name: 'Me', address: ME },
+        { name: 'Admin One', address: 'QadminOne' },
+      ],
+    };
+
+    it("hands main the account as the group's admin as soon as the group's admin list has it, not at the next regular read", async () => {
+      const memberships: unknown[] = [];
+      main({
+        setLocalGroupMemberships: async (list: unknown) => {
+          memberships.push(list);
+          return { success: true };
+        },
+      });
+      let adminGroups: unknown[] = [];
+      answerAdminGroups(() => adminGroups);
+      vi.mocked(getGroupAdmins).mockResolvedValue(adminsWithMe);
+      const store = renderHub();
+      await receiveGroups([
+        { groupId: GROUP, groupName: 'Five', timestamp: 1 },
+      ]);
+      await waitFor(() =>
+        expect(memberships[memberships.length - 1]).toEqual([
+          expect.objectContaining({ groupId: GROUP, isAdmin: false }),
+        ])
+      );
+      // Made an admin since that read: Core's lists say so now.
+      adminGroups = [{ groupId: GROUP, groupName: 'Five' }];
+      const readsBefore = adminGroupReads();
+      await act(async () => {
+        await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+      });
+      await waitFor(() => expect(store.get(selectedGroupIdAtom)).toBe(GROUP), {
+        timeout: 3_000,
+      });
+      await waitFor(
+        () =>
+          expect(memberships[memberships.length - 1]).toEqual([
+            expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+          ]),
+        { timeout: 3_000 }
+      );
+      expect(adminGroupReads()).toBe(readsBefore + 1);
+    });
+
+    it('reads them again when main asks, for the signed-in account only, at most once in 30 s for a group', async () => {
+      type Ask = { groupId: number; account: string };
+      const subscribed: { listener: ((ask: Ask) => void) | null } = {
+        listener: null,
+      };
+      const stale = (ask: Ask) => subscribed.listener?.(ask);
+      main({
+        onAdminGroupsStale: (listener: (ask: Ask) => void) => {
+          subscribed.listener = listener;
+          return () => {
+            subscribed.listener = null;
+          };
+        },
+      });
+      await openPrivateGroup();
+      await waitFor(() => expect(subscribed.listener).toBeTruthy());
+      const readsBefore = adminGroupReads();
+      act(() => stale({ groupId: GROUP, account: OTHER }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore);
+      act(() => stale({ groupId: GROUP, account: ME }));
+      await waitFor(() => expect(adminGroupReads()).toBe(readsBefore + 1));
+      act(() => stale({ groupId: GROUP, account: ME }));
+      act(() => stale({ groupId: GROUP, account: ME }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore + 1);
+    });
+
+    it('reads them again when the window gets focus and the last read is a minute old', async () => {
+      await openPrivateGroup();
+      const readsBefore = adminGroupReads();
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(adminGroupReads()).toBe(readsBefore);
+      const realNow = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000);
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(adminGroupReads()).toBe(readsBefore + 1));
+    });
+
+    it('never lets an older read of them overwrite the answer of a newer one', async () => {
+      type Ask = { groupId: number; account: string };
+      const subscribed: { listener: ((ask: Ask) => void) | null } = {
+        listener: null,
+      };
+      const memberships: unknown[] = [];
+      main({
+        setLocalGroupMemberships: async (list: unknown) => {
+          memberships.push(list);
+          return { success: true };
+        },
+        onAdminGroupsStale: (listener: (ask: Ask) => void) => {
+          subscribed.listener = listener;
+          return () => {
+            subscribed.listener = null;
+          };
+        },
+      });
+      await openPrivateGroup();
+      await waitFor(() => expect(subscribed.listener).toBeTruthy());
+      // Two reads in flight: the older one is answered last.
+      const answers: Array<(groups: unknown[]) => void> = [];
+      const answer = global.fetch;
+      global.fetch = vi.fn(async (url: string) =>
+        String(url).includes('?adminOnly=true')
+          ? new Promise<Response>((resolve) => {
+              answers.push((groups) =>
+                resolve(new Response(JSON.stringify(groups)))
+              );
+            })
+          : answer(url)
+      ) as unknown as typeof fetch;
+      act(() => subscribed.listener?.({ groupId: GROUP, account: ME }));
+      await waitFor(() => expect(answers).toHaveLength(1));
+      const realNow = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000);
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(answers).toHaveLength(2));
+      const newer = [{ groupId: GROUP, groupName: 'Five' }];
+      await act(async () => {
+        answers[1](newer);
+      });
+      await waitFor(() =>
+        expect(memberships[memberships.length - 1]).toEqual([
+          expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+        ])
+      );
+      await act(async () => {
+        answers[0]([]);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(memberships[memberships.length - 1]).toEqual([
+        expect.objectContaining({ groupId: GROUP, isAdmin: true }),
+      ]);
+    });
+
+    it("doesn't read them for an account no longer signed in when the group's admin list comes late", async () => {
+      let release: (admins: typeof adminsWithMe) => void = () => undefined;
+      vi.mocked(getGroupAdmins).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          })
+      );
+      const store = createStore();
+      const hubFor = (account: string) => (
+        <Provider store={store}>
+          <ThemeProvider theme={lightTheme}>
+            <I18nextProvider i18n={i18n}>
+              <Group
+                desktopViewMode="apps"
+                myAddress={account}
+                setDesktopViewMode={vi.fn()}
+              />
+              <JoinGroup />
+            </I18nextProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+      const view = render(hubFor(ME));
+      await receiveGroups([
+        { groupId: GROUP, groupName: 'Five', timestamp: 1 },
+      ]);
+      await waitFor(() =>
+        expect(keys.props?.groups).toEqual([{ groupId: GROUP, isAdmin: false }])
+      );
+      await act(async () => {
+        await openQortalLink(`qortal://use-group/action-join/groupid-${GROUP}`);
+      });
+      await waitFor(() =>
+        expect(vi.mocked(getGroupAdmins).mock.calls.length).toBeGreaterThan(0)
+      );
+      // Another account signs in; then the group's admin list (with the
+      // first account in it) comes.
+      view.rerender(hubFor(OTHER));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const readsBefore = adminGroupReads();
+      await act(async () => {
+        release(adminsWithMe);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(adminGroupReads()).toBe(readsBefore);
+    });
   });
 });

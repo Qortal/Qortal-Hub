@@ -1,5 +1,6 @@
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
+import { mainHoldsGroupMembership } from './reticulumMainMemberships';
 
 export const RETICULUM_JOIN_UNREAD_BASELINE_PREFIX =
   'qchat-reticulum-join-unread-baseline-v1';
@@ -210,6 +211,9 @@ export const applyReticulumJoinUnreadBaseline = async ({
   const newlyBaselinedChannelIds: string[] = [];
   for (const channelId of channelIds) {
     if (completedChannels.has(channelId)) continue;
+    // Main refuses a read mark for a group it doesn't hold the account in
+    // (joined a moment ago, or removed): a later membership refresh retries.
+    if (!mainHoldsGroupMembership(groupId, normalizedAddress)) break;
     try {
       const result = await window.reticulumChat.markRead(
         groupId,

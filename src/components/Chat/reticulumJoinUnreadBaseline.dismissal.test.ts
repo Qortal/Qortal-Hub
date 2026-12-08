@@ -23,6 +23,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyReticulumJoinUnreadBaseline } from './reticulumJoinUnreadBaseline';
+import { setMainGroupMemberships } from './reticulumMainMemberships';
 
 const ADDRESS = 'Q-test-address';
 const GROUP_ID = 1144;
@@ -39,6 +40,8 @@ function setup(options: {
     async () => options.markReadResult ?? { success: true }
   );
   const getChannels = vi.fn(async () => options.channels ?? []);
+  // Main holds the account in the group (read marks go only there).
+  setMainGroupMemberships(ADDRESS, [GROUP_ID]);
 
   (window as any).reticulumChat = {
     markRead,

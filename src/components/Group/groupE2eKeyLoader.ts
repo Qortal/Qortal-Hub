@@ -63,7 +63,9 @@ import {
  * node after the first look still ends the wait.
  * Notices can't keep a list waiting: a number is waited for once, at most 16
  * above the highest known, and for at most 4 minutes in any 10. A key this
- * window published is waited for the same way, and looked for at once.
+ * window published is waited for the same way, and looked for at once; the
+ * wait says so (`own`), and like any key with recipients it is recorded once
+ * a load finds its file.
  */
 
 export type GroupKeyState =
@@ -107,10 +109,20 @@ export type GroupKeyStateInfo = {
   /** Whether this PC records the group as encrypting (null: unknown). */
   marked: boolean | null;
   /**
+   * Whether sealed events of this group were stored on this PC (main's
+   * record says `envelope_stored`): false for a group recorded only from a
+   * key with recipients or a key notice, null when unknown. With the group
+   * send switch off only such a group encrypts.
+   */
+  envelopeStored?: boolean | null;
+  /**
    * A validated key notice named this key number, above the highest held:
    * new messages wait for it until `until` (ms), then go with the key held.
+   * `own`: this window published it. While such a group key is waited for,
+   * the group counts as encrypting (groupEncrypts), though nothing records
+   * it before a load finds the file.
    */
-  awaitingKey?: { keyNumber: number; until: number };
+  awaitingKey?: { keyNumber: number; until: number; own?: true };
   /**
    * With `not_covered`: the highest key known comes from a key file this
    * account kept that is newer than the newest current admin's file, so this
@@ -123,6 +135,14 @@ export type GroupKeyStateInfo = {
    * new data until a current admin makes a new key.
    */
   sendingKeyWithheld?: 'newest_key_not_current';
+  /**
+   * No key list is loaded for this group here (it isn't known yet to be one
+   * of the account's private groups, e.g. before Core's group properties
+   * come): only main's record that this PC records it as encrypting, so a
+   * send whose group's privacy isn't known can tell whether sealed events
+   * were stored here (`state` is `loading`).
+   */
+  recordOnly?: true;
 };
 
 export type GroupKeyStates = Record<
@@ -149,6 +169,12 @@ export type GroupKeyLoaderDeps = {
     reason: 'recipients' | 'key_notice'
   ) => Promise<boolean>;
   onStates: (states: GroupKeyStates) => void;
+  /**
+   * The group send switch (qchatE2eGroupSend): with it on, a member the
+   * newest key file leaves out waits for the key in any group, so
+   * that list is looked at again as often as in a group that encrypts.
+   */
+  sendSwitchOn?: boolean;
   random?: () => number;
   now?: () => number;
 };
@@ -188,6 +214,23 @@ export const GROUP_KEY_AWAIT_BUDGET_MS = 4 * 60_000;
 export const GROUP_KEY_AWAIT_WINDOW_MS = 10 * 60_000;
 /** A notice naming a key further above the highest known is not waited for. */
 export const GROUP_KEY_NOTICE_MAX_AHEAD = 16;
+/**
+ * A load reads the record of encrypting groups again when the last read is
+ * older than this: main records a group whose sealed events it stored
+ * (`envelope_stored`) at any time.
+ */
+export const GROUP_KEY_MARKED_REFRESH_MS = 60_000;
+/**
+ * While the record has never been read (main not ready yet, a failed read),
+ * it is read again this soon, then twice as late each time, up to the max.
+ */
+export const GROUP_KEY_MARKED_RETRY_MS = 5_000;
+export const GROUP_KEY_MARKED_RETRY_MAX_MS = 60_000;
+/**
+ * A sealed event of a group the record doesn't say `envelope_stored` for
+ * reads the record again at once, at most this often per group.
+ */
+export const GROUP_KEY_ENVELOPE_RECHECK_MS = 10_000;
 
 type Slot = {
   groupId: number;
@@ -210,8 +253,11 @@ type Slot = {
    * that no current admin's file here holds yet, and since when.
    */
   wantedKeys: Map<string, number>;
-  /** A newer key a validated notice named, and how long to wait for it. */
-  awaiting: { keyNumber: number; until: number } | null;
+  /**
+   * A newer key a validated notice named (or this window published: `own`),
+   * and how long to wait for it.
+   */
+  awaiting: { keyNumber: number; until: number; own?: true } | null;
   awaitingTimer: ReturnType<typeof setTimeout> | null;
   /** The highest key number a notice or publish was acted on for. */
   awaitedUpTo: number;
@@ -286,7 +332,14 @@ export class GroupE2eKeyLoader {
   private readonly noticeReloadAt = new Map<string, number>();
   private groups = new Map<number, GroupKeyLoaderGroup>();
   private marked: Set<number> | null = null;
+  /** Groups whose sealed events main stored (null: unknown). */
+  private envelopeStored: Set<number> | null = null;
+  private markedReadAt = 0;
   private markedRead: Promise<boolean> | null = null;
+  private markedRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private markedRetryDelay = GROUP_KEY_MARKED_RETRY_MS;
+  /** When a sealed event last made a group's record be read again. */
+  private readonly envelopeSeenAt = new Map<number, number>();
   private lastPublished = '';
   private runs = 0;
   private locked = false;
@@ -337,7 +390,21 @@ export class GroupE2eKeyLoader {
       this.ensureSlot(group.groupId, 'g');
       if (group.isAdmin) this.ensureSlot(group.groupId, 'a');
     }
+    // The record is read even with no list to load: a group whose privacy
+    // isn't known yet still needs it (states() carries it).
+    this.readRecordIfDue();
     this.publish();
+  }
+
+  /** Reads the record when it never was, or the last read is old. */
+  private readRecordIfDue() {
+    if (!this.active()) return;
+    if (
+      this.marked !== null &&
+      this.now() - this.markedReadAt < GROUP_KEY_MARKED_REFRESH_MS
+    )
+      return;
+    void this.refreshMarked();
   }
 
   private ensureSlot(groupId: number, scope: GroupKeyScope) {
@@ -360,7 +427,11 @@ export class GroupE2eKeyLoader {
       awaitedUpTo: 0,
       awaitLog: [],
       markWhenFileFound: false,
-      info: { state: 'loading', marked: this.markedState(groupId) },
+      info: {
+        state: 'loading',
+        marked: this.markedState(groupId),
+        envelopeStored: this.envelopeStoredState(groupId),
+      },
     };
     this.slots.set(key, slot);
     if (this.active()) void this.run(slot);
@@ -368,6 +439,13 @@ export class GroupE2eKeyLoader {
 
   private markedState(groupId: number): boolean | null {
     return this.marked ? this.marked.has(groupId) : null;
+  }
+
+  /** Whether main stored sealed events of the group (null: unknown). */
+  private envelopeStoredState(groupId: number): boolean | null {
+    if (!this.marked) return null;
+    if (!this.marked.has(groupId)) return false;
+    return this.envelopeStored ? this.envelopeStored.has(groupId) : null;
   }
 
   private stopSlot(slot: Slot) {
@@ -390,23 +468,29 @@ export class GroupE2eKeyLoader {
   /**
    * 10 to 15 minutes once a list is settled, or in a group that isn't
    * recorded as encrypting (nothing there waits for its key; main's requests
-   * and key notices load it sooner). 2 minutes while a group that encrypts (or
-   * may: its record couldn't be read) lacks its key or couldn't be checked,
-   * and while main waits for a key number, or a key it named by fingerprint,
-   * that no current admin's file here holds. A covered list counts as
-   * settled only while its sending key isn't withheld: while a former admin's
-   * kept key is above every current admin's key no key seals, and a current
-   * admin's new key may come without a notice.
+   * and key notices load it sooner), except, with the send switch on, a list
+   * whose newest key file leaves this account out: sends wait for the key
+   * there whether or not the group is recorded, and a key file
+   * from an admin on an older Hub comes without a notice. 2 minutes while a
+   * group that encrypts (or may: its record couldn't be read) lacks its key
+   * or couldn't be checked, and while main waits for a key number, or a key
+   * it named by fingerprint, that no current admin's file here holds. A
+   * covered list counts as settled only while its sending key isn't
+   * withheld: while a former admin's kept key is above every current admin's
+   * key no key seals, and a current admin's new key may come without a
+   * notice.
    */
   private nextDelay(slot: Slot) {
     const info = slot.info;
     const settled =
       (info.state === 'covered' && info.sendingKeyWithheld === undefined) ||
       info.state === 'no_key';
+    const sendWaitsForKey =
+      this.deps.sendSwitchOn === true && info.state === 'not_covered';
     if (
       slot.wanted === 0 &&
       slot.wantedKeys.size === 0 &&
-      (settled || info.marked === false)
+      (settled || (info.marked === false && !sendWaitsForKey))
     ) {
       const random = (this.deps.random ?? Math.random)();
       return (
@@ -429,22 +513,48 @@ export class GroupE2eKeyLoader {
 
   /**
    * Reads which groups this PC records as encrypting. Answers whether the
-   * read succeeded; one read at a time, shared by every list that asks.
+   * read succeeded; one read at a time, shared by every list that asks. A
+   * read puts the record into every list's state at once (a list still on
+   * its load included) and publishes it; while the record has never been
+   * read, a failed read is tried again within seconds.
    */
   private refreshMarked(): Promise<boolean> {
     if (this.markedRead) return this.markedRead;
     const read = (async () => {
       const result = await this.deps.getMarked().catch(() => null);
-      if (result && result.ok === true) {
-        const merged = new Set<number>(
-          (result as { groupIds: number[] }).groupIds
-        );
-        // A mark made here stays known even if the read raced it.
-        for (const id of this.marked ?? []) merged.add(id);
-        this.marked = merged;
-        return true;
+      if (this.disposed) return false;
+      if (!result || result.ok !== true) {
+        this.scheduleMarkedRetry();
+        return false;
       }
-      return false;
+      const merged = new Set<number>(
+        (result as { groupIds: number[] }).groupIds
+      );
+      // A mark made here stays known even if the read raced it.
+      for (const id of this.marked ?? []) merged.add(id);
+      this.marked = merged;
+      // Records only ever become `envelope_stored`: keep what an earlier
+      // read said. A main that doesn't say leaves it unknown.
+      const stored = (result as { envelopeStoredGroupIds?: unknown })
+        .envelopeStoredGroupIds;
+      if (Array.isArray(stored)) {
+        const next = new Set<number>(
+          stored.filter(
+            (id): id is number => Number.isSafeInteger(id) && id > 0
+          )
+        );
+        for (const id of this.envelopeStored ?? []) next.add(id);
+        this.envelopeStored = next;
+      } else {
+        this.envelopeStored = null;
+      }
+      this.markedReadAt = this.now();
+      this.markedRetryDelay = GROUP_KEY_MARKED_RETRY_MS;
+      if (this.markedRetryTimer) clearTimeout(this.markedRetryTimer);
+      this.markedRetryTimer = null;
+      for (const slot of this.slots.values()) this.applyRecord(slot);
+      this.publish();
+      return true;
     })();
     this.markedRead = read;
     void read.finally(() => {
@@ -453,10 +563,89 @@ export class GroupE2eKeyLoader {
     return read;
   }
 
+  /**
+   * Reads the record now, whatever the age of the last read. A read already
+   * running may have started before the change this asks about, so another
+   * read follows it.
+   */
+  async refreshRecord(): Promise<boolean> {
+    if (!this.active()) return false;
+    const running = this.markedRead;
+    if (running) await running.catch(() => false);
+    if (!this.active()) return false;
+    return this.refreshMarked();
+  }
+
+  /** The record has never been read: read it again soon, then less often. */
+  private scheduleMarkedRetry() {
+    if (this.markedRetryTimer || this.marked !== null || !this.active()) return;
+    const delay = this.markedRetryDelay;
+    this.markedRetryDelay = Math.min(delay * 2, GROUP_KEY_MARKED_RETRY_MAX_MS);
+    const generation = this.generation;
+    this.markedRetryTimer = setTimeout(() => {
+      this.markedRetryTimer = null;
+      if (generation !== this.generation || !this.active()) return;
+      if (this.marked === null) void this.refreshMarked();
+    }, delay);
+  }
+
+  /**
+   * Puts the record's last read into a list's state, as its next load would:
+   * whether the group is recorded and its sealed events were stored here,
+   * and what a missing key file means now that the record is known. A list
+   * that now waits for its key file is looked for every 2 minutes.
+   */
+  private applyRecord(slot: Slot) {
+    const marked = this.markedState(slot.groupId);
+    const envelopeStored = this.envelopeStoredState(slot.groupId);
+    const info = slot.info;
+    let next: GroupKeyStateInfo = info;
+    if (
+      marked !== null &&
+      info.state === 'error' &&
+      info.errorReason === 'marker'
+    ) {
+      const { errorReason: _marker, ...rest } = info;
+      next = marked
+        ? { ...rest, state: 'error', errorReason: 'no_file' }
+        : { ...rest, state: 'no_key' };
+    } else if (marked === true && info.state === 'no_key') {
+      next = { ...info, state: 'error', errorReason: 'no_file' };
+    }
+    if (next.marked !== marked || next.envelopeStored !== envelopeStored)
+      next = { ...next, marked, envelopeStored };
+    if (next === info) return;
+    slot.info = next;
+    if (slot.inFlight === null && slot.dueAt !== null) {
+      const delay = this.nextDelay(slot);
+      if (slot.dueAt > this.now() + delay) this.schedule(slot, delay);
+    }
+  }
+
+  /**
+   * The window got a sealed event of this group (scope `g` or `a`): main
+   * recorded the group as `envelope_stored` when it stored it. Unless the
+   * record already says so here, it is read again now (at most once per
+   * group every 10 seconds), so a group that now encrypts stops sending
+   * plain at once rather than at its next load.
+   */
+  envelopeSeen(groupId: number) {
+    if (!this.active() || !Number.isSafeInteger(groupId) || groupId <= 0)
+      return;
+    if (this.envelopeStoredState(groupId) === true) return;
+    const now = this.now();
+    const last = this.envelopeSeenAt.get(groupId);
+    if (last !== undefined && now - last < GROUP_KEY_ENVELOPE_RECHECK_MS)
+      return;
+    this.envelopeSeenAt.set(groupId, now);
+    void this.refreshRecord();
+  }
+
   private stateFrom(
     result: GroupKeyUnionResult,
     previous: GroupKeyStateInfo,
-    marked: boolean | null
+    marked: boolean | null,
+    envelopeStored: boolean | null
   ): GroupKeyStateInfo {
     // The key that seals is known only when the newest current admin's file
     // opened: when it didn't, a current key from an older file may already
@@ -496,6 +685,7 @@ export class GroupE2eKeyLoader {
         ? { sendingKeyWithheld: 'newest_key_not_current' as const }
         : {}),
       marked,
+      envelopeStored,
     };
     switch (result.status) {
       case 'ok':
@@ -517,7 +707,7 @@ export class GroupE2eKeyLoader {
         // unless it saw a newer key file than that load did: then the newest
         // key isn't known, and the list couldn't be checked.
         if (this.failedReloadKeeps(result, previous))
-          return { ...previous, marked };
+          return { ...previous, marked, envelopeStored };
         return { state: 'error', errorReason: 'network', ...details };
       }
     }
@@ -575,7 +765,11 @@ export class GroupE2eKeyLoader {
       this.active() &&
       this.slots.get(slotKey(slot.groupId, slot.scope)) === slot;
     try {
-      if (this.marked === null) await this.refreshMarked();
+      if (
+        this.marked === null ||
+        this.now() - this.markedReadAt >= GROUP_KEY_MARKED_REFRESH_MS
+      )
+        await this.refreshMarked();
       if (!isCurrent()) return;
       let result: GroupKeyUnionResult;
       await this.acquireLoad();
@@ -634,7 +828,13 @@ export class GroupE2eKeyLoader {
             : null;
       }
       const previous = slot.info;
-      slot.info = this.stateFrom(result, slot.info, marked);
+      const envelopeStored =
+        marked === null
+          ? null
+          : marked === false
+            ? false
+            : this.envelopeStoredState(slot.groupId);
+      slot.info = this.stateFrom(result, slot.info, marked, envelopeStored);
       // The sending key: from a load whose newest current admin's file
       // opened; none when it didn't, or when the list couldn't be checked
       // (a failed reload that keeps the earlier state keeps its key too).
@@ -783,7 +983,12 @@ export class GroupE2eKeyLoader {
     if (!this.marked) this.marked = new Set();
     this.marked.add(groupId);
     for (const slot of this.slots.values()) {
-      if (slot.groupId === groupId) slot.info = { ...slot.info, marked: true };
+      if (slot.groupId === groupId)
+        slot.info = {
+          ...slot.info,
+          marked: true,
+          envelopeStored: this.envelopeStoredState(groupId),
+        };
     }
   }
 
@@ -909,7 +1114,11 @@ export class GroupE2eKeyLoader {
    * This window published a key for a list: new messages wait for it as for
    * a notice's (2 minutes, or until it seals), and the list is loaded now,
    * not held back by the limits on main's requests. The key isn't used
-   * before a load finds it. Answers whether the list waits for it.
+   * before a load finds it. The wait is marked as this window's own: a group
+   * that didn't encrypt counts as encrypting while it runs, so its messages
+   * wait for the key rather than go out plain. Nothing is recorded before a
+   * load finds the file (its entry lists recipients): a publish that never
+   * lands leaves no record. Answers whether the list waits for it.
    */
   ownPublish(published: {
     groupId: number;
@@ -928,7 +1137,12 @@ export class GroupE2eKeyLoader {
       published.keyNumber > (slot.awaiting?.keyNumber ?? 0)
     ) {
       slot.awaitedUpTo = Math.max(slot.awaitedUpTo, published.keyNumber);
-      this.setAwaiting(slot, published.keyNumber, now + GROUP_KEY_AWAIT_MS);
+      this.setAwaiting(
+        slot,
+        published.keyNumber,
+        now + GROUP_KEY_AWAIT_MS,
+        true
+      );
       waits = true;
     }
     if (published.keyNumber > slot.wanted) slot.wanted = published.keyNumber;
@@ -956,11 +1170,18 @@ export class GroupE2eKeyLoader {
     if (last && last.to > this.now()) last.to = this.now();
   }
 
-  private setAwaiting(slot: Slot, keyNumber: number, until: number) {
+  private setAwaiting(
+    slot: Slot,
+    keyNumber: number,
+    until: number,
+    own = false
+  ) {
     if (slot.awaitingTimer) clearTimeout(slot.awaitingTimer);
     this.closeAwaitLog(slot);
     slot.awaitLog.push({ from: this.now(), to: until });
-    slot.awaiting = { keyNumber, until };
+    slot.awaiting = own
+      ? { keyNumber, until, own: true }
+      : { keyNumber, until };
     const generation = this.generation;
     slot.awaitingTimer = setTimeout(
       () => {
@@ -1012,6 +1233,10 @@ export class GroupE2eKeyLoader {
     if (need.scope === 'a' && !group.isAdmin) return;
     const slot = this.slots.get(slotKey(need.groupId, need.scope));
     if (!slot) return;
+    // Main asks only after storing a sealed event of the group, which
+    // records it as `envelope_stored`: read the record again now, not at the
+    // list's next load.
+    this.envelopeSeen(need.groupId);
     const now = this.now();
     const highest = slot.entries[0]?.keyNumber ?? 0;
     const wantedKey =
@@ -1091,6 +1316,7 @@ export class GroupE2eKeyLoader {
       return;
     }
     for (const slot of this.slots.values()) void this.run(slot);
+    this.readRecordIfDue();
   }
 
   private dropKeys() {
@@ -1110,6 +1336,10 @@ export class GroupE2eKeyLoader {
     if (this.handoverTimer) clearTimeout(this.handoverTimer);
     this.handoverTimer = null;
     this.handoverTries = 0;
+    if (this.markedRetryTimer) clearTimeout(this.markedRetryTimer);
+    this.markedRetryTimer = null;
+    this.markedRetryDelay = GROUP_KEY_MARKED_RETRY_MS;
+    this.envelopeSeenAt.clear();
     this.cache.clear();
     this.keysNeededAt.clear();
     this.noticeReloadAt.clear();
@@ -1126,11 +1356,31 @@ export class GroupE2eKeyLoader {
     this.disposed = true;
   }
 
+  /**
+   * Every list's state, and for each group this PC records as encrypting
+   * whose lists aren't loaded here (its privacy isn't known yet, or it isn't
+   * one of the account's private groups) the record alone, as a `g` state
+   * with `recordOnly`: a send in a group of unknown privacy whose sealed
+   * events were stored here waits rather than going out plain.
+   */
   states(): GroupKeyStates {
     const states: GroupKeyStates = {};
     for (const slot of this.slots.values()) {
       const id = String(slot.groupId);
       states[id] = { ...(states[id] ?? {}), [slot.scope]: slot.info };
+    }
+    for (const groupId of this.marked ?? []) {
+      const id = String(groupId);
+      if (states[id]?.g) continue;
+      states[id] = {
+        ...(states[id] ?? {}),
+        g: {
+          state: 'loading',
+          recordOnly: true,
+          marked: true,
+          envelopeStored: this.envelopeStoredState(groupId),
+        },
+      };
     }
     return states;
   }

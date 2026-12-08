@@ -6,18 +6,26 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { createStore, getDefaultStore, Provider } from 'jotai';
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   buttons: [] as Record<string, unknown>[],
+  notify: [] as Record<string, unknown>[],
 }));
 vi.mock('../../App', () => ({ getBaseApiReact: () => 'http://node' }));
 vi.mock('./GroupKeyPublishButton', () => ({
   GroupKeyPublishButton: (props: Record<string, unknown>) => {
     mocks.buttons.push(props);
     return <button>{`publish:${props.scope}:${props.kind}`}</button>;
+  },
+}));
+vi.mock('./NotifyAdminsButton', () => ({
+  NotifyAdminsButton: (props: Record<string, unknown>) => {
+    mocks.notify.push(props);
+    return <button>{`notify:${props.reason}:${props.groupName}`}</button>;
   },
 }));
 vi.mock('react-i18next', () => ({
@@ -29,6 +37,7 @@ vi.mock('../../background/background.ts', () => ({
 }));
 vi.mock('./groupKeyUnionLoader', () => ({ loadGroupKeyUnion: vi.fn() }));
 
+import { memberGroupsAtom } from '../../atoms/global';
 import {
   groupE2eKeyStatesAtom,
   groupKeyAdminRemovalsAtom,
@@ -84,6 +93,7 @@ beforeEach(() => {
   members = ['Qowner', ME, 'Qnew'];
   admins = ['Qowner', ME];
   mocks.buttons.length = 0;
+  mocks.notify.length = 0;
   mocks.fetch.mockReset().mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => ({
@@ -121,6 +131,47 @@ describe('the key prompt in a private group', () => {
     );
   });
 
+  it('names the members waiting, with their pictures, under that reason', async () => {
+    // A member no other test names (names are kept for the session).
+    members = ['Qowner', ME, 'Qfresh'];
+    mocks.fetch.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.includes('/names/primary/Qfresh')
+          ? { name: 'New-Member' }
+          : {
+              members: (url.includes('onlyAdmins') ? admins : members).map(
+                (member) => ({ member, joined: 10 })
+              ),
+            },
+    }));
+    view({ g: covered(['Qowner', ME]) });
+    const list = await screen.findByRole('list', {
+      name: 'group:key_prompt.waiting_members',
+    });
+    expect(await within(list).findByText('New-Member')).toBeInTheDocument();
+    expect(
+      within(list).getByRole('img', { name: 'New-Member' })
+    ).toHaveAttribute(
+      'src',
+      'http://node/arbitrary/THUMBNAIL/New-Member/qortal_avatar?async=true'
+    );
+    // Only those waiting: not the owner or this admin.
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it("names no one where only the old key file's count says members wait", async () => {
+    view({
+      g: { ...covered([]), recipients: undefined, memberCount: 1 },
+    });
+    expect(
+      await screen.findByText('group:key_prompt.members_waiting')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('list', { name: 'group:key_prompt.waiting_members' })
+    ).toBeNull();
+  });
+
   it('shows nothing when the key covers exactly the members', async () => {
     view({ g: covered(['Qowner', ME, 'Qnew']) });
     await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
@@ -136,7 +187,7 @@ describe('the key prompt in a private group', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('asks an admin the newest key file misses to ask another admin, with no button', async () => {
+  it('asks an admin the newest key file misses to ask another admin, with no publish button', async () => {
     view({ g: { state: 'not_covered', marked: true } });
     expect(
       await screen.findByText('group:key_prompt.ask_another_admin_group_key')
@@ -178,6 +229,49 @@ describe('the key prompt in a private group', () => {
       screen.queryByText('group:key_prompt.admin_removed_group')
     ).not.toBeInTheDocument();
     expect(screen.getByText('publish:g:update')).toBeInTheDocument();
+  });
+
+  it('offers "Notify the admins" (the r note) beside "ask another admin", once', async () => {
+    const store = createStore();
+    store.set(memberGroupsAtom as never, [
+      { groupId: 5, groupName: 'qchat-e2e-test-1' },
+    ]);
+    view(
+      {
+        g: { state: 'not_covered', marked: true },
+        a: { state: 'not_covered', marked: true },
+      },
+      store
+    );
+    expect(
+      await screen.findByText('group:key_prompt.ask_another_admin_group_key')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('group:key_prompt.ask_another_admin_admin_key')
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('notify:r:qchat-e2e-test-1')).toHaveLength(1);
+    expect(mocks.notify[mocks.notify.length - 1]).toMatchObject({
+      groupId: 5,
+      groupName: 'qchat-e2e-test-1',
+      reason: 'r',
+    });
+  });
+
+  it('offers no "Notify the admins" where only the admin key is asked for (the r note names the group key)', async () => {
+    view({
+      g: covered(['Qowner', ME]),
+      a: { state: 'not_covered', marked: true },
+    });
+    expect(
+      await screen.findByText('group:key_prompt.ask_another_admin_admin_key')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^notify:/)).not.toBeInTheDocument();
+  });
+
+  it('offers no "Notify the admins" where the admin can update the key', async () => {
+    view({ g: covered(['Qowner', ME]) });
+    expect(await screen.findByText('publish:g:update')).toBeInTheDocument();
+    expect(screen.queryByText(/^notify:/)).not.toBeInTheDocument();
   });
 
   it("doesn't ask for an admin key where none exists yet, only for the group key", async () => {

@@ -23221,6 +23221,18 @@ describe('reticulum chat manager', () => {
       validateGroupMember: async () => true,
     });
     manager.setLocalGroupMemberships([999]);
+    // A file asked for with no event ID is served only through a message
+    // this Hub holds and the requester may read.
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-linked-resource',
+          groupId: 81,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
 
     const range: [number, number] = [0, RETICULUM_RESOURCE_RANGE_SIZE];
     const request = signedResourceRequestWire({
@@ -23413,10 +23425,12 @@ describe('reticulum chat manager', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(offeredResources).toEqual([]);
+    // Refused as a file this Hub doesn't hold: a refusal that said "not
+    // allowed" would tell a member that admins hold it.
     expect(rejections).toContainEqual(
       expect.objectContaining({
         transferId: 'linked-transfer-admin-private-deny',
-        reason: 'request_not_allowed',
+        reason: 'manifest_not_found',
       })
     );
     manager.close();
@@ -23694,6 +23708,17 @@ describe('reticulum chat manager', () => {
       validateGroupMember: async () => true,
     });
     manager.setLocalGroupMemberships([81]);
+    // Served with no event ID through a message this Hub holds.
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-file-group-81',
+          groupId: 81,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
 
     const range: [number, number] = [0, RETICULUM_RESOURCE_RANGE_SIZE];
     const request = signedResourceRequestWire({
@@ -24532,6 +24557,12 @@ describe('reticulum chat manager', () => {
       metadata: { groupId: 78 },
     });
     resourceStore.storeByteRange(fileHash, 0, contents.length, contents);
+    // "I have it" is said only for a file a message here holds.
+    resourceStore.recordGroupReference({
+      fileHash,
+      groupId: 78,
+      eventId: 'event-cached-image',
+    });
 
     const direct: Array<{ peer: string; wire: ReticulumChatWire }> = [];
     const validateGroupMember = vi.fn(
@@ -24557,6 +24588,16 @@ describe('reticulum chat manager', () => {
       now: () => 100_000,
       validateGroupMember,
     });
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-cached-image',
+          groupId: 78,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
     const findWire = signedResourceFindWire({
       groupId: 78,
       requestId: 'f'.repeat(16),
@@ -32618,7 +32659,9 @@ describe('reticulum chat manager', () => {
     expect(rejections).toContainEqual(
       expect.objectContaining({
         transferId: 'admin-private-history-transfer',
-        reason: 'channel_read_forbidden',
+        // As for a channel the provider holds nothing of: never "forbidden",
+        // which would say the channel is for admins.
+        reason: 'no_history_events',
       })
     );
     manager.close();
@@ -39576,7 +39619,7 @@ describe('reticulum chat manager', () => {
     expect(rejected).toContainEqual(
       expect.objectContaining({
         transferId: 'live-admin-private-transfer-non-admin',
-        reason: 'channel_read_forbidden',
+        reason: 'unknown_event',
       })
     );
     manager.close();
@@ -39644,7 +39687,7 @@ describe('reticulum chat manager', () => {
     expect(rejected).toContainEqual(
       expect.objectContaining({
         transferId: 'live-admin-private-transfer-compact-non-admin',
-        reason: 'channel_read_forbidden',
+        reason: 'unknown_event',
       })
     );
     manager.close();

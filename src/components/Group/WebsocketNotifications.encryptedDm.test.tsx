@@ -74,6 +74,20 @@ vi.mock('../../atoms/global', async () => {
   };
 });
 
+// Join-request polling reads Core and has its own tests; it isn't
+// what this test is about.
+vi.mock('./useGroupAccessNotifications', () => ({
+  useGroupAccessNotifications: () => {},
+}));
+// Invite polling and the admins' check for members waiting for the group key
+// too (each has its own tests).
+vi.mock('./useGroupInviteNotifications', () => ({
+  useGroupInviteNotifications: () => {},
+}));
+vi.mock('./useGroupKeyWaitingNotifications', () => ({
+  useGroupKeyWaitingNotifications: () => {},
+}));
+
 import { WebSocketNotifications } from './WebsocketNotifications';
 
 const SEALED =

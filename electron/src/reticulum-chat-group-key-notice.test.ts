@@ -21,6 +21,7 @@ import {
 } from './reticulum-chat';
 import {
   buildReticulumChatGroupKeyNoticeSignedFields,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
@@ -169,6 +170,7 @@ function makeSender(
       address: string;
       destinationHash: string;
       lastSeen?: number;
+      verification?: 'direct-bound' | 'direct-legacy' | 'relayed-bound';
     }>;
     signerCalls?: Array<Record<string, unknown>>;
     noBridge?: boolean;
@@ -229,7 +231,7 @@ function makeSender(
         sessionId: 'session',
         lastSeen: lease.lastSeen ?? Date.now(),
         expiresAt: Date.now() + 60_000,
-        verification: 'direct-bound' as const,
+        verification: lease.verification ?? ('direct-bound' as const),
       })),
     ...(options.noBridge
       ? {}
@@ -587,8 +589,9 @@ describe('Reticulum chat key notice', () => {
     adminHub.manager.handleWire(wire as any, SENDER_HASH);
     await settle();
     expect(plainMember.notices).toHaveLength(0);
-    // With no route to pass it on, it isn't even checked there.
-    expect(plainMember.adminChecks).toHaveLength(0);
+    // Its signer is checked there: the member may just have been made an
+    // admin, so it is kept until the window says so (below).
+    expect(plainMember.adminChecks).toEqual([admin.address]);
     expect(adminHub.notices).toEqual([
       expect.objectContaining({ scope: 'a', signer: admin.address }),
     ]);
@@ -831,7 +834,13 @@ describe('Reticulum chat key notice', () => {
     // The wallet policy reads the real clock, so the clock itself moves here.
     vi.useFakeTimers({ toFake: ['Date'] });
     const admin = createIdentity();
-    const sender = makeSender(admin);
+    const otherAdmin = createIdentity();
+    // The admin key's notice goes straight to another admin's Hub.
+    const sender = makeSender(admin, {
+      isAdmin: (address) =>
+        address === admin.address || address === otherAdmin.address,
+      leases: [{ address: otherAdmin.address, destinationHash: OTHER_HASH }],
+    });
     await expect(
       sender.manager.sendGroupKeyNotice(NOTICE)
     ).resolves.toMatchObject({ ok: true });
@@ -849,7 +858,9 @@ describe('Reticulum chat key notice', () => {
     await expect(
       sender.manager.sendGroupKeyNotice(NOTICE)
     ).resolves.toMatchObject({ ok: true });
-    expect(sender.fanned.filter((wire) => wire.k === 'gkey')).toHaveLength(4);
+    // Three group-key notices along the routes; the admin key's went only
+    // straight to the other admin's Hub.
+    expect(sender.fanned.filter((wire) => wire.k === 'gkey')).toHaveLength(3);
   });
 
   it('sends one at a time when asked twice at once', async () => {
@@ -926,6 +937,53 @@ describe('Reticulum chat key notice', () => {
     );
   });
 
+  // Over a thousand leased accounts take about 3 s on a fast PC, and more
+  // than vitest's default 5 s on a busy CI runner.
+  it("keeps this account's other Hubs for an admin-key notice when more accounts are leased than it checks", async () => {
+    const admin = createIdentity();
+    const now = Date.now();
+    // More strangers than the admin checks' bound, all seen after this
+    // account's other Hub. Core is asked about them in batches.
+    const strangers = Array.from(
+      { length: RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS + 6 },
+      (_, i) => ({
+        address: createIdentity().address,
+        destinationHash: (i + 1).toString(16).padStart(32, '0'),
+        lastSeen: now - i,
+      })
+    );
+    const strangerAddresses = new Set(strangers.map((item) => item.address));
+    const strangerChecks: string[] = [];
+    const sender = makeSender(admin, {
+      isAdmin: (address) => {
+        if (strangerAddresses.has(address)) strangerChecks.push(address);
+        return address === admin.address;
+      },
+      leases: [
+        ...strangers,
+        {
+          address: admin.address,
+          destinationHash: OWN_OTHER_HASH,
+          lastSeen: now - 10_000,
+        },
+      ],
+    });
+    // Straight only, as every admin-key notice: the one Hub found is this
+    // account's other Hub.
+    await expect(
+      sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
+    ).resolves.toEqual({ ok: true, routed: false, direct: 1 });
+    await vi.waitFor(() =>
+      expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
+        OWN_OTHER_HASH,
+      ])
+    );
+    // The bound still holds: one place went to this account.
+    expect(new Set(strangerChecks).size).toBe(
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS - 1
+    );
+  }, 60_000);
+
   it('sends an admin-key notice straight to admins only', async () => {
     const admin = createIdentity();
     const otherAdmin = createIdentity();
@@ -939,13 +997,81 @@ describe('Reticulum chat key notice', () => {
         { address: otherAdmin.address, destinationHash: OTHER_HASH },
       ],
     });
+    addRoute(sender.manager, RELAY_HASH);
+    // Never along the group's routes (every member's Hub and relay would see
+    // it), only straight to admins' Hubs.
     await expect(
       sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
-    ).resolves.toEqual({ ok: true, routed: true, direct: 0 });
-    await vi.waitFor(() => expect(noticesSent(sender.sent)).toHaveLength(1));
+    ).resolves.toEqual({ ok: true, routed: false, direct: 1 });
     await settle();
     expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
       OTHER_HASH,
+    ]);
+    expect(sender.fanned.filter((wire) => wire.k === 'gkey')).toHaveLength(0);
+  });
+
+  it("sends an admin-key notice only to Hubs bound to an admin's account", async () => {
+    const admin = createIdentity();
+    const otherAdmin = createIdentity();
+    const thirdAdmin = createIdentity();
+    const admins = [admin.address, otherAdmin.address, thirdAdmin.address];
+    const sender = makeSender(admin, {
+      isAdmin: (address) => admins.includes(address),
+      members: [otherAdmin.address, thirdAdmin.address],
+      leases: [
+        { address: otherAdmin.address, destinationHash: OTHER_HASH },
+        // A lease not bound to the session that signed the account's
+        // presence: it could name the account on a Hub that isn't its own.
+        {
+          address: thirdAdmin.address,
+          destinationHash: MEMBER_HASH,
+          verification: 'direct-legacy',
+        },
+      ],
+    });
+    await expect(
+      sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
+    ).resolves.toEqual({ ok: true, routed: false, direct: 1 });
+    await settle();
+    expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
+      OTHER_HASH,
+    ]);
+  });
+
+  it("answers that an admin key's notice reached nobody when no other admin's Hub is known", async () => {
+    const admin = createIdentity();
+    const member = createIdentity();
+    const sender = makeSender(admin, {
+      members: [member.address],
+      leases: [{ address: member.address, destinationHash: MEMBER_HASH }],
+    });
+    addRoute(sender.manager, RELAY_HASH);
+    await expect(
+      sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
+    ).resolves.toEqual({ ok: false, error: 'error' });
+    await settle();
+    expect(noticesSent(sender.sent)).toHaveLength(0);
+    expect(sender.fanned.filter((wire) => wire.k === 'gkey')).toHaveLength(0);
+  });
+
+  it("never passes an admin key's notice on, admin's Hub or not", async () => {
+    const admin = createIdentity();
+    const wire = signNotice(admin, Date.now(), { scope: 'a' });
+    const relay = makeReceiver(createIdentity(), {
+      member: false,
+      localHash: RELAY_HASH,
+    });
+    addRoute(relay.manager, OTHER_HASH);
+    relay.manager.handleWire(wire as any, SENDER_HASH);
+    const adminHub = makeReceiver(createIdentity(), { isAdmin: true });
+    addRoute(adminHub.manager, OTHER_HASH);
+    adminHub.manager.handleWire(wire as any, SENDER_HASH);
+    await settle();
+    expect(noticesSent(relay.sent)).toHaveLength(0);
+    expect(noticesSent(adminHub.sent)).toHaveLength(0);
+    // The admin's Hub still acts on it.
+    expect(adminHub.notices).toEqual([
+      expect.objectContaining({ scope: 'a', signer: admin.address }),
     ]);
   });
 
@@ -1224,5 +1350,115 @@ describe('Reticulum chat key notice', () => {
     });
     expect(sender.sent).toHaveLength(0);
     expect(sender.fanned).toHaveLength(0);
+  });
+});
+
+// An admin key's notice comes only to admins' Hubs. It can reach a member
+// just made an admin before that Hub's window has read the account's admin
+// groups again (every few minutes).
+describe("an admin key's notice before the window says the account is an admin", () => {
+  const promote = (manager: ReticulumChatManager, address: string) =>
+    manager.setLocalGroupMemberships([
+      {
+        groupId: GROUP_ID,
+        isPrivate: true,
+        isAdmin: true,
+        adminStatusAuthoritative: true,
+        localAddress: address,
+      },
+    ]);
+  const askedToReread = (manager: ReticulumChatManager) => {
+    const asked: unknown[] = [];
+    manager.on('adminGroupsStale', (payload) => asked.push(payload));
+    return asked;
+  };
+
+  it("is kept, the window is asked to read the account's admin groups, and it is told once the window says the account is an admin", async () => {
+    const admin = createIdentity();
+    const member = createIdentity();
+    const receiver = makeReceiver(member);
+    const asked = askedToReread(receiver.manager);
+    receiver.manager.handleWire(
+      signNotice(admin, Date.now(), { scope: 'a' }) as any,
+      SENDER_HASH
+    );
+    await settle();
+    expect(receiver.notices).toEqual([]);
+    expect(asked).toEqual([{ groupId: GROUP_ID, account: member.address }]);
+    promote(receiver.manager, member.address);
+    expect(receiver.notices).toEqual([
+      expect.objectContaining({ scope: 'a', signer: admin.address }),
+    ]);
+  });
+
+  it('asks the window at most once in 30 s for a group', async () => {
+    const admin = createIdentity();
+    const member = createIdentity();
+    let now = Date.now();
+    const receiver = makeReceiver(member, { now: () => now });
+    const asked = askedToReread(receiver.manager);
+    for (const keyNumber of [5, 6]) {
+      receiver.manager.handleWire(
+        signNotice(admin, now, { scope: 'a', keyNumber }) as any,
+        SENDER_HASH
+      );
+      await settle();
+      now += 10_000;
+    }
+    expect(asked).toHaveLength(1);
+    now += 20_000;
+    receiver.manager.handleWire(
+      signNotice(admin, now, { scope: 'a', keyNumber: 7 }) as any,
+      SENDER_HASH
+    );
+    await settle();
+    expect(asked).toHaveLength(2);
+    // All three are told once the window says the account is an admin.
+    promote(receiver.manager, member.address);
+    expect(receiver.notices.map((notice) => notice.keyNumber)).toEqual([
+      5, 6, 7,
+    ]);
+  });
+
+  it('is dropped when another account signs in, and once it is old', async () => {
+    const admin = createIdentity();
+    const member = createIdentity();
+    let now = Date.now();
+    const switched = makeReceiver(member, { now: () => now });
+    switched.manager.handleWire(
+      signNotice(admin, now, { scope: 'a' }) as any,
+      SENDER_HASH
+    );
+    await settle();
+    // Another account, an admin of the group, signs in on this Hub.
+    promote(switched.manager, createIdentity().address);
+    expect(switched.notices).toEqual([]);
+
+    const late = makeReceiver(member, { now: () => now });
+    late.manager.handleWire(
+      signNotice(admin, now, { scope: 'a' }) as any,
+      SENDER_HASH
+    );
+    await settle();
+    now += 6 * 60_000 + 1;
+    promote(late.manager, member.address);
+    expect(late.notices).toEqual([]);
+  });
+
+  it("isn't kept, nor the window asked, when Core doesn't list its signer as an admin", async () => {
+    const signer = createIdentity();
+    const member = createIdentity();
+    const receiver = makeReceiver(member, {
+      signerIsAdmin: (address) => address !== signer.address,
+    });
+    const asked = askedToReread(receiver.manager);
+    receiver.manager.handleWire(
+      signNotice(signer, Date.now(), { scope: 'a' }) as any,
+      SENDER_HASH
+    );
+    await settle();
+    expect(asked).toEqual([]);
+    promote(receiver.manager, member.address);
+    expect(receiver.notices).toEqual([]);
   });
 });
