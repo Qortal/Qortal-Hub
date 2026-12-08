@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'fs';
 import os from 'os';
@@ -103,6 +104,26 @@ describe.runIf(onLinuxX64)('electron:make-lin and the bundled ffmpeg', () => {
     expect(calls).toContain(
       'npm run build:ffmpeg -- --target linux-x64 --release'
     );
+  });
+
+  it('packages a folder unzipped from an artifact with its programs runnable', () => {
+    // As a GitHub Actions artifact unzips: this script's recipe and every
+    // part, but no executable bit, as those zips keep no file modes.
+    folder({ recipe, sources: { opus: {}, svtav1: {}, dav1d: {} } });
+    for (const program of ['ffmpeg', 'ffprobe']) {
+      chmodSync(path.join(ffmpegDir, program), 0o644);
+    }
+
+    const { status, calls } = make();
+
+    expect(status).toBe(0);
+    expect(calls.some((call) => call.includes('build:ffmpeg'))).toBe(false);
+    expect(calls.some((call) => call.startsWith('electron-builder'))).toBe(
+      true
+    );
+    for (const program of ['ffmpeg', 'ffprobe']) {
+      expect(statSync(path.join(ffmpegDir, program)).mode & 0o777).toBe(0o755);
+    }
   });
 
   it('does not package a stale ffmpeg folder when told to package without it', () => {

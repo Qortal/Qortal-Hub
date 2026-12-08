@@ -105,6 +105,19 @@ export function isStaticElf(bytes) {
 }
 
 /**
+ * Gives a folder's two programs their executable bit back (Linux and
+ * macOS): one unzipped from a GitHub Actions artifact has none, as those
+ * zips keep no file modes, and electron-builder packages the modes it
+ * finds, so Hub couldn't start them. Windows' need none.
+ */
+export function makeProgramsRunnable(dir, target) {
+  if (target.startsWith('win-')) return;
+  for (const program of ['ffmpeg', 'ffprobe']) {
+    fs.chmodSync(path.join(dir, programName(target, program)), 0o755);
+  }
+}
+
+/**
  * Whether resources/ffmpeg/<target> holds both programs, built by this
  * recipe (its BUILD_INFO.json says so). With `release`, also with every
  * part a package carries (SVT-AV1, Opus and dav1d): one built without AV1

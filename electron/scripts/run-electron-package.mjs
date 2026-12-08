@@ -27,6 +27,7 @@ import {
   ffmpegTargetsFor,
   hostTarget,
   isFolderCurrent,
+  makeProgramsRunnable,
   recipeOf,
 } from './ffmpeg-release.mjs';
 
@@ -246,7 +247,11 @@ function ensureFfmpeg() {
   );
   for (const target of ffmpegTargetsFor(mode)) {
     const dir = folderOf(target);
-    if (isFolderCurrent(dir, target, recipe, { release: true })) continue;
+    if (isFolderCurrent(dir, target, recipe, { release: true })) {
+      // Unzipped from a GitHub Actions artifact, it may have lost them.
+      makeProgramsRunnable(dir, target);
+      continue;
+    }
     if (!canBuildHere(target)) {
       fail(
         [

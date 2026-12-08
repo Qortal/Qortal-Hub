@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'fs';
 import os from 'os';
@@ -14,6 +15,7 @@ import {
   hostTarget,
   isFolderCurrent,
   isStaticElf,
+  makeProgramsRunnable,
   recipeOf,
 } from '../scripts/ffmpeg-release.mjs';
 import { staticFlagsFor } from '../scripts/build-ffmpeg.mjs';
@@ -176,6 +178,46 @@ describe('a folder built earlier', () => {
   it('gives a Windows checkout of the script the same recipe', () => {
     expect(recipeOf('one\r\ntwo\r\n')).toBe(recipeOf('one\ntwo\n'));
     expect(recipeOf('one\ntwo\n')).not.toBe(recipeOf('one\ntwo!\n'));
+  });
+});
+
+describe('a folder unzipped from an artifact', () => {
+  let root: string;
+  const modeOf = (file: string) => statSync(file).mode & 0o777;
+
+  /** Both programs as an artifact zip leaves them: no executable bit. */
+  const unzipped = (target: string) => {
+    const dir = path.join(root, target);
+    mkdirSync(dir, { recursive: true });
+    const exe = target.startsWith('win-') ? '.exe' : '';
+    for (const program of ['ffmpeg', 'ffprobe']) {
+      writeFileSync(path.join(dir, program + exe), '', { mode: 0o644 });
+    }
+    return dir;
+  };
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'ffmpeg-release-'));
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it.skipIf(process.platform === 'win32')(
+    'gets its programs back their executable bit on Linux and macOS',
+    () => {
+      for (const target of ['darwin-x64', 'darwin-arm64', 'linux-arm64']) {
+        const dir = unzipped(target);
+        makeProgramsRunnable(dir, target);
+        expect(modeOf(path.join(dir, 'ffmpeg'))).toBe(0o755);
+        expect(modeOf(path.join(dir, 'ffprobe'))).toBe(0o755);
+      }
+    }
+  );
+
+  it("leaves Windows' programs as they are", () => {
+    const dir = unzipped('win-x64');
+    const before = modeOf(path.join(dir, 'ffmpeg.exe'));
+    makeProgramsRunnable(dir, 'win-x64');
+    expect(modeOf(path.join(dir, 'ffmpeg.exe'))).toBe(before);
   });
 });
 
