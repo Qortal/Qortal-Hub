@@ -1,13 +1,20 @@
 /**
  * The real ffmpeg/ffprobe Hub ships, on a tiny generated clip: probe → plan
  * → encode → check the MP4. Skipped when the binaries for this platform
- * aren't built (CI) or no ffmpeg with test sources is on PATH to make clips.
+ * aren't built (CI), or when there's neither an ffmpeg with test sources on
+ * PATH to make clips nor a folder of clips made elsewhere.
  */
 import { execFileSync, spawnSync } from 'child_process';
-import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  promises as fs,
+  writeFileSync,
+} from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { estimateAt } from './video-tool-estimate';
 import { VideoToolService, resolveFfmpegDir } from './video-tool';
 import type { VideoJobEvent, VideoJobState } from './video-tool-types';
@@ -38,8 +45,31 @@ function clipMaker(): string | null {
   return null;
 }
 
-const maker = existsSync(shippedFfmpeg) ? clipMaker() : null;
+/**
+ * Clips another run made, by file name: the ffmpeg workflow
+ * (.github/workflows/ffmpeg.yml) makes them on Linux, saving each it makes
+ * (QORTAL_VIDEO_TEST_SAVE_CLIPS), for its Windows and macOS machines, which
+ * have no ffmpeg that makes them (QORTAL_VIDEO_TEST_CLIPS).
+ */
+const clipsFrom = process.env.QORTAL_VIDEO_TEST_CLIPS || null;
+const saveClipsTo = process.env.QORTAL_VIDEO_TEST_SAVE_CLIPS || null;
+
+const shipped = existsSync(shippedFfmpeg);
+const maker = shipped && !clipsFrom ? clipMaker() : null;
+const clipsAtHand = shipped && Boolean(maker || clipsFrom);
 const OWNER = 3;
+
+/**
+ * Each time limit below, made this many times as long on a slower machine:
+ * the ffmpeg workflow's have 3 or 4 cores (QORTAL_VIDEO_TEST_TIME_SCALE).
+ */
+const timeScale = Number(process.env.QORTAL_VIDEO_TEST_TIME_SCALE) || 1;
+const within = (ms: number) => ms * timeScale;
+// A test may take three minutes: the longest, the estimate's (its encodes
+// and the conversion), took 1.5 on a 16-thread laptop and 2.7 on four busy
+// threads of it. beforeAll, making the clips, one. A job that stops moving
+// fails sooner, in finished().
+vi.setConfig({ testTimeout: within(180_000), hookTimeout: within(60_000) });
 
 /** Top-level MP4 box types, in file order. */
 async function topLevelBoxes(filePath: string): Promise<string[]> {
@@ -83,7 +113,7 @@ function streamsOf(filePath: string) {
   };
 }
 
-describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
+describe.skipIf(!clipsAtHand)('video tool with the real ffmpeg', () => {
   const work = path.join(
     os.homedir(),
     '.cache',
@@ -93,8 +123,25 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
   const events: VideoJobEvent[] = [];
   let service: VideoToolService;
 
-  const make = (args: string[]) =>
-    execFileSync(maker, ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
+  /** Makes the clip its last argument names, or takes it from clipsFrom. */
+  const make = (args: string[]) => {
+    const clip = args[args.length - 1];
+    if (clipsFrom) {
+      copyFileSync(path.join(clipsFrom, path.basename(clip)), clip);
+    } else {
+      execFileSync(maker, [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        ...args,
+      ]);
+    }
+    if (saveClipsTo) {
+      mkdirSync(saveClipsTo, { recursive: true });
+      copyFileSync(clip, path.join(saveClipsTo, path.basename(clip)));
+    }
+  };
 
   beforeAll(() => {
     mkdirSync(work, { recursive: true });
@@ -279,10 +326,15 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
   afterAll(async () => {
     service?.shutdown();
     await fs.rm(work, { recursive: true, force: true });
+    vi.resetConfig();
   });
 
-  async function finished(jobId: string): Promise<VideoJobState> {
-    const end = Date.now() + 60_000;
+  /** The job's end: within a minute, or limitMs for a long clip. */
+  async function finished(
+    jobId: string,
+    limitMs = 60_000
+  ): Promise<VideoJobState> {
+    const end = Date.now() + within(limitMs);
     for (;;) {
       const state = [...events]
         .reverse()
@@ -355,7 +407,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       .map(Number);
     expect(times.length).toBeGreaterThan(60);
     expect(times.every((time, i) => i === 0 || time > times[i - 1])).toBe(true);
-  }, 90_000);
+  });
 
   it('converts an MKV with AC-3 and subtitles into a faststart AV1/Opus MP4', async () => {
     const [clip, czech] = await service.addFiles(OWNER, [
@@ -472,7 +524,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
 
     await service.releaseJob(OWNER, job.jobId);
     expect(existsSync(video)).toBe(false);
-  }, 90_000);
+  });
 
   it('fits a tight limit in one capped encode and leaves nothing beside it', async () => {
     const [clip] = await service.addFiles(OWNER, [
@@ -493,7 +545,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(done.output.size).toBeLessThanOrEqual(limit);
     const dir = path.join(work, 'userData', 'video-publisher-jobs', job.jobId);
     expect((await fs.readdir(dir)).sort()).toEqual(['subtitles', 'video.mp4']);
-  }, 90_000);
+  });
 
   it('converts a busy clip under a limit its cap fits', async () => {
     const [clip] = await service.addFiles(OWNER, [
@@ -512,7 +564,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(done.errorDetail).toBeUndefined();
     expect(done.phase).toBe('done');
     expect(done.output.size).toBeLessThanOrEqual(615_000);
-  }, 90_000);
+  });
 
   it('keeps a 3-minute busy clip within the "at most" size the window showed', async () => {
     make([
@@ -546,12 +598,12 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
       subtitles: [],
       sizeLimitBytes: 2 * 1024 * 1024 * 1024,
     });
-    const done = await finished(job.jobId);
+    const done = await finished(job.jobId, 110_000);
     expect(done.errorDetail).toBeUndefined();
     expect(done.phase).toBe('done');
     // plan.estimateBytes is what the card shows as "360p, at most …".
     expect(done.output.size).toBeLessThanOrEqual(done.plan.estimateBytes);
-  }, 120_000);
+  });
 
   it('estimates a CRF between the ones it encoded close to what converting comes to', async () => {
     // Ten minutes: five pieces of 30 s (a small picture: long pieces).
@@ -586,13 +638,13 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     }
     const at25 = estimateAt(estimate, 25);
     const job = service.startJob(OWNER, { ...spec, crf: 25 });
-    const done = await finished(job.jobId);
+    const done = await finished(job.jobId, 120_000);
     expect(done.errorDetail).toBeUndefined();
     // Read between CRF 22 and 28, and from a quarter of the video: within a
     // fifth of the file it comes to.
     expect(at25.bytes / done.output.size).toBeGreaterThan(0.8);
     expect(at25.bytes / done.output.size).toBeLessThan(1.25);
-  }, 180_000);
+  });
 
   it("writes an MP4's mov_text track and times MicroDVD at the video's rate", async () => {
     const [clip, micro] = await service.addFiles(OWNER, [
@@ -623,7 +675,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     expect(await service.readText(OWNER, job.jobId, 's1')).toMatch(
       /00:01\.000 --> 00:02\.000/
     );
-  }, 90_000);
+  });
 
   it('converts an H.264 picture to AV1 at its own size, and keeps H.264 + AAC as is', async () => {
     const [ac3, aac] = await service.addFiles(OWNER, [
@@ -674,7 +726,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
         sound,
       ]);
     }
-  }, 90_000);
+  });
 
   it('deinterlaces, makes DVD pixels square and caps the frame rate', async () => {
     const [clip] = await service.addFiles(OWNER, [
@@ -706,7 +758,7 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     ).streams as { avg_frame_rate?: string }[];
     // 100 fps halved twice, under 480p's cap of 30.
     expect(stream.avg_frame_rate).toBe('25/1');
-  }, 90_000);
+  });
 
   it('shows a turned, anamorphic phone clip upright with square pixels', async () => {
     const [clip] = await service.addFiles(OWNER, [
@@ -744,5 +796,5 @@ describe.skipIf(!maker)('video tool with the real ffmpeg', () => {
     // Turned in the pixels, not by a display matrix any more.
     expect(stream).toMatchObject({ width: 240, height: 426 });
     expect(stream.side_data_list ?? []).toEqual([]);
-  }, 90_000);
+  });
 });

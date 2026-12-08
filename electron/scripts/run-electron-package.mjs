@@ -256,10 +256,11 @@ function ensureFfmpeg() {
       fail(
         [
           `No current ffmpeg for ${target} in ${dir}, and ${hostTarget()} can't build it.`,
+          `Unzip the ffmpeg-${target} artifact of the "ffmpeg for releases" workflow (GitHub Actions), run on this commit, into it (delete what's there first).`,
           target === 'win-x64'
-            ? 'Build it on Linux (needs the mingw-w64 cross compilers): npm run build:ffmpeg -- --target win-x64 --release'
-            : `Build it on a ${target} machine: npm run build:ffmpeg -- --release`,
-          `and copy electron/resources/ffmpeg/${target} here, or set ${SKIP_FFMPEG_ENV}=1 to package without the Video publisher.`,
+            ? 'Or build it on Linux (needs the mingw-w64 cross compilers): npm run build:ffmpeg -- --target win-x64 --release'
+            : `Or build it on a ${target} machine: npm run build:ffmpeg -- --release`,
+          `and copy electron/resources/ffmpeg/${target} here. Or set ${SKIP_FFMPEG_ENV}=1 to package without the Video publisher.`,
         ].join('\n')
       );
     }
