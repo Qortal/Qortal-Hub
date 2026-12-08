@@ -1,8 +1,8 @@
 /**
- * Joining a group from the Explorer, and a group's avatar: what each of
- * the Overview's group cards offers the signed-in Hub account, and where
- * the group's picture is. Pure: no reads, no text (GroupsSection puts it
- * into words).
+ * Joining a group from the Explorer: what each of the Overview's group
+ * cards offers the signed-in Hub account, and the initial a card shows
+ * without a picture (where the picture is: Group/groupAvatarName.ts).
+ * Pure: no reads, no text (GroupsSection puts it into words).
  *
  * The Explorer signs and sends nothing. Join opens Hub's own join window
  * (GlobalActions/JoinGroup), which reads the group, says whether it is
@@ -11,7 +11,6 @@
  * its task list (`txListAtom`) and its list of the account's groups
  * (`memberGroupsAtom`). Nothing here reads or polls for it.
  */
-import { seg } from './core';
 import { DEV_GROUP_ID, MINTER_GROUP_ID, type GroupOf } from './reads';
 
 /**
@@ -136,26 +135,6 @@ export function joinOfferFor(
   if (!context.viewerGroups) return { kind: 'unknown' };
   // Core says whether it is open; when it doesn't, Hub's join window does.
   return { kind: 'join', closed: group.isOpen === false };
-}
-
-/**
- * Where a group's avatar is on the node, as Hub shows it elsewhere: the
- * THUMBNAIL its owner published as `qortal_group_avatar_<groupId>`, under
- * the owner's name (each part encoded); null when there is no such path.
- */
-export function groupAvatarPath(
-  ownerName: string,
-  groupId: number
-): string | null {
-  if (!ownerName || !Number.isSafeInteger(groupId) || groupId <= 0) return null;
-  try {
-    return `/arbitrary/THUMBNAIL/${seg(ownerName)}/${seg(
-      `qortal_group_avatar_${groupId}`
-    )}?async=true`;
-  } catch {
-    // A name that is only "." or "..": not a path part.
-    return null;
-  }
 }
 
 /** Characters that show as nothing, and spaces: never an initial. */

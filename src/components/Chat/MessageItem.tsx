@@ -38,6 +38,8 @@ import {
 import { alpha } from '@mui/material/styles';
 import { formatTimestamp } from '../../utils/time';
 import { QORTAL_APP_CONTEXT, getBaseApiReact } from '../../App';
+import { useGroupAvatarPicture } from '../Group/groupAvatarPicture';
+import { groupAvatarUrl } from '../Group/groupAvatarName';
 import { generateHTML } from '@tiptap/react';
 import Highlight from '@tiptap/extension-highlight';
 import Mention from '@tiptap/extension-mention';
@@ -605,30 +607,31 @@ export const MessageItemComponent = ({
     return null;
   }, [replyExpiredMeta?.messageText, replyExpiredMeta?.editTimestamp]);
 
-  const userAvatarUrl = useMemo(() => {
-    if (
-      isOfficialGroupSystem &&
-      (reticulumGroupAvatarOwnerName ||
-        officialGroupSystem?.groupAvatarOwnerName) &&
+  const officialGroupAvatarUrl = useMemo(() => {
+    if (!isOfficialGroupSystem) return null;
+    return groupAvatarUrl(
+      getBaseApiReact(),
+      reticulumGroupAvatarOwnerName ||
+        officialGroupSystem?.groupAvatarOwnerName,
       officialGroupSystem?.groupId
-    ) {
-      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
-        reticulumGroupAvatarOwnerName ||
-          officialGroupSystem.groupAvatarOwnerName
-      )}/qortal_group_avatar_${officialGroupSystem.groupId}?async=true`;
-    }
+    );
+  }, [
+    isOfficialGroupSystem,
+    officialGroupSystem?.groupAvatarOwnerName,
+    officialGroupSystem?.groupId,
+    reticulumGroupAvatarOwnerName,
+  ]);
+  // Tried again while Core still builds it (groupAvatarPicture.ts).
+  const officialGroupPicture = useGroupAvatarPicture(officialGroupAvatarUrl);
+
+  const userAvatarUrl = useMemo(() => {
+    if (officialGroupAvatarUrl) return officialGroupPicture ?? '';
     return message?.senderName
       ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${
           message?.senderName
         }/qortal_avatar?async=true`
       : '';
-  }, [
-    isOfficialGroupSystem,
-    message?.senderName,
-    officialGroupSystem?.groupAvatarOwnerName,
-    officialGroupSystem?.groupId,
-    reticulumGroupAvatarOwnerName,
-  ]);
+  }, [message?.senderName, officialGroupAvatarUrl, officialGroupPicture]);
 
   useEffect(() => {
     setIsAvatarLoaded(false);

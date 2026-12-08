@@ -3,7 +3,6 @@ import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import {
-  Avatar,
   Box,
   Button,
   ButtonBase,
@@ -11,6 +10,8 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from './GroupPictureAvatar';
+import { groupAvatarUrl } from './groupAvatarName';
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -159,9 +160,9 @@ function GroupActivityCard({
           width: 10,
         }}
       />
-      <Avatar
+      <GroupPictureAvatar
         alt=""
-        src={item.avatarUrl}
+        url={item.avatarUrl}
         sx={{
           backgroundColor: 'transparent',
           color: 'common.white',
@@ -174,7 +175,7 @@ function GroupActivityCard({
         }}
       >
         {initial}
-      </Avatar>
+      </GroupPictureAvatar>
       <Box sx={{ minWidth: 0, pr: 2.5 }}>
         <Typography
           sx={{
@@ -305,9 +306,7 @@ export function ReturningUserActivityDashboard({
           t('group:activity_dashboard.group_fallback_name', { groupId });
         const avatarName = avatarNames[groupId];
         return {
-          avatarUrl: avatarName
-            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
-            : undefined,
+          avatarUrl: groupAvatarUrl(getBaseApiReact(), avatarName, groupId),
           group,
           groupId,
           mentionCount,

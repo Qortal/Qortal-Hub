@@ -2,6 +2,7 @@ import { createContext, useState, type ReactNode } from 'react';
 import { ThemeProvider } from '@mui/material/styles';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -25,6 +26,11 @@ import { getFee } from '../../background/background.ts';
 import { useModal } from '../../hooks/useModal';
 import { NULL_ACCOUNT } from '../../lib/explorer/reads';
 import { forgetGroupAvatarSearches } from '../Group/groupAvatarName';
+import {
+  GROUP_PICTURE_RETRY_DELAYS_MS,
+  forgetGroupPictures,
+} from '../Group/groupAvatarPicture';
+import { installFakeImages } from '../../test/fakeImages';
 import { darkTheme } from '../../styles/theme-dark';
 import { lightTheme } from '../../styles/theme-light';
 import {
@@ -346,6 +352,7 @@ beforeEach(() => {
   joinsOpened = [];
   window.localStorage.clear();
   forgetGroupAvatarSearches();
+  forgetGroupPictures();
   stubNode();
   vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as never);
   window.sendMessage = vi.fn(async () => ({
@@ -356,8 +363,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Unmount first: forgetting the pictures re-renders the views shown.
+  cleanup();
   unsubscribeFromEvent('globalActionJoinGroup', onJoinOpened);
   delete window.sendMessage;
+  forgetGroupPictures();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -1025,6 +1036,51 @@ describe("a group card's avatar", () => {
         'http://node.test/arbitrary/THUMBNAIL/Second%20Room/qortal_group_avatar_7?async=true'
       )
     );
+  });
+
+  it('tries a picture Core is still building again, and shows it once it loads', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const images = installFakeImages();
+    routes.push(
+      ...reader(),
+      (path) =>
+        path.startsWith('/arbitrary/resource/status/THUMBNAIL/')
+          ? { body: { status: 'BUILDING' } }
+          : undefined,
+      ...publisher()
+    );
+    renderWindow(signedIn());
+    await openPublisher();
+    const avatar = () =>
+      card('alpha').querySelector('[data-avatar]') as HTMLElement;
+    const picture = () => card('alpha').querySelector('img');
+    const first =
+      'http://node.test/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true';
+    await waitFor(() => expect(picture()).toHaveAttribute('src', first));
+
+    // Core answers 404 while it builds the picture: the initial meanwhile.
+    images.fail(first);
+    expect(picture()).toBeNull();
+    expect(avatar()).toHaveAttribute('data-avatar', 'initial');
+    await waitFor(() =>
+      expect(
+        calls.some(({ path }) =>
+          path.startsWith(
+            '/arbitrary/resource/status/THUMBNAIL/Second/qortal_group_avatar_7'
+          )
+        )
+      ).toBe(true)
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
+    });
+    expect(images.load(`${first}&_retry=1`)).toBe(1);
+    await waitFor(() =>
+      expect(picture()).toHaveAttribute('src', `${first}&_retry=1`)
+    );
+    fireEvent.load(picture() as HTMLImageElement);
+    expect(avatar()).toHaveAttribute('data-avatar', 'picture');
   });
 
   it('loads nothing for a card that never nears the screen', async () => {

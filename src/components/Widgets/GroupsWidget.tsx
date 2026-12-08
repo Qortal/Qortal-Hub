@@ -23,6 +23,8 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from '../Group/GroupPictureAvatar';
+import { groupAvatarUrl } from '../Group/groupAvatarName';
 import { alpha } from '@mui/material/styles';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAtom, useAtomValue } from 'jotai';
@@ -324,10 +326,7 @@ const buildJoinRequestItems = (
 const getGroupAvatarUrl = (
   avatarName: string | null,
   groupId: string | number
-) =>
-  avatarName
-    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${groupId}?async=true`
-    : null;
+) => groupAvatarUrl(getBaseApiReact(), avatarName, groupId);
 
 const normalizeSnippet = (value: unknown, fallback: string) => {
   if (typeof value !== 'string') {
@@ -2297,9 +2296,9 @@ export const GroupsWidget = ({
             },
           }}
         >
-          <Avatar
+          <GroupPictureAvatar
             alt={item.groupName}
-            src={item.avatarUrl ?? undefined}
+            url={item.avatarUrl}
             sx={{
               bgcolor: alpha(theme.palette.primary.main, 0.12),
               color: theme.palette.text.primary,
@@ -2309,7 +2308,7 @@ export const GroupsWidget = ({
             }}
           >
             {item.groupName.charAt(0).toUpperCase()}
-          </Avatar>
+          </GroupPictureAvatar>
 
           <Box
             sx={{
@@ -2531,9 +2530,9 @@ export const GroupsWidget = ({
                   },
                 }}
               >
-                <Avatar
+                <GroupPictureAvatar
                   alt={item.groupName}
-                  src={item.avatarUrl ?? undefined}
+                  url={item.avatarUrl}
                   sx={{
                     bgcolor: alpha(theme.palette.primary.main, 0.12),
                     color: theme.palette.text.primary,
@@ -2543,7 +2542,7 @@ export const GroupsWidget = ({
                   }}
                 >
                   {item.groupName.charAt(0).toUpperCase()}
-                </Avatar>
+                </GroupPictureAvatar>
 
                 <Box
                   sx={{

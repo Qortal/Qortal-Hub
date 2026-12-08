@@ -14,6 +14,7 @@
  *
  * This module only reads Core; `useGroupAvatarNames` keeps the answers.
  */
+import { nodePathSegment } from '../../utils/nodeEndpointPath';
 
 /** Core's null account: it signs nothing, so its groups are run by admins. */
 export const NULL_OWNER_ADDRESS = 'QdSnUy6sUiEnaN87dWmE92g1uQjrvPgrWG';
@@ -54,6 +55,35 @@ export const mayAdminSetGroupAvatar = (owner: unknown, myRole: unknown) =>
 const normalizeGroupId = (groupId: unknown): string | null => {
   const id = Number(groupId);
   return Number.isSafeInteger(id) && id > 0 ? String(id) : null;
+};
+
+/**
+ * Where the picture `name` published for a group is on the node, each part
+ * encoded: `/arbitrary/THUMBNAIL/<name>/qortal_group_avatar_<groupId>`, with
+ * `async=true`. Null without a name or a group id, and for a name that can't
+ * be a path part ("." or "..").
+ */
+export const groupAvatarPath = (
+  name: unknown,
+  groupId: unknown
+): string | null => {
+  const id = normalizeGroupId(groupId);
+  if (!id || typeof name !== 'string' || !name) return null;
+  try {
+    return `/arbitrary/THUMBNAIL/${nodePathSegment(name)}/${groupAvatarIdentifier(id)}?async=true`;
+  } catch {
+    return null;
+  }
+};
+
+/** `groupAvatarPath` on the node at `base`; null when there is no path. */
+export const groupAvatarUrl = (
+  base: string,
+  name: unknown,
+  groupId: unknown
+): string | null => {
+  const path = groupAvatarPath(name, groupId);
+  return path ? `${base}${path}` : null;
 };
 
 const getJson = async (
@@ -135,16 +165,21 @@ const ownPublishes = new Map<
   Map<string, { name: string; at: number }>
 >();
 
-const withOwnPublishes = (base: string, byGroup: GroupAvatarIndex) => {
+/** Drops the publishes a new search holds by now. */
+const pruneOwnPublishes = (base: string) => {
   const own = ownPublishes.get(base);
-  if (!own) return byGroup;
+  if (!own) return;
   const now = Date.now();
   for (const [groupId, publish] of own) {
-    if (now - publish.at >= GROUP_AVATAR_INDEX_TTL_MS) {
-      own.delete(groupId);
-    } else {
-      putFirst(byGroup, groupId, publish.name);
-    }
+    if (now - publish.at >= GROUP_AVATAR_INDEX_TTL_MS) own.delete(groupId);
+  }
+  if (!own.size) ownPublishes.delete(base);
+};
+
+const withOwnPublishes = (base: string, byGroup: GroupAvatarIndex) => {
+  pruneOwnPublishes(base);
+  for (const [groupId, publish] of ownPublishes.get(base) ?? []) {
+    putFirst(byGroup, groupId, publish.name);
   }
   return byGroup;
 };
@@ -211,11 +246,16 @@ const readAdminAvatarName = async (
     if (adminPrimaryNames.has(candidate.name)) return candidate.name;
     // An admin may publish under another of their names.
     if (lookups >= GROUP_AVATAR_MAX_NAME_LOOKUPS) continue;
+    let segment: string;
+    try {
+      segment = nodePathSegment(candidate.name);
+    } catch {
+      continue;
+    }
     lookups += 1;
-    const nameInfo = await getJson(
-      `${base}/names/${encodeURIComponent(candidate.name)}`,
-      { notFoundIsNull: true }
-    );
+    const nameInfo = await getJson(`${base}/names/${segment}`, {
+      notFoundIsNull: true,
+    });
     if (nameInfo && adminAddresses.has(nameInfo.owner)) return candidate.name;
   }
   return '';
@@ -251,6 +291,7 @@ export const noteGroupAvatarPublished = (
   const id = normalizeGroupId(groupId);
   const trimmed = typeof name === 'string' ? name.trim() : '';
   if (!id || !trimmed) return;
+  pruneOwnPublishes(base);
   const own = ownPublishes.get(base) ?? new Map();
   own.set(id, { name: trimmed, at: Date.now() });
   ownPublishes.set(base, own);

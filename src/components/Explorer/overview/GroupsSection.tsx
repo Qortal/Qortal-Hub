@@ -43,7 +43,6 @@ import { getBaseApiReact } from '../../../App';
 import { memberGroupsAtom, txListAtom } from '../../../atoms/global';
 import { formatCount } from '../../../lib/explorer/format';
 import {
-  groupAvatarPath,
   groupIdsOf,
   groupInitial,
   joinOfferFor,
@@ -63,6 +62,8 @@ import {
   sortGroups,
   type GroupSort,
 } from '../../../lib/explorer/rules';
+import { useGroupAvatarPicture } from '../../Group/groupAvatarPicture';
+import { groupAvatarPath } from '../../Group/groupAvatarName';
 import { useGroupAvatarName } from '../../Group/useGroupAvatarNames';
 import { executeEvent } from '../../../utils/events';
 import {
@@ -162,7 +163,9 @@ function GroupAvatar({ group, near }: { group: GroupOf; near: boolean }) {
     group.ownerName ?? null
   );
   const path = near && name ? groupAvatarPath(name, group.groupId) : null;
-  const src = path ? `${getBaseApiReact()}${path}` : null;
+  // Tried again while Core still builds it (groupAvatarPicture.ts).
+  const src =
+    useGroupAvatarPicture(path ? `${getBaseApiReact()}${path}` : null) ?? null;
   // Another picture starts again from the initial.
   return (
     <AvatarCircle

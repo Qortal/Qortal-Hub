@@ -4,6 +4,8 @@ import {
   NULL_OWNER_ADDRESS,
   forgetGroupAvatarSearches,
   groupAvatarIdentifier,
+  groupAvatarPath,
+  groupAvatarUrl,
   isNullOwner,
   mayAdminSetGroupAvatar,
   noteGroupAvatarPublished,
@@ -92,6 +94,31 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('groupAvatarPath', () => {
+  it('is the THUMBNAIL a name published for the group, the name as one encoded part', () => {
+    expect(groupAvatarPath('Second', 7)).toBe(
+      '/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true'
+    );
+    expect(groupAvatarPath('Second Room/?#%', '7')).toBe(
+      '/arbitrary/THUMBNAIL/Second%20Room%2F%3F%23%25/qortal_group_avatar_7?async=true'
+    );
+    expect(groupAvatarUrl('http://node', 'Second', 7)).toBe(
+      'http://node/arbitrary/THUMBNAIL/Second/qortal_group_avatar_7?async=true'
+    );
+  });
+
+  it('is no path for a name that can’t be a path part, or for no group', () => {
+    expect(groupAvatarPath('..', 7)).toBeNull();
+    expect(groupAvatarPath('.', 7)).toBeNull();
+    expect(groupAvatarPath('%2e%2e', 7)).toBeNull();
+    expect(groupAvatarPath('', 7)).toBeNull();
+    expect(groupAvatarPath(null, 7)).toBeNull();
+    expect(groupAvatarPath('Second', Number.NaN)).toBeNull();
+    expect(groupAvatarPath('Second', 0)).toBeNull();
+    expect(groupAvatarUrl('http://node', '..', 7)).toBeNull();
+  });
 });
 
 describe('isNullOwner', () => {
@@ -205,6 +232,21 @@ describe('resolveAdminGroupAvatarName', () => {
     await expect(resolveAdminGroupAvatarName(7, BASE)).resolves.toBe(
       'Admin-One'
     );
+  });
+
+  it('never looks up a name that is no path part, and goes on to the next', async () => {
+    node.state.rows = [row('..', 7, 3_000), row('Admin-Other-Name', 7, 2_000)];
+    node.state.admins['7'] = [{ member: ADMIN, primaryName: 'Admin-One' }];
+    node.state.names['Admin-Other-Name'] = ADMIN;
+
+    await expect(resolveAdminGroupAvatarName(7, BASE)).resolves.toBe(
+      'Admin-Other-Name'
+    );
+    expect(node.state.calls).toEqual([
+      `${BASE}/arbitrary/resources/search`,
+      `${BASE}/groups/members/7`,
+      `${BASE}/names/Admin-Other-Name`,
+    ]);
   });
 
   it('rejects when a name could not be read, instead of passing over its picture', async () => {

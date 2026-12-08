@@ -18,6 +18,8 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from './GroupPictureAvatar';
+import { groupAvatarUrl, isNullOwner } from './groupAvatarName';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import GroupIcon from '@mui/icons-material/Group';
@@ -633,14 +635,18 @@ export const AddGroupList = ({
     const pinnedGroup = isPinnedTopGroup(sortMode, group);
     const membershipUnavailable = joinedGroup || pendingGroup;
     const groupScore = groupScoreSnapshot.groups[String(group?.groupId)];
+    // A group owned by the null account shows only its admins' picture: an
+    // owner name read before it was handed over doesn't count.
     const avatarName =
       avatarNames[String(group?.groupId)] ||
-      groupOwnerNames[String(group?.groupId)] ||
-      group?.ownerPrimaryName;
-    const showRemoteAvatar = Boolean(avatarName);
-    const avatarUrl = showRemoteAvatar
-      ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${group.groupId}?async=true`
-      : undefined;
+      (isNullOwner(group?.owner)
+        ? undefined
+        : groupOwnerNames[String(group?.groupId)] || group?.ownerPrimaryName);
+    const avatarUrl = groupAvatarUrl(
+      getBaseApiReact(),
+      avatarName,
+      group?.groupId
+    );
     return (
       <div key={key} style={style}>
         <ListItem
@@ -676,10 +682,10 @@ export const AddGroupList = ({
               },
             }}
           >
-            <Avatar
+            <GroupPictureAvatar
               alt=""
               imgProps={{ loading: 'lazy' }}
-              src={avatarUrl}
+              url={avatarUrl}
               sx={{
                 backgroundColor: 'background.default',
                 border: `1px solid ${theme.palette.divider}`,
@@ -701,7 +707,7 @@ export const AddGroupList = ({
                   width: 22,
                 }}
               />
-            </Avatar>
+            </GroupPictureAvatar>
             <Box sx={{ minWidth: 0 }}>
               <Box
                 sx={{

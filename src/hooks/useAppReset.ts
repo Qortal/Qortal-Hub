@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useResetAtom } from 'jotai/utils';
 import { clearMemberGroupsPolling } from '../subscriptions/useInitializeMySubscriptions';
 import { forgetGroupAvatarSearches } from '../components/Group/groupAvatarName';
+import { forgetGroupPictures } from '../components/Group/groupAvatarPicture';
 import {
   addressInfoControllerAtom,
   blobControllerAtom,
@@ -180,6 +181,7 @@ export function useAppReset() {
     resetGroupsOwnerNamesAtom();
     resetGroupAvatarAdminNamesAtom();
     forgetGroupAvatarSearches();
+    forgetGroupPictures();
     resetGroupAnnouncementsAtom();
     resetGroupChatTimestampsAtom();
     resetReticulumChatSummariesAtom();

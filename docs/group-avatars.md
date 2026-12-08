@@ -50,6 +50,39 @@ A name that comes with a group owned by the null account is a former owner's
 picture picked when this Hub created a group stops showing once the group is
 the null account's: its admins' picture shows, as in every other view.
 
+## Loading the picture
+
+`src/components/Group/groupAvatarPicture.ts` loads the picture for every view
+that shows one: Q-Chat's group list, a group's About window, invite cards,
+Home's group and activity cards, Find groups, the Explorer's group cards, the
+change dialog and group notices in chat.
+
+- Each picture is asked for once, whatever number of views show it, and shows
+  in all of them when it loads. The same picture with the name encoded another
+  way counts as the same.
+- Core answers 404 while it is still fetching or building a picture
+  (`?async=true` starts that). After a 404 Hub reads
+  `/arbitrary/resource/status/THUMBNAIL/<name>/qortal_group_avatar_<groupId>?build=false`
+  once, if a view still shows the picture:
+  - `NOT_PUBLISHED`, `BLOCKED`, `BUILD_FAILED` or `UNSUPPORTED` means there is
+    no picture. Views show the group's letter, and the picture is asked for
+    again when a view shows it 10 minutes later or more.
+  - Any other status, or a failed read, means the picture is on its way. It is
+    tried again after 2, 4, 8, 15, 30, 60 and 120 seconds, each time at a new
+    address (`&_retry=<n>`) so the browser asks the node again. Views show the
+    group's letter meanwhile. Tries stop when no view shows the picture any
+    more, and the next view starts again. When the tries run out, the views
+    still showing it ask again 10 minutes later.
+- A view that showed a picture keeps it while a newer address for the same
+  group loads (a newer copy from another admin was found), and changes once
+  that one loads. It keeps it too if the newer one's tries run out, but not
+  when Core says the newer one doesn't exist.
+- After a publish from this Hub (an admin's **Change group avatar** or the
+  owner's **Update group**), every view shows the published picture at once and
+  for the rest of the session. Core serves its older copy at the same address
+  until the publish is confirmed, so a load can't tell the two apart.
+- Sign-out forgets every picture; views still shown load theirs anew.
+
 ## Setting it
 
 An admin of a group owned by the null account gets **Change group avatar** in
@@ -58,9 +91,10 @@ before the fee question and again after it is accepted; if the group has an
 owner now, the account is no longer an admin, or Core doesn't answer within 15
 seconds, nothing is published. Another question taking the fee question's
 place counts as declining it. The avatar is published under the admin's own
-name and shows on this Hub at once. A publish that fails after the dialog went
-(another group was opened) is told in Hub's notice. An owner with a name sets
-the avatar through **Update group**, as before.
+name and shows in every view of this Hub at once (see "Loading the picture").
+A publish that fails after the dialog went (another group was opened) is told
+in Hub's notice. An owner with a name sets the avatar through **Update group**,
+as before.
 
 There is no vote: any current admin can change the avatar, and the newest one
 wins. A group that disagrees with an admin can remove them (for a group owned

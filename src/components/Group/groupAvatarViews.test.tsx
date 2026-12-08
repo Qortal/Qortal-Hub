@@ -23,6 +23,7 @@ import {
   NULL_OWNER_ADDRESS,
   forgetGroupAvatarSearches,
 } from './groupAvatarName';
+import { forgetGroupPictures } from './groupAvatarPicture';
 import { ReticulumGroupAboutModal } from './ReticulumGroupAbout';
 import { ReturningUserActivityDashboard } from './ReturningUserActivityDashboard';
 
@@ -52,6 +53,7 @@ const json = (body: unknown, status = 200) =>
 
 beforeEach(() => {
   forgetGroupAvatarSearches();
+  forgetGroupPictures();
   store = createStore();
   node = { groups: {}, pictures: [], admins: {}, names: {} };
   vi.stubGlobal(

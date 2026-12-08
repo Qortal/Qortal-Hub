@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,6 +10,7 @@ import {
 } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createTheme, ThemeProvider } from '@mui/material';
+import { installFakeImages } from '../../test/fakeImages';
 
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-i18next')>();
@@ -63,6 +65,10 @@ import {
   NULL_OWNER_ADDRESS,
   forgetGroupAvatarSearches,
 } from './groupAvatarName';
+import {
+  GROUP_PICTURE_RETRY_DELAYS_MS,
+  forgetGroupPictures,
+} from './groupAvatarPicture';
 import { createdGroupAvatarPreviewsAtom } from './groupCreation';
 import { GroupList } from './GroupList';
 
@@ -90,6 +96,7 @@ let sendMessage: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   forgetGroupAvatarSearches();
+  forgetGroupPictures();
   node = { admins: [], pictures: [], names: {} };
   vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as never);
   vi.stubGlobal(
@@ -115,6 +122,10 @@ beforeEach(() => {
           }))
         );
       }
+      if (url.pathname.startsWith('/arbitrary/resource/status/THUMBNAIL/')) {
+        // Core still builds every picture it is asked for.
+        return json({ status: 'BUILDING' });
+      }
       const name = url.pathname.match(/^\/names\/(.+)$/);
       if (name) {
         const owner = node.names[decodeURIComponent(name[1])];
@@ -128,6 +139,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Unmount first: forgetting the pictures re-renders the views shown.
+  cleanup();
+  forgetGroupPictures();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   delete (window as unknown as { sendMessage?: unknown }).sendMessage;
   window.localStorage.clear();
@@ -218,8 +233,12 @@ describe('GroupList, a group owned by the null account', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     await act(async () => {});
 
-    // The group's picture in the list is no longer the one replaced.
+    // The group's picture in the list is no longer the one replaced: it is
+    // the one just published, at once, before the node serves it.
     expect(pictureSources(container)).not.toContain(PICKED_AT_CREATE);
+    expect(pictureSources(container)).toEqual([
+      'data:image/webp;base64,bmV3LXBpY3R1cmU=',
+    ]);
   });
 
   it("shows a current admin's picture once the group's owner is the null account, not the former owner's", async () => {
@@ -252,5 +271,75 @@ describe('GroupList, a group owned by the null account', () => {
         ]),
       { timeout: 2_000 }
     );
+  });
+});
+
+describe('GroupList, a group picture Core is still building', () => {
+  it("shows it once a try again loads it, with the group's letter meanwhile", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const images = installFakeImages();
+    const picture =
+      'http://node/arbitrary/THUMBNAIL/Owner-Name/qortal_group_avatar_7?async=true';
+    const store = createStore();
+    store.set(memberGroupsAtom, [{ groupId: 7, groupName: 'Test Group' }]);
+    store.set(groupsPropertiesAtom, {
+      '7': { groupId: 7, owner: FORMER_OWNER },
+    });
+    store.set(groupsOwnerNamesAtom, { '7': 'Owner-Name' });
+    const { container } = renderList(store);
+    await waitFor(() => expect(pictureSources(container)).toEqual([picture]));
+
+    images.fail(picture);
+    await waitFor(() => expect(pictureSources(container)).toEqual([]));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) =>
+            String(input).includes('/arbitrary/resource/status/THUMBNAIL/')
+          )
+      ).toBe(true)
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
+    });
+    expect(images.load(`${picture}&_retry=1`)).toBe(1);
+    await waitFor(() =>
+      expect(pictureSources(container)).toEqual([`${picture}&_retry=1`])
+    );
+  });
+});
+
+describe('GroupList, a group picture slower than every try', () => {
+  it('shows it once Core has it, 10 minutes later, while the list stays shown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const images = installFakeImages();
+    const picture =
+      'http://node/arbitrary/THUMBNAIL/Owner-Name/qortal_group_avatar_7?async=true';
+    const store = createStore();
+    store.set(memberGroupsAtom, [{ groupId: 7, groupName: 'Test Group' }]);
+    store.set(groupsPropertiesAtom, {
+      '7': { groupId: 7, owner: FORMER_OWNER },
+    });
+    store.set(groupsOwnerNamesAtom, { '7': 'Owner-Name' });
+    const { container } = renderList(store);
+    await waitFor(() => expect(pictureSources(container)).toEqual([picture]));
+
+    // Core still fetches it from its peers for longer than every try.
+    images.fail(picture);
+    for (const [index, delay] of GROUP_PICTURE_RETRY_DELAYS_MS.entries()) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(delay + 100);
+      });
+      expect(images.fail(`${picture}&_retry=${index + 1}`)).toBe(1);
+    }
+    await waitFor(() => expect(pictureSources(container)).toEqual([]));
+    const asked = images.asked().length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11 * 60_000);
+    });
+    expect(images.asked().length).toBeGreaterThan(asked);
   });
 });

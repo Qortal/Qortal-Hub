@@ -45,8 +45,12 @@ import { QORTAL_APP_CONTEXT } from '../../App';
 import { getFee } from '../../background/background.ts';
 import { useModal } from '../../hooks/useModal';
 import { lightTheme } from '../../styles/theme-light';
-import { GroupAvatarAdminDialog } from './GroupAvatarAdminDialog';
+import {
+  GROUP_AVATAR_CHECK_TIMEOUT_MS,
+  GroupAvatarAdminDialog,
+} from './GroupAvatarAdminDialog';
 import { NULL_OWNER_ADDRESS } from './groupAvatarName';
+import { forgetGroupPictures } from './groupAvatarPicture';
 
 i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { core: {} } } });
 
@@ -96,21 +100,27 @@ const json = (body: unknown, status = 200) =>
 let owner: string;
 let admins: string[];
 let hangChecks: boolean;
+let checkSignals: AbortSignal[];
 let sendMessage: ReturnType<typeof vi.fn>;
 let store: ReturnType<typeof createStore>;
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(() => {
+  forgetGroupPictures();
   owner = NULL_OWNER_ADDRESS;
   admins = [NULL_OWNER_ADDRESS, ME];
   hangChecks = false;
+  checkSignals = [];
   store = createStore();
   onClose = vi.fn<() => void>();
   vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as never);
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string) => {
-      if (hangChecks) return new Promise<Response>(() => {});
+    vi.fn(async (input: string, init?: RequestInit) => {
+      if (hangChecks) {
+        if (init?.signal) checkSignals.push(init.signal);
+        return new Promise<Response>(() => {});
+      }
       const url = new URL(input);
       if (url.pathname === '/groups/7') {
         return json({ groupId: 7, owner, groupName: 'Test Group' });
@@ -222,6 +232,22 @@ describe('GroupAvatarAdminDialog while a question or Core keeps it waiting', () 
     });
 
     expect(screen.getByRole('button', { name: /close/ })).toBeEnabled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('stops both reads of the admin check when it gives up', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    hangChecks = true;
+    renderDialog();
+    await pickAndPublish();
+    await waitFor(() => expect(checkSignals).toHaveLength(2));
+    expect(checkSignals.some((signal) => signal.aborted)).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(GROUP_AVATAR_CHECK_TIMEOUT_MS);
+    });
+
+    expect(checkSignals.every((signal) => signal.aborted)).toBe(true);
     expect(sendMessage).not.toHaveBeenCalled();
   });
 });

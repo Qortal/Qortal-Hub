@@ -17,7 +17,16 @@ import ImageUploader from '../../common/ImageUploader';
 import { MAX_SIZE_AVATAR } from '../../constants/constants.ts';
 import { executeEvent } from '../../utils/events';
 import { fileToBase64 } from '../../utils/fileReading';
-import { groupAvatarIdentifier, isNullOwner } from './groupAvatarName';
+import {
+  groupAvatarIdentifier,
+  groupAvatarPath,
+  isNullOwner,
+} from './groupAvatarName';
+import {
+  noteGroupPicturePublished,
+  useGroupAvatarPicture,
+} from './groupAvatarPicture';
+import { avatarDataUrl } from './groupCreation';
 import { useRememberGroupAvatar } from './useGroupAvatarNames';
 
 type GroupAvatarAdminDialogProps = {
@@ -39,12 +48,15 @@ export const GROUP_AVATAR_CHECK_TIMEOUT_MS = 15_000;
 
 const readEligibility = async (
   groupId: number,
-  myAddress: string
+  myAddress: string,
+  signal: AbortSignal
 ): Promise<Eligibility> => {
   const base = getBaseApiReact();
   const [groupResponse, adminsResponse] = await Promise.all([
-    fetch(`${base}/groups/${groupId}`),
-    fetch(`${base}/groups/members/${groupId}?onlyAdmins=true&limit=0`),
+    fetch(`${base}/groups/${groupId}`, { signal }),
+    fetch(`${base}/groups/members/${groupId}?onlyAdmins=true&limit=0`, {
+      signal,
+    }),
   ]);
   if (!groupResponse.ok || !adminsResponse.ok) {
     throw new Error('Group or admins could not be read');
@@ -69,18 +81,27 @@ const readEligibility = async (
  * nothing is published on a guess.
  */
 const checkEligibility = (groupId: number, myAddress: string) => {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('Group check timed out')),
-      GROUP_AVATAR_CHECK_TIMEOUT_MS
-    );
+    timer = setTimeout(() => {
+      // Stops both reads, and answers even when they don't stop.
+      controller.abort();
+      reject(new Error('Group check timed out'));
+    }, GROUP_AVATAR_CHECK_TIMEOUT_MS);
   });
-  return Promise.race([readEligibility(groupId, myAddress), timeout]).finally(
-    () => {
-      if (timer) clearTimeout(timer);
-    }
-  );
+  return Promise.race([
+    readEligibility(groupId, myAddress, controller.signal),
+    timeout,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+};
+
+/** The picture's address under `name`, as Hub's views build it. */
+const pictureUrl = (name: string, groupId: number) => {
+  const path = groupAvatarPath(name, groupId);
+  return path ? `${getBaseApiReact()}${path}` : null;
 };
 
 /**
@@ -125,9 +146,9 @@ export const GroupAvatarAdminDialog = ({
     return () => URL.revokeObjectURL(url);
   }, [avatarFile]);
 
-  const currentAvatarUrl = currentAvatarName
-    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(currentAvatarName)}/${groupAvatarIdentifier(groupId)}?async=true`
-    : undefined;
+  const currentAvatarUrl = useGroupAvatarPicture(
+    currentAvatarName ? pictureUrl(currentAvatarName, groupId) : null
+  );
 
   const publish = async () => {
     if (!avatarFile || !myName || publishingRef.current) return;
@@ -208,7 +229,15 @@ export const GroupAvatarAdminDialog = ({
             );
           });
       });
-      // Published: shown here at once, whatever happens to this dialog.
+      // Published: shown here at once, whatever happens to this dialog, also
+      // before Core serves it.
+      noteGroupPicturePublished(
+        pictureUrl(myName, groupId),
+        avatarDataUrl({
+          base64: String(avatarBase64),
+          mimeType: avatarFile.type,
+        })
+      );
       rememberGroupAvatar(groupId, myName);
       if (mountedRef.current) {
         setAvatarFile(null);

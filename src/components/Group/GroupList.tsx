@@ -42,8 +42,9 @@ import { HubsIcon } from '../../assets/Icons/HubsIcon';
 import { MessagingIcon } from '../../assets/Icons/MessagingIcon';
 import { ContextMenu } from '../ContextMenu';
 import { prefetchReticulumGroupAboutMetadata } from './ReticulumGroupAbout';
-import { isNullOwner } from './groupAvatarName';
+import { groupAvatarUrl, isNullOwner } from './groupAvatarName';
 import { useGroupAvatarName } from './useGroupAvatarNames';
+import { useGroupAvatarPicture } from './groupAvatarPicture';
 import { getBaseApiReact } from '../../App';
 import { formatEmailDate } from './qmailUtils';
 import CampaignIcon from '@mui/icons-material/Campaign';
@@ -2110,10 +2111,11 @@ const GroupItem = memo(
       : createdAvatarPreview;
     const avatarUrl = useMemo(() => {
       if (shownCreatedPreview) return shownCreatedPreview;
-      if (!avatarName) return null;
-      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(avatarName)}/qortal_group_avatar_${group?.groupId}?async=true`;
+      return groupAvatarUrl(getBaseApiReact(), avatarName, group?.groupId);
     }, [shownCreatedPreview, avatarName, group?.groupId]);
-    const isAvatarLoaded = Boolean(avatarUrl) && loadedAvatarUrl === avatarUrl;
+    // Tried again while Core still builds it (groupAvatarPicture.ts).
+    const avatarSrc = useGroupAvatarPicture(avatarUrl);
+    const isAvatarLoaded = Boolean(avatarSrc) && loadedAvatarUrl === avatarSrc;
 
     useEffect(() => {
       if (railMode) prefetchReticulumGroupAboutMetadata(group);
@@ -2132,13 +2134,13 @@ const GroupItem = memo(
 
     const handleAvatarClick = useCallback(
       (event) => {
-        if (!avatarUrl || !isAvatarLoaded) return;
+        if (!avatarSrc || !isAvatarLoaded) return;
         event.preventDefault();
         stopEvent(event);
-        setPreviewSrc(avatarUrl);
+        setPreviewSrc(avatarSrc);
         setIsPreviewOpen(true);
       },
-      [avatarUrl, isAvatarLoaded, stopEvent]
+      [avatarSrc, isAvatarLoaded, stopEvent]
     );
 
     const handleClosePreview = useCallback(() => {
@@ -2257,14 +2259,14 @@ const GroupItem = memo(
             },
           }}
           alt={group?.groupName?.charAt(0)}
-          src={avatarUrl || undefined}
+          src={avatarSrc}
           imgProps={{
             onLoad: () => {
-              setLoadedAvatarUrl(avatarUrl);
+              setLoadedAvatarUrl(avatarSrc);
             },
             onError: () => {
               setLoadedAvatarUrl((currentUrl) =>
-                currentUrl === avatarUrl ? null : currentUrl
+                currentUrl === avatarSrc ? null : currentUrl
               );
             },
           }}
@@ -2647,7 +2649,7 @@ const GroupItem = memo(
                     ...getClickableAvatarSx(theme, isAvatarLoaded),
                   }}
                   alt={group?.groupName?.charAt(0)}
-                  src={avatarUrl || undefined}
+                  src={avatarSrc}
                   onClick={handleAvatarClick}
                   onMouseDown={(event) => {
                     if (isAvatarLoaded) {
@@ -2661,11 +2663,11 @@ const GroupItem = memo(
                   }}
                   imgProps={{
                     onLoad: () => {
-                      setLoadedAvatarUrl(avatarUrl);
+                      setLoadedAvatarUrl(avatarSrc);
                     },
                     onError: () => {
                       setLoadedAvatarUrl((currentUrl) =>
-                        currentUrl === avatarUrl ? null : currentUrl
+                        currentUrl === avatarSrc ? null : currentUrl
                       );
                     },
                   }}

@@ -49,6 +49,8 @@ import { lightTheme } from '../../styles/theme-light';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { GroupAvatarAdminDialog } from './GroupAvatarAdminDialog';
 import { NULL_OWNER_ADDRESS } from './groupAvatarName';
+import { forgetGroupPictures } from './groupAvatarPicture';
+import { GroupPictureAvatar } from './GroupPictureAvatar';
 
 i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { core: {} } } });
 
@@ -87,6 +89,7 @@ let store: ReturnType<typeof createStore>;
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(() => {
+  forgetGroupPictures();
   owner = NULL_OWNER_ADDRESS;
   admins = [NULL_OWNER_ADDRESS, ME];
   readFails = false;
@@ -144,6 +147,21 @@ const renderDialog = (props: { myName?: string | null } = {}) =>
     </Provider>
   );
 
+const MY_PICTURE =
+  'http://node/arbitrary/THUMBNAIL/My-Name/qortal_group_avatar_7?async=true';
+
+/** What a group picture view shows for the picture under My-Name. */
+const shownForMyName = () => {
+  const { container, unmount } = render(
+    <ThemeProvider theme={lightTheme}>
+      <GroupPictureAvatar url={MY_PICTURE} />
+    </ThemeProvider>
+  );
+  const src = container.querySelector('img')?.getAttribute('src');
+  unmount();
+  return src;
+};
+
 const pickAndPublish = async () => {
   fireEvent.click(screen.getByText('pick test picture'));
   const publish = screen.getByRole('button', { name: /publish_avatar/ });
@@ -197,6 +215,8 @@ describe('GroupAvatarAdminDialog', () => {
       name: 'My-Name',
       base: 'http://node',
     });
+    // Every view shows the picture just published, before the node serves it.
+    expect(shownForMyName()).toBe('data:image/webp;base64,cGljdHVyZQ==');
   });
 
   it('publishes nothing once the group has an owner again', async () => {
@@ -298,6 +318,7 @@ describe('GroupAvatarAdminDialog', () => {
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(store.get(groupAvatarAdminNamesAtom)['7']).toBeUndefined();
+    expect(shownForMyName()).toBe(MY_PICTURE);
   });
 
   it('asks for a registered name and offers no publish without one', async () => {
