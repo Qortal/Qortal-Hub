@@ -48,15 +48,29 @@ const bookmark = (
 const labelOfService = (service: string) =>
   service === 'WEBSITE' ? 'Website' : 'Q-App';
 
+const PRIVATE = 'Private';
+
+/** A private app's bookmark: its encrypted resource, and its group. */
+const helper = (folderId: string | null = null): AppBookmark => ({
+  ...bookmark('p1', 'Team notes', {
+    appName: 'Publisher',
+    folderId,
+    service: 'DOCUMENT',
+  }),
+  identifier: 'helper',
+  privateApp: { groupId: 5 },
+});
+
 describe('what a row says under the name', () => {
   it('says what it is when the name is the app’s own', () => {
-    expect(bookmarkSubtitle(bookmark('b', 'Q-Tube'), labelOfService)).toBe(
-      'Q-App'
-    );
+    expect(
+      bookmarkSubtitle(bookmark('b', 'Q-Tube'), labelOfService, PRIVATE)
+    ).toBe('Q-App');
     expect(
       bookmarkSubtitle(
         bookmark('b', 'Simon', { service: 'WEBSITE' }),
-        labelOfService
+        labelOfService,
+        PRIVATE
       )
     ).toBe('Website');
   });
@@ -65,7 +79,8 @@ describe('what a row says under the name', () => {
     expect(
       bookmarkSubtitle(
         bookmark('b', 'Watch later', { appName: 'Q-Tube' }),
-        labelOfService
+        labelOfService,
+        PRIVATE
       )
     ).toBe('Q-Tube');
   });
@@ -74,16 +89,22 @@ describe('what a row says under the name', () => {
     expect(
       bookmarkSubtitle(
         bookmark('b', 'Watch later', { appName: 'Q-Tube', path: 'playlists' }),
-        labelOfService
+        labelOfService,
+        PRIVATE
       )
     ).toBe('Q-Tube · playlists');
+  });
+
+  it('says a private app is one, not who published it', () => {
+    expect(bookmarkSubtitle(helper(), labelOfService, PRIVATE)).toBe(PRIVATE);
   });
 
   it('does not mind the case of a name that matches its app', () => {
     expect(
       bookmarkSubtitle(
         bookmark('b', 'q-tube', { appName: 'Q-Tube' }),
-        labelOfService
+        labelOfService,
+        PRIVATE
       )
     ).toBe('Q-App');
   });
@@ -102,6 +123,21 @@ describe('the pictures on a folder’s row', () => {
       { key: 'b3', appName: 'Q-Blog' },
     ]);
     expect(folderPictures(folder('f2', 'Empty'), bookmarks)).toEqual([]);
+  });
+
+  it('show a private app’s logo, or a lock, never its publisher’s picture', () => {
+    const bookmarks = [helper('f1')];
+    const logo = 'data:image/png;base64,bG9nbw==';
+
+    expect(
+      folderPictures(folder('f1', 'Media'), bookmarks, () => ({
+        isPrivate: true,
+        privateAppProperties: { logo },
+      }))
+    ).toEqual([{ key: 'p1', src: logo }]);
+    expect(folderPictures(folder('f1', 'Media'), bookmarks)).toEqual([
+      { key: 'p1', src: null },
+    ]);
   });
 });
 

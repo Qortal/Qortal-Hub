@@ -8,6 +8,10 @@ import type {
   AppBookmarksForAddress,
   BookmarkableAppTab,
 } from './bookmarkTypes';
+import {
+  isPrivateAppBookmark,
+  privateAppBookmarkTarget,
+} from './privateAppBookmarks';
 
 export const APP_BOOKMARKS_STORAGE_KEY = 'qortal_app_bookmarks_by_address';
 /** Fired after an account's bookmarks were saved, with `{ address }`. */
@@ -77,24 +81,42 @@ export function parseBookmarkLink(link: string) {
   };
 }
 
+/**
+ * The place a bookmark keeps: one bookmark per place. A private app's is the
+ * app itself, never a page of its resource that an older Hub bookmarked.
+ */
 export function getBookmarkKey(bookmark: {
   service?: string;
   appName?: string;
   name?: string;
   identifier?: string;
   path?: string;
+  privateApp?: unknown;
 }): string {
-  return [
+  const resource = [
     (bookmark.service || '').toUpperCase(),
     (bookmark.appName || bookmark.name || '').toLowerCase(),
     bookmark.identifier || '',
-    normalizeBookmarkPath(bookmark.path),
-  ].join(':');
+  ];
+  return isPrivateAppBookmark(bookmark)
+    ? ['private', ...resource].join(':')
+    : [...resource, normalizeBookmarkPath(bookmark.path)].join(':');
 }
 
 export function getBookmarkCandidateFromTab(
   tab: BookmarkableAppTab | null | undefined
 ) {
+  // A private app is bookmarked as itself, with what decrypts it: the
+  // address its page is shown at can't open it again.
+  if (tab?.isPrivate || tab?.privateAppProperties) {
+    const target = privateAppBookmarkTarget(tab.privateAppProperties);
+    if (!target) return null;
+    return {
+      ...target,
+      name: tab.privateAppProperties?.appName || target.appName,
+      link: buildBookmarkLink(target),
+    };
+  }
   if (!tab?.service || !tab?.name) return null;
   if (tab.internal || tab.service === INTERNAL_TAB_SERVICE) return null;
 

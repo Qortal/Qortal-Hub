@@ -18,6 +18,8 @@ vi.mock('../../../atoms/global', async () => {
     // A tab's menu reads the pinned apps for its Pin to bookmarks.
     settingsLocalLastUpdatedAtom: atom(0),
     sortablePinnedAppsAtom: atom([]),
+    // Core's answers about apps follow the node in use.
+    selectedNodeInfoAtom: atom({ url: '', apikey: '' }),
   };
 });
 vi.mock('react-i18next', () => ({
@@ -73,11 +75,16 @@ vi.mock('../../Chat/MessageDisplay', () => ({
 }));
 vi.mock('../../Desktop/CustomTitleBar', () => ({ appChromeOffsetPx: '0px' }));
 vi.mock('../../Snackbar/Snackbar', () => ({ CustomizedSnackbars: () => null }));
+// The right-click menu inside apps has tests of its own.
+vi.mock('../QAppContextMenu/QAppContextMenu', () => ({
+  QAppContextMenu: () => null,
+}));
 
 import { navigationControllerAtom, userInfoAtom } from '../../../atoms/global';
 import { lightTheme } from '../../../styles/theme-light';
 import { buildQortalResourceLink } from '../../../utils/qortalLink';
 import { AppsDesktop } from '../AppsDesktop';
+import { MAX_OPEN_APP_TABS } from '../tabSleep';
 
 const Harness = () => {
   const [mode, setMode] = useState('home');
@@ -338,7 +345,7 @@ describe('AppsDesktop open tabs after a restart', () => {
   });
 
   it('shows the tab that was selected when the Apps button finds the strip full', () => {
-    const tabs = Array.from({ length: 10 }, (_, index) => ({
+    const tabs = Array.from({ length: MAX_OPEN_APP_TABS }, (_, index) => ({
       tabId: `t${index + 1}`,
       service: 'APP',
       name: `App ${index + 1}`,
@@ -351,7 +358,7 @@ describe('AppsDesktop open tabs after a restart', () => {
       document.dispatchEvent(new CustomEvent('showLauncherTab', {}));
     });
 
-    expect(strip()).toHaveLength(10);
+    expect(strip()).toHaveLength(MAX_OPEN_APP_TABS);
     expect(strip().find((tab) => tab.selected)?.tabId).toBe('t3');
     expect(viewers().map((viewer) => viewer.tabId)).toEqual(['t3']);
   });
