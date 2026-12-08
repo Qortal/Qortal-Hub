@@ -90,12 +90,21 @@ import {
   publishQDNResource,
   saveFile,
 } from '../get';
-import { isRunningGateway } from '../qortal-requests';
+import { hasSessionPermission, isRunningGateway } from '../qortal-requests';
 import {
   createEndpoint,
   getFee,
   getBalanceInfo,
+  getNameOwner,
+  getSaveWallet,
 } from '../../background/background';
+import {
+  chooseName,
+  NAME_OWNER_TTL_MS,
+  nameForApp,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
 import { getNameInfo, getAllUserNames } from '../../encryption/encryption';
 import { publishData } from '../../qdn/publish/publish';
 import { showSaveFilePicker } from '../qapp-save-file';
@@ -233,5 +242,204 @@ describe('multi-resource publish input validation', () => {
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
       '/arbitrary/check/tmp?totalSize=8'
     );
+  });
+});
+
+describe('the name a Q-App publish goes under when it names none', () => {
+  const OWN = 'QOwnAddress0000000000000000000000';
+  const BUYER = 'QBuyerAddress00000000000000000000';
+  const APP = { name: 'Opened-App', service: 'APP', tabId: 'tab-1' };
+  /** Who Core says owns each name. */
+  let owners: Record<string, string>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetChosenNameMemory();
+    owners = { Publisher: OWN, Second: OWN };
+    vi.mocked(getSaveWallet).mockResolvedValue({ address0: OWN } as any);
+    vi.mocked(getNameInfo).mockResolvedValue('Publisher');
+    vi.mocked(getAllUserNames).mockResolvedValue(['Publisher', 'Second']);
+    vi.mocked(getNameOwner).mockImplementation(
+      async (name) => owners[name] ?? null
+    );
+    vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as any);
+    vi.mocked(getBalanceInfo).mockResolvedValue(100);
+    vi.mocked(publishData).mockResolvedValue({ signature: 'sig' } as any);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  });
+
+  /** The name a nameless publish went under, with a session grant (no window). */
+  const nameOfGrantedPublish = async () => {
+    vi.mocked(hasSessionPermission).mockReturnValue(true);
+    await publishQDNResource(
+      { service: 'DOCUMENT', identifier: 'profile', data64: 'aGk=' },
+      null,
+      true,
+      APP
+    );
+    return vi
+      .mocked(publishData)
+      .mock.calls.map(
+        ([args]) => (args as { registeredName: string }).registeredName
+      );
+  };
+
+  /** The app in APP's tab signed in while 'Second' was chosen; then 'Third' was. */
+  const tabGivenSecondThenThirdChosen = async () => {
+    owners.Third = OWN;
+    rememberAccountNames(OWN, ['Publisher', 'Second', 'Third']);
+    chooseName(OWN, 'Second', 'Publisher');
+    await expect(
+      nameForApp(OWN, {
+        ownAddress: OWN,
+        primaryNameOf: async () => 'Publisher',
+        nameOwnerOf: getNameOwner,
+        tabId: APP.tabId,
+      })
+    ).resolves.toBe('Second');
+    // Not reloaded since: the app still shows 'Second'.
+    chooseName(OWN, 'Third', 'Publisher');
+  };
+
+  it('is the name its tab was given, not one chosen since (no window)', async () => {
+    await tabGivenSecondThenThirdChosen();
+    // The app reads its resource back under 'Second'.
+    expect(await nameOfGrantedPublish()).toEqual(['Second']);
+  });
+
+  it('is the name its tab was given for the nameless resources of a multi-publish', async () => {
+    await tabGivenSecondThenThirdChosen();
+    vi.mocked(hasSessionPermission).mockReturnValue(false);
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+          ],
+        },
+        null,
+        true,
+        APP
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Second']);
+  });
+
+  it('is the name chosen since once the name its tab was given was sold', async () => {
+    await tabGivenSecondThenThirdChosen();
+    owners.Second = BUYER;
+    // Core's answer that the account owned it is kept for a while.
+    const now = Date.now();
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(now + NAME_OWNER_TTL_MS + 1000);
+    try {
+      expect(await nameOfGrantedPublish()).toEqual(['Third']);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('is the chosen name for a tab never given one', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    expect(await nameOfGrantedPublish()).toEqual(['Second']);
+  });
+
+  it('is the primary name once the chosen one was sold while Hub runs (no window)', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    owners.Second = BUYER;
+    expect(await nameOfGrantedPublish()).toEqual(['Publisher']);
+  });
+
+  it('is the primary name for a choice stored before this run that Core gives to another account', async () => {
+    localStorage.setItem(
+      `chosen-name-v1:${OWN}`,
+      JSON.stringify({ chosen: 'Second', uses: {} })
+    );
+    owners.Second = BUYER;
+    expect(await nameOfGrantedPublish()).toEqual(['Publisher']);
+  });
+
+  it('is the primary name for the nameless resources of a multi-publish once the chosen one was sold', async () => {
+    rememberAccountNames(OWN, ['Publisher', 'Second']);
+    chooseName(OWN, 'Second', 'Publisher');
+    owners.Second = BUYER;
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+          ],
+        },
+        null,
+        true,
+        {}
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Publisher']);
+  });
+
+  const publishOne = () =>
+    publishQDNResource(
+      { service: 'DOCUMENT', identifier: 'notes', data64: 'aGk=' },
+      null,
+      true
+    );
+
+  it('is the name chosen in the account panel', async () => {
+    chooseName(OWN, 'Second', 'Publisher');
+    const asked = simulatePermission(false);
+    await expect(publishOne()).rejects.toThrow(
+      'question:message.generic.user_declined_request'
+    );
+    expect(asked[0].text4).toBe('name: Second');
+  });
+
+  it('is the primary name without a choice', async () => {
+    const asked = simulatePermission(false);
+    await expect(publishOne()).rejects.toThrow(
+      'question:message.generic.user_declined_request'
+    );
+    expect(asked[0].text4).toBe('name: Publisher');
+  });
+
+  it('is the chosen name for each resource of a multi-publish', async () => {
+    chooseName(OWN, 'Second', 'Publisher');
+    const asked = simulatePermission(false);
+    await expect(
+      publishMultipleQDNResources(
+        {
+          resources: [
+            { service: 'DOCUMENT', identifier: 'one', data64: 'aGk=' },
+            {
+              service: 'DOCUMENT',
+              identifier: 'two',
+              name: 'Publisher',
+              data64: 'aGk=',
+            },
+          ],
+        },
+        null,
+        true,
+        {}
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+    expect(
+      asked[0].details.resources.map(
+        (resource: { name: string }) => resource.name
+      )
+    ).toEqual(['Second', 'Publisher']);
   });
 });

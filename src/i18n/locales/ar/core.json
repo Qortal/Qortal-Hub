@@ -12,6 +12,20 @@
     "tooltip_block_self": "لا يمكنك حظر نفسك.",
     "tooltip_send_disabled": "هذا ملفك الشخصي."
   },
+  "account_names": {
+    "apps_note": "تحصل تطبيقات Q-App التي تطلب اسمك من Hub على الاسم المختار هنا. يمكن لأي شخص أن يرى أن هذه الأسماء تعود إلى حساب واحد.",
+    "apps_use_other_name": "بعض تطبيقات Q-App المفتوحة لا تستخدم اسمك الحالي بعد.",
+    "list": "أسماؤك",
+    "load_failed": "تعذّر تحميل أسمائك.",
+    "no_match": "لا يوجد اسم يطابق بحثك.",
+    "primary": "أساسي",
+    "primary_name_is": "الاسم الأساسي: {{name}}",
+    "reload_apps": "أعد تحميلها",
+    "search": "ابحث في أسمائك",
+    "switch": "تبديل",
+    "switch_name": "تبديل الاسم",
+    "title": "الاسم"
+  },
   "action": {
     "accept": "موافق",
     "access": "وصول",

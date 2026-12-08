@@ -27,9 +27,8 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PollOutlinedIcon from '@mui/icons-material/PollOutlined';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { userInfoAtom } from '../../../atoms/global';
+import { useAccountShownName } from '../../../hooks/useAccountNames';
 import { QuitterPublishCancelledError } from './quitterPublish';
 import { TORQ_APP_NAME, openTorqPost } from './torqFeed';
 import {
@@ -105,9 +104,8 @@ export const TorqComposer = ({
       }),
     [t]
   );
-  const userInfo = useAtomValue(userInfoAtom);
-  const userName =
-    typeof userInfo?.name === 'string' ? userInfo.name.trim() : '';
+  // Posts go under the name chosen in the account panel, or the primary.
+  const userName = useAccountShownName();
   const hasName = userName.length > 0;
   const isOpen = open && hasName;
 
