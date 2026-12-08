@@ -127,6 +127,7 @@ import {
 import { CoreSetup } from './components/CoreSetup.tsx';
 import { usePresence } from './hooks/usePresence';
 import { useReticulumDmAccountRegistration } from './hooks/useReticulumDmAccountRegistration';
+import { useReticulumDmKeys } from './hooks/useReticulumDmKeys';
 import { useAuth } from './hooks/useAuth.tsx';
 import type { extStates } from './types/app';
 import { AppContextInterface, QORTAL_APP_CONTEXT } from './context/AppContext';
@@ -482,6 +483,15 @@ function App() {
     }
   }, [extState, setIsAppLocked, setIsIdle]);
 
+  // Main drops its Q-Chat keys and opened messages while Hub is locked, and
+  // takes keys again once it is unlocked.
+  useEffect(() => {
+    if (!isMainWindow) return;
+    void window.reticulumChat
+      ?.setLocked?.(extState === 'authenticated' && isAppLocked)
+      .catch(() => undefined);
+  }, [extState, isAppLocked]);
+
   useEffect(() => {
     if (extState !== 'authenticated' || !isMainWindow || isAppLocked) return;
     const controller = new AbortController();
@@ -755,6 +765,15 @@ function App() {
   }, [rawWallet]);
 
   useReticulumDmAccountRegistration({
+    managed: isMainWindow,
+    authenticated: extState === 'authenticated',
+    enabled: reticulumEnabled && reticulumChatEnabled,
+    address,
+  });
+
+  // DM conversation keys for main (docs/qchat-encryption.md); dropped on
+  // lock, sign-out and account switch.
+  useReticulumDmKeys({
     managed: isMainWindow,
     authenticated: extState === 'authenticated',
     enabled: reticulumEnabled && reticulumChatEnabled,
@@ -2157,7 +2176,10 @@ function App() {
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          overflow: 'hidden',
+          // Clipped, never scrolled: a box with overflow hidden can still be
+          // scrolled by a page's scrollIntoView or a focus, and that slid
+          // this whole area, tab strip and all, up under the top bar.
+          overflow: 'clip',
         }}
       >
         {globalRuntimeFault && extState === 'authenticated' && isMainWindow ? (

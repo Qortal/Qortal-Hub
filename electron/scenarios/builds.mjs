@@ -52,11 +52,16 @@ export function loadBuild(buildDir = DEFAULT_BUILD_DIR) {
   const chat = req('./src/reticulum-chat.js');
   const db = req('./src/reticulum-chat-db.js');
   const presence = req('./src/presence.js');
+  // The envelope module exists only in builds that open envelopes.
+  const e2e = existsSync(join(dir, 'src', 'reticulum-e2e.js'))
+    ? req('./src/reticulum-e2e.js')
+    : null;
   const build = Object.freeze({
     dir,
     chat,
     db,
     presence,
+    e2e,
     ReticulumChatManager: chat.ReticulumChatManager,
   });
   loadedBuilds.set(dir, build);

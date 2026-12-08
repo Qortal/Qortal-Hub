@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ThemeProvider } from '@mui/material/styles';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
@@ -82,6 +83,24 @@ vi.mock('../../context/VoiceCallContext', () => ({
 vi.mock('../../contexts/CallSwitchGuardContext', () => ({
   useCallSwitchGuard: () => ({ confirmCallSwitch: vi.fn(async () => true) }),
 }));
+// The size check before a DM is built, wrapped so a test can read what it
+// counted; it answers as the real one.
+const wireBytesChecks = vi.hoisted(
+  () => [] as Array<Record<string, unknown> | undefined>
+);
+vi.mock('../../hooks/useReticulumDirectChat', async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import('../../hooks/useReticulumDirectChat')>();
+  return {
+    ...real,
+    reticulumDirectWireBytes: (
+      input: Parameters<typeof real.reticulumDirectWireBytes>[0]
+    ) => {
+      wireBytesChecks.push(input.otherData);
+      return real.reticulumDirectWireBytes(input);
+    },
+  };
+});
 vi.mock('../../hooks/usePresence', () => ({ useIsOnline: () => false }));
 vi.mock('../../hooks/useNameSearch', () => ({
   useNameSearch: () => ({ results: [], isLoading: false }),
@@ -130,10 +149,16 @@ const publishDirectEvent = vi.fn<
 });
 const unsubscribe = () => () => undefined;
 
+const conversationOf = (a: string, b: string) =>
+  createHash('sha256')
+    .update(`rchat-dm-v1:${[a, b].sort().join(':')}`)
+    .digest('hex');
+
 beforeEach(() => {
   localStorage.clear();
   publishAnswers = [];
   publishDirectEvent.mockClear();
+  wireBytesChecks.length = 0;
   captured.onEnter = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   (window as any).reticulumResources = {
@@ -156,6 +181,14 @@ beforeEach(() => {
     setActiveDirectChat: vi.fn(),
     sendDirectTyping: vi.fn(async () => ({ success: true })),
     getDirectAuthorStreamId: vi.fn(async () => 'a'.repeat(32)),
+    // A plain conversation: nothing is sealed.
+    getDirectE2eState: vi.fn(async (me: string, peer: string) => ({
+      success: true,
+      conversationId: conversationOf(me, peer),
+      encrypted: false,
+      streams: [],
+      peerPublicKey: null,
+    })),
   };
   (window as any).sendMessage = vi.fn(async (type: string) =>
     type === 'signReticulumChatEvent'
@@ -268,6 +301,37 @@ describe('ChatDirect: a Reticulum DM over the size limit', () => {
     expect(getChatDraft(ME, directDraftKey(FIRST))).toBe('');
   });
 
+  it('sends a text longer than one DM can carry, part by part', async () => {
+    // About 40 KB: more than the 32 KiB one Reticulum DM may carry, while each
+    // part is far below it.
+    const paragraphs = Array.from({ length: 40 }, (_, paragraph) =>
+      Array.from({ length: 140 }, (_, word) => `q${paragraph}w${word}`).join(
+        ' '
+      )
+    );
+    render(inTheme(FIRST));
+    await settle();
+    await type(paragraphs);
+    await waitFor(() => expect(captured.onEnter).toBeTypeOf('function'));
+
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = captured.onEnter!();
+    });
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
+    let answered = 0;
+    while (answered < publishDirectEvent.mock.calls.length) {
+      await answerNext();
+      answered += 1;
+      await settle();
+    }
+    await act(async () => {
+      await sending;
+    });
+
+    expect(sentWords()).toEqual(paragraphs.flatMap((text) => text.split(' ')));
+  });
+
   it('keeps the rest in its DM once another DM is opened', async () => {
     const view = render(inTheme(FIRST));
     await settle();
@@ -377,6 +441,19 @@ describe('ChatDirect: a long Reticulum DM sent as another of the account’s nam
     expect(sentAsNames()).toEqual(
       publishDirectEvent.mock.calls.map(() => 'Second Name')
     );
+  });
+
+  it('counts that name in the size check of every part', async () => {
+    render(inTheme(FIRST));
+    await settle();
+    await type(PARAGRAPHS);
+    await sendAll();
+
+    expect(publishDirectEvent.mock.calls.length).toBeGreaterThan(1);
+    expect(wireBytesChecks).toHaveLength(publishDirectEvent.mock.calls.length);
+    for (const otherData of wireBytesChecks) {
+      expect(otherData).toMatchObject({ asName: 'Second Name' });
+    }
   });
 
   it('sends every message of a new chat as that name', async () => {

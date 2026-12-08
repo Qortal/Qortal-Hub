@@ -89,17 +89,18 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Admin Secret Key (ASK)",
-    "create_ask": "Create admin secret key",
-    "create_gsk": "Create group secret key",
-    "create_gsk_confirm": "Create and publish the first group secret key? The key will be encrypted for the group members. A QDN publishing fee applies.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Group Secret Key (GSK)",
+    "ask_description": "This key encrypts what only admins can read, such as admin-only channels.",
+    "ask_title": "Admin key",
+    "create_ask": "Create the admin key",
+    "create_gsk": "Create the group key",
+    "create_gsk_confirm": "Create and publish the first group key? It is encrypted for the group's members. A QDN publishing fee applies.",
+    "gsk_description": "This key encrypts what every group member can read, such as group chat and shared data.",
+    "gsk_description_compact": "This key encrypts what every group member can read.",
+    "gsk_title": "Group key",
     "public_group_note": "This group is public, so its messages aren't encrypted and Q-Chat needs no group secret key or admin secret key. Q-Apps can still use them for their own data.",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "publish_ask": "Publish the admin key",
+    "publish_gsk": "Publish the group key",
+    "publish_gsk_confirm": "Publish a new group key for the current members? Earlier keys stay in the file, so earlier messages stay readable. A QDN publishing fee applies.",
     "published": "Secret key published. It may take a few minutes to appear.",
     "qapp_keys_toggle": "Keys for Q-Apps"
   },
@@ -225,6 +226,10 @@
     "unread_messages": "Unread messages",
     "unread_reply": "Unread reply",
     "write_not_allowed": "You cannot write in this channel"
+  },
+  "chat_keys": {
+    "check_failed": "couldn't check the group key.",
+    "getting_new_key": "getting the new group key…"
   },
   "context_menu": {
     "about_group": "About Group",
@@ -791,6 +796,29 @@
   "invitees_list": "invitees list",
   "join_link": "join group link",
   "join_requests": "join requests",
+  "key_prompt": {
+    "admin_removed_admin": "an admin was removed: make a new admin key.",
+    "admin_removed_group": "an admin was removed: make a new group key.",
+    "admins_waiting": "new admins are waiting for the admin key.",
+    "ask_admin_with_name": "you need a registered name to make a new key. Ask an admin who has one.",
+    "ask_another_admin_admin_key": "you aren't in the newest admin key yet. Ask another admin to make a new one.",
+    "ask_another_admin_group_key": "you aren't in the newest group key yet. Ask another admin to make a new one.",
+    "members_waiting": "new members are waiting for the group key.",
+    "newest_key_not_current_admin": "the newest admin key is no longer published by a current admin: make a new admin key.",
+    "newest_key_not_current_group": "the newest group key is no longer published by a current admin: make a new group key.",
+    "no_key_yet": "this group is set to encrypt, but it has no group key yet: make the group key.",
+    "someone_left": "someone left the group: make a new group key."
+  },
+  "key_publish": {
+    "create_admin_key": "create the admin key",
+    "create_admin_key_fee": "create the admin key ({{fee}} QORT)",
+    "turn_on": "turn on encryption",
+    "turn_on_fee": "turn on encryption ({{fee}} QORT)",
+    "update_admin_key": "update the admin key",
+    "update_admin_key_fee": "update the admin key ({{fee}} QORT)",
+    "update_group_key": "update the group key",
+    "update_group_key_fee": "update the group key ({{fee}} QORT)"
+  },
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
   "latest_mails": "latest Q-Mails",
@@ -815,8 +843,12 @@
       "group_join": "failed to join the group",
       "group_promotion": "error publishing the promotion. Please try again",
       "group_secret_key": "cannot get group secret key",
+      "key_not_covered": "you aren't in the newest key yet. Ask another admin to make a new one.",
+      "key_number_limit": "no new key can be added: this group's keys have reached the highest key number.",
+      "key_publish_busy": "this key is already being updated. Wait for it to finish.",
       "name_required": "please provide a name",
       "no_admin_names": "no admin of this group has a registered name, so it has no key file",
+      "not_group_admin": "only an admin of this group can do this.",
       "notify_admins": "try notifying an admin from the list of admins below:",
       "qortals_required": "you need at least {{ quantity }} QORT to send a message",
       "thread_id": "unable to locate thread Id",
@@ -826,8 +858,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Accept this request to add them to the group.",
-      "add_new_key_option": "Add a new key",
-      "add_new_key_sparingly": "Adding a new key should be done sparingly to avoid increasing the size of the group keys.",
       "admin_only": "only groups where you are an admin will be shown",
       "already_in_group": "you are already in this group!",
       "avatar_publish_fee": "publishing an Avatar requires {{ fee }}",
@@ -844,7 +874,6 @@
       "group_key_created": "first group key created.",
       "group_member_list_changed": "the group member list has changed. Please re-encrypt the secret key.",
       "group_no_secret_key": "there is no group secret key. Be the first admin to publish one!",
-      "group_secret_key_no_owner": "the latest group secret key was published by a non-owner. As the owner of the group please re-encrypt the key as a safeguard.",
       "invalid_content": "invalid content, sender, or timestamp in reaction data",
       "invalid_data": "error loading content: Invalid Data",
       "invited_you": "has invited you",
@@ -916,6 +945,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Not enough disk space to save this attachment",
+    "cannot_open": "This message can't be opened",
     "delete_shortcut": "Delete (shift+del)",
     "download_failed": "Download failed",
     "file_attachment": "File attachment",
@@ -939,7 +969,8 @@
     "replying_to_you": "Replying to you",
     "try_again": "Try again",
     "unencrypted": "Unencrypted",
-    "verification_failed": "Verification failed"
+    "verification_failed": "Verification failed",
+    "waiting_for_key": "Waiting for the key to show this message"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

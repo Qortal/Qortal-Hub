@@ -26,7 +26,29 @@ const reaction = ({
   timestamp,
 });
 
+const sealedPayload =
+  '{"e2e":1,"s":"g","kn":1,"kf":"0123456789abcdef","n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA=="}';
+
 describe('Reticulum reaction projection', () => {
+  it('counts an encrypted reaction once main has opened it', () => {
+    const waiting = {
+      ...reaction({ eventId: 'reaction-sealed', timestamp: 10 }),
+      encryptedPayload: sealedPayload,
+      payloadState: 'waiting_key',
+    };
+    expect(projectReticulumReactionReferences([waiting])).toEqual({});
+
+    const references = projectReticulumReactionReferences([
+      {
+        ...waiting,
+        payloadState: 'opened',
+        openedPayload: JSON.stringify({ content: '🎉', type: 'reaction' }),
+      },
+    ]);
+    expect(Object.keys(references['message-1'].reactions)).toEqual(['🎉']);
+    expect(references['message-1'].reactions['🎉'][0].sender).toBe('alice');
+  });
+
   it('keeps add-only reactions when the event list refreshes', () => {
     const references = projectReticulumReactionReferences([
       reaction({ eventId: 'reaction-1', timestamp: 10 }),

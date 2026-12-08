@@ -89,17 +89,18 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Administraatorite salajane võti (ASK)",
-    "create_ask": "Loo administraatorite salajane võti",
-    "create_gsk": "Loo grupi salajane võti",
-    "create_gsk_confirm": "Kas luua ja avaldada grupi esimene salajane võti? Võti krüptitakse grupi liikmete jaoks. Rakendub QDN-i avaldamistasu.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Grupi salajane võti (GSK)",
+    "ask_description": "See võti krüpteerib selle, mida saavad lugeda ainult administraatorid, näiteks ainult administraatoritele mõeldud kanalid.",
+    "ask_title": "Administraatorite võti",
+    "create_ask": "Loo administraatorite võti",
+    "create_gsk": "Loo grupi võti",
+    "create_gsk_confirm": "Kas luua ja avaldada grupi esimene võti? See krüpteeritakse grupi liikmetele. Rakendub QDN-i avaldamistasu.",
+    "gsk_description": "See võti krüpteerib selle, mida kõik grupi liikmed saavad lugeda, näiteks grupivestluse ja jagatud andmed.",
+    "gsk_description_compact": "See võti krüpteerib selle, mida kõik grupi liikmed saavad lugeda.",
+    "gsk_title": "Grupi võti",
     "public_group_note": "See rühm on avalik, seega selle sõnumeid ei krüpteerita ja Q-Chat ei vaja grupi salajast võtit ega administraatorite salajast võtit. Q-Appid saavad neid siiski oma andmete jaoks kasutada.",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "publish_ask": "Avalda administraatorite võti",
+    "publish_gsk": "Avalda grupi võti",
+    "publish_gsk_confirm": "Kas avaldada praegustele liikmetele uus grupi võti? Varasemad võtmed jäävad faili, nii et varasemad sõnumid jäävad loetavaks. Rakendub QDN-i avaldamistasu.",
     "published": "Salajane võti on avaldatud. Selle ilmumiseks võib kuluda mõni minut.",
     "qapp_keys_toggle": "Võtmed Q-Appidele"
   },
@@ -225,6 +226,10 @@
     "unread_messages": "Lugemata sõnumid",
     "unread_reply": "Lugemata vastus",
     "write_not_allowed": "Sa ei saa selles kanalis kirjutada"
+  },
+  "chat_keys": {
+    "check_failed": "rühma võtit ei õnnestunud kontrollida.",
+    "getting_new_key": "uue grupi võtme hankimine…"
   },
   "context_menu": {
     "about_group": "Rühma teave",
@@ -783,6 +788,29 @@
   "invitees_list": "kutsutud isikute nimekiri",
   "join_link": "rühma liitumislink",
   "join_requests": "liitumistaotlused",
+  "key_prompt": {
+    "admin_removed_admin": "üks administraator eemaldati: loo uus administraatorite võti.",
+    "admin_removed_group": "üks administraator eemaldati: loo uus grupi võti.",
+    "admins_waiting": "uued administraatorid ootavad administraatorite võtit.",
+    "ask_admin_with_name": "uue võtme loomiseks on sul vaja registreeritud nime. Palu administraatorit, kellel see on.",
+    "ask_another_admin_admin_key": "sa ei ole veel uusimas administraatorite võtmes. Palu teisel administraatoril luua uus.",
+    "ask_another_admin_group_key": "sa ei ole veel uusimas grupi võtmes. Palu teisel administraatoril luua uus.",
+    "members_waiting": "uued liikmed ootavad grupi võtit.",
+    "newest_key_not_current_admin": "uusimat administraatorite võtit ei avalda enam ükski praegune administraator: loo uus administraatorite võti.",
+    "newest_key_not_current_group": "uusimat grupi võtit ei avalda enam ükski praegune administraator: loo uus grupi võti.",
+    "no_key_yet": "see grupp on seatud krüpteerima, aga tal pole veel grupi võtit: loo grupi võti.",
+    "someone_left": "keegi lahkus grupist: loo uus grupi võti."
+  },
+  "key_publish": {
+    "create_admin_key": "loo administraatorite võti",
+    "create_admin_key_fee": "loo administraatorite võti ({{fee}} QORT)",
+    "turn_on": "lülita krüpteerimine sisse",
+    "turn_on_fee": "lülita krüpteerimine sisse ({{fee}} QORT)",
+    "update_admin_key": "uuenda administraatorite võtit",
+    "update_admin_key_fee": "uuenda administraatorite võtit ({{fee}} QORT)",
+    "update_group_key": "uuenda grupi võtit",
+    "update_group_key_fee": "uuenda grupi võtit ({{fee}} QORT)"
+  },
   "last_message": "viimane sõnum",
   "last_message_date": "viimane sõnum: {{date}}",
   "latest_mails": "viimased Q-kirjad",
@@ -807,8 +835,12 @@
       "group_join": "liitumine rühmaga ebaõnnestus",
       "group_promotion": "reklaami avaldamine ebaõnnestus. Palun proovi uuesti",
       "group_secret_key": "rühma salavõtit ei saa kätte",
+      "key_not_covered": "sa ei ole veel uusimas võtmes. Palu teisel administraatoril luua uus.",
+      "key_number_limit": "uut võtit ei saa lisada: selle grupi võtmed on jõudnud suurima võtmenumbrini.",
+      "key_publish_busy": "seda võtit juba uuendatakse. Oota, kuni see lõpeb.",
       "name_required": "palun anna nimi",
       "no_admin_names": "selle rühma ühelgi administraatoril pole registreeritud nime, seega pole rühmal võtmefaili",
+      "not_group_admin": "seda saab teha ainult selle grupi administraator.",
       "notify_admins": "proovi teavitada administraatorit allolevast administraatorite nimekirjast:",
       "qortals_required": "sõnumi saatmiseks vajad sa vähemalt {{ quantity }} QORT-i",
       "thread_id": "ei suuda teema ID-d leida",
@@ -818,8 +850,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Nõustu selle taotlusega, et nad rühma lisada.",
-      "add_new_key_option": "Lisa uus võti",
-      "add_new_key_sparingly": "Uusi võtit tasub lisada säästlikult, et grupi võtmete maht ei kasvaks liiga suureks.",
       "admin_only": "kuvatakse ainult need rühmad, kus sina oled administraator",
       "already_in_group": "sa oled juba selles rühmas!",
       "avatar_publish_fee": "avatari avaldamine nõuab tasu {{ fee }}",
@@ -836,7 +866,6 @@
       "group_key_created": "esimene rühma võti on loodud.",
       "group_member_list_changed": "rühma liikmete nimekiri on muutunud. Palun krüpteeri salavõti uuesti.",
       "group_no_secret_key": "rühma salavõtit ei ole. Ole esimene administraator, kes selle avaldab!",
-      "group_secret_key_no_owner": "uusima rühma salavõtme avaldas mitte-omanik. Rühma omanikuna palun krüpteeri võti turvalisuse tagamiseks uuesti.",
       "invalid_content": "sobimatu sisu, saatja või ajatempel reaktsiooniandmetes",
       "invalid_data": "sisu laadimise viga: sobimatud andmed",
       "invited_you": "kutsus sind",
@@ -908,6 +937,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Selle manuse salvestamiseks pole kettal piisavalt ruumi",
+    "cannot_open": "Seda sõnumit ei saa avada",
     "delete_shortcut": "Kustuta (Shift+Del)",
     "download_failed": "Allalaadimine ebaõnnestus",
     "file_attachment": "Failimanus",
@@ -931,7 +961,8 @@
     "replying_to_you": "Vastab sulle",
     "try_again": "Proovi uuesti",
     "unencrypted": "Krüpteerimata",
-    "verification_failed": "Kontrollimine ebaõnnestus"
+    "verification_failed": "Kontrollimine ebaõnnestus",
+    "waiting_for_key": "Ootan võtit, et seda sõnumit näidata"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

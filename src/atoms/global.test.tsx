@@ -6,7 +6,6 @@ import {
   groupChatHasUnreadAtom,
   groupChatWantsAttentionAtom,
   memberGroupsAtom,
-  unreadWelcomeEventIdsAtom,
   memberGroupsWithReticulumChatAtom,
   reticulumChatSummariesAtom,
   reticulumChatEnabledAtom,
@@ -308,8 +307,8 @@ describe('groupChatHasUnreadAtom', () => {
   });
 });
 
-describe('groupChatHasUnreadAtom and welcome posts', () => {
-  it('shows the dot for an unread welcome post, whatever the welcome setting', () => {
+describe('groupChatHasUnreadAtom and the welcome setting', () => {
+  it('shows the dot for an unread message, whatever the welcome setting', () => {
     for (const notifyOnWelcomePosts of [false, true]) {
       const store = setupStore({
         groups: [
@@ -330,7 +329,6 @@ describe('groupChatHasUnreadAtom and welcome posts', () => {
         ...DEFAULT_GLOBAL_NOTIF_FORM,
         notifyOnWelcomePosts,
       });
-      store.set(unreadWelcomeEventIdsAtom, { '1': new Set(['welcome-one']) });
       expect(store.get(groupChatHasUnreadAtom)).toBe(true);
     }
   });
@@ -455,18 +453,15 @@ describe('groupChatHasMentionOrReplyAtom', () => {
     expect(reply.get(groupChatHasMentionOrReplyAtom)).toBe(true);
   });
 
-  it("counts a mention of you while other members' welcome posts are unread", () => {
-    // A welcome post mentions only the member who joined, so unread ones
-    // take nothing off the reader's mentions.
+  it('counts a mention of you with welcome posts set not to notify', () => {
+    // A welcome post mentions only the member who joined, so the setting
+    // takes nothing off the reader's mentions.
     const store = setupStore({
       groups: [{ groupId: '1', reticulumChatSummary: summary(1, 0) }],
     });
     store.set(globalNotificationFormAtom, {
       ...DEFAULT_GLOBAL_NOTIF_FORM,
       notifyOnWelcomePosts: false,
-    });
-    store.set(unreadWelcomeEventIdsAtom, {
-      '1': new Set(['welcome-one', 'welcome-two']),
     });
     expect(store.get(groupChatHasMentionOrReplyAtom)).toBe(true);
   });

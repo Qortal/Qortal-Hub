@@ -105,6 +105,26 @@ that build's canonical form; see `scenarios/legacy-hub-group-message.mjs`. Witho
 runner skips it and prints `SKIP` with the reason; a folder that holds no
 compiled Hub fails it.
 
+## Paths through relays, and account leases
+
+By default every Hub is every other Hub's overlay neighbour. For a path
+through relays, link identities with `router.link(a, b)` **before** their Hubs
+are made (a Hub subscribing before any link exists reaches every Hub); from
+then on a fanout reaches only linked neighbours, while a send to one
+destination still reaches any Hub, as Reticulum routes it.
+`router.register(identity, { dropsKinds: ['gkey'] })` makes a Hub that drops
+those kinds before its manager sees them, as Hubs on 3.0.x do with kinds added
+later. `router.received` logs every wire handed to a Hub (`to`, `from`,
+`kind`, `dropped`).
+
+`ctx.makeManager({ ..., leases })` gives a manager the account endpoint leases
+presence would give it: identities or `{ address, presence }`, or a function
+returning them, so sends by address (DMs, key notices) find those Hubs. See
+`scenarios/group-key-notice.mjs`. A key notice picks members' Hubs among them
+with `validateGroupMembers` (Core asked about many accounts at once, as Hub's
+setup gives it), which `makeManager` passes through when given; it goes
+straight to them after `sendGroupKeyNotice` answers, so wait for it.
+
 ## Things the first spike proved, so you do not rediscover them
 
 - **`signLocalFields` must return `authorAddress` and `authorPublicKey`.** The

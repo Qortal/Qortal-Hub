@@ -16,6 +16,11 @@ export const E2E_FORMAT_VERSION = 1;
 export const E2E_HKDF_SALT = 'qortal-rchat-e2e-v1';
 export const E2E_KEY_FINGERPRINT_PREFIX = 'qortal-rchat-key-fp-v1';
 export const E2E_KEY_BYTES = 32;
+/**
+ * A key as canonical, padded base64 of exactly 32 bytes (the unused bits
+ * zero). Main's key store and IPC and the renderer check keys against this.
+ */
+export const E2E_KEY_BASE64_PATTERN = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 export const E2E_NONCE_BYTES = 24;
 /** secretbox adds a 16-byte authenticator to every plaintext. */
 export const E2E_BOX_OVERHEAD_BYTES = 16;
@@ -245,7 +250,7 @@ const UNPADDED_BASE64_PATTERN = /^[A-Za-z0-9+/]*$/;
  * alphabet only; `null` where `atob` throws. Hub's key file readers decode
  * `messageKey` with `atob`, so a key list entry gives the same key bytes here.
  */
-function forgivingBase64ToBytes(value: string): Uint8Array | null {
+export function forgivingBase64ToBytes(value: string): Uint8Array | null {
   if (typeof value !== 'string') return null;
   let data = value.replace(ASCII_WHITESPACE, '');
   if (data.length % 4 === 0) {

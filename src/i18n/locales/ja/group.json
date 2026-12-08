@@ -89,17 +89,18 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "管理者秘密鍵（ASK）",
-    "create_ask": "管理者秘密鍵を作成",
-    "create_gsk": "グループ秘密鍵を作成",
-    "create_gsk_confirm": "グループの最初の秘密鍵を作成して公開しますか？鍵はグループメンバー向けに暗号化されます。QDNの公開手数料がかかります。",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "グループ秘密鍵（GSK）",
+    "ask_description": "この鍵は、管理者専用チャンネルなど、管理者だけが読める内容を暗号化します。",
+    "ask_title": "管理者の鍵",
+    "create_ask": "管理者の鍵を作成",
+    "create_gsk": "グループの鍵を作成",
+    "create_gsk_confirm": "最初のグループの鍵を作成して公開しますか？鍵はグループのメンバー向けに暗号化されます。QDNの公開手数料がかかります。",
+    "gsk_description": "この鍵は、グループチャットや共有データなど、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_description_compact": "この鍵は、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_title": "グループの鍵",
     "public_group_note": "このグループは公開グループのため、メッセージは暗号化されず、Q-Chatにはグループ秘密鍵も管理者秘密鍵も必要ありません。Q-Appは引き続き独自のデータにこれらを使用できます。",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "publish_ask": "管理者の鍵を公開",
+    "publish_gsk": "グループの鍵を公開",
+    "publish_gsk_confirm": "現在のメンバー向けに新しいグループの鍵を公開しますか？以前の鍵はファイルに残るため、以前のメッセージも読めます。QDNの公開手数料がかかります。",
     "published": "秘密鍵を公開しました。表示されるまで数分かかる場合があります。",
     "qapp_keys_toggle": "Q-App用の鍵"
   },
@@ -225,6 +226,10 @@
     "unread_messages": "未読メッセージ",
     "unread_reply": "未読の返信",
     "write_not_allowed": "このチャンネルには書き込めません"
+  },
+  "chat_keys": {
+    "check_failed": "グループの鍵を確認できませんでした。",
+    "getting_new_key": "新しいグループの鍵を取得しています…"
   },
   "context_menu": {
     "about_group": "グループについて",
@@ -783,6 +788,29 @@
   "invitees_list": "招待者リスト",
   "join_link": "グループ参加リンク",
   "join_requests": "参加リクエスト",
+  "key_prompt": {
+    "admin_removed_admin": "管理者が外されました。新しい管理者の鍵を作成してください。",
+    "admin_removed_group": "管理者が外されました。新しいグループの鍵を作成してください。",
+    "admins_waiting": "新しい管理者が管理者の鍵を待っています。",
+    "ask_admin_with_name": "新しい鍵を作成するには登録済みの名前が必要です。名前を持つ管理者に依頼してください。",
+    "ask_another_admin_admin_key": "あなたはまだ最新の管理者の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "ask_another_admin_group_key": "あなたはまだ最新のグループの鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "members_waiting": "新しいメンバーがグループの鍵を待っています。",
+    "newest_key_not_current_admin": "最新の管理者の鍵は、現在の管理者によって公開されなくなりました。新しい管理者の鍵を作成してください。",
+    "newest_key_not_current_group": "最新のグループの鍵は、現在の管理者によって公開されなくなりました。新しいグループの鍵を作成してください。",
+    "no_key_yet": "このグループは暗号化するように設定されていますが、まだグループの鍵がありません。グループの鍵を作成してください。",
+    "someone_left": "誰かがグループを退出しました。新しいグループの鍵を作成してください。"
+  },
+  "key_publish": {
+    "create_admin_key": "管理者の鍵を作成",
+    "create_admin_key_fee": "管理者の鍵を作成（{{fee}} QORT）",
+    "turn_on": "暗号化をオンにする",
+    "turn_on_fee": "暗号化をオンにする（{{fee}} QORT）",
+    "update_admin_key": "管理者の鍵を更新",
+    "update_admin_key_fee": "管理者の鍵を更新（{{fee}} QORT）",
+    "update_group_key": "グループの鍵を更新",
+    "update_group_key_fee": "グループの鍵を更新（{{fee}} QORT）"
+  },
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
   "latest_mails": "最新のQメール",
@@ -807,8 +835,12 @@
       "group_join": "グループへの参加に失敗しました",
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
+      "key_not_covered": "あなたはまだ最新の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+      "key_number_limit": "新しい鍵を追加できません。このグループの鍵は最大の鍵番号に達しています。",
+      "key_publish_busy": "この鍵はすでに更新中です。終わるまでお待ちください。",
       "name_required": "名前を入力してください",
       "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
+      "not_group_admin": "この操作はこのグループの管理者だけが行えます。",
       "notify_admins": "以下の管理者に通知してみてください：",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",
@@ -818,8 +850,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "このリクエストを受け入れてグループに追加します。",
-      "add_new_key_option": "新しい鍵を追加",
-      "add_new_key_sparingly": "グループ鍵が大きくなりすぎないよう、新しい鍵は必要なときに限って追加してください。",
       "admin_only": "あなたが管理者のグループのみ表示されます",
       "already_in_group": "すでにこのグループに参加しています！",
       "avatar_publish_fee": "アバターの公開には {{ fee }} が必要です",
@@ -836,7 +866,6 @@
       "group_key_created": "最初のグループ鍵が作成されました。",
       "group_member_list_changed": "メンバーリストが変更されました。秘密鍵を再暗号化してください。",
       "group_no_secret_key": "グループの秘密鍵が存在しません。最初の管理者として公開してください！",
-      "group_secret_key_no_owner": "最後の鍵は所有者以外により公開されました。安全のため再暗号化してください。",
       "invalid_content": "リアクションデータ内の内容、送信者、またはタイムスタンプが無効です",
       "invalid_data": "無効なデータ：コンテンツの読み込みエラー",
       "invited_you": "があなたを招待しました",
@@ -908,6 +937,7 @@
   },
   "message_item": {
     "attachment_disk_full": "この添付ファイルを保存するためのディスク空き容量が不足しています",
+    "cannot_open": "このメッセージは開けません",
     "delete_shortcut": "削除 (Shift+Del)",
     "download_failed": "ダウンロードに失敗しました",
     "file_attachment": "ファイル添付",
@@ -931,7 +961,8 @@
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",
     "unencrypted": "暗号化されていません",
-    "verification_failed": "検証に失敗しました"
+    "verification_failed": "検証に失敗しました",
+    "waiting_for_key": "このメッセージを表示するための鍵を待っています"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

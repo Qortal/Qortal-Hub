@@ -118,6 +118,7 @@
       "recipient_invisible_characters": "il nome del destinatario contiene caratteri invisibili",
       "recipient_lookup_failed": "Hub non è riuscito a cercare il nome {{ name }} sul nodo, quindi questo pagamento non è stato firmato.",
       "recipient_no_public_key": "questo account non ha ancora una chiave pubblica sulla blockchain, quindi non gli si può inviare un messaggio cifrato",
+      "reencrypt_cooldown": "è appena stata aggiunta una chiave per questo gruppo. Attendi {{seconds}} secondi prima di aggiungerne un'altra.",
       "registered_name": "serve un nome registrato per pubblicare",
       "resources_publish": "alcune risorse non sono state pubblicate",
       "retrieve_file": "recupero file fallito",
