@@ -2157,7 +2157,10 @@ function App() {
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          overflow: 'hidden',
+          // Clipped, never scrolled: a box with overflow hidden can still be
+          // scrolled by a page's scrollIntoView or a focus, and that slid
+          // this whole area, tab strip and all, up under the top bar.
+          overflow: 'clip',
         }}
       >
         {globalRuntimeFault && extState === 'authenticated' && isMainWindow ? (
