@@ -20,7 +20,13 @@ import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import BookmarkAddOutlinedIcon from '@mui/icons-material/BookmarkAddOutlined';
 import BookmarkRemoveOutlinedIcon from '@mui/icons-material/BookmarkRemoveOutlined';
-import { useRef, useState, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import { alpha } from '@mui/material/styles';
 import { CSS } from '@dnd-kit/utilities';
 import { useSortable } from '@dnd-kit/sortable';
@@ -31,6 +37,8 @@ import LogoSelected from '../../assets/svgs/LogoSelected.svg';
 import { useTranslation } from 'react-i18next';
 import { isLauncherTab } from './launcherTabs';
 import { TAB_IDEAL_WIDTH_PX, tabShowsLabel } from './tabStripLayout';
+import { TabMemoryLines } from './TabMemoryLines';
+import { useTabMemory } from './useTabMemory';
 
 /** The × of a narrow tab shows on hover through this class. */
 const CLOSE_BUTTON_CLASS = 'app-tab-close';
@@ -91,6 +99,11 @@ type TabComponentProps = {
   onTogglePinToBookmarks?: () => void;
   /** The tab's width, worked out for the whole strip in AppsDesktop. */
   widthPx?: number;
+  /**
+   * Dev Mode only: gives the tab's webview, whose page's memory its hover
+   * card shows. None outside Dev Mode, and for tabs without a page.
+   */
+  memoryView?: () => unknown;
   /** Mutable drag-lock shared from AppsDesktop to avoid rerenders during drag. */
   tabInteractionLockedRef?: MutableRefObject<boolean>;
 };
@@ -117,6 +130,18 @@ const openTabMenuAt = (x: number, y: number, menuRoot: Element) => {
   );
 };
 
+/**
+ * Tells `onInCard` true while it is in the tab's card, and false once it
+ * goes: the card has it from its opening until its fade ends.
+ */
+const InCard = ({ onInCard }: { onInCard: (inCard: boolean) => void }) => {
+  useEffect(() => {
+    onInCard(true);
+    return () => onInCard(false);
+  }, [onInCard]);
+  return null;
+};
+
 const TabComponent = ({
   app,
   onCloseAll,
@@ -135,6 +160,7 @@ const TabComponent = ({
   isPinnedToBookmarks = false,
   onTogglePinToBookmarks,
   widthPx = TAB_IDEAL_WIDTH_PX,
+  memoryView,
   tabInteractionLockedRef,
 }: TabComponentProps) => {
   const theme = useTheme();
@@ -155,6 +181,33 @@ const TabComponent = ({
   } | null>(null);
   const localInteractionLockRef = useRef(false);
   const interactionLockRef = tabInteractionLockedRef ?? localInteractionLockRef;
+  // The memory is read from the moment the pointer is on the tab, so the
+  // card has its figures when it opens, and while the card shows them, its
+  // fade included. The card's own lines say when they are in it: MUI
+  // closes the card without onClose while its title is empty (in a drag or
+  // with the menu open). Nothing is read in a drag or with the menu open,
+  // nor once the card has closed (Escape, say) with the pointer still on
+  // the tab, until it opens again or the pointer comes back.
+  const [pointerOnTab, setPointerOnTab] = useState(false);
+  const [cardClosedOnTab, setCardClosedOnTab] = useState(false);
+  const [memoryInCard, setMemoryInCard] = useState(false);
+  const showsMemory = !!memoryView && !isAsleep;
+  const memory = useTabMemory(
+    showsMemory ? memoryView : undefined,
+    ((pointerOnTab && !cardClosedOnTab) || memoryInCard) &&
+      !isDragging &&
+      !menuPosition
+  );
+  // An asleep tab's card and its memory card are its description while
+  // they show. MUI would say so in the tab's aria-describedby, but dnd-kit's
+  // (its drag instructions, in `attributes`) takes its place, so the tab
+  // names both itself. What the card holds says when it shows, as for the
+  // reads: a copy of MUI's open state would outlast a card closed while
+  // its title was empty.
+  const cardId = useId();
+  const [noteInCard, setNoteInCard] = useState(false);
+  const describesTab =
+    (showsMemory && memoryInCard) || (isAsleep && noteInCard);
 
   const treatAsDevApp = Boolean(isDevApp);
   const isLauncher = isLauncherTab(app);
@@ -225,10 +278,20 @@ const TabComponent = ({
       disableRipple
       {...attributes}
       {...listeners}
+      aria-describedby={
+        [describesTab ? cardId : null, attributes['aria-describedby']]
+          .filter(Boolean)
+          .join(' ') || undefined
+      }
       aria-label={label || undefined}
       data-asleep={isAsleep ? 'true' : undefined}
       data-pinned={isPinned ? 'true' : undefined}
       data-tab-id={app?.tabId}
+      onPointerEnter={() => {
+        if (memoryView) setPointerOnTab(true);
+        setCardClosedOnTab(false);
+      }}
+      onPointerLeave={() => setPointerOnTab(false)}
       onClick={(event) => {
         if (interactionLockRef.current) {
           event.preventDefault();
@@ -506,18 +569,53 @@ const TabComponent = ({
           <CloseRoundedIcon sx={{ fontSize: 15 }} />
         </IconButton>
       )}
+    </AppsHorizontalTabButton>
+  );
+
+  // A narrow tab's tooltip names it; an asleep tab's also says so. In Dev
+  // Mode a tab with a page names it and shows its memory.
+  const tooltip =
+    isDragging || menuPosition ? (
+      ''
+    ) : isAsleep ? (
+      <>
+        {iconOnly && <Box sx={{ fontWeight: 600 }}>{label}</Box>}
+        <Box>{asleepNote}</Box>
+        <InCard onInCard={setNoteInCard} />
+      </>
+    ) : showsMemory ? (
+      <>
+        <Box sx={{ fontWeight: 600 }}>{label}</Box>
+        <TabMemoryLines memory={memory} onInCard={setMemoryInCard} />
+      </>
+    ) : iconOnly ? (
+      label
+    ) : (
+      ''
+    );
+
+  // The menu is beside the tab, not inside it: React passes the events of
+  // what is inside the tab on to the tab, so the menu's clicks would select
+  // it, and its pointer and focus would count as on the tab, whose card
+  // could then show after the menu closed, with the pointer elsewhere.
+  return (
+    <>
+      <Tooltip
+        describeChild={isAsleep || showsMemory}
+        disableInteractive
+        enterDelay={400}
+        enterNextDelay={200}
+        id={cardId}
+        onClose={() => setCardClosedOnTab(true)}
+        placement="bottom"
+        title={tooltip}
+      >
+        {tabButton}
+      </Tooltip>
 
       <Menu
         open={!!menuPosition}
         onClose={() => setMenuPosition(null)}
-        onPointerDown={(event) => {
-          event.stopPropagation();
-        }}
-        // The menu's clicks stay in the menu: reaching the tab it belongs to,
-        // they would switch to that tab, or close it on a middle click.
-        onClick={(event) => event.stopPropagation()}
-        onAuxClick={(event) => event.stopPropagation()}
-        onMouseDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -704,35 +802,7 @@ const TabComponent = ({
           />
         </MenuItem>
       </Menu>
-    </AppsHorizontalTabButton>
-  );
-
-  // A narrow tab's tooltip names it; an asleep tab's also says so.
-  const tooltip =
-    isDragging || menuPosition ? (
-      ''
-    ) : isAsleep ? (
-      <>
-        {iconOnly && <Box sx={{ fontWeight: 600 }}>{label}</Box>}
-        <Box>{asleepNote}</Box>
-      </>
-    ) : iconOnly ? (
-      label
-    ) : (
-      ''
-    );
-
-  return (
-    <Tooltip
-      describeChild={isAsleep}
-      disableInteractive
-      enterDelay={400}
-      enterNextDelay={200}
-      placement="bottom"
-      title={tooltip}
-    >
-      {tabButton}
-    </Tooltip>
+    </>
   );
 };
 

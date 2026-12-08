@@ -20,6 +20,8 @@ vi.mock('../../../atoms/global', async () => {
     sortablePinnedAppsAtom: atom([]),
     // Core's answers about apps follow the node in use.
     selectedNodeInfoAtom: atom({ url: '', apikey: '' }),
+    // In Dev Mode a tab's hover card shows its memory.
+    enabledDevModeAtom: atom(false),
   };
 });
 vi.mock('react-i18next', () => ({

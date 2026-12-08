@@ -168,6 +168,20 @@ describe('TabComponent', () => {
     expect(handlers.onCloseAll).not.toHaveBeenCalled();
   });
 
+  it('neither selects nor closes the tab for a click in its menu', async () => {
+    const user = userEvent.setup();
+    const handlers = renderTab();
+
+    fireEvent.contextMenu(theTab());
+    const duplicate = screen.getByRole('menuitem', { name: 'Duplicate tab' });
+    middleClick(duplicate);
+    await user.click(duplicate);
+
+    expect(handlers.onDuplicate).toHaveBeenCalledTimes(1);
+    expect(handlers.onSelect).not.toHaveBeenCalled();
+    expect(handlers.onClose).not.toHaveBeenCalled();
+  });
+
   it('greys out a close item that would close nothing', () => {
     renderTab({ onCloseOthers: vi.fn() });
 
