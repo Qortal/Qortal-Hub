@@ -548,8 +548,10 @@ becomes ready.
   every Hub (below). Where a current admin's own file holds the highest
   number allowed, nothing is published ("no new key can be added", an open
   question for the devs); so too where a current admin's key under the top
-  number would have to move past it, and for a list whose only keys are a
-  former admin's, none numbered below the new key (nothing to carry).
+  number would have to move past it. A list whose only keys are a former
+  admin's, none numbered below the new key (nothing to carry), isn't
+  published either; it isn't a number limit, so it is logged and shown as the
+  generic failure, as anything else that throws during a key update is.
 - A first key is made only when every search succeeded and found no key file
   and this account keeps no key of the list (`no_file`), whatever this PC
   records about the group: in a group that encrypts, messages wait for a key

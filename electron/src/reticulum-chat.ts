@@ -11778,9 +11778,9 @@ export class ReticulumChatManager extends EventEmitter {
   /**
    * Members' Hubs a notice goes to directly: Hubs known by their account
    * leases whose account Core lists as a member (an admin, for the admin
-   * key), and this account's other Hubs. Newest leases first, each account's
-   * newest Hub before any account's next one (one account's many Hubs can't
-   * take every place), each Hub once, bounded. Core is asked about many
+   * key), and this account's other Hubs (always, first). Newest leases
+   * first, each account's newest Hub before any account's next one (one
+   * account's many Hubs can't take every place), each Hub once, bounded. Core is asked about many
    * accounts at once where it can be (one question per
    * RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH accounts), else one
    * by one for fewer. No Core answer, no direct send: the routed copy still
@@ -11807,7 +11807,12 @@ export class ReticulumChatManager extends EventEmitter {
       hashesByAddress.set(address, hashes);
     }
     const batched = scope === 'a' || Boolean(this.validateGroupMembers);
-    const addresses = [...hashesByAddress.keys()].slice(
+    // This account's other Hubs come first, so the bound below never cuts
+    // them, however many newer leases other accounts have.
+    const addresses = [
+      ...(hashesByAddress.has(account) ? [account] : []),
+      ...[...hashesByAddress.keys()].filter((address) => address !== account),
+    ].slice(
       0,
       batched
         ? RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS
