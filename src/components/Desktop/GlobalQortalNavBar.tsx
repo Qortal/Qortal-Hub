@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Avatar,
   Box,
@@ -24,6 +32,7 @@ import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
+import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -52,7 +61,7 @@ import {
   pinnedAppOfTab,
   useTogglePinnedApp,
 } from '../../hooks/usePinnedApps';
-import { buildAppPageLink } from '../Apps/AppPage/appPageLink';
+import { appPageLinkFor } from '../Apps/AppPage/appPageLink';
 import { openQortalLink } from '../../utils/qortalLink/openQortalLink';
 import { getBaseApiReactForAvatar } from '../../utils/globalApi';
 import { formatQortAmount } from '../../utils/numberFunctions';
@@ -67,8 +76,12 @@ import {
 import { QMailStatus } from '../QMailStatus';
 import { GeneralNotifications } from '../GeneralNotifications';
 import { TaskManager } from '../TaskManager/TaskManager';
+import { taskWindowOpenAtom } from '../TaskManager/taskWindowState';
+import { useSentTransactions } from '../TaskManager/useSentTransactions';
 import { GlobalActions } from '../GlobalActions/GlobalActions';
 import { SubscriptionsStatus } from './SubscriptionsStatus';
+import { AccountNamesSection } from './AccountNamesSection';
+import { useAccountNames, useChosenName } from '../../hooks/useAccountNames';
 import { AppBookmarksButton } from '../Apps/AppBookmarks';
 import { AppBudgetsButton } from '../AppBudgets/AppBudgetsButton';
 import { budgetAppFrom } from '../../qortal/appBudgets';
@@ -109,6 +122,14 @@ import {
   omniboxTabPage,
   parseOmniboxLink,
 } from './omniboxSuggestions';
+
+// Hub's settings window lives in Home's account card; the account panel opens
+// it on its own, loaded when first asked for.
+const AccountSettingsWindow = lazy(() =>
+  import('../Group/HomeProfileCard').then((module) => ({
+    default: module.HomeProfileCard,
+  }))
+);
 
 export const QORTAL_GROUP_CALL_NAV_SLOT_ID = 'qortal-group-call-nav-slot';
 export const DIRECT_VOICE_CALL_NAV_SLOT_ID = 'direct-voice-call-nav-slot';
@@ -187,6 +208,8 @@ function normalizeQortalInput(value: string) {
   return `${QORTAL_PROTOCOL}${trimmed}`;
 }
 
+const NO_TAB_IDS: readonly string[] = [];
+
 function shortenAddress(address?: string) {
   if (!address) return '';
   if (address.length <= 18) return address;
@@ -237,7 +260,7 @@ function AuthenticatedUserAvatar({
   );
 }
 
-function AuthenticatedUserMenu({
+export function AuthenticatedUserMenu({
   userInfo,
   balance,
   isBalanceLoading,
@@ -247,8 +270,11 @@ function AuthenticatedUserMenu({
   tooltipTitle,
   onCopied,
   onCopyFailed,
+  openTabIds = NO_TAB_IDS,
 }: {
   userInfo: NavUserInfo;
+  /** The tabs open in the strip, which may hold an earlier chosen name. */
+  openTabIds?: readonly string[];
   balance: unknown;
   isBalanceLoading: boolean;
   buttonSx: Record<string, any>;
@@ -259,9 +285,10 @@ function AuthenticatedUserMenu({
   onCopyFailed: () => void;
 }) {
   const theme = useTheme();
-  const { i18n, t } = useTranslation(['core']);
+  const { i18n, t } = useTranslation(['core', 'group']);
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [avatarError, setAvatarError] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const {
     color: accountStatusColor,
     label: accountStatusLabel,
@@ -271,20 +298,31 @@ function AuthenticatedUserMenu({
   const accountStatusOptions = useAccountStatusOptions();
   const address = userInfo?.address || '';
   const primaryName = (userInfo?.name || userInfo?.primaryName || '').trim();
+  // Read at sign-in, so a chosen name the account no longer owns is dropped.
+  const accountNames = useAccountNames(address || null);
+  const chosenName = useChosenName(address || null);
+  // The name Hub uses for the account: chosen in this panel, or the primary.
+  const shownName = chosenName || primaryName;
   const formattedBalance = formatQortBalance(balance, i18n.language);
   const avatarUrl =
-    primaryName && !avatarError
+    shownName && !avatarError
       ? `${getBaseApiReactForAvatar()}/arbitrary/THUMBNAIL/${encodeURIComponent(
-          primaryName
+          shownName
         )}/qortal_avatar?async=true`
       : null;
   const open = Boolean(anchorEl);
   const popoverId = open ? 'authenticated-user-menu' : undefined;
   const isDarkMode = theme.palette.mode === 'dark';
+  const { reload: reloadAccountNames } = accountNames;
 
   useEffect(() => {
     setAvatarError(false);
-  }, [primaryName]);
+  }, [shownName]);
+
+  // Names registered or sold since show when the panel opens.
+  useEffect(() => {
+    if (open) reloadAccountNames();
+  }, [open, reloadAccountNames]);
 
   const handleCopyAddress = useCallback(() => {
     if (!address || !navigator.clipboard?.writeText) {
@@ -300,6 +338,12 @@ function AuthenticatedUserMenu({
         onCopyFailed();
       });
   }, [address, onCopied, onCopyFailed]);
+
+  const handleOpenSettings = useCallback(() => {
+    setAnchorEl(null);
+    setIsSettingsOpen(true);
+  }, []);
+  const handleSettingsClosed = useCallback(() => setIsSettingsOpen(false), []);
 
   const handleSendQort = useCallback(() => {
     const anchorRect = anchorEl?.getBoundingClientRect();
@@ -384,7 +428,7 @@ function AuthenticatedUserMenu({
         >
           <AuthenticatedUserAvatar
             avatarUrl={avatarUrl}
-            primaryName={primaryName}
+            primaryName={shownName}
             size={27}
             onAvatarError={() => setAvatarError(true)}
           />
@@ -409,9 +453,9 @@ function AuthenticatedUserMenu({
 
   return (
     <>
-      {primaryName ? (
+      {shownName ? (
         <Tooltip
-          title={tooltipTitle(primaryName)}
+          title={tooltipTitle(shownName)}
           placement="bottom"
           arrow
           slotProps={tooltipSlotProps}
@@ -441,7 +485,8 @@ function AuthenticatedUserMenu({
                 ? '0 18px 42px rgba(0,0,0,0.36)'
                 : '0 18px 42px rgba(15,23,42,0.14)',
               mt: 1,
-              overflow: 'hidden',
+              // Taller than a short window with the names listed: it scrolls.
+              overflowX: 'hidden',
               width: 310,
             },
           },
@@ -478,7 +523,7 @@ function AuthenticatedUserMenu({
             >
               <AuthenticatedUserAvatar
                 avatarUrl={avatarUrl}
-                primaryName={primaryName}
+                primaryName={shownName}
                 size={54}
                 borderRadius="10px"
                 onAvatarError={() => setAvatarError(true)}
@@ -496,7 +541,7 @@ function AuthenticatedUserMenu({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {primaryName || t('core:message.generic.no_primary_name', {})}
+                {shownName || t('core:message.generic.no_primary_name', {})}
               </Typography>
               <Typography
                 sx={{
@@ -506,12 +551,53 @@ function AuthenticatedUserMenu({
                   mt: 0.35,
                 }}
               >
-                {t('core:message.generic.authenticated_account', {
-                  defaultValue: 'Authenticated account',
-                })}
+                {shownName !== primaryName && primaryName
+                  ? t('core:account_names.primary_name_is', {
+                      name: primaryName,
+                    })
+                  : t('core:message.generic.authenticated_account', {
+                      defaultValue: 'Authenticated account',
+                    })}
               </Typography>
             </Box>
+            <Tooltip
+              title={t('group:dashboard.account_settings_tooltip')}
+              placement="bottom"
+            >
+              <IconButton
+                size="small"
+                aria-label={t('group:dashboard.open_account_settings_aria')}
+                onClick={handleOpenSettings}
+                sx={{
+                  alignSelf: 'flex-start',
+                  borderRadius: '9px',
+                  color: theme.palette.text.secondary,
+                  flexShrink: 0,
+                  height: 34,
+                  ml: 'auto',
+                  width: 34,
+                  '&:hover': {
+                    backgroundColor: theme.palette.action.hover,
+                    color: theme.palette.text.primary,
+                  },
+                }}
+              >
+                <SettingsRoundedIcon sx={{ fontSize: 22 }} />
+              </IconButton>
+            </Tooltip>
           </Box>
+
+          {address && (
+            <AccountNamesSection
+              address={address}
+              names={accountNames.names}
+              onRetry={reloadAccountNames}
+              openTabIds={openTabIds}
+              primaryName={primaryName}
+              shownName={shownName}
+              status={accountNames.status}
+            />
+          )}
 
           <Box
             sx={{
@@ -784,6 +870,14 @@ function AuthenticatedUserMenu({
           </ButtonBase>
         </Box>
       </Popover>
+
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <AccountSettingsWindow
+            settingsOnly={{ onClose: handleSettingsClosed }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -798,6 +892,8 @@ export function GlobalQortalNavBar({
   const balance = useAtomValue(balanceAtom);
   const qortBalanceLoading = useAtomValue(qortBalanceLoadingAtom);
   const txList = useAtomValue(txListAtom);
+  // Every transaction the node takes from Hub, into the ongoing window.
+  useSentTransactions();
   const userInfo = useAtomValue(userInfoAtom);
   const sortablePinnedApps = useAtomValue(sortablePinnedAppsAtom);
   const setOpenSnackGlobal = useSetAtom(openSnackGlobalAtom);
@@ -822,6 +918,10 @@ export function GlobalQortalNavBar({
   const [appOpenCounts, setAppOpenCounts] = useState<AppOpenCounts>({});
   // The tabs of the strip, which the suggestions can switch to.
   const [openTabs, setOpenTabs] = useState<OmniboxTab[]>([]);
+  const openTabIds = useMemo(
+    () => openTabs.map((tab) => String(tab.tabId)),
+    [openTabs]
+  );
   const openPrivatePin = useOpenLauncherPin();
 
   const setTabsToNav = useCallback((e: CustomEvent) => {
@@ -940,7 +1040,7 @@ export function GlobalQortalNavBar({
   const shownLink =
     currentLink ||
     (desktopViewMode === 'apps' && shownAppPage
-      ? buildAppPageLink(shownAppPage.service, shownAppPage.name)
+      ? appPageLinkFor(shownAppPage)
       : '');
   const bookmarkSelectedTab = useMemo(() => {
     const parsedLink = currentLink
@@ -1571,7 +1671,13 @@ export function GlobalQortalNavBar({
     ml: 0.125,
     pl: 0.25,
   } as const;
-  const hasActiveTasks = !!txList?.some((item: any) => item && !item.done);
+  // The ongoing transactions button: always there while signed in, and
+  // while a task is on its way or its window is open.
+  const taskWindowOpen = useAtomValue(taskWindowOpenAtom);
+  const hasActiveTasks =
+    taskWindowOpen || !!txList?.some((item: any) => item && !item.done);
+  const showTaskManager =
+    utilityNav?.extState === 'authenticated' || hasActiveTasks;
   const utilityLayoutTransition = {
     duration: 0.22,
     ease: [0.22, 1, 0.36, 1],
@@ -2259,7 +2365,7 @@ export function GlobalQortalNavBar({
                   />
                 </Box>
               )}
-              {hasActiveTasks && (
+              {showTaskManager && (
                 <Box
                   component={motion.span}
                   layout
@@ -2271,9 +2377,7 @@ export function GlobalQortalNavBar({
                     buttonSx={utilityModuleButtonSx}
                     iconSx={utilityModuleIconSx}
                     tooltipSlotProps={tooltipSlotProps}
-                    tooltipTitle={tooltipTitle(
-                      t('core:message.generic.ongoing_transactions')
-                    )}
+                    tooltipTitle={tooltipTitle}
                   />
                 </Box>
               )}
@@ -2286,6 +2390,7 @@ export function GlobalQortalNavBar({
                 >
                   <AuthenticatedUserMenu
                     userInfo={utilityNav.userInfo}
+                    openTabIds={openTabIds}
                     balance={balance}
                     isBalanceLoading={qortBalanceLoading}
                     buttonSx={utilityModuleButtonSx}
