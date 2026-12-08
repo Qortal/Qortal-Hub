@@ -23,6 +23,8 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from '../Group/GroupPictureAvatar';
+import { groupAvatarUrl } from '../Group/groupAvatarName';
 import { alpha } from '@mui/material/styles';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAtom, useAtomValue } from 'jotai';
@@ -51,8 +53,8 @@ import {
   joinRequestsCacheAtom,
   memberGroupsWithReticulumChatAtom,
   myGroupsWhereIAmAdminAtom,
+  muteExpiryTickAtom,
   notificationSettingsCacheAtom,
-  globalNotificationFormAtom,
   reticulumChatEnabledAtom,
   timestampEnterDataAtom,
   userInfoAtom,
@@ -67,7 +69,11 @@ import {
   getBlueTier1ButtonSx,
   getBlueTier1PillSurface,
 } from '../Group/groupActivityColorSystem';
-import { getGroupUnreadCountConsideringMute } from '../../utils/qChatNotificationSettings';
+import {
+  getGroupMentionCountConsideringMute,
+  getGroupUnreadCountConsideringMute,
+  groupHasMentionConsideringMute,
+} from '../../utils/qChatNotificationSettings';
 import { GroupActivityEmptyStateGraphic } from '../Group/GroupActivityEmptyStateGraphic';
 import { GROUP_ROLES_CHANGED_EVENT } from '../Group/useOpenGroupRoles';
 import {
@@ -77,6 +83,7 @@ import {
 } from '../Group/reticulumGroupRail';
 import { QAppWidgetContainer } from './QAppWidgetContainer';
 import { homeWindowWiderThan } from '../Group/HomeDesktop/homeWindows';
+import { useGroupAvatarNames } from '../Group/useGroupAvatarNames';
 import type { WidgetDisplayMode } from './DashboardWidgetFrame';
 
 /** From this width of its Home window, three columns and side-by-side rows. */
@@ -316,12 +323,9 @@ const buildJoinRequestItems = (
   );
 
 const getGroupAvatarUrl = (
-  ownerName: string | null,
+  avatarName: string | null,
   groupId: string | number
-) =>
-  ownerName
-    ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${groupId}?async=true`
-    : null;
+) => groupAvatarUrl(getBaseApiReact(), avatarName, groupId);
 
 const normalizeSnippet = (value: unknown, fallback: string) => {
   if (typeof value !== 'string') {
@@ -869,7 +873,7 @@ export const GroupsWidget = ({
   >;
   const groupsProperties = useAtomValue(groupsPropertiesAtom) as Record<
     string,
-    { isOpen?: boolean } | undefined
+    { isOpen?: boolean; owner?: string } | undefined
   >;
   const groupChatTimestamps = useAtomValue(groupChatTimestampsAtom) as Record<
     string,
@@ -879,6 +883,16 @@ export const GroupsWidget = ({
     string,
     number | undefined
   >;
+  const groupAvatarSubjects = useMemo(
+    () =>
+      (memberGroups ?? []).map((group: any) => ({
+        groupId: group?.groupId,
+        owner: groupsProperties[String(group?.groupId)]?.owner ?? group?.owner,
+        ownerName: ownerNamesByGroupId?.[String(group?.groupId)] ?? null,
+      })),
+    [groupsProperties, memberGroups, ownerNamesByGroupId]
+  );
+  const avatarNamesByGroupId = useGroupAvatarNames(groupAvatarSubjects);
   const userInfo = useAtomValue(userInfoAtom);
   const [groupInvitesCache, setGroupInvitesCache] = useAtom(
     groupInvitesCacheAtom
@@ -890,7 +904,9 @@ export const GroupsWidget = ({
   const joinRequestsCacheRef = useRef(joinRequestsCache);
   const dismissedIdsMutationVersionRef = useRef(0);
   const muteCache = useAtomValue(notificationSettingsCacheAtom);
-  const globalNotifForm = useAtomValue(globalNotificationFormAtom);
+  // A timed mute runs out by the clock: the counts below are worked out again
+  // at each tick, as the rail's are.
+  const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
   const [activeTab, setActiveTab] = useState<GroupsWidgetTab>('notifications');
   const [manualGroupOrder, setManualGroupOrder] = useState(
     readReticulumGroupOrder
@@ -1028,17 +1044,12 @@ export const GroupsWidget = ({
           const newMessageCount = Math.max(
             0,
             Math.trunc(
-              getGroupUnreadCountConsideringMute(
-                groupSettings,
-                summary,
-                0,
-                globalNotifForm
-              )
+              getGroupUnreadCountConsideringMute(groupSettings, summary)
             )
           );
-          const mentionCount = Math.max(
-            0,
-            Math.trunc(Number(summary?.mentionCount) || 0)
+          // Muted channels' mentions are left out, as the rail's @ leaves them.
+          const mentionCount = Math.trunc(
+            getGroupMentionCountConsideringMute(groupSettings, summary)
           );
           if (newMessageCount === 0 && mentionCount === 0) return null;
 
@@ -1050,18 +1061,20 @@ export const GroupsWidget = ({
                 : 0;
           const groupName =
             group?.groupName || t('groups_widget.group_named', { id: groupId });
-          const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
+          const avatarName = avatarNamesByGroupId[groupId] ?? null;
 
           return {
-            avatarUrl: getGroupAvatarUrl(ownerName, groupId),
+            avatarUrl: getGroupAvatarUrl(avatarName, groupId),
             groupId,
             groupName,
             id: `reticulum:${groupId}`,
             isEncryptedLike: false,
             isGenericMessage: false,
             isUnread: true,
-            hasUnreadMention:
-              mentionCount > 0 || summary?.hasUnreadMention === true,
+            hasUnreadMention: groupHasMentionConsideringMute(
+              groupSettings,
+              summary
+            ),
             mentionCount,
             newMessageCount,
             openedAt: 0,
@@ -1115,10 +1128,10 @@ export const GroupsWidget = ({
             ((!timestampEnterData[groupId] &&
               Date.now() - timestamp < 900000) ||
               (timestampEnterData[groupId] ?? 0) < timestamp));
-        const ownerName = ownerNamesByGroupId?.[groupId] ?? null;
+        const avatarName = avatarNamesByGroupId[groupId] ?? null;
 
         return {
-          avatarUrl: getGroupAvatarUrl(ownerName, groupId),
+          avatarUrl: getGroupAvatarUrl(avatarName, groupId),
           groupId,
           groupName,
           id: `${groupId}:${timestamp}:${group.sender ?? 'unknown'}`,
@@ -1138,12 +1151,14 @@ export const GroupsWidget = ({
       .sort(sortGroupNotificationItems)
       .slice(0, GROUP_NOTIFICATION_PREVIEW_LIMIT);
   }, [
+    avatarNamesByGroupId,
     currentAddress,
     groupChatTimestamps,
     groupsProperties,
     manualGroupOrder,
     memberGroups,
-    ownerNamesByGroupId,
+    muteCache,
+    muteExpiryTick,
     reticulumChatEnabled,
     t,
     timestampEnterData,
@@ -2273,9 +2288,9 @@ export const GroupsWidget = ({
             },
           }}
         >
-          <Avatar
+          <GroupPictureAvatar
             alt={item.groupName}
-            src={item.avatarUrl ?? undefined}
+            url={item.avatarUrl}
             sx={{
               bgcolor: alpha(theme.palette.primary.main, 0.12),
               color: theme.palette.text.primary,
@@ -2285,7 +2300,7 @@ export const GroupsWidget = ({
             }}
           >
             {item.groupName.charAt(0).toUpperCase()}
-          </Avatar>
+          </GroupPictureAvatar>
 
           <Box
             sx={{
@@ -2507,9 +2522,9 @@ export const GroupsWidget = ({
                   },
                 }}
               >
-                <Avatar
+                <GroupPictureAvatar
                   alt={item.groupName}
-                  src={item.avatarUrl ?? undefined}
+                  url={item.avatarUrl}
                   sx={{
                     bgcolor: alpha(theme.palette.primary.main, 0.12),
                     color: theme.palette.text.primary,
@@ -2519,7 +2534,7 @@ export const GroupsWidget = ({
                   }}
                 >
                   {item.groupName.charAt(0).toUpperCase()}
-                </Avatar>
+                </GroupPictureAvatar>
 
                 <Box
                   sx={{

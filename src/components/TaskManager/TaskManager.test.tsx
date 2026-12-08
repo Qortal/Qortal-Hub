@@ -38,7 +38,11 @@ import {
 import { RING_AT_END, RING_MAX } from './txTimer';
 import { SENT_KIND } from './txWindowData';
 import { taskWindowOpenAtom } from './taskWindowState';
-import { CHAIN_STATUS_INTERVAL_MS, TIP_POLL_MS } from './useTxChainStatus';
+import {
+  CHAIN_READ_TIMEOUT_MS,
+  CHAIN_STATUS_INTERVAL_MS,
+  TIP_POLL_MS,
+} from './useTxChainStatus';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 
 const SIG_NAME = '2'.repeat(88);
@@ -499,6 +503,51 @@ describe('reading the node', () => {
     ).toBeNull();
   });
 
+  it('sees the block on the next round when a read the node doesn’t answer is dropped', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_GROUP]: { ...groupTx, blockHeight: undefined } };
+    renderTasks([{ ...groupRecord, done: false }]);
+    const dialog = openWindow();
+    await within(dialog).findByText('Waiting for a block');
+
+    // A read the node never answers, then it lands in a block.
+    node.txs[SIG_GROUP] = 'hang';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
+    });
+    node.txs[SIG_GROUP] = { ...groupTx, blockHeight: node.height };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        CHAIN_READ_TIMEOUT_MS + CHAIN_STATUS_INTERVAL_MS
+      );
+    });
+    expect(
+      within(dialog).getByText('In block 2,816,751 · 1 confirmation')
+    ).toBeTruthy();
+    expect(iconState()).not.toBe('pending');
+  });
+
+  it('says it couldn’t read one the node doesn’t answer, and Try again asks again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_GROUP]: 'hang' };
+    renderTasks([{ ...groupRecord, done: false }]);
+    const dialog = openWindow();
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_READ_TIMEOUT_MS);
+    });
+    expect(
+      within(dialog).getByText("Couldn't read it from the node")
+    ).toBeTruthy();
+
+    node.txs[SIG_GROUP] = groupTx;
+    fireEvent.click(rowButton(dialog, 'Joining group Second'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    expect(
+      await within(dialog).findAllByText('In block 2,816,749 · 3 confirmations')
+    ).toHaveLength(2);
+  });
+
   it('doesn’t take a read cut short by closing the window for a failure', async () => {
     node.txs = { [SIG_NAME]: 'hang' };
     renderTasks([nameRecord]);
@@ -687,10 +736,11 @@ describe('more of the window', () => {
     expect(
       await within(dialog).findAllByText('In block 2,816,751 · 1 confirmation')
     ).toHaveLength(2);
-    // The slow one is asked once, not again on every round.
+    // The slow one isn't asked again on the next round while it is under
+    // way (it is dropped after CHAIN_READ_TIMEOUT_MS).
     const slowReads = txReads(SIG_GROUP);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS * 2);
+      await vi.advanceTimersByTimeAsync(CHAIN_STATUS_INTERVAL_MS);
     });
     expect(txReads(SIG_GROUP)).toBe(slowReads);
   });
@@ -1042,6 +1092,21 @@ describe('a transaction Hub only knows as sent', () => {
       await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
     });
     expect(doneOf(store)).toBe(false);
+    node.txs[SIG_SHARE] = { ...paymentTx, blockHeight: 2_816_751 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    expect(doneOf(store)).toBe(true);
+  });
+
+  it('is checked again after a check the node doesn’t answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_SHARE]: 'hang' };
+    const store = renderTasks([sent()]);
+    // The first check never gets an answer.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
     node.txs[SIG_SHARE] = { ...paymentTx, blockHeight: 2_816_751 };
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);

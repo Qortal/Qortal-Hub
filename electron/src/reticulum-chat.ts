@@ -34,6 +34,7 @@ import {
   RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS,
   RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID,
   RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
+  RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT,
   normalizeReticulumChatAuthorStreamId,
   normalizeReticulumChatDisplayName,
   normalizeReticulumChatChannelId,
@@ -1585,8 +1586,10 @@ export function buildReticulumChatReadSyncCoverageSignedFields(input: {
   // between a created channel's coverage fitting in the 383-byte budget and being
   // dropped. `signedAt` carries the binding instead: `nextReadSyncSignedAt` makes
   // it strictly increasing per owner, so it uniquely identifies the read this
-  // coverage belongs to. Coverage wires only ever reach peers that negotiate
-  // `read_sync_v2`, so there is no released verifier to stay compatible with.
+  // coverage belongs to. Coverage that goes with no receipt has
+  // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` instead, which belongs to no
+  // read. Coverage wires only ever reach peers that negotiate `read_sync_v2`,
+  // so there is no released verifier to stay compatible with.
   return {
     type: 'RCHAT_READ_SYNC_COVERAGE_V1',
     ownerAddress: input.ownerAddress,
@@ -1609,9 +1612,6 @@ export function buildReticulumChatReadSyncCoverageSignedFields(input: {
  * carries none, which is how a V1 receipt stays distinguishable.
  */
 export const RETICULUM_CHAT_MAX_READ_SYNC_COVERAGE = 200;
-
-/** `signedAt` of coverage that goes with a receipt it does not describe. */
-const RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT = 1;
 
 /**
  * Parses the coverage array.
@@ -1664,6 +1664,10 @@ function serializeReadCoverageEntry(entry: {
  * the coverage itself. Anything else is discarded, and the receiving device
  * simply keeps the sender-time approximation the receipt already gave it. A bad
  * coverage wire must never cost the read itself.
+ *
+ * Coverage that goes with no receipt has
+ * `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` for its `signedAt`: the lowest
+ * value the `signedAt` check below lets through.
  */
 export function verifyReticulumChatReadCoverageWire(
   wire: ReticulumChatReadCoverageWire,
@@ -15022,6 +15026,10 @@ export class ReticulumChatManager extends EventEmitter {
           (total, channel) => total + channel.mentionCount,
           0
         );
+        const mentionOrReplyCount = channels.reduce(
+          (total, channel) => total + channel.mentionOrReplyCount,
+          0
+        );
         return {
           ...summary,
           channels,
@@ -15030,6 +15038,7 @@ export class ReticulumChatManager extends EventEmitter {
           unreadCount,
           replyCount,
           mentionCount,
+          mentionOrReplyCount,
           hasUnreadMention: mentionCount > 0,
         };
       })
@@ -15038,13 +15047,18 @@ export class ReticulumChatManager extends EventEmitter {
       );
   }
 
-  getTotalUnreadMentionCount(onlineSince = 0): number {
+  /**
+   * Unread messages that mention the local accounts or reply to them, each
+   * message once, in every group: the number the group badges show before
+   * the user's mutes, which only Hub's window knows.
+   */
+  getTotalUnreadMentionOrReplyCount(onlineSince = 0): number {
     let total = 0;
     for (const ownerAddress of new Set(this.localGroupAddresses.values())) {
       for (const summary of this.getChatSummaries(ownerAddress, onlineSince)) {
         if (this.localGroupAddresses.get(summary.groupId) !== ownerAddress)
           continue;
-        total += Math.max(0, Number(summary.mentionCount) || 0);
+        total += Math.max(0, Number(summary.mentionOrReplyCount) || 0);
       }
     }
     return total;

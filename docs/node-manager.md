@@ -17,11 +17,13 @@ It takes the minting window's look, so the two read as one family. The shared pi
 ## Rules
 
 - **Locking:** it never opens while Hub is locked, and it closes when Hub locks.
-- **Reads:** all of them are public endpoints, without the API key.
-- **Actions** (Peers and Node control), and the node log, go through `nodeAdminRequest` (`nodeAdmin.ts`):
+- **Reads:** they don't send the API key, except these, which carry Hub's key:
+  - the API key check and the node log (Node control), and the followed names list (Data), through `nodeAdminRequest`;
+  - the blocked names and addresses lists (Data), through Hub's own `listActions`, which adds the key to every call to the node it was stored for (`createEndpoint`).
+- **Actions** (Peers and Node control), the API key check and the node log go through `nodeAdminRequest` (`nodeAdmin.ts`):
   - with Hub's API key as the `apiKey` parameter, the way Hub's other admin calls send it;
   - only to the node the key was stored for (same origin), never to the public node, and never through a redirect;
-  - each asks first, in its own dialog, unless it only adds something (a peer);
+  - each action asks first, in its own dialog, unless it only adds something (a peer);
   - one of each at a time; when the window closes, Hub locks or the node changes, the requests still under way are called off and their answers dropped;
   - Core's refusals are told apart: no key, a key for another node, the key refused, an address the node can't use, the node's clock not synced yet.
 - **Paths:** they are built with `joinNodeEndpoint`.
@@ -35,6 +37,7 @@ It takes the minting window's look, so the two read as one family. The shared pi
 - **Node status:** the header, Sync, Minting and Help the network take Hub's websocket status only when it came from the node in use. Until that node sends one, after its connection closes, and while the only status is from the node used before, they say "Status unavailable" and don't guess.
   - "Synchronized" only at 100%: Core reports that once its chain is up to date, and no percent while it isn't and isn't syncing either. The window then says "Synchronizing", as the side panel's node card does.
 - **Public node:** on the public node it shows that node's numbers, and offers "Set up my own node" (Core setup) and "Change node", the way back to a node of your own.
+  - The public node is any address that holds `ext-node.qortal.link`, with any scheme or port, as Hub's own check (`isRunningGateway`) and the node logo decide it. One rule (`isPublicNode` in `nodeAdmin.ts`) decides the sections shown, the follow controls and the key guard.
   - It doesn't read that node's minting keys, settings or memory.
   - Its peers show without any way to change them, and there's no Node control.
 

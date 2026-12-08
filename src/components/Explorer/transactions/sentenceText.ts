@@ -98,6 +98,34 @@ export function typeTitle(
   );
 }
 
+/** Core's group approval states that have words of their own. */
+const APPROVAL_WORDS = new Set([
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+  'EXPIRED',
+  'INVALID',
+]);
+
+/**
+ * Where a group approval stands, in words ("approved"; "Approved" with
+ * `capitalized`), or Core's own name for a state Hub has no words for.
+ * The transaction's page and a row's details both say it this way.
+ */
+export function approvalText(
+  status: string,
+  t: TFunction,
+  capitalized = false
+): string {
+  if (!APPROVAL_WORDS.has(status)) return status;
+  return String(
+    t(
+      `explorer:tx.approval.${status.toLowerCase()}`,
+      capitalized ? { postProcess: 'capitalizeFirstChar' } : {}
+    )
+  );
+}
+
 /** An asset by itself: QORT, its name, or its number ("#90"); "?" for one with neither. */
 export function assetText(asset: AssetRef): string {
   if (asset.id === 0) return 'QORT';

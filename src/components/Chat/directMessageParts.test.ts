@@ -21,6 +21,7 @@ import {
   planDirectMessageParts,
   sendDirectMessagePartsInOrder,
 } from './directMessageParts';
+import { sentAsNameBytes } from './sentAsName';
 
 // The node and mark types the chat composer (TipTap.tsx) produces.
 const composerExtensions = [
@@ -247,7 +248,8 @@ describe('buildDirectMessagePartPayloads', () => {
   const image = { identifier: 'img' };
   const attachment = { identifier: 'file' };
 
-  // The otherData ChatDirect built inline before long texts could be split.
+  // The otherData ChatDirect built inline before long texts could be split,
+  // the name it is sent as (sentAsName.ts) last.
   const singleMessageOtherData = ({
     editData,
     specialId,
@@ -255,6 +257,7 @@ describe('buildDirectMessagePartPayloads', () => {
     chatReference,
     images,
     attachments,
+    sentAs = {},
   }: {
     editData?: Record<string, unknown>;
     specialId: string;
@@ -262,6 +265,7 @@ describe('buildDirectMessagePartPayloads', () => {
     chatReference?: string;
     images: unknown[];
     attachments: unknown[];
+    sentAs?: { asName?: string };
   }) => ({
     ...(editData || {}),
     specialId,
@@ -269,20 +273,29 @@ describe('buildDirectMessagePartPayloads', () => {
     type: chatReference ? 'edit' : '',
     ...(images.length > 0 ? { images } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...sentAs,
   });
 
   it('builds a single message exactly as before', () => {
-    for (const [images, attachments, repliedTo] of [
-      [[image], [attachment], 'reply-sig'],
-      [[], [], undefined],
-      [[image], [], undefined],
-    ] as [unknown[], unknown[], string | undefined][]) {
+    for (const [images, attachments, repliedTo, sentAs] of [
+      [[image], [attachment], 'reply-sig', undefined],
+      [[], [], undefined, undefined],
+      [[image], [], undefined, undefined],
+      [[image], [attachment], 'reply-sig', { asName: 'Second Name' }],
+      [[], [], undefined, { asName: 'Second Name' }],
+    ] as [
+      unknown[],
+      unknown[],
+      string | undefined,
+      { asName?: string } | undefined,
+    ][]) {
       const [payload, ...rest] = buildDirectMessagePartPayloads({
         texts: ['<p>hi</p>'],
         createSpecialId: ids(),
         repliedTo,
         images,
         attachments,
+        sentAs,
       });
       expect(rest).toHaveLength(0);
       expect(payload.messageText).toBe('<p>hi</p>');
@@ -291,6 +304,7 @@ describe('buildDirectMessagePartPayloads', () => {
         repliedTo,
         images,
         attachments,
+        sentAs,
       });
       expect(payload.otherData).toEqual(expected);
       // Same keys in the same order, so the sent JSON is byte-identical.
@@ -353,6 +367,56 @@ describe('buildDirectMessagePartPayloads', () => {
       new Set(payloads.map((payload) => payload.otherData.specialId)).size
     ).toBe(3);
   });
+
+  it('sends every part as the name the text is sent as', () => {
+    const sentAs = { asName: 'Second Name' };
+    const payloads = buildDirectMessagePartPayloads({
+      texts: ['<p>one</p>', '<p>two</p>', '<p>three</p>'],
+      createSpecialId: ids(),
+      repliedTo: 'reply-sig',
+      images: [image],
+      sentAs,
+    });
+
+    // The first as a single message sent as that name always was.
+    expect(JSON.stringify(payloads[0].otherData)).toBe(
+      JSON.stringify(
+        singleMessageOtherData({
+          specialId: 'id-1',
+          repliedTo: 'reply-sig',
+          images: [image],
+          attachments: [],
+          sentAs,
+        })
+      )
+    );
+    for (const [index, payload] of payloads.slice(1).entries()) {
+      expect(JSON.stringify(payload.otherData)).toBe(
+        JSON.stringify({
+          specialId: `id-${index + 2}`,
+          type: '',
+          asName: 'Second Name',
+        })
+      );
+    }
+  });
+});
+
+describe('sentAsNameBytes', () => {
+  it('is what the name adds to a message as sent, and nothing without a name', () => {
+    const sent = { message: '<p>hi</p>', version: 2, specialId: 'abcde' };
+    for (const asName of [
+      'Second Name',
+      'A Name Forty Characters Long For Testing',
+      'Ñame "quoted" 世界 👋🏽',
+    ]) {
+      expect(sentAsNameBytes({ asName })).toBe(
+        utf8ByteLength(JSON.stringify({ ...sent, asName })) -
+          utf8ByteLength(JSON.stringify(sent))
+      );
+    }
+    expect(sentAsNameBytes({})).toBe(0);
+  });
 });
 
 describe('legacy on-chain DM size', () => {
@@ -396,6 +460,31 @@ describe('legacy on-chain DM size', () => {
     expect(payloads.length).toBeGreaterThan(2);
     expect(payloads[0].otherData.repliedTo).toBe(replySignature);
     for (const { messageText, otherData } of payloads) {
+      expect(onChainSize(messageText, otherData)).toBeLessThanOrEqual(
+        MAX_SIZE_MESSAGE
+      );
+    }
+  });
+
+  it('keeps every part of a reply sent as a chosen name within the CHAT limit', () => {
+    // One paragraph with no breaks fills each part up to its last word.
+    const editor = composerWith(paragraph(text(words(1500))));
+    // Registered names take up to 40 bytes.
+    const sentAs = { asName: 'N'.repeat(40) };
+    // As ChatDirect plans a text sent as a chosen name.
+    const plan = planComposer(editor, {
+      maximum: MAX_SIZE_MESSAGE - sentAsNameBytes(sentAs),
+    });
+    const payloads = buildDirectMessagePartPayloads({
+      texts: partsOf(plan).map((part) => part.html),
+      createSpecialId: specialIds(),
+      repliedTo: replySignature,
+      sentAs,
+    });
+
+    expect(payloads.length).toBeGreaterThan(2);
+    for (const { messageText, otherData } of payloads) {
+      expect(otherData.asName).toBe(sentAs.asName);
       expect(onChainSize(messageText, otherData)).toBeLessThanOrEqual(
         MAX_SIZE_MESSAGE
       );

@@ -27,7 +27,6 @@ import {
   getCustomNodesFromStorage,
   getDataPublishes,
   getEnteredQmailTimestamp,
-  getGroupDataSingle,
   getKeyPair,
   getLTCBalance,
   getLastRef,
@@ -1487,33 +1486,6 @@ export async function setGroupDataCase(request, event) {
       {
         requestId: request.requestId,
         action: 'setGroupData',
-        error: error?.message,
-        type: 'backgroundMessageResponse',
-      },
-      event.origin
-    );
-  }
-}
-
-export async function getGroupDataSingleCase(request, event) {
-  try {
-    const { groupId } = request.payload;
-    const response = await getGroupDataSingle(groupId);
-
-    event.source.postMessage(
-      {
-        requestId: request.requestId,
-        action: 'getGroupDataSingle',
-        payload: response,
-        type: 'backgroundMessageResponse',
-      },
-      event.origin
-    );
-  } catch (error) {
-    event.source.postMessage(
-      {
-        requestId: request.requestId,
-        action: 'getGroupDataSingle',
         error: error?.message,
         type: 'backgroundMessageResponse',
       },

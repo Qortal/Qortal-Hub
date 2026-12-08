@@ -8,15 +8,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { darkTheme } from '../../styles/theme-dark';
 // A real i18n instance, so `t` keeps its identity between renders.
 import '../../i18n/i18n';
-import { MAX_SIZE_MESSAGE } from '../../constants/constants';
+import {
+  GROUP_MESSAGE_LIMIT_WARNING,
+  MAX_SIZE_MESSAGE,
+} from '../../constants/constants';
+import { jsonPayloadSize } from '../../utils/chat/splitLongMessage';
 import {
   MessageQueueProvider,
   useMessageQueue,
 } from '../../messaging/MessageQueueContext';
 import { getDefaultStore } from 'jotai';
-import { balanceAtom } from '../../atoms/global';
+import { RESET } from 'jotai/utils';
+import { balanceAtom, userInfoAtom } from '../../atoms/global';
 import { getChatDraft, groupChannelDraftKey } from '../../utils/chatDrafts';
+import {
+  chooseName,
+  rememberAccountNames,
+  resetChosenNameMemory,
+} from '../../utils/chosenName';
+import { utf8ByteLength } from '../../utils/chat/splitLongMessage';
+import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
 import { ChatGroup } from './ChatGroup';
+import { sentAsNameBytes } from './sentAsName';
 
 // A text over the size limit, sent from ChatGroup's composer the way Group
 // mounts it: a real editor, the real message queue, and the node's answers
@@ -44,6 +57,10 @@ const captured = vi.hoisted(() => ({
   chatTexts: [] as string[],
   // A group key load still under way, as getSecretKey answers it.
   keyLoad: null as null | Promise<unknown>,
+  // What the thread (discussion) dialog was given last.
+  discussion: null as any,
+  // How encryption answers, when set; by default it leaves the data as it is.
+  encryptAnswer: null as null | ((data: string) => unknown),
 }));
 
 function none() {
@@ -143,7 +160,10 @@ vi.mock('./ReticulumGifCompressionStatus', () => ({
 }));
 vi.mock('./MessageSizeLimitLip', () => ({ MessageSizeLimitLip: none }));
 vi.mock('./ReticulumDiscussionDialog', () => ({
-  ReticulumDiscussionDialog: none,
+  ReticulumDiscussionDialog: (props: any) => {
+    captured.discussion = props;
+    return null;
+  },
 }));
 vi.mock('./ReticulumGroupCalendarDialog', () => ({
   ReticulumGroupCalendarDialog: none,
@@ -268,6 +288,8 @@ beforeEach(() => {
   captured.reticulumEnabled = true;
   captured.chatTexts = [];
   captured.keyLoad = null;
+  captured.discussion = null;
+  captured.encryptAnswer = null;
   captured.editor = new Editor({ extensions: [StarterKit], content: '' });
   stubReticulum(101);
   (window as any).sendMessage = async (type: string, payload: any) => {
@@ -279,7 +301,11 @@ beforeEach(() => {
       };
     }
     // Encryption leaves the base64 as it is, so what was sent can be read.
-    if (type === 'encryptSingle') return payload.data;
+    if (type === 'encryptSingle') {
+      return captured.encryptAnswer
+        ? captured.encryptAnswer(payload.data)
+        : payload.data;
+    }
     if (type === 'sendChatGroup') {
       captured.chatTexts.push(payload.messageText);
       return { signature: `signature-${captured.chatTexts.length}` };
@@ -388,6 +414,25 @@ const wordsOfHtml = (html: string) =>
     .replace(/<[^>]*>/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
+
+// The line under the composer: the text's size in bytes, or over the limit
+// how many messages the text will be sent as.
+const sizeLine = () => screen.queryByText(/bytes out of a maximum of/);
+const SPLIT_LINE = /it will be sent as \d+ messages/;
+
+/** A one-paragraph document the group composer counts as `size` bytes. */
+const docOfSize = (size: number) => {
+  const docOf = (letters: number) => ({
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'a'.repeat(letters) }],
+      },
+    ],
+  });
+  return docOf(1 + size - jsonPayloadSize(docOf(1)));
+};
 
 describe('ChatGroup: a text over the size limit', () => {
   it('goes out as consecutive messages, in order, each within the limit', async () => {
@@ -502,6 +547,33 @@ describe('ChatGroup: a text over the size limit', () => {
   });
 });
 
+describe('ChatGroup: the size line under the composer', () => {
+  const typeOfSize = (size: number) => {
+    captured.editor.commands.setContent(docOfSize(size), true);
+    expect(jsonPayloadSize(captured.editor.getJSON())).toBe(size);
+  };
+
+  it('shows the size only once the text is over GROUP_MESSAGE_LIMIT_WARNING bytes', async () => {
+    await showReady();
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING + 1);
+    await waitUntil(
+      () =>
+        sizeLine()?.textContent ===
+        `Your message size is of ${GROUP_MESSAGE_LIMIT_WARNING + 1} bytes out of a maximum of ${MAX_SIZE_MESSAGE}`
+    );
+
+    typeOfSize(GROUP_MESSAGE_LIMIT_WARNING);
+    await waitUntil(
+      () =>
+        !sizeLine()?.textContent?.includes(
+          `${GROUP_MESSAGE_LIMIT_WARNING + 1} bytes`
+        )
+    );
+
+    expect(sizeLine()).toBeNull();
+  });
+});
+
 describe('ChatGroup: a text over the size limit in a private on-chain group', () => {
   const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
 
@@ -565,4 +637,391 @@ describe('ChatGroup: a text over the size limit in a private on-chain group', ()
 
     expect(sentWords()).toEqual(ALL_WORDS);
   }, 20000);
+
+  it('shows no size or message count of an earlier text once measuring fails', async () => {
+    showPrivateGroup();
+    await settle(300);
+    type(PARAGRAPHS);
+    // The composer measures by encrypting the text, as sending does.
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+
+    // From now on encrypting fails, and the text changes.
+    let failures = 0;
+    captured.encryptAnswer = () => {
+      failures += 1;
+      return { error: 'Encryption failed' };
+    };
+    type(PARAGRAPHS.slice(0, 6));
+    await waitUntil(() => failures > 0);
+    await settle(200);
+
+    expect(screen.queryByText(SPLIT_LINE)).toBeNull();
+    expect(sizeLine()).toBeNull();
+
+    // Once encrypting works again, the text the composer holds is measured.
+    captured.encryptAnswer = null;
+    type(PARAGRAPHS.slice(0, 5));
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+  }, 20000);
+
+  it('keeps the count of a later text when measuring an earlier one fails after it', async () => {
+    showPrivateGroup();
+    await settle(300);
+    // The first encryption answers only when released, and with a failure.
+    let releaseFirst!: () => void;
+    let calls = 0;
+    captured.encryptAnswer = (data) => {
+      calls += 1;
+      if (calls > 1) return data;
+      return new Promise((done) => {
+        releaseFirst = () => done({ error: 'Encryption failed' });
+      });
+    };
+    type(PARAGRAPHS.slice(0, 6));
+    await waitUntil(() => calls === 1);
+    // The text changes while that measurement waits; the next one is shown.
+    type(PARAGRAPHS);
+    await waitUntil(() => Boolean(screen.queryByText(SPLIT_LINE)), 10000);
+    const line = screen.getByText(SPLIT_LINE).textContent;
+
+    releaseFirst();
+    await settle(300);
+
+    expect(screen.queryByText(SPLIT_LINE)?.textContent).toBe(line);
+  }, 20000);
+});
+
+describe('ChatGroup: a long text sent as another of the account’s names', () => {
+  beforeEach(() => {
+    resetChosenNameMemory();
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    rememberAccountNames(ME, ['Primary Name', 'Second Name']);
+    chooseName(ME, 'Second Name', 'Primary Name');
+  });
+
+  afterEach(() => {
+    getDefaultStore().set(userInfoAtom, RESET);
+    resetChosenNameMemory();
+  });
+
+  /** The name each published event says it was sent as. */
+  const publishedNames = () =>
+    captured.published.map(
+      (event) => JSON.parse(event.encryptedPayload).asName
+    );
+  /** Every message the queue holds, in every chat. */
+  const queuedRows = () =>
+    Object.values(captured.queue.queueChats || {}).flat() as any[];
+
+  it('sends every part as that name, and shows them under it while they wait', async () => {
+    let releaseFirst!: () => void;
+    captured.holds[1] = new Promise<void>((done) => {
+      releaseFirst = done;
+    });
+    await showReady();
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.publishCalls === 1);
+
+    expect(queuedRows().length).toBeGreaterThan(1);
+    for (const row of queuedRows()) {
+      expect(row.message.senderName).toBe('Second Name');
+    }
+    releaseFirst();
+    await waitUntil(
+      () => sentDocs().flatMap(wordsOf).length >= ALL_WORDS.length
+    );
+
+    expect(sentDocs().flatMap(wordsOf)).toEqual(ALL_WORDS);
+    expect(publishedNames()).toEqual(
+      captured.published.map(() => 'Second Name')
+    );
+  }, 15000);
+
+  it('sends an edit as the name its message was sent as', async () => {
+    await showReady();
+    for (const decryptedData of [
+      { specialId: 'old-1', type: '', asName: 'Earlier Name' },
+      { specialId: 'old-2', type: '' },
+    ]) {
+      captured.chatList.onEdit({
+        signature: `sig-${decryptedData.specialId}`,
+        sender: ME,
+        messageText: '<p>earlier message</p>',
+        text: '<p>earlier message</p>',
+        decryptedData,
+      });
+      await settle(200);
+      type(['edited message']);
+      const before = captured.published.length;
+      await captured.tiptap.onEnter();
+      await waitUntil(() => captured.published.length === before + 1);
+    }
+
+    expect(captured.published.map((event) => event.eventType)).toEqual([
+      'edit',
+      'edit',
+    ]);
+    expect(publishedNames()).toEqual(['Earlier Name', undefined]);
+  }, 15000);
+
+  it('sends every reply of a long thread reply as that name', async () => {
+    await showReady();
+    captured.chatList.onOpenReticulumDiscussion({ signature: 'root-event' });
+    await waitUntil(() => Boolean(captured.discussion?.open));
+    const drafts = ['one', 'two', 'three'].map((word) => ({
+      htmlContent: `<p>${word}</p>`,
+      messageText: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: word }] },
+        ],
+      },
+    }));
+
+    expect(await captured.discussion.onSend(drafts)).toBe(3);
+    expect(sentDocs().flatMap(wordsOf)).toEqual(['one', 'two', 'three']);
+    expect(
+      captured.published.map(
+        (event) => JSON.parse(event.encryptedPayload).repliedTo
+      )
+    ).toEqual(['root-event', 'root-event', 'root-event']);
+    expect(publishedNames()).toEqual([
+      'Second Name',
+      'Second Name',
+      'Second Name',
+    ]);
+  }, 15000);
+
+  it('sends every message of a private on-chain group as that name, each within the limit', async () => {
+    const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+    captured.reticulumEnabled = false;
+    getDefaultStore().set(balanceAtom, 100);
+    show({
+      getSecretKey: () => Promise.resolve(KEY),
+      secretKey: KEY,
+      isPrivate: true,
+    });
+    await settle(300);
+    type(PARAGRAPHS);
+    await captured.tiptap.onEnter();
+    // Encryption leaves the base64 as it is, so what was sent can be read.
+    const sent = () =>
+      captured.chatTexts.map((text) =>
+        JSON.parse(
+          new TextDecoder().decode(
+            Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+          )
+        )
+      );
+    await waitUntil(
+      () =>
+        sent().flatMap((json) => wordsOfHtml(json.message)).length >=
+        ALL_WORDS.length,
+      10000
+    );
+    await settle(300);
+
+    expect(sent().flatMap((json) => wordsOfHtml(json.message))).toEqual(
+      ALL_WORDS
+    );
+    expect(sent().map((json) => json.asName)).toEqual(
+      captured.chatTexts.map(() => 'Second Name')
+    );
+    for (const text of captured.chatTexts) {
+      expect(text.length).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
+  }, 20000);
+});
+
+describe('ChatGroup: the size line of a private on-chain group, sent as a long name', () => {
+  // Registered names take up to 40 characters.
+  const LONG_NAME = 'A Name Forty Characters Long For Testing';
+  const KEY = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+
+  beforeEach(() => {
+    resetChosenNameMemory();
+    getDefaultStore().set(userInfoAtom, { address: ME, name: 'Primary Name' });
+    getDefaultStore().set(balanceAtom, 100);
+    rememberAccountNames(ME, ['Primary Name', LONG_NAME]);
+    captured.reticulumEnabled = false;
+  });
+
+  afterEach(() => {
+    getDefaultStore().set(userInfoAtom, RESET);
+    resetChosenNameMemory();
+  });
+
+  const showGroup = async () => {
+    show({
+      getSecretKey: () => Promise.resolve(KEY),
+      secretKey: KEY,
+      isPrivate: true,
+    });
+    await settle(300);
+  };
+
+  // The legacy private-group rule with this test's encryption, which leaves
+  // the base64 as it is: the HTML as JSON, as JSON again with `extraBytes`
+  // beside it, in base64, plus 200.
+  const ruleSize = (html: string, extraBytes: number) =>
+    4 *
+      Math.ceil(
+        utf8ByteLength(
+          JSON.stringify(JSON.stringify(html) + ' '.repeat(extraBytes))
+        ) / 3
+      ) +
+    200;
+
+  // The fewest words one message holds only without the name.
+  const wordsThatFitAloneOnly = () => {
+    const nameBytes = sentAsNameBytes({ asName: LONG_NAME });
+    const htmlOf = (count: number) =>
+      `<p>${ALL_WORDS.slice(0, count).join(' ')}</p>`;
+    let count = 1;
+    while (ruleSize(htmlOf(count), nameBytes) <= MAX_SIZE_MESSAGE) count += 1;
+    expect(ruleSize(htmlOf(count), 0)).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    return ALL_WORDS.slice(0, count);
+  };
+
+  const sizeLineSays = (text: string | RegExp) =>
+    waitUntil(() => Boolean(screen.queryByText(text)));
+  const SPLIT_IN_TWO = 'Long message: it will be sent as 2 messages.';
+
+  /** The payloads of the CHAT texts sent (the base64 is left as it is). */
+  const sent = () =>
+    captured.chatTexts.map((text) =>
+      JSON.parse(
+        new TextDecoder().decode(
+          Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+        )
+      )
+    );
+
+  it('says a text the name tips over the limit goes out as two messages, and sends two', async () => {
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    type([words.join(' ')]);
+    await sizeLineSays(SPLIT_IN_TWO);
+
+    await captured.tiptap.onEnter();
+    await waitUntil(
+      () =>
+        sent().flatMap((json) => wordsOfHtml(json.message)).length >=
+        words.length,
+      10000
+    );
+    await settle(300);
+
+    expect(sent().flatMap((json) => wordsOfHtml(json.message))).toEqual(words);
+    expect(sent().map((json) => json.asName)).toEqual([LONG_NAME, LONG_NAME]);
+    for (const text of captured.chatTexts) {
+      expect(text.length).toBeLessThanOrEqual(MAX_SIZE_MESSAGE);
+    }
+  }, 20000);
+
+  it('counts no name for an edit, which keeps its message’s name', async () => {
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    captured.chatList.onEdit({
+      signature: 'sig-earlier',
+      sender: ME,
+      messageText: '<p>earlier message</p>',
+      text: '<p>earlier message</p>',
+      decryptedData: { specialId: 'earlier', type: '' },
+    });
+    await settle(200);
+    type([words.join(' ')]);
+    // Within the limit, as the edit is sent: one message, no name.
+    await sizeLineSays(/^Your message size is of /);
+    expect(screen.queryByText(/^Edited messages cannot be split/)).toBeNull();
+
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.chatTexts.length === 1);
+    await settle(300);
+    expect(captured.chatTexts).toHaveLength(1);
+    expect(sent()[0].asName).toBeUndefined();
+    expect(wordsOfHtml(sent()[0].message)).toEqual(words);
+  }, 20000);
+
+  it('counts again when the name is chosen while the text is in the composer', async () => {
+    const words = wordsThatFitAloneOnly();
+    await showGroup();
+    type([words.join(' ')]);
+    await sizeLineSays(/^Your message size is of /);
+
+    chooseName(ME, LONG_NAME, 'Primary Name');
+    await sizeLineSays(SPLIT_IN_TWO);
+  }, 20000);
+});
+
+// A moment after a message goes out, the chat list hears of it (it scrolls
+// down): only while the chat is still shown. Nothing may come once the chat
+// has unmounted, such as at the end of a test.
+describe('ChatGroup: telling the chat list of a send', () => {
+  let heard = 0;
+  const hear = () => {
+    heard += 1;
+  };
+
+  beforeEach(() => {
+    heard = 0;
+    subscribeToEvent('sent-new-message-group', hear);
+  });
+
+  afterEach(() => {
+    unsubscribeFromEvent('sent-new-message-group', hear);
+  });
+
+  it('tells it a moment after a message goes out', async () => {
+    await showReady();
+    type(['a message']);
+    await captured.tiptap.onEnter();
+    await waitUntil(() => captured.published.length === 1);
+    await settle(300);
+
+    expect(heard).toBe(1);
+  }, 15000);
+
+  it('tells it nothing once the chat has closed', async () => {
+    await showReady();
+    type(['a message']);
+    await captured.tiptap.onEnter();
+    root?.unmount();
+    root = null;
+    await settle(300);
+
+    expect(heard).toBe(0);
+  }, 15000);
+
+  it('tells it nothing for a send that ends after the chat closed', async () => {
+    // A private on-chain group whose key is still loading: the send waits
+    // for it.
+    const key = { 0: { messageKey: 'group-key', nonce: 'nonce' } };
+    let keyLoaded!: (loaded: unknown) => void;
+    const keyLoad = new Promise((done) => {
+      keyLoaded = done;
+    });
+    captured.reticulumEnabled = false;
+    const store = getDefaultStore();
+    const balanceBefore = store.get(balanceAtom);
+    store.set(balanceAtom, 100);
+    try {
+      show({ getSecretKey: () => keyLoad, secretKey: key, isPrivate: true });
+      await settle(300);
+      type(['a message']);
+      const sending = captured.tiptap.onEnter();
+      root?.unmount();
+      root = null;
+      keyLoaded(key);
+      await sending;
+      await settle(300);
+
+      expect(heard).toBe(0);
+    } finally {
+      store.set(balanceAtom, balanceBefore);
+    }
+  }, 15000);
 });

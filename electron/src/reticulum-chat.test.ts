@@ -1742,6 +1742,9 @@ describe('reticulum chat protocol', () => {
       expect((deviceB as any).acceptValidatedEvent(fromB, false)).toBe(true);
       expect(deviceB.getChatSummaries(owner.address)[0]?.unreadCount).toBe(2);
       expect(deviceB.getChatSummaries(owner.address)[0]?.mentionCount).toBe(1);
+      expect(
+        deviceB.getChatSummaries(owner.address)[0]?.mentionOrReplyCount
+      ).toBe(1);
 
       deviceA.markRead(groupId, 'general', fromA.timestamp, owner.address);
       await flushQueuedWork();
@@ -1823,6 +1826,10 @@ describe('reticulum chat protocol', () => {
       // The mention in A's message is cleared, and only because the per-author
       // check ran: a V2 receipt leaves the stored mention row's `read_at` at 0.
       expect(deviceB.getChatSummaries(owner.address)[0]?.mentionCount).toBe(0);
+      // Nothing left for the owner: the badge number goes too.
+      expect(
+        deviceB.getChatSummaries(owner.address)[0]?.mentionOrReplyCount
+      ).toBe(0);
 
       // A's own message still renders as read on the receiving device, which is
       // the #4 case the read receipt exists for.
@@ -6427,6 +6434,58 @@ describe('reticulum chat database', () => {
     expect(summary?.unreadCount).toBe(1);
     expect(summary?.replyCount).toBe(1);
     expect(summary?.mentionCount).toBe(1);
+    // One message, counted once among those meant for the reader.
+    expect(summary?.mentionOrReplyCount).toBe(1);
+    expect(summary?.channels[0]?.mentionOrReplyCount).toBe(1);
+  });
+
+  it('counts a mention and a separate reply as two messages for the reader, and others as none', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const reader = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9502;
+    const now = Date.now();
+    const mine = signedEvent({
+      eventId: 'attention-mine',
+      groupId,
+      authorAddress: reader,
+      authorSeq: 1,
+      timestamp: now - 60_000,
+    });
+    expect(db.insertEvent(mine, true)).toBe(true);
+    const [mention, reply, plain] = signedAuthorEvents([
+      {
+        eventId: 'attention-mention',
+        groupId,
+        authorSeq: 1,
+        timestamp: now - 3_000,
+        mentionAddressHashes: [hashReticulumChatMentionAddress(reader)],
+      },
+      {
+        eventId: 'attention-reply',
+        groupId,
+        authorSeq: 2,
+        timestamp: now - 2_000,
+        replyToEventId: mine.eventId,
+      },
+      {
+        eventId: 'attention-plain',
+        groupId,
+        authorSeq: 3,
+        timestamp: now - 1_000,
+      },
+    ]);
+    for (const event of [mention, reply, plain]) {
+      expect(db.insertEvent(event, true)).toBe(true);
+    }
+
+    const summary = db.getChatSummaries(reader)[0];
+    expect(summary?.unreadCount).toBe(3);
+    expect(summary?.mentionCount).toBe(1);
+    expect(summary?.replyCount).toBe(1);
+    expect(summary?.mentionOrReplyCount).toBe(2);
   });
 
   it('reuses unchanged channel summaries and recalculates only the changed channel', () => {
@@ -7840,6 +7899,73 @@ describe('reticulum chat manager', () => {
       await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
   }
+
+  it("counts what the group badges count for the app's badge: mentions and replies, each message once", () => {
+    const manager = new ReticulumChatManager({ dbPath: tempDbPath() });
+    try {
+      const reader = deriveAddressFromPublicKey(
+        base58Encode(nacl.sign.keyPair().publicKey)
+      );
+      const groupId = 9503;
+      manager.setLocalGroupMemberships([
+        { groupId, isPrivate: false, localAddress: reader },
+      ]);
+      const db = (manager as any).db as ReticulumChatDatabase;
+      const now = Date.now();
+      const mine = signedEvent({
+        eventId: 'app-badge-mine',
+        groupId,
+        authorAddress: reader,
+        authorSeq: 1,
+        timestamp: now - 60_000,
+      });
+      expect(db.insertEvent(mine, true)).toBe(true);
+      const readerHash = hashReticulumChatMentionAddress(reader);
+      const others = signedAuthorEvents([
+        {
+          eventId: 'app-badge-mention',
+          groupId,
+          authorSeq: 1,
+          timestamp: now - 4_000,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-reply',
+          groupId,
+          authorSeq: 2,
+          timestamp: now - 3_000,
+          replyToEventId: mine.eventId,
+        },
+        {
+          eventId: 'app-badge-reply-and-mention',
+          groupId,
+          authorSeq: 3,
+          timestamp: now - 2_000,
+          replyToEventId: mine.eventId,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-plain',
+          groupId,
+          authorSeq: 4,
+          timestamp: now - 1_000,
+        },
+      ]);
+      for (const event of others) {
+        expect(db.insertEvent(event, true)).toBe(true);
+      }
+
+      expect(manager.getChatSummaries(reader)[0]).toMatchObject({
+        unreadCount: 4,
+        mentionCount: 2,
+        replyCount: 2,
+        mentionOrReplyCount: 3,
+      });
+      expect(manager.getTotalUnreadMentionOrReplyCount()).toBe(3);
+    } finally {
+      manager.close();
+    }
+  });
 
   it('reuses an unchanged prepared group digest beyond the old two-second window', async () => {
     let now = 100_000;

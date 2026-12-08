@@ -104,7 +104,6 @@ vi.mock('../../lib/group-call/gcallAudioSurfaceTrace', () => ({
 }));
 vi.mock('./useWebsocketStatus', () => ({ useWebsocketStatus: vi.fn() }));
 vi.mock('./DirectsSidebar', () => ({ DirectsSidebar: none }));
-vi.mock('./GlobalChatWidget', () => ({ GlobalChatWidget: none }));
 vi.mock('../Onboarding/HubOnboardingTour', () => ({ HubOnboardingTour: none }));
 vi.mock('../Onboarding/OnboardingQChatPreview', () => ({
   OnboardingQChatPreview: none,

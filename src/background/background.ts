@@ -14,12 +14,14 @@ import {
   PublicKeyMismatchError,
 } from '../encryption/addressKeyCheck';
 import {
+  BalanceReadFailedError,
   checkValueTransferFee,
   InvalidRecipientError,
   isLookupSafeName,
   isValidPaymentAddress,
   parseAssetId,
   parseDecimalAmount,
+  qortBalanceToAtomic,
   RecipientInvisibleCharactersError,
   RecipientLookupFailedError,
   RecipientNameNotFoundError,
@@ -58,6 +60,7 @@ import {
   qchatNotificationIdForEvent,
 } from '../utils/notificationClickRoute';
 import { hasInvisibleCharacters } from '../utils/hasInvisibleCharacters';
+import { ownerFromNameAnswer } from '../utils/chosenName';
 import { joinNodeEndpoint, nodePathSegment } from '../utils/nodeEndpointPath';
 import { Sha256 } from 'asmcrypto.js';
 import { TradeBotRespondMultipleRequest } from '../transactions/TradeBotRespondMultipleRequest';
@@ -98,7 +101,6 @@ import {
   getCustomNodesFromStorageCase,
   getDataPublishesCase,
   getEnteredQmailTimestampCase,
-  getGroupDataSingleCase,
   getGroupNotificationTimestampCase,
   getRewardSharePrivateKeyCase,
   signPresenceMessageCase,
@@ -617,6 +619,24 @@ export async function getNameInfoForOthers(address) {
   }
 }
 
+/**
+ * Who owns `name`, as the node says: the owner's address, null when there is
+ * no such name, undefined when the node couldn't say.
+ */
+export async function getNameOwner(
+  name: string
+): Promise<string | null | undefined> {
+  try {
+    const validApi = await getBaseApi();
+    const response = await fetch(
+      `${validApi}/names/${encodeURIComponent(name)}`
+    );
+    return await ownerFromNameAnswer(response);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function getAddressInfo(address) {
   const validApi = await getBaseApi();
   const response = await fetch(validApi + '/addresses/' + address);
@@ -699,15 +719,26 @@ async function connection(hostname: string) {
   return isConnected;
 }
 
+/**
+ * The account's QORT balance as the node answers it: a JSON number, 0 for an
+ * address that never held QORT. When the node gives no balance (no answer, an
+ * error answer, or one that isn't a balance) it throws BalanceReadFailedError:
+ * no caller takes a failed read for an empty wallet, or lets a payment go
+ * ahead on it.
+ */
 export async function getBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
 
-  const response = await fetch(validApi + '/addresses/balance/' + address);
+  const response = await fetch(
+    validApi + '/addresses/balance/' + address
+  ).catch(() => null);
 
-  if (!response?.ok) throw new Error('0 QORT in your balance');
-  const data = await response.json();
+  if (!response?.ok) throw new BalanceReadFailedError();
+  const data = await response.json().catch(() => undefined);
+  // Throws BalanceReadFailedError for anything that isn't a balance.
+  qortBalanceToAtomic(data);
   return data;
 }
 
@@ -2637,19 +2668,6 @@ async function getGroupData() {
   }
 }
 
-export async function getGroupDataSingle(groupId) {
-  const wallet = await getSaveWallet();
-  const address = wallet.address0;
-  const key = `group-data-${address}`;
-  const res = await getData<any>(key).catch(() => null);
-  if (res) {
-    const parsedData = res;
-    return parsedData[groupId] || null;
-  } else {
-    return null;
-  }
-}
-
 export async function setGroupData({
   groupId,
   secretKeyData,
@@ -2896,9 +2914,6 @@ function setupMessageListener() {
         break;
       case 'setGroupData':
         setGroupDataCase(request, event);
-        break;
-      case 'getGroupDataSingle':
-        getGroupDataSingleCase(request, event);
         break;
       case 'getTimestampEnterChat':
         getTimestampEnterChatCase(request, event);

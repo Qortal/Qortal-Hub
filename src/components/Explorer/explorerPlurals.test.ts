@@ -261,3 +261,61 @@ describe('explorer plurals', () => {
     }
   );
 });
+
+describe('the limit of what Funded reads', () => {
+  it.each(LANGUAGES)(
+    '%s: every form of its sentence says the number it is given, never one of its own',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const funded = i18n.getResourceBundle(language, 'explorer').funded;
+      const forms = Object.keys(funded).filter((key) =>
+        key.startsWith('read_ceiling_')
+      );
+      expect(forms.length, language).toBeGreaterThan(1);
+      for (const form of forms) {
+        expect(funded[form], `${language} ${form}`).toContain('{{max}}');
+        expect(funded[form], `${language} ${form}`).not.toMatch(/\d/);
+      }
+      for (const count of COUNTS) {
+        const text = i18n.t('explorer:funded.read_ceiling', {
+          count,
+          shown: `#${count}#`,
+          max: '#max#',
+        });
+        expect(text, `${language} ${count}`).toContain('#max#');
+      }
+    }
+  );
+
+  it.each(LANGUAGES)(
+    '%s: so does “Where their QORT went”, which reads the same payments',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const went = i18n.getResourceBundle(language, 'explorer').set_checks.went;
+      const keys = Object.keys(went).filter(
+        (key) => key === 'about' || key.startsWith('beyond_')
+      );
+      expect(keys.length, language).toBeGreaterThan(2);
+      for (const key of keys) {
+        expect(went[key], `${language} ${key}`).toContain('{{max}}');
+        // No limit of its own (other numbers, as the two accounts at a
+        // time in Japanese, may stay).
+        expect(went[key], `${language} ${key}`).not.toMatch(
+          /\d[ .,\u00a0\u202f]?\d{3}/
+        );
+      }
+      expect(
+        i18n.t('explorer:set_checks.went.about', { max: '#max#' }),
+        language
+      ).toContain('#max#');
+      for (const count of COUNTS) {
+        const text = i18n.t('explorer:set_checks.went.beyond', {
+          count,
+          shown: `#${count}#`,
+          max: '#max#',
+        });
+        expect(text, `${language} ${count}`).toContain('#max#');
+      }
+    }
+  );
+});

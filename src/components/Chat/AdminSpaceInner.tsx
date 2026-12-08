@@ -22,8 +22,16 @@ import {
 } from '@mui/material';
 import {
   getAllPublishesFromAdmins,
+  getGroupAdmins,
   getPublishesFromAdmins,
 } from '../Group/groupApi';
+import {
+  adminSearchNames,
+  isNoAdminNames,
+  keepAdminKeyFiles,
+  noAdminNames,
+  type NoAdminNames,
+} from '../Group/adminKeyFiles';
 import { decryptResource } from '../Group/groupDataPublishes';
 import { validateSecretKey } from '../Group/groupValidation';
 import { getFee } from '../../background/background.ts';
@@ -43,36 +51,26 @@ import {
 export const getPublishesFromAdminsAdminSpace = async (
   admins: string[],
   groupId
-) => {
-  const queryString = admins
+): Promise<Record<string, unknown> | false | NoAdminNames> => {
+  // With no admin name the search would match any publisher's file.
+  const names = adminSearchNames(admins);
+  if (names.length === 0) return noAdminNames();
+  const identifier = `admins-symmetric-qchat-group-${groupId}`;
+  const queryString = names
     .map((name) => `name=${encodeURIComponent(name)}`)
     .join('&');
-  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=admins-symmetric-qchat-group-${groupId}&exactmatchnames=true&limit=0&reverse=true&${queryString}&prefix=true`;
+  const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=${identifier}&exactmatchnames=true&limit=0&reverse=true&${queryString}`;
   const response = await fetch(url);
 
   if (!response.ok) {
     throw new Error(i18next.t('core:message.error.network_generic'));
   }
   const adminData = await response.json();
-
-  const filterId = adminData.filter(
-    (data: any) => data.identifier === `admins-symmetric-qchat-group-${groupId}`
-  );
-
-  if (filterId?.length === 0) {
-    return false;
+  if (!Array.isArray(adminData)) {
+    throw new Error(i18next.t('core:message.error.network_generic'));
   }
 
-  const sortedData = filterId.sort((a: any, b: any) => {
-    // Get the most recent date for both a and b
-    const dateA = a.updated ? new Date(a.updated) : new Date(a.created);
-    const dateB = b.updated ? new Date(b.updated) : new Date(b.created);
-
-    // Sort by most recent
-    return dateB.getTime() - dateA.getTime();
-  });
-
-  return sortedData[0];
+  return keepAdminKeyFiles(adminData, names, identifier)[0] ?? false;
 };
 
 const EMPTY_ADMINS = [];
@@ -178,6 +176,35 @@ export const AdminSpaceInner = ({
     return names;
   }, [adminsWithNames, selectedGroup, t]);
 
+  const noAdminNamesError = useCallback(
+    () =>
+      new Error(
+        t('group:message.error.no_admin_names', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      ),
+    [t]
+  );
+
+  // The names to look up key files with. The admin list passed in is empty
+  // both while it loads and when no admin has a registered name, so an empty
+  // list is checked with Core: only a group whose admins Core lists, none of
+  // them with a name, searches with no names (and so gets `NoAdminNames`).
+  // When Core lists named admins the list passed in hasn't arrived yet: the
+  // panel waits for it, as publishing needs it too.
+  const searchNames = useCallback(
+    async (groupId) => {
+      const names = adminsWithNames.map((admin) => admin?.name).filter(Boolean);
+      if (!groupId) throw new Error(t('core:message.error.network_generic'));
+      if (names.length > 0) return names;
+      const admins = await getGroupAdmins(groupId);
+      if (!admins?.addresses?.length || admins.names?.length !== 0)
+        throw new Error(t('core:message.error.network_generic'));
+      return [];
+    },
+    [adminsWithNames, t]
+  );
+
   const readKeyPublish = async (publish) => {
     const res = await fetch(
       `${getBaseApiReact()}/arbitrary/DOCUMENT_PRIVATE/${encodeURIComponent(publish.name)}/${encodeURIComponent(publish.identifier)}?encoding=base64&rebuild=true`
@@ -201,7 +228,11 @@ export const AdminSpaceInner = ({
     setIsFetchingGroupSecretKey(true);
     setGroupKeyLoadError(false);
     try {
-      const latest = await getPublishesFromAdmins(adminNames(), groupId);
+      const latest = await getPublishesFromAdmins(
+        await searchNames(groupId),
+        groupId
+      );
+      if (isNoAdminNames(latest)) throw noAdminNamesError();
       if (latest !== false && !latest)
         throw new Error(t('core:message.error.network_generic'));
       if (!isCurrentGroup(groupId) || revision !== groupLoadRevision.current)
@@ -218,7 +249,7 @@ export const AdminSpaceInner = ({
       if (isCurrentGroup(groupId) && revision === groupLoadRevision.current)
         setIsFetchingGroupSecretKey(false);
     }
-  }, [adminNames, selectedGroup, showError]);
+  }, [noAdminNamesError, searchNames, selectedGroup, showError]);
 
   const getAdminGroupSecretKey = useCallback(async () => {
     const groupId = selectedGroup;
@@ -227,9 +258,10 @@ export const AdminSpaceInner = ({
     setAdminKeyLoadError(false);
     try {
       const latest = await getPublishesFromAdminsAdminSpace(
-        adminNames(),
+        await searchNames(groupId),
         groupId
       );
+      if (isNoAdminNames(latest)) throw noAdminNamesError();
       const key = latest ? await readKeyPublish(latest) : null;
       if (!isCurrentGroup(groupId) || revision !== adminLoadRevision.current)
         return;
@@ -246,7 +278,7 @@ export const AdminSpaceInner = ({
       if (isCurrentGroup(groupId) && revision === adminLoadRevision.current)
         setIsFetchingAdminGroupSecretKey(false);
     }
-  }, [adminNames, selectedGroup, showError]);
+  }, [noAdminNamesError, searchNames, selectedGroup, showError]);
 
   useEffect(() => {
     setGroupSecretKeyPublishDetails(null);
@@ -321,7 +353,11 @@ export const AdminSpaceInner = ({
     setLoadingGroupKeyPublishList(true);
     setGroupKeyPublishListError(false);
     try {
-      const list = await getAllPublishesFromAdmins(adminNames(), groupId);
+      const list = await getAllPublishesFromAdmins(
+        await searchNames(groupId),
+        groupId
+      );
+      if (isNoAdminNames(list)) throw noAdminNamesError();
       if (!isCurrentGroup(groupId)) return;
       setGroupKeyPublishList(list);
       if (list.length === 0) {
@@ -364,6 +400,7 @@ export const AdminSpaceInner = ({
       const publish =
         selectedPublishForGroupKey ||
         (await getPublishesFromAdmins(names, groupId));
+      if (isNoAdminNames(publish)) throw noAdminNamesError();
       if (publish !== false && !publish)
         throw new Error(t('core:message.error.network_generic'));
       const previousData = publish ? await readKeyPublish(publish) : null;
@@ -422,6 +459,7 @@ export const AdminSpaceInner = ({
       pauseAllQueues();
       paused = true;
       const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError();
       const previousData = publish ? await readKeyPublish(publish) : null;
       if (!isCurrentGroup(groupId) || adminScope !== adminScopeRef.current)
         return;

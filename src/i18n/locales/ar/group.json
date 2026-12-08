@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "المفتاح السري للمجموعة (GSK)",
+    "public_group_note": "هذه المجموعة عامة، لذا لا تُشفَّر رسائلها ولا يحتاج Q-Chat إلى المفتاح السري للمجموعة ولا إلى المفتاح السري للمشرفين. لا يزال بإمكان تطبيقات Q-App استخدامهما لبياناتها الخاصة.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق."
+    "published": "نُشر المفتاح السري. قد يستغرق ظهوره بضع دقائق.",
+    "qapp_keys_toggle": "مفاتيح لتطبيقات Q-App"
   },
   "advanced_options": "خيارات متقدمة",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "١.لوحة معلومات التطبيقات",
     "navigation": "٢.التنقل بين التطبيقات"
+  },
+  "avatar_admin": {
+    "check_failed": "تعذّر التحقق من مشرفي الجروب، لذلك لم يُنشر شيء. يُرجى المحاولة مرة أخرى.",
+    "not_allowed": "يمكن فقط لمشرفي جروب ليس له مالك تغيير صورته.",
+    "note": "هذا الجروب ليس له مالك، لذا يحدد مشرفوه صورته. يعرض Hub أحدث صورة نشرها مشرف حالي."
   },
   "block_delay": {
     "maximum": "أقصى وقت بين البلوكات",
@@ -464,6 +471,9 @@
     "unavailable": "غير متاح",
     "unblock": "إلغاء الحظر",
     "using_node": "العقدة المستخدمة",
+    "video_publisher_module": "ناشر الفيديو",
+    "video_publisher_module_desc": "حوّل الفيديوهات إلى MP4 تعمل في كل Q-App، وانشرها دفعة واحدة على Q-Tube أو Subscreen أو Torq أو Q-Share، أو احفظها.",
+    "video_publisher_module_subtitle": "حوّل الفيديوهات لتعمل في كل Q-App، وانشرها دفعة واحدة.",
     "wallet_activity": "نشاط المحفظة",
     "wallet_activity_module_desc": "اعرض المدفوعات الأخيرة للحساب في الصفحة الرئيسية.",
     "wallet_activity_relative_days_ago_one": "منذ {{count}} يوم",
@@ -590,7 +600,6 @@
     "member": "عضو",
     "member_number": "عدد الأعضاء",
     "member_other": "أعضاء",
-    "messaging": "المراسلة",
     "name": "اسم الجروب",
     "no_groups_found": "لم يتم العثور على مجموعات",
     "open": "مفتوح (عام)",
@@ -776,8 +785,6 @@
   "join_requests": "طلبات الانضمام",
   "last_message": "آخر رسالة",
   "last_message_date": "آخر رسالة: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "أنت",
   "latest_mails": "آخر Q-Mails",
   "member_category": {
     "admins": "أدمنز",
@@ -787,6 +794,9 @@
     "members": "الأعضاء",
     "offline": "غير متصل",
     "park": "الحديقة"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -798,6 +808,7 @@
       "group_promotion": "غلط في نشر الترويجة، حاول تاني",
       "group_secret_key": "مش قادر اجيب المفتاح السري للجروب",
       "name_required": "مطلوب اسم",
+      "no_admin_names": "مفيش أدمن في الجروب ده عنده اسم مسجل، فمفيش ملف مفاتيح للجروب",
       "notify_admins": "حاول توصل لأدمن من قائمة الأدمنز دي:",
       "qortals_required": "محتاج على الأقل {{ quantity }}  عشان ترسل رسالة عملة كورتال",
       "thread_id": "مش قادر ألاقي رقم الموضوع",
@@ -912,6 +923,10 @@
     "open_failed": "تعذّر على نظام التشغيل فتح هذا الملف.",
     "open_file": "فتح الملف",
     "quick_reactions": "تفاعلات سريعة",
+    "reactors": {
+      "more": "و{{number}} آخرون",
+      "you": "أنت"
+    },
     "replied_to_deleted": "ردّ على رسالة محذوفة",
     "replying_to_you": "يردّ عليك",
     "try_again": "حاول مرة أخرى",

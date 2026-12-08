@@ -45,6 +45,7 @@ import {
   cancelSellName,
   buyName,
   getBaseApi,
+  getNameOwner,
   getAssetBalanceInfo,
   getAssetInfo,
   getPublicKey,
@@ -85,7 +86,13 @@ import {
   USER_DECLINED_REQUEST_CODE,
 } from './qortal-request-errors.ts';
 import { refuseWhileHubLocked } from './hubLocked';
+import {
+  confirmedChosenName,
+  nameForNamelessPublish,
+  noteNameGivenToTab,
+} from '../utils/chosenName';
 import { getPublishesFromAdminsAdminSpace } from '../components/Chat/AdminSpaceInner.tsx';
+import { isNoAdminNames } from '../components/Group/adminKeyFiles';
 import { openQortalLink } from '../utils/qortalLink/openQortalLink';
 import {
   decryptResource,
@@ -610,7 +617,7 @@ const alreadyAllowed =
 
 // `appInfo` is the tab the request came from: the dialog names that app, and
 // never one the payload claims.
-async function getUserPermission(
+export async function getUserPermission(
   payload,
   isFromExtension,
   appInfo?,
@@ -701,6 +708,44 @@ export const getWhichUI = async () => {
   }
 };
 
+/**
+ * The name a Q-App's publish goes under when it names none: the name its tab
+ * was given, else the name chosen in the account panel, while Core confirms
+ * the account owns it; or else the account's primary name.
+ */
+const nameToPublishUnder = async (
+  tabId: string | number | null | undefined
+): Promise<string> => {
+  const wallet = await getSaveWallet();
+  return (
+    (await nameForNamelessPublish(wallet?.address0, tabId, getNameOwner)) ||
+    (await getNameInfo())
+  );
+};
+
+/**
+ * The names a signed-in Q-App gets with the account: `name`, the one chosen
+ * in the account panel while Core confirms the account owns it (else the
+ * primary), and `primaryName`, Core's. An app
+ * with its own name switch can then mark the primary name and start on the
+ * chosen one. A failed lookup leaves them out rather than the sign-in.
+ */
+const accountNamesForApp = async (
+  address: string,
+  tabId: string | number | null | undefined
+): Promise<{ name?: string; primaryName?: string }> => {
+  try {
+    const primaryName = (await getNameInfo()) || '';
+    const name =
+      (await confirmedChosenName(address, getNameOwner)) || primaryName;
+    noteNameGivenToTab(address, tabId, name);
+    return { name, primaryName };
+  } catch (error) {
+    console.error('Unable to read the account names for a Q-App:', error);
+    return {};
+  }
+};
+
 export const getUserAccount = async ({ isFromExtension, appInfo }) => {
   try {
     const value =
@@ -776,6 +821,7 @@ export const getUserAccount = async ({ isFromExtension, appInfo }) => {
       return {
         address,
         publicKey,
+        ...(await accountNamesForApp(address, appInfo?.tabId)),
       };
     } else {
       throw new Error(
@@ -1101,6 +1147,20 @@ export const encryptData = async (data, sender) => {
   }
 };
 
+// A key-file search names the group's admins. When Core lists admins but none
+// has a registered name, the group can have no key file to find; when it lists
+// none (an unknown group, or a failed read), there's no group key either.
+const noAdminNamesError = (adminAddresses: string[]) =>
+  new Error(
+    adminAddresses?.length
+      ? i18n.t('group:message.error.no_admin_names', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      : i18n.t('question:message.error.no_group_key', {
+          postProcess: 'capitalizeFirstChar',
+        })
+  );
+
 export const encryptQortalGroupData = async (data, sender) => {
   let data64 = data?.data64 || data?.base64;
   const groupId = data?.groupId;
@@ -1139,9 +1199,10 @@ export const encryptQortalGroupData = async (data, sender) => {
     }
 
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdmins(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1187,9 +1248,10 @@ export const encryptQortalGroupData = async (data, sender) => {
     }
 
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1285,9 +1347,10 @@ export const decryptQortalGroupData = async (data, sender) => {
       }
     }
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdmins(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -1330,9 +1393,10 @@ export const decryptQortalGroupData = async (data, sender) => {
       secretKeyObject = groupSecretkeys[`admins-${groupId}`].secretKeyObject;
     }
     if (!secretKeyObject) {
-      const { names } = await getGroupAdmins(groupId);
+      const { names, addresses } = await getGroupAdmins(groupId);
 
       const publish = await getPublishesFromAdminsAdminSpace(names, groupId);
+      if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
       if (publish === false)
         throw new Error(
           i18n.t('question:message.error.no_group_key', {
@@ -2033,7 +2097,8 @@ export const publishQDNResource = async (
   // Use "default" if user hasn't specified an identifier
   const service = data.service;
   const { appFee, hasAppFee } = readAppFee(data);
-  const registeredName = data?.name || (await getNameInfo());
+  const registeredName =
+    data?.name || (await nameToPublishUnder(appInfo?.tabId));
   const name = registeredName;
   if (!name) {
     throw new Error(
@@ -2462,7 +2527,7 @@ export const publishMultipleQDNResources = async (
   }
 
   const fee = await getFee('ARBITRARY');
-  const registeredName = await getNameInfo();
+  const registeredName = await nameToPublishUnder(appInfo?.tabId);
 
   const name = registeredName;
 
@@ -8546,7 +8611,7 @@ export const multiPaymentWithPrivateData = async (
         }
 
         if (!name) {
-          const getName = await getNameInfo();
+          const getName = await nameToPublishUnder(appInfo?.tabId);
           if (!getName)
             throw new Error(
               i18n.t('question:message.error.registered_name', {
@@ -8604,7 +8669,7 @@ export const multiPaymentWithPrivateData = async (
       }
 
       if (!name) {
-        const getName = await getNameInfo();
+        const getName = await nameToPublishUnder(appInfo?.tabId);
         if (!getName)
           throw new Error(
             i18n.t('question:message.error.registered_name', {
@@ -9034,9 +9099,10 @@ export const reEncryptQortalKeys = async (data, isFromExtension, appInfo) => {
     const groupId = data.groupId;
     const addKey = data?.addKey || false;
 
-    const { names } = await getGroupAdmins(groupId);
+    const { names, addresses } = await getGroupAdmins(groupId);
 
     const publish = await getPublishesFromAdmins(names, groupId);
+    if (isNoAdminNames(publish)) throw noAdminNamesError(addresses);
     if (publish === false) {
       // create new key
 

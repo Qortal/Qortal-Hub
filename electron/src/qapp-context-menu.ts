@@ -30,6 +30,8 @@ import type {
   WebContents,
 } from 'electron';
 import {
+  MAX_LINK,
+  MAX_MEDIA_SRC,
   QAPP_GUEST_ISOLATED_WORLD,
   QAPP_MENU_CHANNELS,
   QAPP_MENU_GUEST_KEY,
@@ -77,8 +79,6 @@ export const MAX_QORTINO_TEXT = 1_000;
 const MAX_COPIED_HTML = 3_100;
 /** A video frame's PNG bigger than this isn't copied (4K is far less). */
 const MAX_FRAME_DATA_URL = 64 * 1024 * 1024;
-/** A link longer than this isn't opened. */
-const MAX_OPENED_LINK = 4_096;
 /** A Qortal name is 3 to 40 bytes long. */
 const MIN_NAME_BYTES = 3;
 const MAX_NAME_BYTES = 40;
@@ -89,11 +89,6 @@ const MAX_LOOKUP_SELECTION = 200;
  * right-click besides what Chromium named (a link, a picture, a video).
  */
 export const LOOKUP_MS = 300;
-/**
- * A picture's or video's address longer than this (a big data: one) isn't
- * taken.
- */
-const MAX_MEDIA_SRC = 1_000_000;
 
 /** What the menu reads from Electron's context-menu params. */
 export type QAppMenuParams = {
@@ -460,7 +455,7 @@ export function shownPageLink(url: unknown, nodeOrigin: string): string {
  */
 export function openableLink(url: unknown, nodeOrigin: string): string | null {
   const link = copyableLink(url, nodeOrigin);
-  if (!link || link.length > MAX_OPENED_LINK) return null;
+  if (!link || link.length > MAX_LINK) return null;
   if (!/^qortal:\/\//i.test(link)) return null;
   const rest = link.replace(/^qortal:\/\//i, '');
   if (!/^[^/?#\s]/.test(rest) || /^use-/i.test(rest)) return null;
@@ -475,7 +470,7 @@ export function openableLink(url: unknown, nodeOrigin: string): string | null {
  */
 export function hubLink(url: unknown, nodeOrigin: string): string | null {
   const link = copyableLink(url, nodeOrigin);
-  if (!link || link.length > MAX_OPENED_LINK) return null;
+  if (!link || link.length > MAX_LINK) return null;
   return /^qortal:\/\/use-(app-page|group)\/[^\s]/i.test(link) ? link : null;
 }
 
@@ -484,7 +479,7 @@ export function hubLink(url: unknown, nodeOrigin: string): string | null {
  * name and password in it (a way to disguise where a link goes).
  */
 export function browserLink(url: unknown, nodeOrigin: string): string | null {
-  if (typeof url !== 'string' || !url || url.length > MAX_OPENED_LINK) {
+  if (typeof url !== 'string' || !url || url.length > MAX_LINK) {
     return null;
   }
   let parsed: URL;
@@ -613,7 +608,7 @@ export function readFoundName(found: unknown): string | null {
  * /arbitrary/THUMBNAIL/<name>/qortal_avatar.
  */
 export function avatarName(url: unknown, nodeOrigin: string): string | null {
-  if (typeof url !== 'string' || url.length > MAX_OPENED_LINK) return null;
+  if (typeof url !== 'string' || url.length > MAX_LINK) return null;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -778,7 +773,7 @@ export function withFound(
   if (
     !params.linkURL &&
     typeof link === 'string' &&
-    link.length <= MAX_OPENED_LINK &&
+    link.length <= MAX_LINK &&
     !UNSAFE_CHARACTER.test(link)
   ) {
     result = { ...result, linkURL: link };
@@ -1401,6 +1396,8 @@ export class QAppContextMenus {
           )) === true
         );
       case 'lookUp': {
+        // params (with foundName and srcURL) and info are the ones this menu
+        // was built from, kept with it: the same name as the item's label.
         const lookUp = lookUpFor(params, info);
         return lookUp ? { lookUp } : false;
       }

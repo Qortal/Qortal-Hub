@@ -380,14 +380,37 @@ export const orderFillsRead = (
 // ---- In words ------------------------------------------------------------------------------
 
 /**
- * The trades `tradesByAccount` leaves out: with itself (its own orders
- * matched), or with an order the node doesn't know (so no account to name).
+ * One key per trade: the two orders it matched, the initiating one first.
+ * Core lists a trade under both of its orders, so a trade between two of
+ * the account's own orders can be read twice, once under each. An order
+ * matches only when it is placed, so two orders trade at most once: both
+ * reads have the same key.
+ */
+const tradeKey = (trade: AssetTrade): string =>
+  trade.initiated
+    ? `${trade.orderId}:${trade.otherOrderId}`
+    : `${trade.otherOrderId}:${trade.orderId}`;
+
+/** How many `trades` there are, each counted once (see tradeKey). */
+const countOnce = (trades: readonly AssetTrade[]): number =>
+  new Set(trades.map(tradeKey)).size;
+
+/** Its trades between two of its own orders, each counted once. */
+export const tradesWithItself = (
+  trades: readonly AssetTrade[],
+  self: string
+): number => countOnce(trades.filter((trade) => trade.other === self));
+
+/**
+ * The trades `tradesByAccount` leaves out, each counted once: with itself
+ * (its own orders matched), or with an order the node doesn't know (so no
+ * account to name).
  */
 export const leftOutTrades = (
   trades: readonly AssetTrade[],
   self: string
 ): number =>
-  trades.filter((trade) => !trade.other || trade.other === self).length;
+  countOnce(trades.filter((trade) => !trade.other || trade.other === self));
 
 /** Trades by the other account, each list newest first, the busiest account first. */
 export function tradesByAccount(
