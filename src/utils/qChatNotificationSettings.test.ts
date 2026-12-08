@@ -27,11 +27,6 @@ import {
   groupHasMentionConsideringMute,
   needsNotificationMigration,
   migrateNotificationSettings,
-  addWelcomeUnreadEventId,
-  removeWelcomeUnreadEventId,
-  clearWelcomeUnreadForGroup,
-  getWelcomeUnreadCount,
-  reconcileWelcomeUnreadForGroup,
   DEFAULT_NOTIFICATION_SETTINGS,
   GLOBAL_SETTINGS_KEY,
   type EffectiveNotificationSettings,
@@ -1757,69 +1752,5 @@ describe('shouldFirePushNotification', () => {
     expect(
       shouldFirePushNotification(effective, false, false, false, true)
     ).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Welcome-post unread helpers
-// ---------------------------------------------------------------------------
-
-describe('welcome unread helpers', () => {
-  it('addWelcomeUnreadEventId adds and dedupes', () => {
-    const m1 = addWelcomeUnreadEventId({}, '1', 'evt-1');
-    expect(m1['1']?.has('evt-1')).toBe(true);
-    const m2 = addWelcomeUnreadEventId(m1, '1', 'evt-1');
-    expect(m2['1']?.size).toBe(1);
-  });
-
-  it('removeWelcomeUnreadEventId removes', () => {
-    const m1 = addWelcomeUnreadEventId({}, '1', 'evt-1');
-    const m2 = removeWelcomeUnreadEventId(m1, '1', 'evt-1');
-    // When the set becomes empty the key is dropped entirely.
-    expect(m2['1']).toBeUndefined();
-  });
-
-  it('clearWelcomeUnreadForGroup clears', () => {
-    const m1 = addWelcomeUnreadEventId({}, '1', 'evt-1');
-    const m2 = clearWelcomeUnreadForGroup(m1, '1');
-    expect(m2['1']).toBeUndefined();
-  });
-
-  it('getWelcomeUnreadCount counts', () => {
-    const m1 = addWelcomeUnreadEventId(
-      addWelcomeUnreadEventId({}, '1', 'a'),
-      '1',
-      'b'
-    );
-    expect(getWelcomeUnreadCount(m1, '1')).toBe(2);
-    expect(getWelcomeUnreadCount(undefined, '1')).toBe(0);
-  });
-
-  it('reconcileWelcomeUnreadForGroup drops entries beyond the unread total', () => {
-    const map = {
-      '1': new Set(['a', 'b', 'c', 'd', 'e']),
-    };
-    const reconciled = reconcileWelcomeUnreadForGroup(map, '1', 3);
-    expect(reconciled['1']?.size).toBe(3);
-    // The oldest insertions are dropped; the newest are kept.
-    expect([...reconciled['1']]).toEqual(['c', 'd', 'e']);
-  });
-
-  it('reconcileWelcomeUnreadForGroup leaves a consistent set untouched', () => {
-    const map = { '1': new Set(['a', 'b']) };
-    // Same reference: no spurious state write on every summaries refresh.
-    expect(reconcileWelcomeUnreadForGroup(map, '1', 2)).toBe(map);
-    expect(reconcileWelcomeUnreadForGroup(map, '1', 5)).toBe(map);
-  });
-
-  it('reconcileWelcomeUnreadForGroup clears the key at zero unread', () => {
-    const map = { '1': new Set(['a', 'b']) };
-    const reconciled = reconcileWelcomeUnreadForGroup(map, '1', 0);
-    expect(reconciled['1']).toBeUndefined();
-  });
-
-  it('reconcileWelcomeUnreadForGroup ignores unknown groups', () => {
-    const map = { '1': new Set(['a']) };
-    expect(reconcileWelcomeUnreadForGroup(map, '2', 0)).toBe(map);
   });
 });

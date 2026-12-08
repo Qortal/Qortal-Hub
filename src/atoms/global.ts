@@ -121,14 +121,6 @@ export const globalNotificationVersionAtom = atom((get) => {
 /** Monotonic tick that increments every ~30s (or on visibility change) to trigger re-evaluation of mute expiry in derived atoms. */
 export const muteExpiryTickAtom = atom(0);
 
-/**
- * Tracks unread welcome-post event IDs per group (groupId → Set<eventId>).
- * Populated in processReticulumBackgroundEvent when qchatSystem.type ===
- * 'group-welcome' is detected. The bell reads it to take welcome posts out
- * of a group's mention count when notifyOnWelcomePosts is false. Cleared
- * when a group's summary drops to zero unread.
- */
-export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
 /**
  * For groups owned by the null account: the name whose picture is the group's
