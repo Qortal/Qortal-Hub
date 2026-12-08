@@ -11,13 +11,11 @@ import {
 } from '@mui/material';
 import { useAtomValue, useSetAtom } from 'jotai';
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type Dispatch,
-  type ReactNode,
   type SetStateAction,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +26,7 @@ import qortalLogoOfficial from '../../assets/sidebar/qortal-logo-official.webp';
 import qortalLogoMinting from '../../assets/sidebar/qortal-logo-official-minting.webp';
 import { coreInfoSurfaceSx } from './coreInfoSurface';
 import { NodeStateLogo } from './NodeStateLogo';
+import { PlacedAsItGrows, type PopperInstance } from './PlacedAsItGrows';
 import { useNodeState } from './nodeState';
 import { SidePanelAppIcon } from './SidePanelAppIcon';
 import { ARC_OUTER_PX, SidePanelArc } from './SidePanelArc';
@@ -194,29 +193,6 @@ const DevModeIcon = ({
 const INFO_CARD_MODIFIERS = [
   { name: 'preventOverflow', options: { padding: 8 } },
 ];
-
-/**
- * Asks for the card to be placed again whenever its content's size changes.
- * The node's information loads after the card opens: placed at its first
- * size only, a card by a logo near the bottom runs past the window's edge.
- */
-const PlacedAsItGrows = ({
-  children,
-  place,
-}: {
-  children: ReactNode;
-  place: () => void;
-}) => {
-  const ref = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const box = ref.current;
-    if (!box || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => place());
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [place]);
-  return <div ref={ref}>{children}</div>;
-};
 
 const SidebarItem = ({
   active = false,
@@ -398,10 +374,7 @@ export const DesktopSideBar = ({
   useEffect(() => {
     if (isNodeManagerOpen || !shown) setIsInfoActive(false);
   }, [isNodeManagerOpen, shown]);
-  const infoPopper = useRef<{ update: () => unknown } | null>(null);
-  const placeInfo = useCallback(() => {
-    void infoPopper.current?.update();
-  }, []);
+  const infoPopper = useRef<PopperInstance | null>(null);
   const [isDraggingNudge, setIsDraggingNudge] = useState(false);
   // The buttons, a bit smaller or bigger, and the panel's width with them.
   const buttonSize = panel.buttonSize;
@@ -803,12 +776,12 @@ export const DesktopSideBar = ({
             slotProps={{
               popper: {
                 modifiers: INFO_CARD_MODIFIERS,
-                popperRef: infoPopper as never,
+                popperRef: infoPopper,
               },
               tooltip: { sx: coreInfoSurfaceSx(theme) },
             }}
             title={
-              <PlacedAsItGrows place={placeInfo}>
+              <PlacedAsItGrows popper={infoPopper}>
                 <CoreSyncStatus
                   onOpenNodeManager={() => runSidebarAction(openNodeManager)}
                   panelOnly

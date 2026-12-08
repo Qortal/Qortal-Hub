@@ -14,6 +14,7 @@ import '../../i18n/i18n';
 import { userInfoAtom } from '../../atoms/global';
 import { nodeManagerOpenAtom } from '../NodeManager/nodeManagerEvents';
 import { darkTheme } from '../../styles/theme-dark';
+import { stubResizeObserver } from '../../test/fakeResizeObserver';
 import { executeEvent } from '../../utils/events';
 import { DesktopSideBar } from './DesktopLeftSideBar';
 import { ARC_OUTER_PX } from './SidePanelArc';
@@ -470,20 +471,7 @@ describe('DesktopSideBar', () => {
     it('stays inside the window by a logo near its bottom, as its information loads', async () => {
       // A window 1,048 high, the logo 40 high at 860, and a card that is 200
       // high as it opens and 353 once the node's information is in.
-      const observers = new Set<{ callback: () => void; box: Element }>();
-      class FakeResizeObserver {
-        private entry: { callback: () => void; box: Element } | null = null;
-        constructor(private callback: () => void) {}
-        observe(box: Element) {
-          this.entry = { callback: this.callback, box };
-          observers.add(this.entry);
-        }
-        unobserve() {}
-        disconnect() {
-          if (this.entry) observers.delete(this.entry);
-        }
-      }
-      vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+      const sizes = stubResizeObserver();
       let cardHeight = 200;
       const isCard = (element: HTMLElement) =>
         element.getAttribute('role') === 'tooltip';
@@ -533,11 +521,7 @@ describe('DesktopSideBar', () => {
         await waitFor(() => expect(cardTop()).toBe(780));
 
         cardHeight = 353;
-        act(() => {
-          observers.forEach(({ box, callback }) => {
-            if (screen.getByRole('tooltip').contains(box)) callback();
-          });
-        });
+        sizes.resize(screen.getByRole('tooltip'));
 
         // 8 off the window's bottom edge: 1,048 - 8 - 353.
         await waitFor(() => expect(cardTop()).toBe(687));
