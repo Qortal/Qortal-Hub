@@ -1,4 +1,5 @@
 import type { StatusFilterOption } from './StatusFilter';
+import { isAppOnNode } from '../appNodeStatus';
 
 export type LibraryCategory = { id: string; name: string };
 
@@ -14,7 +15,7 @@ export const normalizeForSearch = (value = '') =>
 
 /**
  * How many apps each category holds. The status filter works as the library's
- * does: installed means the node has the app ready.
+ * does: installed means the node has all the app's files.
  */
 export const countCategories = (
   apps: readonly any[],
@@ -24,7 +25,7 @@ export const countCategories = (
   let total = 0;
   (apps ?? []).forEach((app) => {
     if (status !== 'all') {
-      const isInstalled = app?.status?.status === 'READY';
+      const isInstalled = isAppOnNode(app);
       if (status === 'installed' ? !isInstalled : isInstalled) return;
     }
     total += 1;

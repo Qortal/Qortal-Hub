@@ -127,14 +127,14 @@ describe('getLauncherDrop', () => {
     expect(at(600, 200, FOLDER)).toBeNull();
   });
 
-  it('lets a private app only move along the row, and takes nothing onto it', () => {
-    const withPrivate = tiles.map((entry) =>
+  it('lets a tile that can’t be in a folder only move along the row, and takes nothing onto it', () => {
+    const withRowOnly = tiles.map((entry) =>
       entry.key === 'tube' ? { ...entry, staysInRow: true } : entry
     );
     const drop = (x: number, y: number, activeKey: string) =>
-      getLauncherDrop({ x, y }, activeKey, withPrivate, areas);
+      getLauncherDrop({ x, y }, activeKey, withRowOnly, areas);
 
-    // The private app is dragged: no folder takes it.
+    // That tile is dragged: no folder takes it.
     expect(drop(50, 50, 'tube')).toEqual({
       kind: 'insert',
       key: 'mail',

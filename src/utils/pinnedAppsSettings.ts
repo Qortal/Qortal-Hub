@@ -5,6 +5,8 @@ type PrivateAppProperties = {
   groupId?: number | string;
   appName?: string;
   logo?: string | null;
+  /** SHA-256 of the app's own logo, as hex, when `logo` was made from it. */
+  logoHash?: string;
 };
 
 export type PinnedApp = {
@@ -64,8 +66,9 @@ export const mergePinnedApps = <T extends PinnedApp>(
 
 /**
  * Shape a pinned app takes in the QDN settings publish. Private apps keep what
- * is needed to reopen them; the logo is left out to keep the publish small and
- * comes back the next time the app is opened.
+ * is needed to reopen them. The logo is left out: a small copy of it goes in
+ * the settings' `privateAppLogos` (see privateAppLogos.ts), and opening the
+ * app brings it back.
  */
 export const serializePinnedAppForQdn = (app: PinnedApp): PinnedApp => {
   if (app.isPrivate) {

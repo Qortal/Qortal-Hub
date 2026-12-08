@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { mergeChatPayloadUnderTransaction } from '../../utils/chatPayloadMerge';
 import Base58 from '../../encryption/Base58';
 import ed2curve from '../../encryption/ed2curve';
 import nacl from '../../encryption/nacl-fast';
@@ -284,10 +285,7 @@ export const decodeBase64ForUIChatMessages = (messages) => {
       const decoded = atob(msg?.data);
       const parseDecoded = JSON.parse(decodeURIComponent(escape(decoded)));
 
-      msgs.push({
-        ...msg,
-        ...parseDecoded,
-      });
+      msgs.push(mergeChatPayloadUnderTransaction(msg, parseDecoded));
     } catch (error) {
       console.log(error);
     }

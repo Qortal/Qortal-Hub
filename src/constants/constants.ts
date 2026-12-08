@@ -219,6 +219,12 @@ export const getDefaultLocalNodeUrl = (): string => {
 export const isLocalNodeUrl = (url: string | undefined): boolean =>
   url === HTTP_LOCALHOST_12391 || url === HTTPS_LOCALHOST_12391;
 export const MESSAGE_LIMIT_WARNING: number = 750; // bytes
+// The group composers (group chat and discussion replies) show the line about
+// the text's size above this many bytes, 80 % of MAX_SIZE_MESSAGE. The DM
+// composer shows it above MESSAGE_LIMIT_WARNING; it counts a text as its
+// HTML + 200 bytes, where a group composer counts TipTap JSON + 300 (or, in a
+// legacy private group, the encrypted HTML + 200).
+export const GROUP_MESSAGE_LIMIT_WARNING: number = 3200; // bytes
 export const QORTAL_PROTOCOL: string = 'qortal://';
 
 // Foreign Fees
@@ -260,6 +266,8 @@ export const MAX_SIZE_AVATAR: number = 500;
 export const MAX_SIZE_PUBLIC_NODE: number = 500 * 1024 * 1024; // 500mb
 export const MAX_SIZE_PUBLISH: number = 2000 * 1024 * 1024; // 2GB
 export const MAX_SIZE_MESSAGE: number = 4000; // bytes
+// A composer text over MAX_SIZE_MESSAGE is sent as up to this many messages.
+export const MAX_SPLIT_MESSAGE_PARTS: number = 15;
 export const MIN_REQUIRED_QORTS: number = 4;
 
 export const PUBLIC_NOTIFICATION_CODE_FIRST_SECRET_KEY: string = '4001'; // Q for Qortal
