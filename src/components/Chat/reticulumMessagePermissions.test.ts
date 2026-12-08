@@ -34,4 +34,19 @@ describe('Reticulum message permissions', () => {
       })
     ).toBe(false);
   });
+
+  it('does not allow editing a message whose encrypted text is not open here', () => {
+    const message = {
+      sender: 'Qauthor',
+      reticulumChat: true,
+      reticulumPayloadPending: 'waiting_key',
+    };
+    expect(
+      canEditOwnReticulumMessage({
+        isOfficialGroupWelcome: false,
+        message,
+        myAddress: 'Qauthor',
+      })
+    ).toBe(false);
+  });
 });

@@ -14,6 +14,7 @@ import {
   noAdminNames,
   type NoAdminNames,
 } from './adminKeyFiles';
+import type { GroupKeyScope } from './groupKeyUnion';
 
 export async function getNameInfo(address: string): Promise<string> {
   const response = await fetch(`${getBaseApiReact()}/names/primary/` + address);
@@ -84,23 +85,34 @@ export async function getPrimaryNamesForAddresses(
   return primaryNamesByAddress;
 }
 
+/** The key file's identifier: the group key (`g`) or the admin key (`a`). */
+export const groupKeyFileIdentifier = (
+  groupId: string | number,
+  scope: GroupKeyScope = 'g'
+) =>
+  scope === 'a'
+    ? `admins-symmetric-qchat-group-${groupId}`
+    : `symmetric-qchat-group-${groupId}`;
+
 /**
  * This group's key files published by these admins, newest first, or
  * `NoAdminNames` without searching when no admin name is given: QDN's search
  * would then match a file of this name from any publisher.
  */
-const searchGroupKeyFiles = async (
+export const searchGroupKeyFiles = async (
   admins: string[],
-  groupId: string
+  groupId: string,
+  scope: GroupKeyScope = 'g',
+  signal?: AbortSignal
 ): Promise<Record<string, unknown>[] | NoAdminNames> => {
   const names = adminSearchNames(admins);
   if (names.length === 0) return noAdminNames();
-  const identifier = `symmetric-qchat-group-${groupId}`;
+  const identifier = groupKeyFileIdentifier(groupId, scope);
   const queryString = names
     .map((name) => `name=${encodeURIComponent(name)}`)
     .join('&');
   const url = `${getBaseApiReact()}${getArbitrarySearchSimpleEndpointReact()}?mode=ALL&service=DOCUMENT_PRIVATE&identifier=${identifier}&exactmatchnames=true&limit=0&reverse=true&${queryString}`;
-  const response = await fetch(url);
+  const response = await fetch(url, signal ? { signal } : undefined);
 
   if (!response.ok) {
     throw new Error('network error');

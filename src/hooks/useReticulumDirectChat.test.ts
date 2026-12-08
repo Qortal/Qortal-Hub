@@ -230,6 +230,71 @@ describe('Reticulum DM event projection', () => {
   });
 });
 
+describe('Reticulum DM end-to-end envelopes', () => {
+  const sealedPayload =
+    '{"e2e":1,"s":"d","n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA==","expiryDurationMs":0}';
+
+  it('shows the text main opened', () => {
+    const message = reticulumDmEventToChatMessage(
+      event({
+        eventId: 'message-1',
+        eventType: 'message',
+        senderAddress: 'alice',
+        payload: sealedPayload,
+        payloadState: 'opened',
+        openedPayload: JSON.stringify({ messageText: '<p>opened</p>' }),
+      })
+    );
+    expect(message).toMatchObject({
+      messageText: '<p>opened</p>',
+      reticulumPayloadState: 'opened',
+    });
+    expect(message.reticulumPayloadPending).toBeUndefined();
+  });
+
+  it('shows an envelope that is not open as waiting, never as text', () => {
+    for (const payloadState of ['waiting_key', 'unreadable'] as const) {
+      const message = reticulumDmEventToChatMessage(
+        event({
+          eventId: 'message-1',
+          eventType: 'message',
+          senderAddress: 'alice',
+          payload: sealedPayload,
+          payloadState,
+        })
+      );
+      expect(message).toMatchObject({
+        messageText: '',
+        text: '',
+        reticulumPayloadPending: payloadState,
+        reticulumPayloadState: payloadState,
+      });
+    }
+  });
+
+  it('leaves a message as it was while its edit waits for its key', () => {
+    const { messages, chatReferences } = projectReticulumDmEvents([
+      event({
+        eventId: 'message-1',
+        eventType: 'message',
+        senderAddress: 'alice',
+        payload: JSON.stringify({ messageText: 'first' }),
+      }),
+      event({
+        eventId: 'edit-1',
+        eventType: 'edit',
+        senderAddress: 'alice',
+        targetEventId: 'message-1',
+        timestamp: 2,
+        payload: sealedPayload,
+        payloadState: 'waiting_key',
+      }),
+    ]);
+    expect(messages[0].messageText).toBe('first');
+    expect(chatReferences['message-1']?.edit).toBeUndefined();
+  });
+});
+
 describe('Reticulum DM live conversation filtering', () => {
   it('does not place an unrelated DM event in Saved Messages', () => {
     expect(

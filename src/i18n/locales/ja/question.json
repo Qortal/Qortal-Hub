@@ -118,6 +118,7 @@
       "recipient_invisible_characters": "受信者の名前に見えない文字が含まれています",
       "recipient_lookup_failed": "Hub はノードで名前 {{ name }} を照会できなかったため、この支払いは署名されていません。",
       "recipient_no_public_key": "このアカウントにはまだチェーン上の公開鍵がないため、暗号化メッセージを送れません",
+      "reencrypt_cooldown": "このグループには先ほど鍵が追加されました。次の鍵を追加するまで{{seconds}}秒お待ちください。",
       "registered_name": "公開には登録済みの名前が必要です",
       "resources_publish": "一部のリソースの公開に失敗しました",
       "retrieve_file": "ファイルの取得に失敗しました",

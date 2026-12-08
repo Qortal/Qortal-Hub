@@ -73,6 +73,17 @@ export const reticulumHistoryEnvelopeNeedsRefresh = (
   );
 
 /**
+ * Whether an event already applied must be converted again because what can
+ * be read from its payload changed: an envelope that opened once its key
+ * arrived, or one that can't be read any more. `appliedState` is the payload
+ * state the event had when it was applied (undefined: not recorded).
+ */
+export const reticulumPayloadStateNeedsRefresh = (
+  appliedState: string | undefined,
+  currentState: string
+) => appliedState !== undefined && appliedState !== currentState;
+
+/**
  * Applies an ordered, already-converted Reticulum history batch in memory.
  * This mirrors the live event reducer in ChatGroup and can start from existing
  * state, allowing initial history, pagination, and live bursts to each commit
@@ -204,6 +215,15 @@ export const buildReticulumInitialHistoryState = (
     if (existingIndex !== undefined) {
       const existingMessage = messages[existingIndex];
       if (!existingMessage) continue;
+      // A message shown as waiting for its key takes its content once it
+      // opens (and the other way round), in the same place.
+      if (
+        (existingMessage.reticulumPayloadState ?? 'plain') !==
+        (nextItem.reticulumPayloadState ?? 'plain')
+      ) {
+        messages[existingIndex] = nextItem;
+        continue;
+      }
       let updatedMessage = existingMessage;
       if (
         existingMessage.privilegedMentionAuthorized !==

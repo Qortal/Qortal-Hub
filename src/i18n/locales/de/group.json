@@ -89,17 +89,18 @@
     "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Admin-Geheimschlüssel (ASK)",
-    "create_ask": "Admin-Geheimschlüssel erstellen",
-    "create_gsk": "Gruppengeheimschlüssel erstellen",
-    "create_gsk_confirm": "Den ersten Gruppengeheimschlüssel erstellen und veröffentlichen? Der Schlüssel wird für die Gruppenmitglieder verschlüsselt. Es fällt eine QDN-Veröffentlichungsgebühr an.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Gruppengeheimschlüssel (GSK)",
+    "ask_description": "Dieser Schlüssel verschlüsselt, was nur Admins lesen können, etwa Kanäle nur für Admins.",
+    "ask_title": "Admin-Schlüssel",
+    "create_ask": "Admin-Schlüssel erstellen",
+    "create_gsk": "Gruppenschlüssel erstellen",
+    "create_gsk_confirm": "Den ersten Gruppenschlüssel erstellen und veröffentlichen? Er wird für die Mitglieder der Gruppe verschlüsselt. Es fällt eine QDN-Veröffentlichungsgebühr an.",
+    "gsk_description": "Dieser Schlüssel verschlüsselt, was alle Gruppenmitglieder lesen können, etwa den Gruppenchat und geteilte Daten.",
+    "gsk_description_compact": "Dieser Schlüssel verschlüsselt, was alle Gruppenmitglieder lesen können.",
+    "gsk_title": "Gruppenschlüssel",
     "public_group_note": "Diese Gruppe ist öffentlich, daher werden ihre Nachrichten nicht verschlüsselt und Q-Chat braucht weder einen Gruppengeheimschlüssel noch einen Admin-Geheimschlüssel. Q-Apps können sie weiterhin für ihre eigenen Daten verwenden.",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
+    "publish_ask": "Admin-Schlüssel veröffentlichen",
+    "publish_gsk": "Gruppenschlüssel veröffentlichen",
+    "publish_gsk_confirm": "Einen neuen Gruppenschlüssel für die aktuellen Mitglieder veröffentlichen? Frühere Schlüssel bleiben in der Datei, sodass frühere Nachrichten lesbar bleiben. Es fällt eine QDN-Veröffentlichungsgebühr an.",
     "published": "Geheimschlüssel veröffentlicht. Es kann einige Minuten dauern, bis er angezeigt wird.",
     "qapp_keys_toggle": "Schlüssel für Q-Apps"
   },
@@ -225,6 +226,10 @@
     "unread_messages": "Ungelesene Nachrichten",
     "unread_reply": "Ungelesene Antwort",
     "write_not_allowed": "Du kannst in diesem Kanal nicht schreiben"
+  },
+  "chat_keys": {
+    "check_failed": "der Gruppenschlüssel konnte nicht geprüft werden.",
+    "getting_new_key": "der neue Gruppenschlüssel wird geholt…"
   },
   "context_menu": {
     "about_group": "Über die Gruppe",
@@ -783,6 +788,29 @@
   "invitees_list": "Einladungsliste",
   "join_link": "Beitrittslink zur Gruppe",
   "join_requests": "Beitrittsanfragen",
+  "key_prompt": {
+    "admin_removed_admin": "ein Admin wurde entfernt: erstelle einen neuen Admin-Schlüssel.",
+    "admin_removed_group": "ein Admin wurde entfernt: erstelle einen neuen Gruppenschlüssel.",
+    "admins_waiting": "neue Admins warten auf den Admin-Schlüssel.",
+    "ask_admin_with_name": "du brauchst einen registrierten Namen, um einen neuen Schlüssel zu erstellen. Bitte einen Admin, der einen hat.",
+    "ask_another_admin_admin_key": "du bist noch nicht im neuesten Admin-Schlüssel. Bitte einen anderen Admin, einen neuen zu erstellen.",
+    "ask_another_admin_group_key": "du bist noch nicht im neuesten Gruppenschlüssel. Bitte einen anderen Admin, einen neuen zu erstellen.",
+    "members_waiting": "neue Mitglieder warten auf den Gruppenschlüssel.",
+    "newest_key_not_current_admin": "der neueste Admin-Schlüssel wird von keinem aktuellen Admin mehr veröffentlicht: erstelle einen neuen Admin-Schlüssel.",
+    "newest_key_not_current_group": "der neueste Gruppenschlüssel wird von keinem aktuellen Admin mehr veröffentlicht: erstelle einen neuen Gruppenschlüssel.",
+    "no_key_yet": "diese Gruppe ist auf Verschlüsselung eingestellt, hat aber noch keinen Gruppenschlüssel: erstelle den Gruppenschlüssel.",
+    "someone_left": "jemand hat die Gruppe verlassen: erstelle einen neuen Gruppenschlüssel."
+  },
+  "key_publish": {
+    "create_admin_key": "Admin-Schlüssel erstellen",
+    "create_admin_key_fee": "Admin-Schlüssel erstellen ({{fee}} QORT)",
+    "turn_on": "Verschlüsselung einschalten",
+    "turn_on_fee": "Verschlüsselung einschalten ({{fee}} QORT)",
+    "update_admin_key": "Admin-Schlüssel aktualisieren",
+    "update_admin_key_fee": "Admin-Schlüssel aktualisieren ({{fee}} QORT)",
+    "update_group_key": "Gruppenschlüssel aktualisieren",
+    "update_group_key_fee": "Gruppenschlüssel aktualisieren ({{fee}} QORT)"
+  },
   "last_message": "Letzte Nachricht",
   "last_message_date": "Letzte Nachricht: {{date}}",
   "latest_mails": "Neueste Q-Mails",
@@ -807,8 +835,12 @@
       "group_join": "Beitritt zur Gruppe fehlgeschlagen",
       "group_promotion": "Fehler beim Veröffentlichen der Promotion. Bitte erneut versuchen",
       "group_secret_key": "Gruppenschlüssel kann nicht abgerufen werden",
+      "key_not_covered": "du bist noch nicht im neuesten Schlüssel. Bitte einen anderen Admin, einen neuen zu erstellen.",
+      "key_number_limit": "es kann kein neuer Schlüssel hinzugefügt werden: die Schlüssel dieser Gruppe haben die höchste Schlüsselnummer erreicht.",
+      "key_publish_busy": "dieser Schlüssel wird bereits aktualisiert. Warte, bis das fertig ist.",
       "name_required": "Bitte gib einen Namen an",
       "no_admin_names": "kein Admin dieser Gruppe hat einen registrierten Namen, daher hat sie keine Schlüsseldatei",
+      "not_group_admin": "nur ein Admin dieser Gruppe kann das tun.",
       "notify_admins": "Benachrichtige einen Admin aus der Liste unten:",
       "qortals_required": "Du brauchst mindestens {{ quantity }} QORT, um eine Nachricht zu senden",
       "thread_id": "Thread-ID nicht gefunden",
@@ -818,8 +850,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Anfrage annehmen, um sie zur Gruppe hinzuzufügen.",
-      "add_new_key_option": "Einen neuen Schlüssel hinzufügen",
-      "add_new_key_sparingly": "Neue Schlüssel sollten nur sparsam hinzugefügt werden, um das Anwachsen der Gruppenschlüssel zu vermeiden.",
       "admin_only": "Nur Gruppen, in denen du Admin bist, werden angezeigt",
       "already_in_group": "Du bist bereits in dieser Gruppe!",
       "avatar_publish_fee": "Das Veröffentlichen eines Avatars kostet {{ fee }}",
@@ -836,7 +866,6 @@
       "group_key_created": "Erster Gruppenschlüssel erstellt.",
       "group_member_list_changed": "Mitgliederliste hat sich geändert. Bitte Verschlüsselungsschlüssel neu verschlüsseln.",
       "group_no_secret_key": "Es gibt keinen geheimen Gruppenschlüssel. Sei der erste Admin, der einen veröffentlicht!",
-      "group_secret_key_no_owner": "Der letzte Gruppenschlüssel wurde von einem Nicht-Besitzer veröffentlicht. Bitte verschlüssle den Schlüssel als Eigentümer erneut.",
       "invalid_content": "Ungültiger Inhalt, Absender oder Zeitstempel in Reaktionsdaten",
       "invalid_data": "Fehler beim Laden der Inhalte: Ungültige Daten",
       "invited_you": "hat dich eingeladen",
@@ -908,6 +937,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Nicht genügend Speicherplatz, um diesen Anhang zu speichern",
+    "cannot_open": "Diese Nachricht kann nicht geöffnet werden",
     "delete_shortcut": "Löschen (Umschalt+Entf)",
     "download_failed": "Download fehlgeschlagen",
     "file_attachment": "Dateianhang",
@@ -931,7 +961,8 @@
     "replying_to_you": "Antwortet dir",
     "try_again": "Erneut versuchen",
     "unencrypted": "Unverschlüsselt",
-    "verification_failed": "Überprüfung fehlgeschlagen"
+    "verification_failed": "Überprüfung fehlgeschlagen",
+    "waiting_for_key": "Warte auf den Schlüssel, um diese Nachricht anzuzeigen"
   },
   "mute": {
     "for_15_minutes": "For 15 Minutes",

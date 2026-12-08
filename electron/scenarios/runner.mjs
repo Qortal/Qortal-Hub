@@ -140,6 +140,9 @@ async function main() {
     ctx.signEvent = (
       await import(pathToFileURL(join(HERE, 'identity.mjs')).href)
     ).signEvent;
+    ctx.signDirectEvent = (
+      await import(pathToFileURL(join(HERE, 'identity.mjs')).href)
+    ).signDirectEvent;
     const routerModule = await import(
       pathToFileURL(join(HERE, 'router.mjs')).href
     );
@@ -147,6 +150,7 @@ async function main() {
     ctx.checkBridgeContract = routerModule.checkBridgeContract;
     Object.assign(ctx, {
       makeManager: module.makeManager,
+      giveE2eKeys: module.giveE2eKeys,
       makeWorkDir: module.makeWorkDir,
       joinGroup: module.joinGroup,
       joinGroups: module.joinGroups,
