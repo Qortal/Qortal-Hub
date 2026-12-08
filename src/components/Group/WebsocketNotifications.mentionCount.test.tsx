@@ -68,6 +68,8 @@ vi.mock('../../atoms/global', async () => {
       pushLevel: 'mentions',
       suppressEveryoneHere: false,
     }),
+    // The groups this account administers: none here.
+    myGroupsWhereIAmAdminAtom: atomWithReset([]),
     notificationSeenInAppKeysAtom: atomWithReset([]),
     paymentNotificationsAtom: atomWithReset([]),
     reticulumChatEnabledAtom: atomWithReset(true),
