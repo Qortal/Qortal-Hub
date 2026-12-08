@@ -18,7 +18,7 @@ import {
   makeProgramsRunnable,
   recipeOf,
 } from '../scripts/ffmpeg-release.mjs';
-import { staticFlagsFor } from '../scripts/build-ffmpeg.mjs';
+import { SOURCES, staticFlagsFor } from '../scripts/build-ffmpeg.mjs';
 
 describe('the ffmpeg folders a package carries', () => {
   it('is the platform of the package', () => {
@@ -249,6 +249,14 @@ describe('how the programs are built', () => {
     expect(
       recipeOf(script.replace('--disable-iconv', '--enable-iconv'))
     ).not.toBe(recipeOf(script));
+  });
+});
+
+describe('the sources the build downloads', () => {
+  it('come from no GitLab archive route, which answers the script with HTTP 406', () => {
+    for (const source of Object.values(SOURCES)) {
+      expect(new URL(source.url).pathname).not.toContain('/-/archive/');
+    }
   });
 });
 

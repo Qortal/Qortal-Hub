@@ -65,15 +65,20 @@ export const SOURCES = {
     url: 'https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz',
     sha256: '6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1',
   },
+  // GitLab's archive routes (gitlab.com, code.videolan.org) answer this
+  // script with HTTP 406, so these two come from elsewhere. SVT-AV1 lives on
+  // GitHub now: its archive of the tag (commit 6e69def4), named after the
+  // folder in it.
   svtav1: {
     version: '2.3.0',
-    url: 'https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v2.3.0/SVT-AV1-v2.3.0.tar.bz2',
-    sha256: 'f65358499f572a47d6b076dda73681a8162b02c0b619a551bc2d62ead8ee719a',
+    url: 'https://github.com/AOMediaCodec/SVT-AV1/archive/v2.3.0/SVT-AV1-2.3.0.tar.gz',
+    sha256: 'cb5332146a5b407b79c254279053ebbe21c0cabe2141c469e45da1a9f0e6d924',
   },
+  // VideoLAN's release archive; it publishes this SHA-256 beside it.
   dav1d: {
     version: '1.5.1',
-    url: 'https://code.videolan.org/videolan/dav1d/-/archive/1.5.1/dav1d-1.5.1.tar.bz2',
-    sha256: '4eddffd108f098e307b93c9da57b6125224dc5877b1b3d157b31be6ae8f1f093',
+    url: 'https://downloads.videolan.org/pub/videolan/dav1d/1.5.1/dav1d-1.5.1.tar.xz',
+    sha256: '401813f1f89fa8fd4295805aa5284d9aed9bc7fc1fdbe554af4292f64cbabe21',
   },
   ffmpeg: {
     version: '8.0.1',
@@ -366,10 +371,14 @@ async function main() {
     pkgConfig = 'pkgconf';
   }
 
+  // Where each part's source was unpacked, for its licence files.
+  const sourceDirs = {};
+
   // libopus (the Opus writer: ffmpeg's own is experimental). Its neural
   // extras (DRED, deep PLC, OSCE) stay off, as by default.
   {
     const dir = freshUnpack(await fetchSource('opus', srcDir), buildDir);
+    sourceDirs.opus = dir;
     const flags = [
       `--prefix=${prefix}`,
       '--enable-static',
@@ -417,6 +426,7 @@ async function main() {
         ? { ...env, PATH: `${ninjaDir}${path.delimiter}${env.PATH}` }
         : env;
       const dir = freshUnpack(await fetchSource('dav1d', srcDir), buildDir);
+      sourceDirs.dav1d = dir;
       const setup = [
         'setup',
         'build',
@@ -464,6 +474,7 @@ async function main() {
       );
     }
     const dir = freshUnpack(await fetchSource('svtav1', srcDir), buildDir);
+    sourceDirs.svtav1 = dir;
     const flags = [
       '-S',
       '.',
@@ -631,9 +642,6 @@ async function main() {
   const linkedIn = platform === 'linux' ? linkedLibraryVersions(env) : null;
   // Each part's licence goes beside the programs (a missing one stops the
   // build), with a NOTICE.txt saying what they are and where the source is.
-  const svtDir = path.join(buildDir, `SVT-AV1-v${SOURCES.svtav1.version}`);
-  const opusDir = path.join(buildDir, `opus-${SOURCES.opus.version}`);
-  const dav1dDir = path.join(buildDir, `dav1d-${SOURCES.dav1d.version}`);
   const parts = [
     {
       name: 'ffmpeg',
@@ -650,15 +658,15 @@ async function main() {
       licence:
         'BSD-3-Clause-Clear, with the Alliance for Open Media Patent License 1.0',
       files: [
-        [svtDir, 'LICENSE.md', 'svtav1-LICENSE.md'],
-        [svtDir, 'PATENTS.md', 'svtav1-PATENTS.md'],
+        [sourceDirs.svtav1, 'LICENSE.md', 'svtav1-LICENSE.md'],
+        [sourceDirs.svtav1, 'PATENTS.md', 'svtav1-PATENTS.md'],
       ],
     },
     {
       name: 'opus',
       title: `Opus ${SOURCES.opus.version} (libopus)`,
       licence: 'BSD-3-Clause',
-      files: [[opusDir, 'COPYING', 'opus-COPYING']],
+      files: [[sourceDirs.opus, 'COPYING', 'opus-COPYING']],
     },
     ...(withDav1d
       ? [
@@ -666,7 +674,7 @@ async function main() {
             name: 'dav1d',
             title: `dav1d ${SOURCES.dav1d.version}`,
             licence: 'BSD-2-Clause',
-            files: [[dav1dDir, 'COPYING', 'dav1d-COPYING']],
+            files: [[sourceDirs.dav1d, 'COPYING', 'dav1d-COPYING']],
           },
         ]
       : []),
