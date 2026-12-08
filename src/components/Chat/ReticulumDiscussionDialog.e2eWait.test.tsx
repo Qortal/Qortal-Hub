@@ -85,13 +85,16 @@ import { userInfoAtom } from '../../atoms/global';
 import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import type { GroupSendPreview } from './groupE2eSend';
 import { threadReplyE2eState } from './groupE2eUi';
-import { ReticulumDiscussionDialog } from './ReticulumDiscussionDialog';
+import {
+  ReticulumDiscussionDialog,
+  type ReticulumDiscussionDraft,
+} from './ReticulumDiscussionDialog';
 
 const ACCOUNT = 'QaccountAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const GROUP = 1224;
 
 let store: ReturnType<typeof createStore>;
-let onSend: Mock<(draft: unknown) => Promise<boolean>>;
+let onSend: Mock<(drafts: ReticulumDiscussionDraft[]) => Promise<number>>;
 let onRetry: Mock<() => void>;
 
 beforeEach(() => {
@@ -99,7 +102,9 @@ beforeEach(() => {
   store = createStore();
   // An account with a registered name: a key is published under one.
   store.set(userInfoAtom, { address: ACCOUNT, name: 'Tester' } as never);
-  onSend = vi.fn<(draft: unknown) => Promise<boolean>>(async () => true);
+  onSend = vi.fn<(drafts: ReticulumDiscussionDraft[]) => Promise<number>>(
+    async (drafts) => drafts.length
+  );
   onRetry = vi.fn<() => void>();
 });
 

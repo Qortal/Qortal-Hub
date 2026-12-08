@@ -1643,6 +1643,7 @@ export const ChatList = ({
               replyExpiredMeta = {
                 senderName: editMeta?.senderName,
                 sender: editMeta?.sender,
+                asName: editMeta?.asName,
                 messageText:
                   editMeta?.messageText !== undefined
                     ? editMeta?.messageText

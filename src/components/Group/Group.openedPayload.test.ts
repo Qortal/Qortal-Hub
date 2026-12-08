@@ -60,6 +60,8 @@ const setup = (parentEvent: Record<string, unknown> | null = null) => {
     addWelcomeUnreadEventId: vi.fn(),
     authorNameCache: new Map(),
     authorizedReticulumBroadcastApplies: () => false,
+    // Sent as the author's primary name: no other name to confirm.
+    confirmedSentAsName: vi.fn(async () => null),
     console,
     executeEvent,
     fetch: vi.fn(async () => ({ json: async () => ({}) })),
@@ -90,6 +92,7 @@ const setup = (parentEvent: Record<string, unknown> | null = null) => {
     reticulumPayloadState,
     reticulumVisibleSearchTextFromPayload,
     scheduleReticulumChatSummariesRefresh: vi.fn(),
+    SENT_AS_NAME_NOTIFY_WAIT_MS: 0,
     unreadWelcomeEventIdsRef: { current: vi.fn() },
     window: { reticulumChat },
   };

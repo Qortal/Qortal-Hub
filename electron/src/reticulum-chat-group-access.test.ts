@@ -331,7 +331,6 @@ describe('Reticulum chat "Notify the admins" note', () => {
       adminAddress: admin.address,
       requesterAddress: joiner.address,
       reason: 'join',
-      coalesced: 0,
     });
   });
 
@@ -428,16 +427,14 @@ describe('Reticulum chat "Notify the admins" note', () => {
     receiver.manager.handleWire(wire as any, OTHER_HASH);
     await settle();
     expect(receiver.requests).toHaveLength(1);
-    // The copies were dropped before the shown-limit: none of them counts as
-    // a further note from that person.
+    // A later note from that person shows once the interval is over.
     now += RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS;
     receiver.manager.handleWire(signNote(joiner, 'j', now) as any, SENDER_HASH);
     await settle();
     expect(receiver.requests).toHaveLength(2);
-    expect(receiver.requests[1]).toMatchObject({ coalesced: 0 });
   });
 
-  it('shows one note per requester and reason every few hours, counting the rest', async () => {
+  it('shows one note per requester and reason every few hours', async () => {
     const joiner = createIdentity();
     const admin = createIdentity();
     let now = Date.now();
@@ -459,7 +456,6 @@ describe('Reticulum chat "Notify the admins" note', () => {
     receiver.manager.handleWire(signNote(joiner, 'j', now) as any, SENDER_HASH);
     await settle();
     expect(receiver.requests).toHaveLength(2);
-    expect(receiver.requests[1]).toMatchObject({ coalesced: 2 });
   });
 
   it('refuses an old, a future-dated or an altered note', async () => {

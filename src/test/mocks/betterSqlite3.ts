@@ -31,6 +31,8 @@ type MockStore = {
   reticulumDmExpiryPreferences: ReticulumChatRow[];
   reticulumDmReadWatermarks: ReticulumChatRow[];
   reticulumChatReadAuthorCoverage: ReticulumChatRow[];
+  reticulumChatReadCoverageDevices: ReticulumChatRow[];
+  reticulumChatReadReceipts: ReticulumChatRow[];
   reticulumChatReadWatermarks: ReticulumChatRow[];
   reticulumDirectCallHistory: ReticulumChatRow[];
   reticulumDeviceReadStates: ReticulumChatRow[];
@@ -219,6 +221,33 @@ class Statement {
       );
     }
     if (
+      this.sql.includes('FROM rchat_device_read_state') &&
+      this.sql.includes("WHERE scope_type = 'group'")
+    ) {
+      // The receipts known before `reticulum_chat_read_receipts` existed.
+      return this.store.reticulumDeviceReadStates
+        .filter((row) => row.scope_type === 'group')
+        .map((row) => ({
+          group_id: row.group_id,
+          channel_id: row.channel_id,
+          address: row.owner_address,
+          signed_at: row.signed_at,
+        }));
+    }
+    if (
+      this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
+      this.sql.includes('WHERE signed_at > 0')
+    ) {
+      return this.store.reticulumChatReadAuthorCoverage
+        .filter((row) => Number(row.signed_at) > 0)
+        .map((row) => ({
+          group_id: row.group_id,
+          channel_id: row.channel_id,
+          address: row.address,
+          signed_at: row.signed_at,
+        }));
+    }
+    if (
       this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
       this.sql.includes('WHERE group_id = ?')
     ) {
@@ -238,6 +267,27 @@ class Statement {
           [alias]: row.covered_seq,
           covered_seq: row.covered_seq,
         }));
+    }
+    if (this.sql.includes("mention_targets != '[]'")) {
+      // `stmtGetUnreadMentionTargetEvents`: group-wide mentions above the local
+      // watermark, with the edits and deletes that can replace them.
+      const [groupId, channelId, watermark, address] = args;
+      return this.store.reticulumChatEvents
+        .filter(
+          (row) =>
+            Number(row.group_id) === Number(groupId) &&
+            row.channel_id === channelId &&
+            Number(row.timestamp) > Number(watermark) &&
+            row.author_address !== address &&
+            (String(row.mention_targets || '[]') !== '[]' ||
+              row.event_type === 'edit' ||
+              row.event_type === 'delete')
+        )
+        .sort(
+          (a, b) =>
+            Number(a.timestamp) - Number(b.timestamp) ||
+            String(a.event_id).localeCompare(String(b.event_id))
+        );
     }
     if (this.sql.includes('FROM rchat_known_unavailable_ranges')) {
       const [groupId] = args;
@@ -544,9 +594,13 @@ class Statement {
       this.sql.includes('GROUP BY author_address, author_stream_id')
     ) {
       // Per-author read coverage for a receipt: highest seq per author stream at
-      // or below the read timestamp. Must precede the generic headers branch,
-      // which would otherwise treat the args as a page query.
-      const [groupId, channelId, upToTimestamp] = args;
+      // or below the read timestamp, or the read moment for the arrival variant.
+      // Must precede the generic headers branch, which would otherwise treat the
+      // args as a page query.
+      const [groupId, channelId, upTo] = args;
+      const position = this.sql.includes('stored_at <= ?')
+        ? 'stored_at'
+        : 'timestamp';
       const byAuthor = new Map<
         string,
         {
@@ -566,7 +620,7 @@ class Statement {
         ) {
           continue;
         }
-        if (Number(row.timestamp) > Number(upToTimestamp)) continue;
+        if (Number(row[position]) > Number(upTo)) continue;
         const stream = String(row.author_stream_id || '');
         if (!stream) continue;
         const key = `${row.author_address}|${stream}`;
@@ -1282,6 +1336,32 @@ class Statement {
   get(...args: any[]) {
     const adminStream = this.adminAuthorStreamsGet(args);
     if (adminStream.matched) return adminStream.row;
+    if (this.sql.includes('FROM reticulum_chat_read_coverage_devices')) {
+      const [address, sourcePeer] = args;
+      return this.store.reticulumChatReadCoverageDevices.some(
+        (row) => row.address === address && row.source_peer === sourcePeer
+      )
+        ? { found: 1 }
+        : undefined;
+    }
+    if (this.sql.includes('FROM reticulum_chat_read_receipts')) {
+      const [groupId, channelId, address, signedAt] = args;
+      const rows = this.store.reticulumChatReadReceipts.filter(
+        (row) =>
+          Number(row.group_id) === Number(groupId) &&
+          row.channel_id === channelId &&
+          row.address === address
+      );
+      if (this.sql.includes('signed_at = ?')) {
+        return rows.find((row) => Number(row.signed_at) === Number(signedAt));
+      }
+      return {
+        covered_timestamp: rows.reduce(
+          (max, row) => Math.max(max, Number(row.covered_timestamp)),
+          0
+        ),
+      };
+    }
     if (
       this.sql.includes('FROM reticulum_chat_read_author_coverage') &&
       this.sql.includes('MAX(signed_at) AS signed_at')
@@ -2442,6 +2522,72 @@ class Statement {
         this.store.reticulumChatReadAuthorCoverage.push(row);
       }
       return { changes: 1, lastInsertRowid: index + 1 };
+    }
+    if (this.sql.includes('INSERT INTO reticulum_chat_read_coverage_devices')) {
+      const [address, sourcePeer] = args;
+      const known = this.store.reticulumChatReadCoverageDevices.some(
+        (row) => row.address === address && row.source_peer === sourcePeer
+      );
+      if (!known) {
+        this.store.reticulumChatReadCoverageDevices.push({
+          address,
+          source_peer: sourcePeer,
+        });
+      }
+      return { changes: known ? 0 : 1, lastInsertRowid: 0 };
+    }
+    if (this.sql.includes('INSERT INTO reticulum_chat_read_receipts')) {
+      const [groupId, channelId, address, signedAt, sourcePeer, timestamp] =
+        args;
+      const row = this.store.reticulumChatReadReceipts.find(
+        (entry) =>
+          Number(entry.group_id) === Number(groupId) &&
+          entry.channel_id === channelId &&
+          entry.address === address &&
+          Number(entry.signed_at) === Number(signedAt)
+      );
+      if (row) {
+        if (
+          this.sql.includes('DO NOTHING') ||
+          Number(row.covered_timestamp) === 0
+        ) {
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+        row.covered_timestamp = 0;
+      } else {
+        this.store.reticulumChatReadReceipts.push({
+          group_id: Number(groupId),
+          channel_id: channelId,
+          address,
+          signed_at: Number(signedAt),
+          source_peer: sourcePeer ?? '',
+          covered_timestamp: Number(timestamp ?? 0),
+        });
+      }
+      return { changes: 1, lastInsertRowid: 0 };
+    }
+    if (this.sql.includes('DELETE FROM reticulum_chat_read_receipts')) {
+      const byDevice = this.sql.includes('source_peer = ?');
+      const kept = this.store.reticulumChatReadReceipts.filter((row) => {
+        if (byDevice) {
+          return (
+            row.address !== args[0] ||
+            row.source_peer !== args[1] ||
+            Number(row.covered_timestamp) === 0
+          );
+        }
+        const [groupId, channelId, address, before, upToTimestamp] = args;
+        return (
+          Number(row.group_id) !== Number(groupId) ||
+          row.channel_id !== channelId ||
+          row.address !== address ||
+          Number(row.signed_at) >= Number(before) ||
+          Number(row.covered_timestamp) >= Number(upToTimestamp)
+        );
+      });
+      const changes = this.store.reticulumChatReadReceipts.length - kept.length;
+      this.store.reticulumChatReadReceipts = kept;
+      return { changes, lastInsertRowid: 0 };
     }
     if (this.sql.includes('INSERT INTO rchat_dm_read_watermarks')) {
       const [conversationId, address, timestamp] = args;
@@ -4057,6 +4203,8 @@ class MockDatabase {
       reticulumDmExpiryPreferences: [],
       reticulumDmReadWatermarks: [],
       reticulumChatReadAuthorCoverage: [],
+      reticulumChatReadCoverageDevices: [],
+      reticulumChatReadReceipts: [],
       reticulumChatReadWatermarks: [],
       reticulumDirectCallHistory: [],
       reticulumDeviceReadStates: [],
@@ -4103,6 +4251,12 @@ class MockDatabase {
     let dropMatch: RegExpExecArray | null;
     while ((dropMatch = dropTablePattern.exec(sql))) {
       this.store.schema.delete(dropMatch[1]);
+      if (dropMatch[1] === 'reticulum_chat_read_receipts') {
+        this.store.reticulumChatReadReceipts = [];
+      }
+      if (dropMatch[1] === 'reticulum_chat_read_coverage_devices') {
+        this.store.reticulumChatReadCoverageDevices = [];
+      }
     }
 
     const createTablePattern =

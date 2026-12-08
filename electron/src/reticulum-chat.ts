@@ -34,6 +34,7 @@ import {
   RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS,
   RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID,
   RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS,
+  RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT,
   normalizeReticulumChatAuthorStreamId,
   normalizeReticulumChatDisplayName,
   normalizeReticulumChatChannelId,
@@ -1787,8 +1788,10 @@ export function buildReticulumChatReadSyncCoverageSignedFields(input: {
   // between a created channel's coverage fitting in the 383-byte budget and being
   // dropped. `signedAt` carries the binding instead: `nextReadSyncSignedAt` makes
   // it strictly increasing per owner, so it uniquely identifies the read this
-  // coverage belongs to. Coverage wires only ever reach peers that negotiate
-  // `read_sync_v2`, so there is no released verifier to stay compatible with.
+  // coverage belongs to. Coverage that goes with no receipt has
+  // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` instead, which belongs to no
+  // read. Coverage wires only ever reach peers that negotiate `read_sync_v2`,
+  // so there is no released verifier to stay compatible with.
   return {
     type: 'RCHAT_READ_SYNC_COVERAGE_V1',
     ownerAddress: input.ownerAddress,
@@ -1863,6 +1866,10 @@ function serializeReadCoverageEntry(entry: {
  * the coverage itself. Anything else is discarded, and the receiving device
  * simply keeps the sender-time approximation the receipt already gave it. A bad
  * coverage wire must never cost the read itself.
+ *
+ * Coverage that goes with no receipt has
+ * `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` for its `signedAt`: the lowest
+ * value the `signedAt` check below lets through.
  */
 export function verifyReticulumChatReadCoverageWire(
   wire: ReticulumChatReadCoverageWire,
@@ -7991,11 +7998,8 @@ export class ReticulumChatManager extends EventEmitter {
   >();
   /** "Notify the admins" notes already handled, keyed by group and signed body. */
   private recentInboundGroupAccessPings = new Map<string, number>();
-  /** Per (local admin, group, requester, reason): last shown, and how many since. */
-  private groupAccessRequestsShown = new Map<
-    string,
-    { shownAt: number; coalesced: number }
-  >();
+  /** Per (local admin, group, requester, reason): when last shown. */
+  private groupAccessRequestsShown = new Map<string, number>();
   /** Per (signer, group, reason): when this Hub last sent a note. */
   private groupAccessPingsSent = new Map<string, number>();
   /**
@@ -17531,6 +17535,10 @@ export class ReticulumChatManager extends EventEmitter {
           (total, channel) => total + channel.mentionCount,
           0
         );
+        const mentionOrReplyCount = channels.reduce(
+          (total, channel) => total + channel.mentionOrReplyCount,
+          0
+        );
         const rendererChannels = channels.map((channel) =>
           channel.lastEvent
             ? {
@@ -17549,6 +17557,7 @@ export class ReticulumChatManager extends EventEmitter {
           unreadCount,
           replyCount,
           mentionCount,
+          mentionOrReplyCount,
           hasUnreadMention: mentionCount > 0,
         };
       })
@@ -17557,13 +17566,18 @@ export class ReticulumChatManager extends EventEmitter {
       );
   }
 
-  getTotalUnreadMentionCount(onlineSince = 0): number {
+  /**
+   * Unread messages that mention the local accounts or reply to them, each
+   * message once, in every group: the number the group badges show before
+   * the user's mutes, which only Hub's window knows.
+   */
+  getTotalUnreadMentionOrReplyCount(onlineSince = 0): number {
     let total = 0;
     for (const ownerAddress of new Set(this.localGroupAddresses.values())) {
       for (const summary of this.getChatSummaries(ownerAddress, onlineSince)) {
         if (this.localGroupAddresses.get(summary.groupId) !== ownerAddress)
           continue;
-        total += Math.max(0, Number(summary.mentionCount) || 0);
+        total += Math.max(0, Number(summary.mentionOrReplyCount) || 0);
       }
     }
     return total;
@@ -18414,16 +18428,51 @@ export class ReticulumChatManager extends EventEmitter {
                 // replay is per device — broadcasting each one to every device
                 // multiplied the coverage traffic by the device count.
                 if (state.scopeType === 'group' && state.groupId) {
-                  await this.sendReadCoverageToOwnDevices(
-                    state,
-                    this.db.getLocalAuthorCoverageUpTo(
-                      state.groupId,
-                      state.channelId ?? '',
-                      state.upToTimestamp,
-                      state.ownerAddress
-                    ),
-                    [peerHash]
+                  const scope = [state.groupId, state.channelId ?? ''] as const;
+                  const { ownerAddress: owner, upToTimestamp } = state;
+                  const described = this.db.isReadReceiptDescribed(
+                    ...scope,
+                    owner,
+                    state.signedAt
                   );
+                  if (described) {
+                    await this.sendReadCoverageToOwnDevices(
+                      state,
+                      this.db.getLocalAuthorCoverageUpTo(
+                        ...scope,
+                        upToTimestamp,
+                        owner
+                      ),
+                      [peerHash]
+                    );
+                    // Closed while it signed: the database is closed too.
+                    if (this.isClosed) {
+                      return {
+                        ok: false,
+                        reason: 'send-command-failed',
+                      } as const;
+                    }
+                  }
+                  // A device that sends no coverage has read here. What is known
+                  // of that goes along, but bound to no receipt: the peer would
+                  // take it for the whole of the read.
+                  if (
+                    !described ||
+                    this.db.getReadReceiptTimestamp(...scope, owner) > 0
+                  ) {
+                    await this.sendReadCoverageToOwnDevices(
+                      {
+                        ...state,
+                        signedAt: RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT,
+                      },
+                      this.db.getKnownAuthorCoverage(
+                        ...scope,
+                        upToTimestamp,
+                        owner
+                      ),
+                      [peerHash]
+                    );
+                  }
                   if (this.isClosed) {
                     return {
                       ok: false,
@@ -18481,6 +18530,14 @@ export class ReticulumChatManager extends EventEmitter {
         }
         this.readSyncRetryDelayMs = RETICULUM_CHAT_READ_SYNC_RETRY_INITIAL_MS;
         this.db.upsertDeviceReadState(state);
+        if (state.scopeType === 'group' && state.groupId) {
+          this.db.recordDescribedReadReceipt(
+            state.groupId,
+            state.channelId ?? '',
+            state.ownerAddress,
+            state.signedAt
+          );
+        }
         this.db.deletePendingDeviceReadState(
           state.ownerAddress,
           state.scopeType,
@@ -22766,7 +22823,24 @@ export class ReticulumChatManager extends EventEmitter {
     // ACK valid duplicates as well as newly applied state. The sender may have
     // missed an earlier ACK and must be able to stop replaying it.
     void this.sendReadSyncAck(state, sourcePeer);
-    if (!changed) return;
+    const readFurther =
+      state.scopeType === 'group' &&
+      this.db.applyReadReceiptWithoutCoverage(
+        state.groupId!,
+        state.channelId!,
+        state.upToTimestamp,
+        state.ownerAddress,
+        state.signedAt,
+        sourcePeer
+      );
+    if (!changed) {
+      if (readFurther) {
+        this.emitSummaryChanged(state.groupId!, undefined, {
+          readStateChanged: true,
+        });
+      }
+      return;
+    }
     this.readSyncLastSignedAt.set(
       state.ownerAddress,
       Math.max(
@@ -22881,7 +22955,8 @@ export class ReticulumChatManager extends EventEmitter {
       height.channelId,
       height.coverage,
       height.ownerAddress,
-      height.signedAt
+      height.signedAt,
+      sourcePeer
     );
     if (applied <= 0) return;
     this.emitSummaryChanged(height.groupId, undefined, {
@@ -23193,16 +23268,15 @@ export class ReticulumChatManager extends EventEmitter {
     }).catch(() => undefined);
     const shownKey = `${adminAddress}:${groupId}:${material.authorAddress}:${material.reason}`;
     const now = this.now();
-    const shown = this.groupAccessRequestsShown.get(shownKey);
+    const shownAt = this.groupAccessRequestsShown.get(shownKey);
     if (
-      shown &&
-      now - shown.shownAt < RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS
+      shownAt !== undefined &&
+      now - shownAt < RETICULUM_CHAT_GROUP_ACCESS_SHOW_INTERVAL_MS
     ) {
-      shown.coalesced += 1;
       return;
     }
     this.groupAccessRequestsShown.delete(shownKey);
-    this.groupAccessRequestsShown.set(shownKey, { shownAt: now, coalesced: 0 });
+    this.groupAccessRequestsShown.set(shownKey, now);
     while (
       this.groupAccessRequestsShown.size >
       RETICULUM_CHAT_GROUP_ACCESS_TRACKED_MAX
@@ -23218,8 +23292,6 @@ export class ReticulumChatManager extends EventEmitter {
       adminAddress,
       requesterAddress: material.authorAddress,
       reason: material.reason === 'j' ? 'join' : 'key',
-      // Notes that arrived in the last interval and weren't shown.
-      coalesced: shown?.coalesced ?? 0,
       receivedAt: now,
     });
   }

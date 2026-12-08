@@ -16,6 +16,7 @@ import {
   groupPayloadSentBytes,
   isGroupSendWaitError,
   payloadExpiryDurationMs,
+  plainBytesWithin,
   groupWelcomeMayGo,
   previewGroupSend,
   resolveGroupSendPlan,
@@ -476,6 +477,20 @@ describe('previews and sizes', () => {
     expect(
       groupPayloadSentBytes(500, { mode: 'seal', scope: 'g', keyNumber: 3 })
     ).toBeGreaterThan(660);
+  });
+
+  it("cuts a long text's parts to the largest size that fits once sealed", () => {
+    const plain = (bytes: number) =>
+      groupPayloadSentBytes(bytes, { mode: 'plain' });
+    expect(plainBytesWithin(plain, 4000)).toBe(4000);
+    const sealed = (bytes: number) =>
+      groupPayloadSentBytes(bytes, { mode: 'seal', scope: 'g', keyNumber: 3 });
+    const within = plainBytesWithin(sealed, 4000);
+    expect(within).toBeLessThan(4000);
+    expect(sealed(within)).toBeLessThanOrEqual(4000);
+    expect(sealed(within + 1)).toBeGreaterThan(4000);
+    // Nothing fits: nothing is cut to.
+    expect(plainBytesWithin(() => 4001, 4000)).toBe(0);
   });
 });
 

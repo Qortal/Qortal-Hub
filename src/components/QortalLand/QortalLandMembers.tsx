@@ -13,11 +13,14 @@ import {
 } from '@mui/material';
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { getBaseApiReact } from '../../App';
 import { reticulumChatTextScaleAtom } from '../../atoms/global';
 import { useOnlineAddresses } from '../../hooks/usePresence';
 import { PresenceStatusBadge } from '../common/PresenceStatusBadge';
 import { getGroupMembers } from '../Group/groupApi';
+import { MemberNameWithPrimary } from '../Group/MemberNameWithPrimary';
+import { useMemberChosenName } from '../Chat/memberChosenNames';
 import {
   QORTAL_LAND_PRESENCE_EVENT,
   getQortalLandPresence,
@@ -54,6 +57,8 @@ export function QortalLandMembers({ groupId, myAddress }: Props) {
   const theme = useTheme();
   const onlineAddresses = useOnlineAddresses();
   const textScale = useAtomValue(reticulumChatTextScaleAtom);
+  const { t } = useTranslation(['group']);
+  const chosenNameOf = useMemberChosenName(myAddress, groupId);
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [landPresence, setLandPresence] = useState<QortalLandPresenceMember[]>(
     () => getQortalLandPresence(groupId)?.members ?? []
@@ -276,6 +281,9 @@ export function QortalLandMembers({ groupId, myAddress }: Props) {
               ) : (
                 rows.map(({ member, presence }) => {
                   const name = displayName(member);
+                  // The name the member uses, when it isn't their primary one.
+                  const primaryName = member.primaryName || member.name || '';
+                  const chosenName = chosenNameOf(member.member, primaryName);
                   const sessionCount =
                     sessionCountByAddress.get(member.member) ?? 0;
                   return (
@@ -325,10 +333,24 @@ export function QortalLandMembers({ groupId, myAddress }: Props) {
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography
                           noWrap
-                          title={name}
+                          title={
+                            chosenName
+                              ? `${chosenName} ${t(
+                                  'group:member_name.primary_in_brackets',
+                                  { name: primaryName }
+                                )}`
+                              : name
+                          }
                           sx={{ fontSize: rowFontSize, fontWeight: 650 }}
                         >
-                          {name}
+                          {chosenName ? (
+                            <MemberNameWithPrimary
+                              chosenName={chosenName}
+                              primaryName={primaryName}
+                            />
+                          ) : (
+                            name
+                          )}
                         </Typography>
                         {presence && sessionCount > 1 && (
                           <Typography

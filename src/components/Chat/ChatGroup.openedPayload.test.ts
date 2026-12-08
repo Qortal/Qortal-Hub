@@ -369,6 +369,13 @@ describe('ChatGroup reading end-to-end envelopes', () => {
           normalizeReticulumChatHtmlContent: (value: unknown) => value,
           setOnEditMessage,
           setReplyMessage: vi.fn(),
+          // The draft's picked files step aside for an edit.
+          draftAttachmentsHeldForEditRef: { current: null },
+          draftFilesHeldForEditRef: { current: null },
+          pendingReticulumFilesRef: { current: [] },
+          chatImagesToSaveRef: { current: [] },
+          setPendingReticulumFiles: vi.fn(),
+          setChatImagesToSave: vi.fn(),
         },
         file
       );

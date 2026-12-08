@@ -181,4 +181,52 @@ describe('a join request waiting for the admins', () => {
     });
     expect(screen.queryByRole('button')).toBeNull();
   });
+
+  // Core takes the request but never answers.
+  const coreSilent = () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            signals.push(init.signal);
+            init.signal.addEventListener('abort', () =>
+              reject(new Error('aborted'))
+            );
+          })
+      )
+    );
+    return signals;
+  };
+
+  it('gives up on Core after 10 seconds', async () => {
+    const signals = coreSilent();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      renderIn(<JoinRequestNotifyAdmins groupId={7} groupName="Seven" />);
+      expect(signals).toHaveLength(1);
+      await act(async () => {
+        vi.advanceTimersByTime(9_999);
+      });
+      expect(signals[0].aborted).toBe(false);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(signals[0].aborted).toBe(true);
+      expect(screen.queryByRole('button')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops reading when it goes', async () => {
+    const signals = coreSilent();
+    const view = renderIn(
+      <JoinRequestNotifyAdmins groupId={7} groupName="Seven" />
+    );
+    expect(signals[0].aborted).toBe(false);
+    view.unmount();
+    expect(signals[0].aborted).toBe(true);
+  });
 });

@@ -359,6 +359,26 @@ export function groupPayloadSentBytes(
 }
 
 /**
+ * The largest plain size whose sent size (`sentBytes`, which never shrinks as
+ * the plain size grows) is within `maxBytes`: what a long text's parts are
+ * cut to, so each still fits once sealed.
+ */
+export function plainBytesWithin(
+  sentBytes: (plainBytes: number) => number,
+  maxBytes: number
+): number {
+  if (sentBytes(maxBytes) <= maxBytes) return maxBytes;
+  let low = 0;
+  let high = maxBytes;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (sentBytes(mid) <= maxBytes) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/**
  * Why a message from the composer can't go now: a wait of the send policy,
  * or `not_encrypted`: it must be sealed ("Admins only", or an edit or reply
  * to an encrypted message) and the group doesn't encrypt, so the seal point

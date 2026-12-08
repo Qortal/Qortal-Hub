@@ -53,6 +53,7 @@ export const backgroundFactory = () => ({
   getLastRef: vi.fn(),
   getNameInfoForOthers: vi.fn(),
   getNameOrAddress: vi.fn(),
+  getNameOwner: vi.fn(),
   getPublicKey: vi.fn(),
   getSaveWallet: vi.fn(),
   groupSecretkeys: vi.fn(),

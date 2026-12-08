@@ -27,9 +27,8 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PollOutlinedIcon from '@mui/icons-material/PollOutlined';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { userInfoAtom } from '../../../atoms/global';
+import { useAccountShownName } from '../../../hooks/useAccountNames';
 import { QuitterPublishCancelledError } from './quitterPublish';
 import { TORQ_APP_NAME, openTorqPost } from './torqFeed';
 import {
@@ -64,6 +63,9 @@ type ImageDraft = { id: string; file: File; previewUrl: string };
 type PublishPhase = 'idle' | 'preparing' | 'submitted';
 
 const IMAGE_TYPES = 'image/jpeg,image/png,image/webp';
+
+/** How often a composer hidden with Home looks whether it's still there. */
+const GONE_CHECK_MS = 5_000;
 
 const isCancelError = (err: unknown) =>
   err instanceof QuitterPublishCancelledError ||
@@ -102,9 +104,8 @@ export const TorqComposer = ({
       }),
     [t]
   );
-  const userInfo = useAtomValue(userInfoAtom);
-  const userName =
-    typeof userInfo?.name === 'string' ? userInfo.name.trim() : '';
+  // Posts go under the name chosen in the account panel, or the primary.
+  const userName = useAccountShownName();
   const hasName = userName.length > 0;
   const isOpen = open && hasName;
 
@@ -137,6 +138,14 @@ export const TorqComposer = ({
     if (node) elementRef.current = node;
   }, []);
   const isGone = () => elementRef.current?.isConnected === false;
+  const freePreviews = () =>
+    imagesRef.current.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+  const goneCheckRef = useRef<number | null>(null);
+  const stopGoneCheck = () => {
+    if (goneCheckRef.current === null) return;
+    window.clearInterval(goneCheckRef.current);
+    goneCheckRef.current = null;
+  };
 
   // Home stays mounted in <Activity>: leaving it runs this cleanup too, and
   // keeps the composer as it was. A post with the approval dialog or on its
@@ -144,8 +153,12 @@ export const TorqComposer = ({
   // still being prepared stops, as Cancel stops it, and says so: its dialog
   // would open over another app's tab. The draft stays; its previews are
   // freed once the composer is gone (another account, the window removed).
-  useEffect(
-    () => () => {
+  // Removed while hidden (signed out, another account), it gets no second
+  // cleanup, so a hidden composer holding photos looks now and then whether
+  // it's still in the page, until Home is back.
+  useEffect(() => {
+    stopGoneCheck();
+    return () => {
       if (phaseRef.current === 'preparing') {
         abortRef.current?.abort();
         abortRef.current = null;
@@ -153,13 +166,18 @@ export const TorqComposer = ({
         setProgress(null);
         setError(tcRef.current('error.not_posted_left_home'));
       }
-      if (!isGone()) return;
-      imagesRef.current.forEach((image) =>
-        URL.revokeObjectURL(image.previewUrl)
-      );
-    },
-    []
-  );
+      if (isGone()) {
+        freePreviews();
+        return;
+      }
+      if (!imagesRef.current.length) return;
+      goneCheckRef.current = window.setInterval(() => {
+        if (!isGone()) return;
+        stopGoneCheck();
+        freePreviews();
+      }, GONE_CHECK_MS);
+    };
+  }, []);
 
   const body = useMemo(() => torqDocToPostBody(doc), [doc]);
   const normalizedPoll = useMemo(
