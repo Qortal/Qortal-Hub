@@ -29,6 +29,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../../utils/events';
 import { HOME_EDIT_LAYOUT_EVENT } from './homeDesktopConstants';
+import { takeHomeLayoutEditRequest } from './homeEditRequest';
 import {
   HOME_AUTO_HEIGHT_WINDOWS,
   HOME_GRID_COLUMNS,
@@ -304,11 +305,22 @@ export const HomeGrid = ({
   }, [active, canEdit]);
   useEffect(() => {
     const start = () => {
+      takeHomeLayoutEditRequest();
       if (canEditRef.current) setEditing(true);
     };
     subscribeToEvent(HOME_EDIT_LAYOUT_EVENT, start);
     return () => unsubscribeFromEvent(HOME_EDIT_LAYOUT_EVENT, start);
   }, []);
+  // Asked for while Home was hidden (the settings window opens elsewhere too).
+  // `canEdit` still has the width Home was last shown at, and Hub's window
+  // may have been resized since: the width Home shows at decides.
+  useEffect(() => {
+    if (!active || !takeHomeLayoutEditRequest()) return;
+    const shownWidth = gridRef.current?.clientWidth ?? 0;
+    if (shownWidth > 0 ? shownWidth >= HOME_GRID_MIN_WIDTH_PX : canEdit) {
+      setEditing(true);
+    }
+  }, [active, canEdit]);
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
   useEffect(() => {

@@ -135,6 +135,71 @@ describe('Reticulum DM event projection', () => {
     ).toBeUndefined();
   });
 
+  it('keeps the name a reaction was sent as, with its sender from the event', () => {
+    const message = event({
+      eventId: 'message-1',
+      eventType: 'message',
+      senderAddress: 'alice',
+    });
+    const reaction = event({
+      eventId: 'reaction-1',
+      eventType: 'reaction_add',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 2,
+      payload: JSON.stringify({
+        otherData: {
+          asName: 'Second Name',
+          content: '👍',
+          sender: 'someone-else',
+          senderAddress: 'someone-else',
+        },
+      }),
+    });
+
+    const projected = projectReticulumDmEvents([message, reaction]);
+
+    expect(
+      projected.chatReferences[message.eventId].reactions?.['👍']?.[0]
+    ).toMatchObject({
+      asName: 'Second Name',
+      sender: 'bob',
+      senderAddress: 'bob',
+    });
+  });
+
+  it('takes back a reaction removed under another of its sender’s names', () => {
+    const message = event({
+      eventId: 'message-1',
+      eventType: 'message',
+      senderAddress: 'alice',
+    });
+    const add = event({
+      eventId: 'reaction-1',
+      eventType: 'reaction_add',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 2,
+      payload: JSON.stringify({ otherData: { content: '😂' } }),
+    });
+    const remove = event({
+      eventId: 'reaction-2',
+      eventType: 'reaction_remove',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 3,
+      payload: JSON.stringify({
+        otherData: { asName: 'Second Name', content: '😂' },
+      }),
+    });
+
+    const projected = projectReticulumDmEvents([message, add, remove]);
+
+    expect(
+      projected.chatReferences[message.eventId].reactions?.['😂']
+    ).toBeUndefined();
+  });
+
   it('allows only the original sender to delete a DM', () => {
     const message = event({
       eventId: 'message-1',
