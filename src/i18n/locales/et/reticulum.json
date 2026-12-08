@@ -206,8 +206,7 @@
         "aria": "Näita vana Threadsi",
         "description": "Kuvab vana Threadsi ikooni.",
         "label": "Threads"
-      },
-      "warning": "Threads eemaldatakse tulevases versioonis. Vii oluline lõimede teave enne uuendamist turvalisse kohta või uude Q-Chati kanalisse."
+      }
     },
     "messages": {
       "description": "Kohanda, kuidas sinu enda sõnumid Reticulum Q-Chatis kuvatakse.",

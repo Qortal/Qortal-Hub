@@ -86,18 +86,30 @@
     "approval_single": "Una",
     "approval_threshold_description": "Porcentaje de administradores necesarios para aprobar las decisiones del grupo.",
     "approval_threshold_label": "Umbral de aprobación",
+    "avatar_hint": "Opcional. Se publica con tu nombre en cuanto la cadena confirme el grupo.",
+    "avatar_label": "Avatar del grupo",
+    "avatar_publish_failed": "El grupo {{group_name}} está listo, pero no se pudo publicar su avatar ({{error}}). Puedes establecerlo con «{{menu_item}}»: haz clic en el nombre del grupo, arriba de su lista de canales.",
+    "avatar_publish_failed_no_update_group": "El grupo {{group_name}} está listo, pero no se pudo publicar su avatar ({{error}}).",
     "button_update": "Update Group",
+    "confirm_with_avatar": "¿Crear el grupo {{group_name}} y publicar su avatar? El grupo cuesta {{group_fee}} QORT y el avatar {{avatar_fee}} QORT. El avatar se publica solo en cuanto la cadena confirme el grupo.",
+    "created_pending": "Se está creando {{group_name}}. Ya está en tu lista de grupos y estará listo cuando la cadena lo confirme, normalmente en uno o dos minutos.",
     "creating": "Creando...",
     "description_create": "Elige un nombre, describe tu grupo y empieza.",
     "description_invites": "Revisa las invitaciones que has recibido.",
     "description_placeholder": "¿De qué trata este grupo?",
     "description_too_long": "La descripción no puede superar los {{max}} caracteres",
     "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "Puede que el grupo {{group_name}} no se haya creado: la red descartó su transacción. Si se creó al final, aparecerá en su lista.",
+    "failed_tooltip": "{{group_name}} no se creó: la red descartó su transacción.",
     "max_delay_label": "Retraso máximo de aprobación",
     "min_delay_label": "Retraso mínimo de aprobación",
     "modes_aria": "Modos de gestión del grupo",
     "name_hint": "Usa un nombre claro y reconocible.",
     "name_placeholder": "p. ej. desarrolladores de Qortal",
+    "pending_status": "creando… esperando a la cadena",
+    "pending_tooltip": "{{group_name}}: creando… Estará listo cuando la cadena lo confirme, normalmente en uno o dos minutos.",
+    "ready_message": "El grupo {{group_name}} está listo.",
+    "remove_failed": "quitar de la lista",
     "updating": "Updating..."
   },
   "admin_space": {
@@ -917,6 +929,9 @@
     "offline": "sin conexión",
     "park": "parque"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
   "members_panel": {
     "hide": "Ocultar miembros",
     "show": "Miembros",
@@ -993,7 +1008,6 @@
     },
     "success": {
       "group_ban": "miembro expulsado del grupo exitosamente. Los cambios pueden tardar unos minutos",
-      "group_creation": "grupo creado exitosamente. Los cambios pueden tardar unos minutos",
       "group_creation_label": "grupo {{group_name}} creado: ¡éxito!",
       "group_creation_name": "grupo {{group_name}} creado: esperando confirmación",
       "group_invite": "{{invitee}} invitado exitosamente. Los cambios pueden tardar unos minutos",
@@ -1050,6 +1064,10 @@
     "open_failed": "El sistema operativo no pudo abrir este archivo.",
     "open_file": "Abrir archivo",
     "quick_reactions": "Reacciones rápidas",
+    "reactors": {
+      "more": "y {{number}} más",
+      "you": "Tú"
+    },
     "replied_to_deleted": "Respondió a un mensaje eliminado",
     "replying_to_you": "Te está respondiendo",
     "try_again": "Inténtalo de nuevo",
@@ -1296,7 +1314,7 @@
   "thread_posts": "nuevas publicaciones del hilo",
   "whats_new": {
     "close": "Cerrar novedades",
-    "closing_note": "Este es el comienzo del nuevo Q-Chat. Ya vienen en camino más experiencias sociales, herramientas comunitarias y mejoras.",
+    "closing_note": "Ya vienen en camino más experiencias sociales, herramientas comunitarias y mejoras.",
     "comparison": {
       "aria_label": "Comparación entre el Q-Chat anterior y Reticulum Q-Chat",
       "body": "El Q-Chat anterior estableció la comunicación social descentralizada dentro de Qortal. La edición Reticulum se apoya en ese logro con una red y una interfaz diseñadas para conversaciones diarias más rápidas e interactivas.",
@@ -1305,17 +1323,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Descubrimiento de comunidades",
-        "legacy": "Número de miembros e información establecida del grupo",
-        "reticulum": "Búsqueda, filtros prácticos, vistas previas y Group Score"
+        "legacy": "Búsqueda por nombre, con número de miembros y detalles del grupo",
+        "reticulum": "Búsqueda por nombre y descripción, filtro Abierto/Privado, orden y Group Score"
       },
       "live": {
         "area": "Comunicación en vivo",
-        "legacy": "Centrado en un chat de texto duradero",
-        "reticulum": "Texto, menciones, chat directo, llamadas y voz por proximidad"
+        "legacy": "Chat de texto con respuestas, reacciones e imágenes",
+        "reticulum": "Texto, menciones @here y @everyone, llamadas y voz por proximidad en QortalLand"
       },
       "organization": {
         "area": "Organización",
-        "legacy": "Un grupo centrado por lo general en una sola conversación",
+        "legacy": "Un chat por grupo, además de anuncios e hilos del foro",
         "reticulum": "Canales y categorías dentro del mismo grupo"
       },
       "title": "Del Q-Chat anterior a Reticulum Q-Chat",
@@ -1325,18 +1343,9 @@
         "reticulum": "Conversaciones Reticulum rápidas y en tiempo real"
       }
     },
-    "gallery": {
-      "legacy_caption": "Q-Chat anterior (2022)",
-      "legacy_heart_aria": "Celebrando el Q-Chat anterior",
-      "legacy_placeholder_aria": "Marcador de posición para la imagen del Q-Chat anterior",
-      "legacy_placeholder_text": "Imagen de la interfaz anterior próximamente",
-      "reticulum_alt": "Interfaz de Reticulum Q-Chat en 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Celebrando Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Inicia llamadas individuales y de grupo sin salir de Q-Chat. Las llamadas de grupo admiten hasta siete personas y empiezan en una vista compacta que puedes ampliar cuando lo necesites.",
+        "description": "Inicia llamadas individuales y de grupo sin salir de Q-Chat. Las llamadas de grupo admiten hasta 15 personas y empiezan en una vista compacta que puedes ampliar cuando lo necesites.",
         "title": "Llamadas que no molestan"
       },
       "channels": {
@@ -1344,7 +1353,7 @@
         "title": "Una comunidad, muchas conversaciones"
       },
       "discovery": {
-        "description": "El nuevo Group Score reúne participaciones, actividad, historial y tamaño de la comunidad en una puntuación clara de 0 a 100, ayudando a que los grupos públicos activos destaquen en la búsqueda de grupos y en las invitaciones.",
+        "description": "El Group Score reúne las tenencias de QORT de los miembros, la actividad, el historial y el tamaño de la comunidad en una puntuación de 0 a 100, para que veas de un vistazo cuánto QORT tienen los miembros de un grupo y qué grupos son activos, consolidados y grandes. Aparece en Buscar grupos, en los enlaces de invitación a grupos del chat y en Acerca del grupo.",
         "title": "Descubre comunidades con contexto"
       },
       "encryption": {
@@ -1356,21 +1365,21 @@
         "title": "Conversaciones privadas, cifradas"
       },
       "expiry": {
-        "description": "Elige cuánto tiempo deben conservarse los mensajes, desde 24 horas hasta una semana, o mantenlos sin caducidad. Respuestas, menciones, adjuntos, edición y herramientas de mensaje más completas facilitan el chat diario.",
+        "description": "Elige cuánto tiempo deben conservarse los mensajes, desde un día hasta un mes, o mantenlos sin caducidad. Respuestas, menciones, adjuntos, edición y herramientas de mensaje más completas facilitan el chat diario.",
         "title": "Mensajes en tus términos"
       },
       "network": {
-        "description": "Q-Chat ahora usa Reticulum para sus conversaciones en tiempo real manteniendo en el centro las identidades de Qortal y la pertenencia a grupos. Los mensajes se sienten inmediatos, fiables y como en casa dentro del Hub.",
+        "description": "Q-Chat ahora usa Reticulum para sus conversaciones en tiempo real manteniendo en el centro las identidades de Qortal y la pertenencia a grupos. Los mensajes se firman, se guardan primero en tu dispositivo y los que te perdiste te llegan de otros miembros en línea cuando vuelves a conectarte.",
         "title": "Una red de chat más rápida"
       },
       "qortalland": {
-        "description": "Entra en un nuevo espacio social compartido donde puedes conocer a otros miembros, usar estados de ánimo y voz por proximidad, y retar a otras personas al ajedrez, las damas o Qonnect Four, todo desde dentro de tu comunidad.",
-        "title": "Te presentamos QortalLand"
+        "description": "Entra en un espacio social compartido donde puedes conocer a otros miembros, usar estados de ánimo y voz por proximidad, y retar a otras personas al ajedrez, las damas o Qonnect Four, todo desde dentro de tu comunidad.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Destacados",
-    "intro_body": "Esta versión combina la identidad comunitaria de Qortal con la velocidad de Reticulum. Es una evolución importante de Q-Chat: más rápido de usar, más fácil de organizar y creado para formas más ricas de compartir el tiempo.",
-    "intro_title": "Una nueva base para las conversaciones de Qortal",
+    "intro_body": "Q-Chat combina la identidad comunitaria de Qortal con la red peer-to-peer de Reticulum: los mensajes van de Hub a Hub, sin prueba de trabajo ni transacción en la blockchain por cada uno. Es más rápido de usar, más fácil de organizar y está creado para formas más ricas de compartir el tiempo.",
+    "intro_title": "Una base para las conversaciones de Qortal",
     "title": "Novedades de Q-Chat",
     "version": "Versión {{version}}"
   }

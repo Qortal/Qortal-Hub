@@ -27,6 +27,7 @@ import {
 } from '../../messaging/MessageQueueContext';
 import type { GroupKeyStateInfo } from '../Group/groupE2eKeyLoader';
 import { qortalLandGroupIsPrivate } from '../QortalLand/useQortalLandGroupSend';
+import { sentAsNamePayload } from './sentAsName';
 import { decideGroupSend } from './groupE2eSendPolicy';
 import {
   groupEnvelopeScopeOf,
@@ -267,6 +268,7 @@ function chatGroup(setup: Setup) {
     sendChatGroup: async () => {
       throw new Error('legacy chat path');
     },
+    sentAsNamePayload,
     setInfoSnack: (value: { type: string; message: string }) =>
       snacks.push(value),
     setIsSending: () => undefined,

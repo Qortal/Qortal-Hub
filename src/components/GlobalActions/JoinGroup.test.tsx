@@ -850,6 +850,24 @@ describe('one join of a group at a time', () => {
     ]);
   });
 
+  it("calls the join sent 'awaiting confirmation' until it is done, and a success once it is", async () => {
+    window.sendMessage = vi.fn(async () => ({
+      signature: 'joinsignature',
+    })) as never;
+    const store = renderWithTasks();
+    await openSeven();
+    await joinAndAcceptFee();
+    await waitFor(() =>
+      expect(store.get(txListAtom)).toEqual([
+        expect.objectContaining({
+          type: 'joined-group',
+          label: 'message.success.group_join_name',
+          labelDone: 'message.success.group_join_label',
+        }),
+      ])
+    );
+  });
+
   it("takes a join that wasn't sent off Hub's task list, so it can be tried again", async () => {
     window.sendMessage = vi.fn(async () => ({ error: 'refused' })) as never;
     const store = renderWithTasks();

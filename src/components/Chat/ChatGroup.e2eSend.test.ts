@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { act, renderHook } from '@testing-library/react';
+import { getSchema } from '@tiptap/core';
+import { Color } from '@tiptap/extension-color';
+import Mention from '@tiptap/extension-mention';
+import TextStyle from '@tiptap/extension-text-style';
+import StarterKit from '@tiptap/starter-kit';
 import * as React from 'react';
 import ts from 'typescript';
 import { createStore } from 'jotai';
@@ -31,6 +36,20 @@ import { canCreateAdminKey } from './groupE2eUi';
 import { buildReticulumEditReference } from './reticulumInitialHistory';
 import { buildReticulumMessageExpiryPayload } from './reticulumMessageExpiry';
 import {
+  buildChatGroupMessageParts,
+  buildChatGroupPartPayload,
+  fitChatGroupPartsToWire,
+  measureChatGroupComposer,
+} from './chatGroupMessageParts';
+import { attachmentParkingKey } from './composerAttachmentParking';
+import { COMPOSER_MESSAGE_SPLIT_NONE } from './composerSizeLine';
+import { guardQueuedMessageParts } from './queuedMessageParts';
+import { sentAsNameBytes, sentAsNamePayload } from './sentAsName';
+import {
+  jsonPayloadSize,
+  utf8ByteLength,
+} from '../../utils/chat/splitLongMessage';
+import {
   buildGroupEventPayload,
   groupComposerE2eState,
   groupEnvelopeExpiry,
@@ -38,6 +57,7 @@ import {
   groupWelcomeMayGo,
   isGroupSendWaitError,
   payloadExpiryDurationMs,
+  plainBytesWithin,
   previewGroupSend,
   resolveGroupSendPlan,
   zeroGroupSendPlan,
@@ -1186,6 +1206,7 @@ describe('ChatGroup callers hand plaintext and the scope to the seal point', () 
       selectedGroup: GROUP,
       selectedReticulumChannel: CHANNELS[1],
       selectedReticulumChannelId: 'ch-room',
+      sentAsNamePayload,
       setInfoSnack: vi.fn(),
       setIsSending: vi.fn(),
       setOpenSnack: vi.fn(),
@@ -1464,6 +1485,36 @@ describe('the automatic welcome', () => {
   });
 });
 
+// The composer's editor schema, as develop's long message tests build it.
+const composerSchema = getSchema([
+  TextStyle,
+  Color.configure({ types: [TextStyle.name, 'listItem'] }),
+  StarterKit,
+  Mention,
+]);
+
+/**
+ * ChatGroup's sealed-size helpers (reticulumSentBytes, reticulumPlainBudget),
+ * lifted with the composer's preview and expiry in reticulumComposerSizingRef.
+ */
+const sealedSizing = (
+  preview: unknown = { mode: 'plain' },
+  expiry: unknown = {}
+) => {
+  const scope: Record<string, unknown> = {
+    groupPayloadSentBytes,
+    MAX_SIZE_MESSAGE: 4000,
+    plainBytesWithin,
+    reticulumComposerSizingRef: { current: { preview, expiry } },
+  };
+  scope.reticulumSentBytes = lift('reticulumSentBytes', scope);
+  scope.reticulumPlainBudget = lift('reticulumPlainBudget', scope);
+  return {
+    reticulumSentBytes: scope.reticulumSentBytes,
+    reticulumPlainBudget: scope.reticulumPlainBudget,
+  };
+};
+
 const composer = (over: Record<string, unknown> = {}) => {
   const addToQueue = vi.fn();
   const publishReticulumGroupChatEvent = vi.fn(async (..._args: unknown[]) => ({
@@ -1474,32 +1525,49 @@ const composer = (over: Record<string, unknown> = {}) => {
     getHTML: () => `<p>hello <span data-id="${MEMBER}">@m</span></p>`,
     getJSON: () => ({ type: 'doc', content: [] }),
     commands: { setContent: vi.fn() },
+    schema: composerSchema,
   };
   const scope: Record<string, unknown> = {
+    ...sealedSizing(),
     addToQueue,
+    attachmentParkingKey,
     balance: 10,
+    buildChatGroupMessageParts,
+    buildChatGroupPartPayload,
     buildReticulumMessageExpiryPayload: () => ({}),
     canWriteSelectedReticulumChannel: true,
     chatImagesToSave: [],
     clearEditorContent: vi.fn(),
     clearPendingReticulumFiles: vi.fn(),
+    // The text is sent in the channel it was typed in.
+    composerDraft: {
+      currentTarget: () => null,
+      discardFor: vi.fn(),
+      isCurrent: () => true,
+      keepUnsent: vi.fn(),
+    },
     console,
     Date,
     editorRef: { current: editor },
     Error,
     executeEvent: vi.fn(),
+    fitChatGroupPartsToWire,
+    giveBackDraftAttachmentsAfterEdit: vi.fn(),
     groupEnvelopeScopeOf,
+    guardQueuedMessageParts,
     isCompressingReticulumGif: false,
     isCompressingReticulumImage: false,
     isDeleteImage: false,
     isPrivate: true,
     isReticulumChannelAdmin: true,
     isSending: false,
+    isWaitingForReticulumChannels: false,
     JSON,
+    jsonPayloadSize,
     loadReticulumMessageExpiryPreference: () => undefined,
     MAX_SIZE_MESSAGE: 4000,
+    measureChatGroupComposer,
     messageHasImage: () => false,
-    messageSize: 100,
     MIN_REQUIRED_QORTS: 0,
     myAddress: ME,
     myName: 'Me',
@@ -1509,11 +1577,14 @@ const composer = (over: Record<string, unknown> = {}) => {
     }),
     objectToBase64: async () => 'b64',
     onEditMessage: null,
+    parkedAttachmentsRef: { current: new Map() },
     pauseAllQueues: vi.fn(),
     pendingReticulumFiles: [],
     Promise,
     publishReticulumGroupChatEvent,
+    releasePendingReticulumFiles: vi.fn(),
     replyMessage: null,
+    resetComposerMeasure: vi.fn(),
     resolveMentionedAddresses: () => [MEMBER],
     resolveMentionTargets: () => [],
     resolveReticulumPreferredMessageExpiryDurationMs: () => undefined,
@@ -1529,12 +1600,16 @@ const composer = (over: Record<string, unknown> = {}) => {
     selectedGroup: GROUP,
     selectedReticulumChannelExpiryDurationMs: undefined,
     selectedReticulumChannelId: 'ch-room',
+    sentAsNameBytes,
+    sentAsNamePayload,
     setChatImagesToSave: vi.fn(),
     setFormattingTrayResetKey: vi.fn(),
     setInfoSnack: vi.fn(),
     setIsDeleteImage: vi.fn(),
     setIsSending: vi.fn(),
+    setMessageSize: vi.fn(),
     setMessageSizeLimitShakeKey,
+    setMessageSplit: vi.fn(),
     setOnEditMessage: vi.fn(),
     setOpenSnack: vi.fn(),
     setReplyMessage: vi.fn(),
@@ -1544,6 +1619,8 @@ const composer = (over: Record<string, unknown> = {}) => {
     stopReticulumTyping: vi.fn(),
     t: (key: string) => key,
     uid: { rnd: () => 'rnd' },
+    uidImages: { rnd: () => 'rnd' },
+    utf8ByteLength,
     window: { reticulumResources: {} },
     ...over,
   };
@@ -1806,6 +1883,8 @@ const reply = (over: Record<string, unknown> = {}) => {
     JSON,
     loadReticulumDiscussion: vi.fn(async () => undefined),
     MAX_SIZE_MESSAGE: 4000,
+    myAddress: ME,
+    myName: 'Me',
     Promise,
     publishReticulumGroupChatEvent,
     resolveMentionedAddresses: () => [MEMBER],
@@ -1817,6 +1896,7 @@ const reply = (over: Record<string, unknown> = {}) => {
     selectedReticulumChannel: { readMode: 'members' },
     selectedReticulumChannelExpiryDurationMs: undefined,
     selectedReticulumChannelId: 'ch-room',
+    sentAsNamePayload,
     setInfoSnack,
     setIsSending: vi.fn(),
     setOpenSnack: vi.fn(),
@@ -1835,8 +1915,8 @@ describe('thread replies', () => {
   it('stays admins only under an admins-only message, with plaintext and addresses', async () => {
     const mock = reply();
     await expect(
-      mock.send({ messageText: 'hi', htmlContent: '<p>hi</p>' })
-    ).resolves.toBe(true);
+      mock.send([{ messageText: 'hi', htmlContent: '<p>hi</p>' }])
+    ).resolves.toBe(1);
     const call = mock.publishReticulumGroupChatEvent.mock.calls[0][0] as any;
     expect(call).toMatchObject({
       eventType: 'message',
@@ -1860,8 +1940,8 @@ describe('thread replies', () => {
           : { mode: 'seal', scope: 'g', keyNumber: 3 },
     });
     await expect(
-      mock.send({ messageText: 'hi', htmlContent: '<p>hi</p>' })
-    ).resolves.toBe(false);
+      mock.send([{ messageText: 'hi', htmlContent: '<p>hi</p>' }])
+    ).resolves.toBe(0);
     expect(mock.publishReticulumGroupChatEvent).not.toHaveBeenCalled();
     expect(mock.setInfoSnack).toHaveBeenCalledWith({
       type: 'error',
@@ -1873,8 +1953,8 @@ describe('thread replies', () => {
     const mock = reply();
     const text = 'x'.repeat(2500);
     await expect(
-      mock.send({ messageText: text, htmlContent: `<p>${text}</p>` })
-    ).resolves.toBe(false);
+      mock.send([{ messageText: text, htmlContent: `<p>${text}</p>` }])
+    ).resolves.toBe(0);
     expect(mock.publishReticulumGroupChatEvent).not.toHaveBeenCalled();
     expect(mock.setInfoSnack).toHaveBeenCalledWith({
       type: 'error',
@@ -1887,8 +1967,8 @@ describe('thread replies', () => {
       groupSendPreviewFor: () => ({ mode: 'wait', reason: 'not_covered' }),
     });
     await expect(
-      mock.send({ messageText: 'hi', htmlContent: '<p>hi</p>' })
-    ).resolves.toBe(false);
+      mock.send([{ messageText: 'hi', htmlContent: '<p>hi</p>' }])
+    ).resolves.toBe(0);
     expect(mock.publishReticulumGroupChatEvent).not.toHaveBeenCalled();
     expect(mock.setInfoSnack).toHaveBeenCalledWith({
       type: 'error',
@@ -2495,8 +2575,8 @@ describe("a thread's inherited scope", () => {
         hook.result.current.reticulumDiscussionRootScope,
     });
     await expect(
-      mock.send({ messageText: 'hi', htmlContent: '<p>hi</p>' })
-    ).resolves.toBe(true);
+      mock.send([{ messageText: 'hi', htmlContent: '<p>hi</p>' }])
+    ).resolves.toBe(1);
     expect(mock.publishReticulumGroupChatEvent.mock.calls[0][0]).toMatchObject({
       targetScope: 'a',
     });
@@ -2522,33 +2602,28 @@ describe("the composer's size meter", () => {
   const meterFor = async (preview: unknown, plainBytes: number) => {
     const setMessageSize = vi.fn();
     const doc = { type: 'doc', text: 'x'.repeat(plainBytes) };
-    const handleUpdateRef: { current: null | (() => Promise<void>) } = {
-      current: null,
-    };
-    const reticulumComposerSizingRef = { current: { preview, expiry: {} } };
-    effectWith('handleUpdateRef.current = throttle', {
-      Blob,
+    const measureComposer = lift('measureComposer', {
+      ...sealedSizing(preview),
+      COMPOSER_MESSAGE_SPLIT_NONE,
+      composerMeasureSeqRef: { current: { started: 0, applied: 0 } },
       editorRef: {
         current: {
           getJSON: () => doc,
           getHTML: () => '',
-          on: vi.fn(),
-          off: vi.fn(),
+          schema: composerSchema,
         },
       },
-      encryptChatMessage: vi.fn(),
-      getSecretKey: vi.fn(),
-      groupPayloadSentBytes,
-      handleUpdateRef,
       isPrivate: true,
-      JSON,
-      objectToBase64: vi.fn(),
+      MAX_SIZE_MESSAGE: 4000,
+      measureChatGroupComposer,
+      measureEncryptedChatHtml: vi.fn(),
       reticulumChatEnabled: true,
-      reticulumComposerSizingRef,
+      secretKey: null,
+      sentAsBytes: 0,
       setMessageSize,
-      throttle: (fn: () => Promise<void>) => fn,
-    })();
-    await handleUpdateRef.current?.();
+      setMessageSplit: vi.fn(),
+    });
+    await measureComposer();
     const size = new Blob([JSON.stringify(doc)]).size;
     const calls = setMessageSize.mock.calls;
     return { got: calls[calls.length - 1]?.[0], size };
@@ -2563,15 +2638,42 @@ describe("the composer's size meter", () => {
     expect(plain.got).toBe(plain.size + 300);
   });
 
-  it('stops a message whose envelope is over the limit though its text is not', async () => {
+  it('splits a message whose envelope is over the limit though its text is not, each part fitting once sealed', async () => {
     const { got, size } = await meterFor(SEAL, 3000);
     expect(size + 300).toBeLessThanOrEqual(4000);
     expect(got).toBeGreaterThan(4000);
-    // sendMessage refuses it at that size, as it would any message too big.
-    const mock = composer({ messageSize: got });
-    await mock.send();
-    expect(mock.setMessageSizeLimitShakeKey).toHaveBeenCalled();
-    expect(mock.addToQueue).not.toHaveBeenCalled();
+    const text = 'x'.repeat(3000);
+    const editor = () => ({
+      getHTML: () => `<p>${text}</p>`,
+      getJSON: () => ({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+      }),
+      commands: { setContent: vi.fn() },
+      schema: composerSchema,
+    });
+    // Sealed, sendMessage sends it as several messages, each within the
+    // limit once in its envelope.
+    const sealed = composer({
+      ...sealedSizing(SEAL),
+      editorRef: { current: editor() },
+    });
+    await sealed.send();
+    expect(sealed.addToQueue.mock.calls.length).toBeGreaterThan(1);
+    for (const [send] of sealed.addToQueue.mock.calls) await send();
+    const payloads = sealed.publishReticulumGroupChatEvent.mock.calls.map(
+      ([call]) => (call as { payload: string }).payload
+    );
+    expect(payloads).toHaveLength(sealed.addToQueue.mock.calls.length);
+    for (const payload of payloads) {
+      expect(
+        groupPayloadSentBytes(utf8ByteLength(payload), SEAL)
+      ).toBeLessThanOrEqual(4000);
+    }
+    // Plain, it fits as one message.
+    const plain = composer({ editorRef: { current: editor() } });
+    await plain.send();
+    expect(plain.addToQueue).toHaveBeenCalledTimes(1);
   });
 
   it("follows the composer's preview and expiry fields", () => {

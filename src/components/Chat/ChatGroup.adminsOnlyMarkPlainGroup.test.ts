@@ -24,6 +24,19 @@ import {
 } from './groupE2eScope';
 import { canCreateAdminKey } from './groupE2eUi';
 import { groupComposerE2eState, previewGroupSend } from './groupE2eSend';
+import {
+  buildChatGroupMessageParts,
+  buildChatGroupPartPayload,
+  fitChatGroupPartsToWire,
+  measureChatGroupComposer,
+} from './chatGroupMessageParts';
+import { attachmentParkingKey } from './composerAttachmentParking';
+import { guardQueuedMessageParts } from './queuedMessageParts';
+import { sentAsNameBytes, sentAsNamePayload } from './sentAsName';
+import {
+  jsonPayloadSize,
+  utf8ByteLength,
+} from '../../utils/chat/splitLongMessage';
 
 const source = ts.createSourceFile(
   'ChatGroup.tsx',
@@ -240,29 +253,44 @@ const sendMessageWith = (composer: Record<string, any>) => {
   const clearEditorContent = vi.fn();
   const send = lift('sendMessage', {
     addToQueue,
+    attachmentParkingKey,
     balance: 10,
+    buildChatGroupMessageParts,
+    buildChatGroupPartPayload,
     buildReticulumMessageExpiryPayload: () => ({}),
     canWriteSelectedReticulumChannel: true,
     chatImagesToSave: [],
     clearEditorContent,
     clearPendingReticulumFiles: vi.fn(),
+    // The text is sent in the channel it was typed in.
+    composerDraft: {
+      currentTarget: () => null,
+      discardFor: vi.fn(),
+      isCurrent: () => true,
+      keepUnsent: vi.fn(),
+    },
     console,
     Date,
     editorRef,
     Error,
     executeEvent: vi.fn(),
+    fitChatGroupPartsToWire,
+    giveBackDraftAttachmentsAfterEdit: vi.fn(),
     groupEnvelopeScopeOf,
+    guardQueuedMessageParts,
     isCompressingReticulumGif: false,
     isCompressingReticulumImage: false,
     isDeleteImage: false,
     isPrivate: false,
     isReticulumChannelAdmin: true,
     isSending: false,
+    isWaitingForReticulumChannels: false,
     JSON,
+    jsonPayloadSize,
     loadReticulumMessageExpiryPreference: () => undefined,
     MAX_SIZE_MESSAGE: 4000,
+    measureChatGroupComposer,
     messageHasImage: () => false,
-    messageSize: 100,
     MIN_REQUIRED_QORTS: 0,
     myAddress: ME,
     myName: 'Me',
@@ -272,11 +300,14 @@ const sendMessageWith = (composer: Record<string, any>) => {
     }),
     objectToBase64: async () => 'b64',
     onEditMessage: null,
+    parkedAttachmentsRef: { current: new Map() },
     pauseAllQueues: vi.fn(),
     pendingReticulumFiles: [],
     Promise,
     publishReticulumGroupChatEvent: vi.fn(),
+    releasePendingReticulumFiles: vi.fn(),
     replyMessage: null,
+    resetComposerMeasure: vi.fn(),
     resolveMentionedAddresses: () => [],
     resolveMentionTargets: () => [],
     resolveReticulumPreferredMessageExpiryDurationMs: () => undefined,
@@ -288,15 +319,22 @@ const sendMessageWith = (composer: Record<string, any>) => {
     reticulumComposerSendBlocked: composer.reticulumComposerSendBlocked,
     reticulumMentionSuggestions: [],
     reticulumMessageExpiryDurationMs: undefined,
+    // A group that doesn't encrypt: what is sent is the plain size.
+    reticulumPlainBudget: () => 4000,
+    reticulumSentBytes: (plainBytes: number) => plainBytes,
     selectedGroup: PUBLIC_GROUP,
     selectedReticulumChannelExpiryDurationMs: undefined,
     selectedReticulumChannelId: 'general',
+    sentAsNameBytes,
+    sentAsNamePayload,
     setChatImagesToSave: vi.fn(),
     setFormattingTrayResetKey: vi.fn(),
     setInfoSnack: vi.fn(),
     setIsDeleteImage: vi.fn(),
     setIsSending: vi.fn(),
+    setMessageSize: vi.fn(),
     setMessageSizeLimitShakeKey: vi.fn(),
+    setMessageSplit: vi.fn(),
     setOnEditMessage: vi.fn(),
     setOpenSnack: vi.fn(),
     setReplyMessage: vi.fn(),
@@ -306,6 +344,8 @@ const sendMessageWith = (composer: Record<string, any>) => {
     stopReticulumTyping: vi.fn(),
     t: (key: string) => key,
     uid: { rnd: () => 'rnd' },
+    uidImages: { rnd: () => 'rnd' },
+    utf8ByteLength,
     window: { reticulumResources: {} },
   });
   return { send, addToQueue, clearEditorContent };

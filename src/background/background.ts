@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { mergeChatPayloadUnderTransaction } from '../utils/chatPayloadMerge';
 import '../qortal/qortal-requests.ts';
 import { getNotificationOsPushDisabled } from '../qortal/qortal-requests';
 import { NOTIFICATION_DISPLAY_DURATION_MS } from '../constants/notificationConstants';
@@ -13,12 +14,14 @@ import {
   PublicKeyMismatchError,
 } from '../encryption/addressKeyCheck';
 import {
+  BalanceReadFailedError,
   checkValueTransferFee,
   InvalidRecipientError,
   isLookupSafeName,
   isValidPaymentAddress,
   parseAssetId,
   parseDecimalAmount,
+  qortBalanceToAtomic,
   RecipientInvisibleCharactersError,
   RecipientLookupFailedError,
   RecipientNameNotFoundError,
@@ -57,6 +60,7 @@ import {
   qchatNotificationIdForEvent,
 } from '../utils/notificationClickRoute';
 import { hasInvisibleCharacters } from '../utils/hasInvisibleCharacters';
+import { ownerFromNameAnswer } from '../utils/chosenName';
 import { joinNodeEndpoint, nodePathSegment } from '../utils/nodeEndpointPath';
 import { Sha256 } from 'asmcrypto.js';
 import { TradeBotRespondMultipleRequest } from '../transactions/TradeBotRespondMultipleRequest';
@@ -158,6 +162,7 @@ import {
   storeData,
 } from '../utils/chromeStorage';
 import TradeBotRespondRequest from '../transactions/TradeBotRespondRequest';
+import { noteSentTransaction } from '../transactions/sentTransactions';
 
 export let groupSecretkeys = {};
 
@@ -617,6 +622,24 @@ export async function getNameInfoForOthers(address) {
   }
 }
 
+/**
+ * Who owns `name`, as the node says: the owner's address, null when there is
+ * no such name, undefined when the node couldn't say.
+ */
+export async function getNameOwner(
+  name: string
+): Promise<string | null | undefined> {
+  try {
+    const validApi = await getBaseApi();
+    const response = await fetch(
+      `${validApi}/names/${encodeURIComponent(name)}`
+    );
+    return await ownerFromNameAnswer(response);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function getAddressInfo(address) {
   const validApi = await getBaseApi();
   const response = await fetch(validApi + '/addresses/' + address);
@@ -699,19 +722,37 @@ async function connection(hostname: string) {
   return isConnected;
 }
 
+/**
+ * The account's QORT balance as the node answers it: a JSON number, 0 for an
+ * address that never held QORT. When the node gives no balance (no answer, an
+ * error answer, or one that isn't a balance) it throws BalanceReadFailedError:
+ * no caller takes a failed read for an empty wallet, or lets a payment go
+ * ahead on it.
+ */
 export async function getBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
 
-  const response = await fetch(validApi + '/addresses/balance/' + address);
+  const response = await fetch(
+    validApi + '/addresses/balance/' + address
+  ).catch(() => null);
 
-  if (!response?.ok) throw new Error('0 QORT in your balance');
-  const data = await response.json();
+  if (!response?.ok) throw new BalanceReadFailedError();
+  const data = await response.json().catch(() => undefined);
+  // Throws BalanceReadFailedError for anything that isn't a balance.
+  qortBalanceToAtomic(data);
   return data;
 }
 
-export async function getAssetBalanceInfo(assetId: number) {
+/**
+ * The account's balance of an asset, as Core writes it: decimal text such as
+ * "12.50000000". `undefined` when the account never held the asset. Compare it
+ * with `balanceToAtomic`, which reads it without rounding.
+ */
+export async function getAssetBalanceInfo(
+  assetId: number
+): Promise<string | undefined> {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
@@ -722,7 +763,7 @@ export async function getAssetBalanceInfo(assetId: number) {
 
   if (!response?.ok) throw new Error('Cannot fetch asset balance');
   const data = await response.json();
-  return +data?.[0]?.balance;
+  return data?.[0]?.balance;
 }
 
 export async function getAssetInfo(assetId: number) {
@@ -820,9 +861,9 @@ export const processTransactionVersion2 = async (body: any) => {
     //   throw new Error(`HTTP error! Status: ${response.status}`);
     // }
 
+    let json;
     try {
-      const json = await response.clone().json();
-      return json;
+      json = await response.clone().json();
     } catch (jsonError) {
       try {
         const text = await response.text();
@@ -831,6 +872,9 @@ export const processTransactionVersion2 = async (body: any) => {
         throw new Error(`Failed to parse response as both JSON and text.`);
       }
     }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(json);
+    return json;
   } catch (error) {
     console.error('Error processing transaction:', error);
     throw error; // Re-throw the error after logging it
@@ -1540,8 +1584,6 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     );
     return [];
   }
-  let holdMessages = [];
-
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
   const uint8PrivateKey = Base58.decode(parsedData.privateKey);
@@ -1550,6 +1592,11 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     privateKey: uint8PrivateKey,
     publicKey: uint8PublicKey,
   };
+  return decryptDirectMessages(messages, keyPair, senderPublicKey);
+}
+
+export function decryptDirectMessages(messages, keyPair, senderPublicKey) {
+  const holdMessages = [];
   for (const message of messages) {
     try {
       const decodedMessage = decryptChatMessage(
@@ -1559,7 +1606,10 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
         message.reference
       );
       const parsedMessage = JSON.parse(decodedMessage);
-      holdMessages.push({ ...message, ...parsedMessage });
+      // The transaction's own sender, name, time and signature always win.
+      holdMessages.push(
+        mergeChatPayloadUnderTransaction(message, parsedMessage)
+      );
     } catch (error) {
       console.error(error);
     }

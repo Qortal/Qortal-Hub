@@ -34,12 +34,15 @@ import {
   useTheme,
 } from '@mui/material';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
-import { QORTAL_APP_CONTEXT, getBaseApiReact } from '../../App';
-import { getGroupMembers, getNames } from './Group';
+import { QORTAL_APP_CONTEXT } from '../../App';
 import { LoadingSnackbar } from '../Snackbar/LoadingSnackbar';
 import { getFee } from '../../background/background.ts';
 import { LoadingButton } from '@mui/lab';
-import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
+import {
+  executeEvent,
+  subscribeToEvent,
+  unsubscribeFromEvent,
+} from '../../utils/events';
 import { Spacer } from '../../common/Spacer';
 import InsertLinkIcon from '@mui/icons-material/InsertLink';
 import { useAtom, useSetAtom } from 'jotai';
@@ -51,6 +54,14 @@ import BlockRoundedIcon from '@mui/icons-material/BlockRounded';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import FormatListBulletedRoundedIcon from '@mui/icons-material/FormatListBulletedRounded';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
+import {
+  GROUP_ROLES_CHANGED_EVENT,
+  type OpenGroupMember,
+  type OpenGroupRoles,
+  type RefreshOpenGroupRoles,
+} from './useOpenGroupRoles';
+
+const NO_MEMBERS: OpenGroupMember[] = [];
 
 function a11yProps(index: number) {
   return {
@@ -79,14 +90,20 @@ export const ManageMembers = ({
   isPrivate = false,
   joinRequestCount = 0,
   onJoinRequestCountChange,
+  // The open group's members and roles, read and kept current by Group.
+  groupRoles = null as OpenGroupRoles | null,
+  // Reads them again (as the panel opens).
+  refreshGroupRoles = undefined as RefreshOpenGroupRoles | undefined,
 }) => {
-  const [membersWithNames, setMembersWithNames] = useState([]);
   const [value, setValue] = useState(0);
   const [openSnack, setOpenSnack] = useState(false);
   const [infoSnack, setInfoSnack] = useState(null);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [isLoadingLeave, setIsLoadingLeave] = useState(false);
-  const [groupInfo, setGroupInfo] = useState(null);
+  const shownGroupRoles =
+    groupRoles?.groupId === Number(selectedGroup?.groupId) ? groupRoles : null;
+  const membersWithNames = shownGroupRoles?.members ?? NO_MEMBERS;
+  const groupInfo = shownGroupRoles?.group ?? null;
   const handleChange = (event: SyntheticEvent, newValue: number) => {
     setValue(newValue);
   };
@@ -100,6 +117,13 @@ export const ManageMembers = ({
   const canManageMembers = Boolean(isAdmin || isOwner);
   const canReviewJoinRequests =
     reticulumSidebar && isPrivate && (isAdmin || isOwner);
+  const selectedGroupId = selectedGroup?.groupId;
+
+  // Opening the panel (or another group in it) reads the members again,
+  // rather than showing the last answer, which can be a minute old.
+  useEffect(() => {
+    if (open) void refreshGroupRoles?.(selectedGroupId);
+  }, [open, refreshGroupRoles, selectedGroupId]);
 
   const handleClose = () => {
     setOpen(false);
@@ -141,6 +165,9 @@ export const ManageMembers = ({
                 },
                 ...prev,
               ]);
+              executeEvent(GROUP_ROLES_CHANGED_EVENT, {
+                groupId: selectedGroup?.groupId,
+              });
               res(response);
               setInfoSnack({
                 type: 'success',
@@ -168,32 +195,6 @@ export const ManageMembers = ({
       setIsLoadingLeave(false);
     }
   };
-
-  const getMembers = async (groupId) => {
-    try {
-      const res = await getGroupMembers(groupId);
-      setMembersWithNames(res?.members || []);
-    } catch (error) {
-      console.log(error);
-    }
-  };
-
-  const getGroupInfo = async (groupId) => {
-    try {
-      const response = await fetch(`${getBaseApiReact()}/groups/${groupId}`);
-      const groupData = await response.json();
-      setGroupInfo(groupData);
-    } catch (error) {
-      console.log(error);
-    }
-  };
-
-  useEffect(() => {
-    if (selectedGroup?.groupId) {
-      getMembers(selectedGroup?.groupId);
-      getGroupInfo(selectedGroup?.groupId);
-    }
-  }, [selectedGroup?.groupId]);
 
   const openGroupJoinRequestFunc = () => {
     setValue(4);
