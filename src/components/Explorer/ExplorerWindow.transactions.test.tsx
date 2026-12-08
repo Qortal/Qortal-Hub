@@ -242,9 +242,42 @@ const coverage = (scope: HTMLElement) =>
     .map((node) => node.textContent)
     .join(' | ');
 
+/**
+ * Waits until the tab says, once, that it shows this many of its
+ * transactions. It reads the status lines only: a text query goes through
+ * every row at each try. A read and a hundred more rows can take more than a
+ * second on a busy machine.
+ */
+const waitForShown = (scope: HTMLElement, count: number) => {
+  const says = new RegExp(
+    `Its newest ${count.toLocaleString('en')} transactions\\.`,
+    'g'
+  );
+  return waitFor(
+    () => {
+      const lines = coverage(scope);
+      expect(lines.match(says) ?? [], lines).toHaveLength(1);
+    },
+    { timeout: 4_000 }
+  );
+};
+
 /** Retry, found by its words (a role query over a long list is slow). */
 const findRetry = async (scope: HTMLElement) =>
   (await within(scope).findByText(/^retry$/i)).closest('button') as HTMLElement;
+
+/**
+ * Refresh in the window's bar, by its label attribute. A label query looks
+ * for labels across the whole page for each element: seconds over a long
+ * list on a busy machine.
+ */
+const refreshButton = () => {
+  const buttons = [
+    ...dialog().querySelectorAll<HTMLElement>('button[aria-label="Refresh"]'),
+  ];
+  expect(buttons, 'the window has one Refresh button').toHaveLength(1);
+  return buttons[0];
+};
 
 /** An answer held back until it is let go. */
 function hold() {
@@ -458,7 +491,8 @@ describe('the Transactions tab', () => {
     expect(within(panel).getAllByRole('listitem')).toHaveLength(120);
   });
 
-  it('stops at 1,000 of a kind and says so', { timeout: 30_000 }, async () => {
+  // A thousand rows, a hundred at a time: as slow as the other 1,000 test.
+  it('stops at 1,000 of a kind and says so', { timeout: 60_000 }, async () => {
     routes.push(
       listOf(PUBLISHER, (offset) => ({
         body: range(offset + 1, 100).map((n) => payment(n)),
@@ -466,14 +500,10 @@ describe('the Transactions tab', () => {
     );
     await openPublisher();
     const panel = await openTransactionsTab();
-    await within(panel).findByText(/Its newest 100 transactions\./);
+    await waitForShown(panel, 100);
     for (let read = 2; read <= 10; read++) {
       fireEvent.click(showMore(panel));
-      await within(panel).findByText(
-        new RegExp(
-          `Its newest ${(read * 100).toLocaleString('en')} transactions\\.`
-        )
-      );
+      await waitForShown(panel, read * 100);
     }
     expect(
       within(panel).getByText(/reads up to 1,000 transactions of each kind/)
@@ -722,7 +752,7 @@ describe('the Transactions tab', () => {
     ).toBeInTheDocument();
     // Fewer than the most: the count as it is.
     waiting = 99;
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     expect(
       await within(panel).findByRole('region', {
         name: /waiting to be confirmed \(99\)/i,
@@ -805,7 +835,7 @@ describe('the Transactions tab', () => {
       await within(panel).findByText(/Its newest 200 transactions\./);
       // One transaction arrives, newer than all (number 0).
       newest = 1;
-      fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+      fireEvent.click(refreshButton());
       expect(
         await within(panel).findByText(/Its newest 201 transactions\./)
       ).toBeInTheDocument();
@@ -853,7 +883,7 @@ describe('Refresh and Show more of the Transactions tab', () => {
       node.newest = 1;
       const newestPage = hold();
       node.held.set(0, newestPage.until);
-      fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+      fireEvent.click(refreshButton());
       await waitFor(() => expect(listReads()).toHaveLength(2));
       fireEvent.click(showMore(panel));
       await waitFor(() => expect(listReads()).toHaveLength(3));
@@ -891,7 +921,7 @@ describe('Refresh and Show more of the Transactions tab', () => {
       const olderPage = hold();
       node.held.set(0, newestPage.until);
       node.held.set(100, olderPage.until);
-      fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+      fireEvent.click(refreshButton());
       await waitFor(() => expect(listReads()).toHaveLength(2));
       fireEvent.click(showMore(panel));
       await waitFor(() => expect(listReads()).toHaveLength(3));
@@ -935,7 +965,7 @@ describe('Refresh and Show more of the Transactions tab', () => {
 
       // Refresh while the node is busy, then Retry once it answers again.
       busy = true;
-      fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+      fireEvent.click(refreshButton());
       const retry = await findRetry(panel);
       // Meanwhile the rows read stay on screen, and it says what failed.
       expect(
@@ -953,7 +983,7 @@ describe('Refresh and Show more of the Transactions tab', () => {
       // Once more, with a transaction arriving meanwhile: Retry's newest page
       // goes on top of the 200, not in their place.
       busy = true;
-      fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+      fireEvent.click(refreshButton());
       const again = await findRetry(panel);
       busy = false;
       node.newest = 1;
@@ -975,23 +1005,16 @@ describe('Refresh and Show more of the Transactions tab', () => {
       routes.push(growingList(node));
       await openPublisher();
       const panel = await openTransactionsTab();
-      await within(panel).findByText(/Its newest 100 transactions\./);
+      await waitForShown(panel, 100);
       for (let read = 2; read <= 10; read++) {
         fireEvent.click(showMore(panel));
-        await within(panel).findByText(
-          new RegExp(
-            `Its newest ${(read * 100).toLocaleString('en')} transactions\\.`
-          )
-        );
+        await waitForShown(panel, read * 100);
       }
       expect(coverage(panel)).toMatch(/reads up to 1,000 transactions/);
 
       // One more transaction, and Refresh.
       node.newest = 1;
-      // (A label query over a thousand rows is slow: the button by its label.)
-      fireEvent.click(
-        dialog().querySelector('button[aria-label="Refresh"]') as HTMLElement
-      );
+      fireEvent.click(refreshButton());
       await waitFor(() => expect(listReads()).toHaveLength(11));
       // The new one on top (block 2,000,000) once Refresh's page is in.
       await waitFor(() =>
@@ -1127,7 +1150,7 @@ describe('Latest transactions on the Overview, after the tab', () => {
     });
     await within(latest).findByText(/no confirmed transactions/i);
     busy = true;
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     expect(
       await within(latest).findByText(/couldn't check for newer transactions/i)
     ).toBeInTheDocument();
@@ -1161,7 +1184,7 @@ describe('Latest transactions on the Overview, after the tab', () => {
       expect(within(latest).getAllByRole('listitem')).toHaveLength(5)
     );
     busy = true;
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     expect(
       await within(latest).findByText(/couldn't check for newer transactions/i)
     ).toBeInTheDocument();
@@ -1594,7 +1617,7 @@ describe('what each safeguard keeps', () => {
     await waitFor(() => expect(listReads()).toHaveLength(2));
     // Refresh while Show more reads: one new transaction on top.
     node.newest = 1;
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     await within(panel).findByText(/Its newest 101 transactions\./);
     await act(async () => {
       older.release();
@@ -1723,7 +1746,7 @@ describe('what each safeguard keeps', () => {
       await within(dialog()).findByText(/^waiting to be confirmed$/i)
     ).toBeInTheDocument();
     confirmed = true;
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     expect(await within(dialog()).findByText('1,999,999')).toBeInTheDocument();
   });
 
@@ -1749,7 +1772,7 @@ describe('what each safeguard keeps', () => {
     renderWindow();
     await lookUp(AT_ADDR);
     await rowButton(dialog(), /Sent a message to Second/);
-    fireEvent.click(within(dialog()).getByLabelText(/^refresh$/i));
+    fireEvent.click(refreshButton());
     await waitFor(() => expect(listReads(AT_ADDR)).toHaveLength(2));
   });
 

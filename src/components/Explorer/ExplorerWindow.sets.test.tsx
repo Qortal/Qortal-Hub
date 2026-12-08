@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  isInaccessible,
   render,
   screen,
   waitFor,
@@ -614,14 +615,20 @@ describe('whose first QORT payment came from an account', () => {
         /It made the first QORT payment to \d+ of them\./
       )
     );
+    // The button by its words: a role query works out the name of every
+    // account's button on the page, at each try of the wait. Like the role
+    // query, it makes sure the button isn't hidden from assistive technology.
+    const readLater = /^read later payments$/i;
     for (let page = 1; page < 10; page++) {
-      fireEvent.click(
-        await within(dialog()).findByRole(
-          'button',
-          { name: /^read later payments$/i },
-          T
-        )
-      );
+      const button = (
+        await within(dialog()).findByText(readLater, {}, T)
+      ).closest('button');
+      expect(button, 'Read later payments is a button').not.toBeNull();
+      expect(
+        isInaccessible(button as HTMLElement),
+        'Read later payments is hidden'
+      ).toBe(false);
+      fireEvent.click(button as HTMLElement);
     }
     await waitFor(
       () =>
@@ -630,9 +637,7 @@ describe('whose first QORT payment came from an account', () => {
         ),
       { timeout: 8000 }
     );
-    expect(
-      within(dialog()).queryByRole('button', { name: /^read later payments$/i })
-    ).toBeNull();
+    expect(within(dialog()).queryByText(readLater)).toBeNull();
   });
 });
 
