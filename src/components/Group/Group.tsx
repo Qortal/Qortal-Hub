@@ -948,7 +948,6 @@ export const Group = ({
   const [directs, setDirects] = useState([]);
   const [admins, setAdmins] = useState([]);
   const [adminsWithNames, setAdminsWithNames] = useState([]);
-  const [groupOwner, setGroupOwner] = useState(null);
   const [triedToFetchSecretKey, setTriedToFetchSecretKey] = useState(false);
   const [openAddGroup, setOpenAddGroup] = useState(false);
   const [openFindGroup, setOpenFindGroup] = useState(false);
@@ -2286,29 +2285,6 @@ export const Group = ({
     }
   }, [myAddress, getGroupAnnouncements, getTimestampEnterChat]);
 
-  const getGroupOwner = useCallback(async (groupId) => {
-    if (groupId == '0') return; // general group has id=0
-    try {
-      const url = `${getBaseApiReact()}/groups/${groupId}`;
-      const response = await fetch(url);
-      const data = await response.json();
-
-      const name = await getNameInfo(data?.owner);
-      if (
-        String(selectedGroupRef.current?.groupId || '') !==
-        String(groupId || '')
-      ) {
-        return;
-      }
-      if (name) {
-        data.name = name;
-      }
-      setGroupOwner(data);
-    } catch (error) {
-      console.log(error);
-    }
-  }, []);
-
   useEffect(() => {
     if (!reticulumChatEnabled) {
       reticulumDirectNameResolutionsRef.current.clear();
@@ -3423,11 +3399,20 @@ export const Group = ({
       desktopSideView !== 'directs' &&
       (reticulumChatEnabled || (!selectedDirect && !newChat))) ||
       (openManageMembers && !reticulumChatEnabled));
-  const { roles: openGroupRoles, refresh: refreshOpenGroupRoles } =
-    useOpenGroupRoles(selectedGroup?.groupId, {
-      onRead: applyOpenGroupAdmins,
-      shown: openGroupRolesShown,
-    });
+  const {
+    roles: openGroupRoles,
+    groupDetails: openGroupDetails,
+    refresh: refreshOpenGroupRoles,
+  } = useOpenGroupRoles(selectedGroup?.groupId, {
+    onRead: applyOpenGroupAdmins,
+    shown: openGroupRolesShown,
+  });
+  // Whether the account owns the open group, from Core's newest details of
+  // it, read with its members and roles: an owner change made elsewhere (a
+  // Q-App, another device) shows here too, without opening the group again.
+  // A member list that fails doesn't change it. Each time the group opens,
+  // until Core answers for it, the account isn't its owner.
+  const isOpenGroupOwner = !!myAddress && openGroupDetails?.owner === myAddress;
 
   // A read started before the call is not taken: a change Hub has just
   // learned of (the account's admin groups) is never undone by it.
@@ -3450,8 +3435,6 @@ export const Group = ({
           getAdminsForGroup(selectedGroup);
         }
       }
-
-      getGroupOwner(selectedGroup?.groupId);
     }
     if (isPrivate === false) {
       setTriedToFetchSecretKey(true);
@@ -3464,7 +3447,6 @@ export const Group = ({
     isPrivate,
     reticulumChatEnabled,
     getSecretKey,
-    getGroupOwner,
     getAdminsForGroup,
   ]);
 
@@ -4186,7 +4168,6 @@ export const Group = ({
     setDirects([]);
     setAdmins([]);
     setAdminsWithNames([]);
-    setGroupOwner(null);
     setTriedToFetchSecretKey(false);
     setOpenAddGroup(false);
     setOpenManageMembers(false);
@@ -4445,7 +4426,6 @@ export const Group = ({
         setNewChat(false);
         setSecretKey(null);
         secretKeyRef.current = null;
-        setGroupOwner(null);
         lastFetchedSecretKey.current = null;
         setSecretKeyPublishDate(null);
         setAdmins([]);
@@ -4532,7 +4512,6 @@ export const Group = ({
         setSelectedGroup(null);
         setSecretKey(null);
         secretKeyRef.current = null;
-        setGroupOwner(null);
         lastFetchedSecretKey.current = null;
         setSecretKeyPublishDate(null);
         setAdmins([]);
@@ -4597,7 +4576,6 @@ export const Group = ({
         setSelectedGroup(null);
         setSecretKey(null);
         secretKeyRef.current = null;
-        setGroupOwner(null);
         lastFetchedSecretKey.current = null;
         setSecretKeyPublishDate(null);
         setAdmins([]);
@@ -4944,7 +4922,6 @@ export const Group = ({
       setSecretKeyPublishDate(null);
       setAdmins([]);
       setAdminsWithNames([]);
-      setGroupOwner(null);
       setFirstSecretKeyInCreation(false);
       setGroupSection('chat');
       bumpReticulumReadEntryToken();
@@ -5001,7 +4978,7 @@ export const Group = ({
   const canManageReticulumGroup = Boolean(
     reticulumAdminGroupIds.has(Number(selectedGroup?.groupId)) ||
     admins.includes(myAddress) ||
-    groupOwner?.owner === myAddress
+    isOpenGroupOwner
   );
   useEffect(() => {
     if (
@@ -5432,7 +5409,7 @@ export const Group = ({
                     reticulumCalendarOpenRequest={reticulumCalendarOpenRequest}
                     reticulumCalendarTarget={reticulumCalendarTarget}
                     onReticulumCalendarOpenChange={setReticulumCalendarOpen}
-                    isGroupOwner={groupOwner?.owner === myAddress}
+                    isGroupOwner={isOpenGroupOwner}
                   />
                 </PersistentSectionLayer>
               )}
@@ -5699,7 +5676,7 @@ export const Group = ({
                       adminsWithNames={adminsWithNames}
                       hide={groupSection !== 'adminSpace'}
                       isAdmin={admins.includes(myAddress)}
-                      isOwner={groupOwner?.owner === myAddress}
+                      isOwner={isOpenGroupOwner}
                       selectedGroup={selectedGroup?.groupId}
                     />
                   )}
@@ -5714,7 +5691,7 @@ export const Group = ({
                         open
                         setOpen={setOpenManageMembers}
                         isAdmin={admins.includes(myAddress)}
-                        isOwner={groupOwner?.owner === myAddress}
+                        isOwner={isOpenGroupOwner}
                       />
                     </Suspense>
                   )}
@@ -5809,7 +5786,7 @@ export const Group = ({
                       open
                       setOpen={setOpenManageMembers}
                       isAdmin={admins.includes(myAddress)}
-                      isOwner={groupOwner?.owner === myAddress}
+                      isOwner={isOpenGroupOwner}
                       isPrivate={isPrivate === true}
                       joinRequestCount={reticulumJoinRequestCount}
                       onJoinRequestCountChange={
@@ -5830,7 +5807,7 @@ export const Group = ({
                   open={openManageMembers}
                   setOpen={setOpenManageMembers}
                   isAdmin={admins.includes(myAddress)}
-                  isOwner={groupOwner?.owner === myAddress}
+                  isOwner={isOpenGroupOwner}
                 />
               </Suspense>
             )}
