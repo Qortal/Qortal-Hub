@@ -307,6 +307,84 @@ describe('what the apps bar shows', () => {
     expect(labels(items)).toEqual([PRIVATE_LABEL]);
   });
 
+  it('shows a private app in the folder it was put in, as the pinned app it opens', () => {
+    const helper: PinnedApp = {
+      isPrivate: true,
+      privateAppProperties: {
+        name: 'Publisher',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        groupId: 5,
+        appName: 'Team notes',
+        logo: 'data:image/png;base64,bG9nbw==',
+      },
+    };
+    const helperBookmark: AppBookmark = {
+      ...bookmark('p1', 'Old name', {
+        appName: 'Publisher',
+        folderId: 'f1',
+        identifier: 'helper',
+        service: 'DOCUMENT',
+      }),
+      privateApp: { groupId: 5 },
+    };
+
+    const items = build(
+      [{ service: 'APP', name: 'Q-Tube' }, helper],
+      store([folder('f1', 'Tools')], [helperBookmark])
+    );
+
+    expect(labels(items)).toEqual(['Q-Tube', 'Tools']);
+    const inside = folderOf(items, 'Tools').items;
+    // Named as the pinned app is, which opens it with its logo.
+    expect(inside.map((item) => item.label)).toEqual(['Team notes']);
+    expect(inside[0].privateApp).toBe(helper);
+    expect(inside[0].bookmark).toBe(helperBookmark);
+  });
+
+  it('opens a private app that isn’t pinned from what its bookmark keeps', () => {
+    const items = build(
+      [],
+      store(
+        [folder('f1', 'Tools')],
+        [
+          {
+            ...bookmark('p1', 'Team notes', {
+              appName: 'Publisher',
+              folderId: 'f1',
+              identifier: 'helper',
+              service: 'DOCUMENT',
+            }),
+            privateApp: { groupId: 5 },
+          },
+        ]
+      )
+    );
+
+    expect(folderOf(items, 'Tools').items[0].privateApp).toEqual({
+      isPrivate: true,
+      privateAppProperties: {
+        name: 'Publisher',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        groupId: 5,
+        appName: 'Team notes',
+      },
+    });
+  });
+
+  it('opens a bookmarked page as a page', () => {
+    const items = build(
+      [],
+      store(
+        [folder('f1', 'Media')],
+        [bookmark('b1', 'Q-Tube', { folderId: 'f1' })]
+      )
+    );
+
+    expect(folderOf(items, 'Media').items[0].privateApp).toBe(null);
+  });
+
   it('shows the same app pinned twice only once', () => {
     const items = build(
       [

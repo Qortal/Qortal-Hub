@@ -120,6 +120,7 @@ import {
   payAppFeeAfterPublish,
   publishMultipleQDNResources,
   publishQDNResource,
+  sendChatMessage,
   sendCoin,
   transferAssetRequest,
 } from '../get';
@@ -132,11 +133,13 @@ import {
   getBalanceInfo,
   getFee,
   getKeyPair,
+  getNameOwner,
   getPublicKey,
   getSaveWallet,
   resolveRecipient,
   sendCoin as sendCoinFunc,
   sendQortFee,
+  signChatFunc,
   transferAsset,
 } from '../../background/background';
 import { getAllUserNames, getNameInfo } from '../../encryption/encryption';
@@ -147,11 +150,13 @@ import {
 import { publishData } from '../../qdn/publish/publish';
 import { isValidBase64WithDecode } from '../../utils/decode';
 import { executeEvent } from '../../utils/events';
+import { chooseName, resetChosenNameMemory } from '../../utils/chosenName';
 import {
   checkValueTransferFee,
   parseDecimalAmount,
 } from '../../transactions/paymentSafety';
 import { serializeQortalRequestError } from '../qortal-request-errors';
+import { createTransaction } from '../../transactions/transactions';
 
 const Base58 = Base58Untyped as any;
 const publicKeyToAddress = publicKeyToAddressUntyped as any;
@@ -829,7 +834,7 @@ describe('TRANSFER_ASSET', () => {
   );
 
   it.each(unreadableQortBalances)(
-    'is refused when the QORT balance cannot be read, before asking: %s',
+    'says the QORT balance could not be read, before asking: %s',
     async (_label, body) => {
       const payloads = answerPrompts({ accepted: true });
       stubNodeBalances(body);
@@ -840,7 +845,7 @@ describe('TRANSFER_ASSET', () => {
           false,
           OPENED_APP
         )
-      ).rejects.toThrow(/^question:message\.error\.insufficient_balance_qort$/);
+      ).rejects.toThrow(/^question:message\.error\.fetch_balance$/);
 
       expect(payloads).toHaveLength(0);
       expect(transferAsset).not.toHaveBeenCalled();
@@ -1028,6 +1033,28 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
     expect(payloads[0].confirmCheckbox).toBe(true);
     expect(transferAsset).not.toHaveBeenCalled();
     expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it('publishes the private data under the name chosen in the account panel', async () => {
+    localStorage.clear();
+    resetChosenNameMemory();
+    chooseName(ACCOUNT_S, 'Second', 'Publisher');
+    vi.mocked(getNameOwner).mockResolvedValue(ACCOUNT_S);
+    const payloads = answerPrompts({ accepted: false });
+    try {
+      await expect(
+        multiPaymentWithPrivateData(request, false, OPENED_APP)
+      ).rejects.toThrow('question:message.generic.user_declined_request');
+      expect(
+        payloads[0].details.resources.map(
+          (resource: { name: string }) => resource.name
+        )
+      ).toEqual(['Second', 'Second']);
+    } finally {
+      vi.mocked(getNameOwner).mockReset();
+      localStorage.clear();
+      resetChosenNameMemory();
+    }
   });
 
   it('sends a transfer of a large amount it showed, as background transferAsset reads it', async () => {
@@ -1313,7 +1340,7 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
   });
 
   it.each(unreadableQortBalances)(
-    'refuses a multi-payment when the QORT balance cannot be read, before asking: %s',
+    'refuses a multi-payment, saying the QORT balance could not be read, before asking: %s',
     async (_label, body) => {
       const payloads = answerPrompts({ accepted: true });
       stubNodeBalances(body);
@@ -1324,7 +1351,7 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
           false,
           OPENED_APP
         )
-      ).rejects.toThrow(/^question:message\.error\.insufficient_balance_qort$/);
+      ).rejects.toThrow(/^question:message\.error\.fetch_balance$/);
 
       expect(payloads).toHaveLength(0);
       expect(transferAsset).not.toHaveBeenCalled();
@@ -1995,6 +2022,150 @@ describe('a recipient name with invisible characters', () => {
       expect(nameLookups(fetchMock)).toEqual([]);
       expect(publishData).not.toHaveBeenCalled();
       expect(sendCoinFunc).not.toHaveBeenCalled();
+    }
+  );
+});
+
+// ── A QORT balance the node can't give ───────────────────────────────────────
+
+describe('a QORT balance the node cannot give', () => {
+  /** An answer of /addresses/balance: its HTTP status and body, or none. */
+  type BalanceAnswer = { status: number; body: string } | Error;
+
+  // What a node or the public gateway answers when it can't give the balance.
+  const failedReads: [string, BalanceAnswer][] = [
+    [
+      'a 503 page from the gateway',
+      { status: 503, body: '<html><body>Service Unavailable</body></html>' },
+    ],
+    [
+      "Core's repository error",
+      { status: 500, body: '{"error":5,"message":"repository error"}' },
+    ],
+    ['no answer at all', new TypeError('Failed to fetch')],
+    [
+      'a page that is not JSON',
+      { status: 200, body: '<html><body>Welcome</body></html>' },
+    ],
+    ['text that is not a number', { status: 200, body: '"abc"' }],
+  ];
+
+  /**
+   * A node that answers the signed-in account's QORT balance with `answer`,
+   * read by the real getBalanceInfo.
+   */
+  function stubBalanceAnswer(answer: BalanceAnswer) {
+    vi.mocked(getBalanceInfo).mockImplementation(realGetBalanceInfo);
+    storeWallet();
+    const fetchMock = vi.fn(async (_url: string) => {
+      if (answer instanceof Error) throw answer;
+      const json = async () => JSON.parse(answer.body);
+      const ok = answer.status >= 200 && answer.status < 300;
+      return { ok, status: answer.status, json };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  // Every request that compares the QORT balance, as a Q-App sends it, and
+  // the windows it shows before it reads the balance: SEND_CHAT_MESSAGE asks
+  // first and reads the balance as it sends.
+  const requests: [string, () => Promise<unknown>, number][] = [
+    [
+      'TRANSFER_ASSET',
+      () =>
+        transferAssetRequest(
+          { amount: '2.5', assetId: 0, recipient: 'Recipient B' },
+          false,
+          OPENED_APP
+        ),
+      0,
+    ],
+    [
+      'MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA',
+      () =>
+        multiPaymentWithPrivateData(
+          {
+            assetId: 0,
+            payments: [
+              {
+                recipient: 'Recipient B',
+                amount: 1,
+                arbitraryTxs: [
+                  {
+                    service: 'DOCUMENT_PRIVATE',
+                    identifier: 'b',
+                    base64: 'QQ==',
+                  },
+                ],
+              },
+            ],
+          },
+          false,
+          OPENED_APP
+        ),
+      0,
+    ],
+    [
+      'PUBLISH_MULTIPLE_QDN_RESOURCES with an app fee',
+      () =>
+        publishMultipleQDNResources(
+          {
+            resources: [
+              { service: 'DOCUMENT', identifier: 'notes', data64: 'QQ==' },
+            ],
+            appFee: '1.5',
+            appFeeRecipient: 'Recipient B',
+          },
+          null,
+          false,
+          OPENED_APP
+        ),
+      0,
+    ],
+    [
+      'SEND_CHAT_MESSAGE',
+      () => sendChatMessage({ groupId: 7, message: 'hi' }, false, OPENED_APP),
+      1,
+    ],
+  ];
+  type Case = [string, string, () => Promise<unknown>, number, BalanceAnswer];
+  const cases = requests.flatMap(([kind, send, windows]) =>
+    failedReads.map(
+      ([label, answer]): Case => [kind, label, send, windows, answer]
+    )
+  );
+
+  beforeEach(() => {
+    vi.mocked(getNameInfo).mockResolvedValue('Publisher');
+    vi.mocked(getAllUserNames).mockResolvedValue(['Publisher']);
+    vi.mocked(isValidBase64WithDecode).mockReturnValue(true);
+  });
+
+  it.each(cases)(
+    '%s says the balance could not be read when the node gives %s, and sends nothing',
+    async (_kind, _label, send, windows, answer) => {
+      const payloads = answerPrompts({ accepted: true, checkbox1: true });
+      const fetchMock = stubBalanceAnswer(answer);
+
+      const outcome = await withFakeTimers(send);
+
+      // What the Q-App gets back (qortal-requests.ts serializes it).
+      expect(serializeQortalRequestError(outcome)).toEqual({
+        error: 'question:message.error.fetch_balance',
+        message: 'question:message.error.fetch_balance',
+      });
+      expect(payloads).toHaveLength(windows);
+      expect(
+        fetchMock.mock.calls.map(
+          ([url]) => new URL(String(url), 'http://node').pathname
+        )
+      ).toEqual([`/addresses/balance/${ACCOUNT_S}`]);
+      expect(transferAsset).not.toHaveBeenCalled();
+      expect(publishData).not.toHaveBeenCalled();
+      expect(sendCoinFunc).not.toHaveBeenCalled();
+      expect(createTransaction).not.toHaveBeenCalled();
+      expect(signChatFunc).not.toHaveBeenCalled();
     }
   );
 });

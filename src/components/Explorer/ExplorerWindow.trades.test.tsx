@@ -1085,6 +1085,13 @@ describe('the Trades tab', () => {
       wantAssetName: 'LTQ',
     };
     const SELF = order(4, 28, 0, '2.00000000');
+    // Its own waiting buy order, which SELF came in against. Core lists it
+    // among its orders too, and the same trade under it.
+    const SELF_MATCH = {
+      ...order(4, 0, 28, '2.00000000'),
+      orderId: OTHER_ORDER(4),
+      timestamp: when(5, 1),
+    };
     routes.push((path) => {
       if (path.startsWith(`/assets/orders/${PUBLISHER}?`)) {
         const query = params(path);
@@ -1093,7 +1100,7 @@ describe('the Trades tab', () => {
           query.get('includeFulfilled') === 'true' &&
           query.get('limit') !== '1'
         )
-          return { body: [BUY_ORDER, SELL_ORDER, SWAP, SELF] };
+          return { body: [BUY_ORDER, SELL_ORDER, SWAP, SELF, SELF_MATCH] };
         return { body: [] };
       }
       if (path.startsWith(`/assets/order/${SWAP.orderId}/trades?`))
@@ -1112,12 +1119,15 @@ describe('the Trades tab', () => {
             },
           ],
         };
-      if (path.startsWith(`/assets/order/${SELF.orderId}/trades?`))
+      if (
+        path.startsWith(`/assets/order/${SELF.orderId}/trades?`) ||
+        path.startsWith(`/assets/order/${SELF_MATCH.orderId}/trades?`)
+      )
         return {
           body: [
             {
               initiatingOrderId: SELF.orderId,
-              targetOrderId: OTHER_ORDER(4),
+              targetOrderId: SELF_MATCH.orderId,
               initiatorAmount: '2.00000000',
               initiatorAmountAssetId: 0,
               initiatorAmountAssetName: 'QORT',
@@ -1130,9 +1140,10 @@ describe('the Trades tab', () => {
         };
       if (path === `/assets/order/${OTHER_ORDER(3)}`)
         return { body: { creator: SECOND } };
-      // Its own other order: a trade with itself.
-      if (path === `/assets/order/${OTHER_ORDER(4)}`)
-        return { body: { creator: PUBLISHER } };
+      // Both of the trade's orders are its own: a trade with itself.
+      if (path === `/assets/order/${SELF.orderId}`) return { body: SELF };
+      if (path === `/assets/order/${SELF_MATCH.orderId}`)
+        return { body: SELF_MATCH };
       return undefined;
     });
     await openAccount(5);
@@ -1248,6 +1259,68 @@ describe('the Trades tab', () => {
           params(path).get('txType') === 'AT'
       )
     ).toBe(false);
+  });
+
+  it('never “No trades yet” when its only Q-Asset trade was between two of its own orders: a line says so', async () => {
+    // Second made no Trade Portal trade or offer. Its sell order came in
+    // against its own waiting buy order. Core lists both orders (by
+    // creator) and the one trade under each of them.
+    const OWN = { ...order(5, 28, 0, '2.00000000'), creator: SECOND };
+    const OWN_MATCH = {
+      ...order(5, 0, 28, '2.00000000'),
+      orderId: OTHER_ORDER(5),
+      creator: SECOND,
+      timestamp: when(6, 1),
+    };
+    routes.push((path) => {
+      if (path.startsWith(`/assets/orders/${SECOND}?`)) {
+        const query = params(path);
+        if (
+          query.get('includeClosed') === 'true' &&
+          query.get('includeFulfilled') === 'true' &&
+          query.get('limit') !== '1'
+        )
+          return { body: [OWN, OWN_MATCH] };
+        return { body: [] };
+      }
+      if (
+        path.startsWith(`/assets/order/${OWN.orderId}/trades?`) ||
+        path.startsWith(`/assets/order/${OWN_MATCH.orderId}/trades?`)
+      )
+        return {
+          body: [
+            {
+              initiatingOrderId: OWN.orderId,
+              targetOrderId: OWN_MATCH.orderId,
+              initiatorAmount: '2.00000000',
+              initiatorAmountAssetId: 0,
+              initiatorAmountAssetName: 'QORT',
+              targetAmount: '40.00000000',
+              targetAmountAssetId: 28,
+              targetAmountAssetName: 'GBQ',
+              timestamp: when(9, 9),
+            },
+          ],
+        };
+      if (path === `/assets/order/${OWN.orderId}`) return { body: OWN };
+      if (path === `/assets/order/${OWN_MATCH.orderId}`)
+        return { body: OWN_MATCH };
+      return undefined;
+    });
+    await openAccount(5, SECOND);
+    const panel = await openTradesTab();
+    // Both orders read, the one trade counted once.
+    await waitFor(
+      () =>
+        expect(panel).toHaveTextContent(
+          "Read: all 2 of its filled Q-Asset orders. 1 trade between two of its own orders isn't counted."
+        ),
+      T
+    );
+    expect(panel).not.toHaveTextContent(/no trades yet/i);
+    expect(stat(panel, /^q-asset trades$/i)).toHaveTextContent(
+      /^q-asset trades0$/i
+    );
   });
 
   it('an account that never made a transaction of its own, and no contract paid: “No trades yet”, and why', async () => {

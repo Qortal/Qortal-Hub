@@ -17,7 +17,11 @@ import { useTranslation } from 'react-i18next';
 import type { AppBookmarkFolder } from '../AppBookmarks/bookmarkTypes';
 import { libraryMenuPaperSx } from '../AppsLibrary/libraryStyles';
 import { useLauncherTabDialog } from '../launcherTabs';
-import type { LauncherAppItem, LauncherBookmarkItem } from './launcherItems';
+import {
+  canBeInFolder as pinCanBeInFolder,
+  type LauncherAppItem,
+  type LauncherBookmarkItem,
+} from './launcherItems';
 
 /** A tile that is not a folder: a pinned app or a bookmark. */
 export type LauncherLeafItem = LauncherAppItem | LauncherBookmarkItem;
@@ -74,8 +78,8 @@ export const LauncherTileMenu = ({
     if (target?.kind !== 'tile') return [];
     const { item, folderId } = target;
     const pin = item.pin;
-    // A private app has no bookmark, so no folder takes it.
-    const canBeInFolder = !pin?.app.isPrivate;
+    // A private app goes in as its bookmark, which needs its group.
+    const canBeInFolder = !pin || pinCanBeInFolder(pin);
     // The account's own app and website are always shown.
     const canBeRemoved = !pin?.isMine;
 

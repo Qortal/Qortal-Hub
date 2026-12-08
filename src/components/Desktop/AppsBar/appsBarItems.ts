@@ -9,11 +9,16 @@ import type {
   AppBookmarksForAddress,
 } from '../../Apps/AppBookmarks/bookmarkTypes';
 import {
+  isPrivateAppBookmark,
+  privateAppOfBookmark,
+} from '../../Apps/AppBookmarks/privateAppBookmarks';
+import {
   buildLauncherItems,
   type LauncherView,
 } from '../../Apps/AppsLauncher/launcherItems';
 import {
   buildLauncherPins,
+  type LauncherPin,
   launcherPinLabel,
 } from '../../Apps/AppsLauncher/launcherPins';
 
@@ -48,6 +53,11 @@ export type AppsBarBookmarkItem = {
   bookmark: AppBookmark;
   /** The folder it is in, for the tooltip. */
   folderName: string | null;
+  /**
+   * For a private app's bookmark, the app it opens, decrypted: the pinned
+   * app, with its logo, or one made from the bookmark. Null for a page.
+   */
+  privateApp: PinnedApp | null;
 };
 
 export type AppsBarFolderItem = {
@@ -76,6 +86,7 @@ export const bookmarkItemId = (bookmark: {
   appName?: string;
   identifier?: string;
   path?: string;
+  privateApp?: unknown;
 }) => `bookmark:${getBookmarkKey(bookmark)}`;
 
 /** The name shown, and whether it was given: an empty given name shows none. */
@@ -108,15 +119,26 @@ export function buildAppsBarItems(
   /** One bookmark of the bar, in the row or inside a folder. */
   const bookmarkItem = (
     bookmark: AppBookmark,
-    folderName: string | null
+    folderName: string | null,
+    pin: LauncherPin | null
   ): AppsBarBookmarkItem => {
     const id = bookmarkItemId(bookmark);
+    const privateApp = isPrivateAppBookmark(bookmark)
+      ? (pin?.app ?? privateAppOfBookmark(bookmark))
+      : null;
     return {
       type: 'bookmark',
       id,
-      ...nameOf(names, id, bookmark.name || bookmark.appName || ''),
+      ...nameOf(
+        names,
+        id,
+        privateApp
+          ? launcherPinLabel(privateApp, privateAppLabel)
+          : bookmark.name || bookmark.appName || ''
+      ),
       bookmark,
       folderName,
+      privateApp,
     };
   };
 
@@ -138,7 +160,7 @@ export function buildAppsBarItems(
     view
   )) {
     if (tile.type === 'bookmark') {
-      const item = bookmarkItem(tile.bookmark, null);
+      const item = bookmarkItem(tile.bookmark, null, tile.pin);
       if (isNew(item.id)) items.push(item);
       continue;
     }
@@ -148,7 +170,7 @@ export function buildAppsBarItems(
       if (!isNew(id)) continue;
       const inside: AppsBarBookmarkItem[] = [];
       for (const child of tile.children) {
-        const item = bookmarkItem(child.bookmark, tile.folder.name);
+        const item = bookmarkItem(child.bookmark, tile.folder.name, child.pin);
         if (isNew(item.id)) inside.push(item);
       }
       items.push({
@@ -174,7 +196,7 @@ export function buildAppsBarItems(
   return items;
 }
 
-/** What opens a bookmark in a tab. */
+/** What opens a bookmark of a page in a tab. */
 export const bookmarkTabData = (bookmark: AppBookmark) => ({
   service: bookmark.service,
   name: bookmark.appName,

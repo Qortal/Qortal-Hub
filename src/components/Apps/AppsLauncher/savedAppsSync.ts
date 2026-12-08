@@ -62,7 +62,9 @@ import {
   type SavedAppsField,
   stableJson,
   toSavedAppsField,
+  withPrivateBookmarksKept,
   withPrivatePinsKept,
+  withUnpinnedPrivateBookmarksRemoved,
 } from './savedApps';
 import { pinKeyOf } from './savedAppsKeys';
 import { useLauncherView, useSetLauncherViewOf } from './useLauncherView';
@@ -311,6 +313,7 @@ const storedBookmarks = (data: {
       bookmark.identifier || '',
       bookmark.path,
       bookmark.folderId ?? null,
+      bookmark.privateApp?.groupId ?? null,
     ]),
   ]);
 
@@ -622,11 +625,19 @@ export async function startSavedApps(
         carried: nothingCarried(),
         placeholders: [] as string[],
       };
+  // #374's rules fill the bookmarks from `appBookmarks`, which never holds
+  // private apps' bookmarks: those QDN's copy has stay as it has them.
+  const known = data
+    ? {
+        ...data,
+        ...withPrivateBookmarksKept(data, copy.apps, pins.pins),
+      }
+    : data;
   const ownPinsTime = pinsTime > 0 ? pinsTime : 1;
-  const storeTime = data && data.updatedAt > 0 ? data.updatedAt : 1;
+  const storeTime = known && known.updatedAt > 0 ? known.updatedAt : 1;
   let apps = recordStores(
     copy.apps,
-    { pins: pins.pins, data, order: orderWith(address, data, stores) },
+    { pins: pins.pins, data: known, order: orderWith(address, known, stores) },
     ({ kind, removed, itemTime }) =>
       kind === 'pin'
         ? ownPinsTime
@@ -688,6 +699,9 @@ export async function takeInSavedApps(
 
   const copy = copyFrom(found, base);
   let apps = mergeSavedApps(replica.apps, copy.changes);
+  if (copy.incoming) {
+    apps = withUnpinnedPrivateBookmarksRemoved(apps, copy.apps, listedIn(base));
+  }
   // An item gone from a newer copy with no record left: its removal can only
   // have expired if the copy this device last took in or saved listed it
   // longer ago than removals are kept. Otherwise whoever saved didn't know it.
