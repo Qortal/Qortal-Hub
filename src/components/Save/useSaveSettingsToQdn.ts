@@ -15,6 +15,7 @@ import {
 } from '../../hooks/useQortalGetSaveSettings';
 import { objectToBase64 } from '../../qdn/encryption/group-encryption';
 import { serializePinnedAppsForQdn } from '../../utils/pinnedAppsSettings';
+import { savedLogosField } from '../Apps/AppsLauncher/privateAppLogos';
 import {
   loadSavedAppsBase,
   useSavedAppsSync,
@@ -65,8 +66,8 @@ const errorOf = (reason: unknown, fallback: string) => {
 
 /**
  * Saves the account's settings to QDN: the pinned apps, folders and bookmarks
- * (saved apps, with the fields older Hubs and GO read), Home's layout and the
- * side panel.
+ * (saved apps, with the fields older Hubs and GO read), the private apps'
+ * logos, Home's layout and the side panel.
  *
  * - Settings saved on another device since they were read here are taken
  *   in first, item by item, so a save never undoes what another device did:
@@ -140,7 +141,7 @@ export const useSaveSettingsToQdn = (
       if (address && !prepared) throw new Error(failure);
       const data64 = await objectToBase64({
         ...(prepared
-          ? prepared.fields
+          ? { ...prepared.fields, ...savedLogosField(prepared.logos) }
           : { sortablePinnedApps: serializePinnedAppsForQdn(pinnedApps) }),
         ...(localLayouts
           ? toSavedLayoutSettings(localLayouts, layoutsSaved)
@@ -194,7 +195,7 @@ export const useSaveSettingsToQdn = (
       }
       // What was published is what QDN holds now.
       if (address && prepared) {
-        await savedApps.markPublished(address, prepared.apps);
+        await savedApps.markPublished(address, prepared.apps, prepared.logos);
       } else {
         setOldPinnedApps(pinnedApps);
       }

@@ -12,6 +12,20 @@
     "tooltip_block_self": "Et voi estää itseäsi.",
     "tooltip_send_disabled": "Tämä on oma profiilisi."
   },
+  "account_names": {
+    "apps_note": "Q-Appit, jotka kysyvät nimeäsi Hubilta, saavat tässä valitun nimen. Kuka tahansa näkee, että nämä nimet kuuluvat samaan tiliin.",
+    "apps_use_other_name": "Jotkin avoimet Q-Appit eivät vielä käytä nykyistä nimeäsi.",
+    "list": "nimesi",
+    "load_failed": "Nimiäsi ei voitu ladata.",
+    "no_match": "Yksikään nimi ei vastaa hakuasi.",
+    "primary": "ensisijainen",
+    "primary_name_is": "Ensisijainen nimi: {{name}}",
+    "reload_apps": "lataa ne uudelleen",
+    "search": "hae nimistäsi",
+    "switch": "vaihda",
+    "switch_name": "vaihda nimeä",
+    "title": "Nimi"
+  },
   "action": {
     "accept": "hyväksy",
     "access": "pääsy",
@@ -527,6 +541,7 @@
   "app_private": "yksityinen",
   "app_service_type": "sovelluksen palvelutyyppi",
   "app_tab": {
+    "asleep": "lepotilassa muistin säästämiseksi. Valitse se, niin se latautuu uudelleen.",
     "close": "sulje välilehti",
     "close_all": "sulje kaikki välilehdet",
     "close_others": "sulje muut välilehdet",
@@ -718,6 +733,10 @@
   "close_quit_completely": "Lopeta täysin",
   "close_window_behavior": "Kun ikkuna suljetaan",
   "comment_other": "kommentit",
+  "composer": {
+    "draft": "luonnos",
+    "draft_unsent": "lähettämätön luonnos"
+  },
   "contact_other": "yhteystiedot",
   "core": {
     "block_height": "lohkon korkeus",
@@ -909,6 +928,7 @@
       "decrypt_app": "sovelluksen salauksen purku epäonnistui",
       "download_image": "kuvan lataaminen epäonnistui. Yritä myöhemmin uudelleen Päivitä-painikkeella",
       "download_private_app": "yksityisen sovelluksen lataaminen epäonnistui",
+      "edit_message_too_long": "Muokattuja viestejä ei voi jakaa. Tämä on {{size}} tavua, enintään {{maximum}}.",
       "encrypt_app": "sovelluksen salaaminen epäonnistui",
       "fetch_app": "sovelluksen hakeminen epäonnistui",
       "fetch_publish": "julkaisun hakeminen epäonnistui",
@@ -923,6 +943,8 @@
       "invalid_signature": "virheellinen allekirjoitus",
       "invalid_theme_format": "virheellinen teeman muoto",
       "invalid_zip": "virheellinen zip-tiedosto",
+      "long_message_too_many_parts": "Tämä viesti on liian pitkä lähetettäväksi, vaikka se jaettaisiin {{maximum}} viestiin.",
+      "long_message_unsplittable": "Osaa tästä viestistä ei voi jakaa tarpeeksi pieneksi lähetettäväksi.",
       "message_loading": "viestin latausvirhe",
       "message_size": "viestisi koko on {{ size }} tavua (maksimi {{ maximum }})",
       "minting_account_add": "minttaustilin lisääminen epäonnistui",
@@ -979,6 +1001,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "linkki kopioitu leikepöydälle.",
       "loading": "Ladataan...",
+      "long_message_split": "Pitkä viesti: se lähetetään {{count}} viestinä.",
       "mentioned": "mainittu",
       "message_with_image": "tässä viestissä on jo kuva",
       "minimal_qort_balance": "Vähintään {{ quantity }} QORTin saldo mahdollistaa chat-viestien lähettämisen lähes välittömästi.",
@@ -2022,6 +2045,104 @@
   "total_in_orders": "Yhteensä tilauksissa",
   "trades_count": "Kaupat ({{count}})",
   "tutorial": "opas",
+  "tx_window": {
+    "bar": {
+      "confirmed": "käynnissä olevat tapahtumat: kaikki vahvistettu",
+      "pending": "käynnissä olevat tapahtumat: matkalla",
+      "pending_due": "käynnissä olevat tapahtumat: matkalla, lohkossa minä hetkenä hyvänsä",
+      "pending_time_left": "käynnissä olevat tapahtumat: matkalla, lohkossa noin {{time}} kuluttua"
+    },
+    "copy_failed": "kopiointi epäonnistui",
+    "copy_signature": "kopioi allekirjoitus",
+    "detail": {
+      "amount": "summa",
+      "block": "lohko",
+      "confirmations": "vahvistukset",
+      "fee": "maksu",
+      "group": "ryhmä",
+      "group_id": "ryhmän tunnus",
+      "identifier": "tunniste",
+      "member": "jäsen",
+      "name": "nimi",
+      "poll": "kysely",
+      "recipient": "vastaanottaja",
+      "sent": "lähetetty",
+      "service": "palvelu",
+      "share": "osuus",
+      "signature": "allekirjoitus",
+      "status": "tila",
+      "type": "tyyppi"
+    },
+    "empty": "ei vielä tapahtumia",
+    "pending_count_one": "{{count}} matkalla",
+    "pending_count_other": "{{count}} matkalla",
+    "retry": "yritä uudelleen",
+    "section": {
+      "done": "valmiit",
+      "dropped": "hylätyt",
+      "pending": "matkalla"
+    },
+    "see_in_explorer": "näytä lohkoketjuselaimessa",
+    "sent": {
+      "payment": "{{amount}} QORT:n maksu vastaanottajalle {{recipient}}",
+      "poll": "uusi kysely {{poll}}",
+      "qdn_publish": "QDN-julkaisu: {{service}}, julkaisija {{name}}",
+      "qdn_publish_service": "QDN-julkaisu: {{service}}",
+      "transfer_asset": "{{amount}} omaisuuserää {{asset}} vastaanottajalle {{recipient}}",
+      "vote": "ääni kyselyssä {{poll}}",
+      "with_subject": "{{type}}: {{subject}}"
+    },
+    "signature_copied": "allekirjoitus kopioitu",
+    "status": {
+      "checking": "tarkistetaan solmulta…",
+      "dropped": "solmu hylkäsi sen: se ei koskaan päätynyt lohkoon",
+      "failed": "solmulta ei saatu luettua",
+      "in_block": "lohkossa {{height}}",
+      "in_block_confirmations_one": "lohkossa {{height}} · {{count}} vahvistus",
+      "in_block_confirmations_other": "lohkossa {{height}} · {{count}} vahvistusta",
+      "sending": "lähetetään solmulle",
+      "unknown": "solmu ei tunne tätä tapahtumaa",
+      "waiting": "odottaa lohkoa"
+    },
+    "type": {
+      "add_group_admin": "ryhmän ylläpitäjän lisäys",
+      "arbitrary": "julkaisu QDN:ään",
+      "buy_name": "nimen osto",
+      "cancel_asset_order": "omaisuustoimeksiannon peruutus",
+      "cancel_group_ban": "ryhmäeston peruutus",
+      "cancel_group_invite": "ryhmäkutsun peruutus",
+      "cancel_sell_name": "nimen myynnin peruutus",
+      "create_asset_order": "omaisuustoimeksianto",
+      "create_group": "ryhmän luonti",
+      "create_poll": "uusi kysely",
+      "deploy_at": "AT:n käyttöönotto",
+      "group_approval": "ryhmän hyväksyntä",
+      "group_ban": "esto ryhmästä",
+      "group_invite": "kutsu ryhmään",
+      "group_kick": "poisto ryhmästä",
+      "issue_asset": "omaisuuserän liikkeeseenlasku",
+      "join_group": "ryhmään liittyminen",
+      "leave_group": "ryhmästä poistuminen",
+      "message": "viesti",
+      "multi_payment": "monimaksu",
+      "payment": "maksu",
+      "register_name": "nimen rekisteröinti",
+      "remove_group_admin": "ryhmän ylläpitäjän poisto",
+      "reward_share": "palkkionjako",
+      "sell_name": "nimen myynti",
+      "set_group": "oletusryhmän asetus",
+      "transfer_asset": "omaisuuserän siirto",
+      "transfer_privs": "minttausoikeuksien siirto",
+      "update_asset": "omaisuuserän päivitys",
+      "update_group": "ryhmän päivitys",
+      "update_name": "nimen päivitys",
+      "vote_on_poll": "äänestys kyselyssä"
+    },
+    "value": {
+      "asset": "{{amount}} omaisuuserää {{asset}}",
+      "qort": "{{amount}} QORT"
+    }
+  },
   "ui": {
     "version": "käyttöliittymän versio"
   },
@@ -2134,6 +2255,8 @@
   "widgets": {
     "add_to_home": "lisää etusivulle",
     "added_to_home": "{{title}} on nyt etusivulla.",
+    "link_failed": "solmusi ei vastannut, joten tämän widgetin sivua ei voi vielä näyttää.",
+    "link_loading": "haetaan tätä widgetiä…",
     "on_home": "etusivulla",
     "qdn_resource": "QDN-resurssi",
     "remove_from_home": "poista etusivulta",

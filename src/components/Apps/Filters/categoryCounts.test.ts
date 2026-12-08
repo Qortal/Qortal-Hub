@@ -24,12 +24,13 @@ describe('countCategories', () => {
   });
 
   it('follows the status filter', () => {
+    // DOWNLOADED: all the app's files are on the node, so it's installed.
     const installed = countCategories(apps, 'installed');
-    expect(installed.total).toBe(3);
+    expect(installed.total).toBe(4);
     expect(installed.byId.get('GAMING')).toBe(1);
 
     const notInstalled = countCategories(apps, 'not_installed');
-    expect(notInstalled.total).toBe(2);
+    expect(notInstalled.total).toBe(1);
     expect(notInstalled.byId.get('GAMING')).toBe(1);
     expect(notInstalled.byId.has('TOOLS')).toBe(false);
   });
