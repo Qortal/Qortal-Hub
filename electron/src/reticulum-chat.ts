@@ -7832,14 +7832,17 @@ export class ReticulumChatManager extends EventEmitter {
   private localGroupAdminIds = new Set<number>();
   /**
    * Admins-only catch-ups by `account:group`: when pages were last asked for
-   * (0 once they went unanswered), whether one of them came, the asks in a
-   * row that got none, and the pending check.
+   * (0 once they went unanswered), how many Hubs were asked and which pages
+   * came, whether it is done (every Hub asked sent its page, or one did by
+   * the retry time), the asks in a row that got none, and the pending check.
    */
   private adminCatchUps = new Map<
     string,
     {
       askedAt: number;
       answered: boolean;
+      requested: number;
+      pages: Set<string>;
       misses: number;
       running: boolean;
       timer: ReturnType<typeof setTimeout> | null;
@@ -11940,6 +11943,8 @@ export class ReticulumChatManager extends EventEmitter {
     const state = this.adminCatchUps.get(catchUpKey) ?? {
       askedAt: 0,
       answered: false,
+      requested: 0,
+      pages: new Set<string>(),
       misses: 0,
       running: false,
       timer: null,
@@ -11958,6 +11963,8 @@ export class ReticulumChatManager extends EventEmitter {
     this.forgetAdminCatchUpTransfers(catchUpKey);
     state.running = true;
     state.answered = false;
+    state.requested = 0;
+    state.pages.clear();
     const transfers: string[] = [];
     let hubCount = 0;
     try {
@@ -12022,6 +12029,12 @@ export class ReticulumChatManager extends EventEmitter {
       }
     }
     if (asked > 0) state.askedAt = this.now();
+    // Pages that came while the others were asked count once all are known.
+    state.requested = asked;
+    if (asked > 0 && state.pages.size >= asked) {
+      state.answered = true;
+      state.misses = 0;
+    }
     loggerLog(
       `[ReticulumChat] admin_catch_up group=${groupId} hubs=${hubCount} asked=${asked} misses=${state.misses}`
     );
@@ -12088,7 +12101,13 @@ export class ReticulumChatManager extends EventEmitter {
     if (!state) return;
     state.timer = null;
     this.forgetAdminCatchUpTransfers(catchUpKey);
-    if (this.isClosed || state.answered) {
+    if (this.isClosed) return;
+    // How many of the Hubs asked sent a page: one is enough by now.
+    loggerLog(
+      `[ReticulumChat] admin_catch_up_pages group=${groupId} asked=${state.requested} answered=${state.pages.size}`
+    );
+    if (state.answered || state.pages.size > 0) {
+      state.answered = true;
       state.misses = 0;
       return;
     }
@@ -12115,13 +12134,18 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
-  /** A page a catch-up asked for came: that catch-up is done. */
+  /**
+   * A page a catch-up asked for came. The catch-up is done once every Hub it
+   * asked sent its page; else the retry time settles it (one page is enough).
+   */
   private noteAdminCatchUpPage(transferId: string): void {
     const catchUpKey = this.adminCatchUpTransfers.get(transferId);
     if (!catchUpKey) return;
     this.adminCatchUpTransfers.delete(transferId);
     const state = this.adminCatchUps.get(catchUpKey);
-    if (state) {
+    if (!state) return;
+    state.pages.add(transferId);
+    if (state.requested > 0 && state.pages.size >= state.requested) {
       state.answered = true;
       state.misses = 0;
     }
@@ -12397,8 +12421,9 @@ export class ReticulumChatManager extends EventEmitter {
    * leases whose account Core lists as a member (an admin, for the admin
    * key), and this account's other Hubs (always, first). Newest leases
    * first, each account's newest Hub before any account's next one (one
-   * account's many Hubs can't take every place), each Hub once, bounded. Core is asked about many
-   * accounts at once where it can be (one question per
+   * account's many Hubs can't take every place), each Hub once, bounded.
+   * Core is asked about many accounts at once where it can be (one question
+   * per
    * RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_CHECK_BATCH accounts), else one
    * by one for fewer. No Core answer, no direct send: the routed copy still
    * goes.

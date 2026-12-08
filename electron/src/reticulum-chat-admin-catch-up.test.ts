@@ -16,6 +16,12 @@ import {
   canonicalizeForSigning,
   deriveAddressFromPublicKey,
 } from './presence';
+import { log as loggerLog } from './logger';
+
+vi.mock('./logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./logger')>()),
+  log: vi.fn(),
+}));
 
 // A member promoted to admin gets the admins-only events sent before: they
 // are in no group digest and are served only to admins, so once this Hub's
@@ -154,7 +160,7 @@ const makeHub = (
       alternateSourcePeerHashes?: string[];
     }>;
   /** A page arrives for a request, through main's page import. */
-  const answer = async (transferId: string) => {
+  const answer = async (transferId: string, peer = ADMIN_HUB) => {
     const file = path.join(
       fs.mkdtempSync(path.join(os.tmpdir(), 'reticulum-chat-catch-up-page-')),
       'page.json'
@@ -174,9 +180,16 @@ const makeHub = (
       status: 'received',
       path: file,
       transferId,
-      peerPresenceHash: ADMIN_HUB,
+      peerPresenceHash: peer,
     });
   };
+  /** This account's catch-up of the group, as main keeps it. */
+  const catchUp = () =>
+    (manager as any).adminCatchUps.get(`${local}:${GROUP}`) as {
+      answered: boolean;
+      requested: number;
+      pages: Set<string>;
+    };
   return {
     manager,
     local,
@@ -187,6 +200,7 @@ const makeHub = (
     leases,
     offers,
     answer,
+    catchUp,
     bridgeAnswer,
   };
 };
@@ -397,6 +411,73 @@ describe("a promoted admin's catch-up of admins-only events", () => {
     await retryTime(hub);
     expect(hub.accepts).toHaveLength(
       1 + RETICULUM_CHAT_ADMIN_CATCH_UP_MAX_RETRIES
+    );
+  });
+
+  it('is done once every admin Hub asked sent its page, and logs how many answered', async () => {
+    const admins = [address(), address()];
+    const hub = makeHub({
+      leases: [
+        { address: admins[0], destinationHash: ADMIN_HUB },
+        { address: admins[1], destinationHash: SECOND_ADMIN_HUB },
+        { address: admins[1], destinationHash: 'e'.repeat(32) },
+      ],
+      admins,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.mocked(loggerLog).mockClear();
+    hub.handOver('a', 1);
+    await settle();
+    expect(hub.accepts).toHaveLength(3);
+    expect(hub.catchUp().requested).toBe(3);
+    // One page of three: not done yet.
+    await hub.answer(
+      hub.accepts[0].transferId,
+      hub.accepts[0].peerPresenceHash
+    );
+    expect(hub.catchUp().answered).toBe(false);
+    expect(hub.catchUp().pages.size).toBe(1);
+    for (const accept of hub.accepts.slice(1)) {
+      await hub.answer(accept.transferId, accept.peerPresenceHash);
+    }
+    expect(hub.catchUp().answered).toBe(true);
+    await retryTime(hub);
+    expect(hub.accepts).toHaveLength(3);
+    expect(
+      vi.mocked(loggerLog).mock.calls.map((call) => String(call[0]))
+    ).toContain(
+      `[ReticulumChat] admin_catch_up_pages group=${GROUP} asked=3 answered=3`
+    );
+  });
+
+  it('a page from one of three admin Hubs ends it by the retry time, and the log says one of three answered', async () => {
+    const admins = [address(), address()];
+    const hub = makeHub({
+      leases: [
+        { address: admins[0], destinationHash: ADMIN_HUB },
+        { address: admins[1], destinationHash: SECOND_ADMIN_HUB },
+        { address: admins[1], destinationHash: 'e'.repeat(32) },
+      ],
+      admins,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.mocked(loggerLog).mockClear();
+    hub.handOver('a', 1);
+    await settle();
+    expect(hub.accepts).toHaveLength(3);
+    await hub.answer(
+      hub.accepts[1].transferId,
+      hub.accepts[1].peerPresenceHash
+    );
+    await retryTime(hub);
+    await retryTime(hub);
+    // Not asked again: one page is enough by the retry time.
+    expect(hub.accepts).toHaveLength(3);
+    expect(hub.catchUp().answered).toBe(true);
+    expect(
+      vi.mocked(loggerLog).mock.calls.map((call) => String(call[0]))
+    ).toContain(
+      `[ReticulumChat] admin_catch_up_pages group=${GROUP} asked=3 answered=1`
     );
   });
 

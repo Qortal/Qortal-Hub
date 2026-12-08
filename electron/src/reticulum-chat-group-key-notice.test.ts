@@ -21,6 +21,7 @@ import {
 } from './reticulum-chat';
 import {
   buildReticulumChatGroupKeyNoticeSignedFields,
+  RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_PEERS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS,
   RETICULUM_CHAT_GROUP_KEY_NOTICE_EMIT_INTERVAL_MS,
@@ -923,6 +924,49 @@ describe('Reticulum chat key notice', () => {
     // The bound still holds: one place went to this account.
     expect(sender.memberChecks).toHaveLength(
       RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_SINGLE_CHECKS - 1
+    );
+  });
+
+  it("keeps this account's other Hubs for an admin-key notice when more accounts are leased than it checks", async () => {
+    const admin = createIdentity();
+    const now = Date.now();
+    // More strangers than the admin checks' bound, all seen after this
+    // account's other Hub. Core is asked about them in batches.
+    const strangers = Array.from(
+      { length: RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS + 6 },
+      (_, i) => ({
+        address: createIdentity().address,
+        destinationHash: (i + 1).toString(16).padStart(32, '0'),
+        lastSeen: now - i,
+      })
+    );
+    const strangerAddresses = new Set(strangers.map((item) => item.address));
+    const strangerChecks: string[] = [];
+    const sender = makeSender(admin, {
+      isAdmin: (address) => {
+        if (strangerAddresses.has(address)) strangerChecks.push(address);
+        return address === admin.address;
+      },
+      leases: [
+        ...strangers,
+        {
+          address: admin.address,
+          destinationHash: OWN_OTHER_HASH,
+          lastSeen: now - 10_000,
+        },
+      ],
+    });
+    await expect(
+      sender.manager.sendGroupKeyNotice({ ...NOTICE, scope: 'a' })
+    ).resolves.toMatchObject({ ok: true, routed: true });
+    await vi.waitFor(() =>
+      expect(noticesSent(sender.sent).map((item) => item.target)).toEqual([
+        OWN_OTHER_HASH,
+      ])
+    );
+    // The bound still holds: one place went to this account.
+    expect(new Set(strangerChecks).size).toBe(
+      RETICULUM_CHAT_GROUP_KEY_NOTICE_DIRECT_MAX_ACCOUNTS - 1
     );
   });
 

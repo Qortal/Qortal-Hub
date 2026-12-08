@@ -1100,7 +1100,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
   and point are shared. Pages are asked for at most once per account and
   group in 10 minutes; when none of them came within 2 minutes (no admin's
   Hub found or reached, busy, or failed), main asks again, at most three
-  times in a row. The page's events go through the usual checks, and what
+  times in a row. One page is enough: the catch-up is done when every Hub
+  asked sent its page, or one did by then, and the log
+  (`admin_catch_up_pages`) says how many of the Hubs asked answered. The
+  page's events go through the usual checks, and what
   lies between them and the events held here comes by the authors' gap
   repair. Admins-only events older than that page, from an author with no
   later event, still wait for a later event of that author. Scenarios:
