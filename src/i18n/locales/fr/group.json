@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Clé secrète du groupe (GSK)",
+    "public_group_note": "Ce groupe est public : ses messages ne sont donc pas chiffrés et Q-Chat n'a besoin ni de clé secrète du groupe ni de clé secrète des administrateurs. Les Q-Apps peuvent toujours les utiliser pour leurs propres données.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes."
+    "published": "Clé secrète publiée. Son affichage peut prendre quelques minutes.",
+    "qapp_keys_toggle": "Clés pour les Q-Apps"
   },
   "advanced_options": "options avancées",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Tableau de bord des applications",
     "navigation": "2. Navigation des applications"
+  },
+  "avatar_admin": {
+    "check_failed": "impossible de vérifier les administrateurs du groupe, rien n'a donc été publié. Veuillez réessayer.",
+    "not_allowed": "seuls les administrateurs d'un groupe sans propriétaire peuvent changer son avatar.",
+    "note": "Ce groupe n'a pas de propriétaire, ce sont donc ses administrateurs qui définissent son avatar. Hub affiche le plus récent avatar publié par un administrateur actuel."
   },
   "block_delay": {
     "maximum": "délai maximum de bloc",
@@ -593,7 +600,6 @@
     "member": "membre",
     "member_number": "nombre de membres",
     "member_other": "membres",
-    "messaging": "messagerie",
     "name": "nom du groupe",
     "no_groups_found": "aucun groupe trouvé",
     "open": "ouvert (public)",
@@ -779,8 +785,6 @@
   "join_requests": "demandes d’adhésion",
   "last_message": "dernier message",
   "last_message_date": "dernier message : {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Vous",
   "latest_mails": "derniers Q-Mails",
   "member_category": {
     "admins": "administrateurs",
@@ -790,6 +794,9 @@
     "members": "membres",
     "offline": "hors ligne",
     "park": "parc"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -801,6 +808,7 @@
       "group_promotion": "erreur lors de la publication de la promotion. Veuillez réessayer",
       "group_secret_key": "impossible d’obtenir la clé secrète du groupe",
       "name_required": "veuillez fournir un nom",
+      "no_admin_names": "aucun administrateur de ce groupe n’a de nom enregistré, il n’a donc pas de fichier de clés",
       "notify_admins": "essayez de notifier un admin dans la liste ci-dessous :",
       "qortals_required": "vous avez besoin d’au moins {{ quantity }} QORT pour envoyer un message",
       "thread_id": "ID du fil introuvable",
@@ -915,6 +923,10 @@
     "open_failed": "Le système d'exploitation n'a pas pu ouvrir ce fichier.",
     "open_file": "Ouvrir le fichier",
     "quick_reactions": "Réactions rapides",
+    "reactors": {
+      "more": "et {{number}} de plus",
+      "you": "Vous"
+    },
     "replied_to_deleted": "A répondu à un message supprimé",
     "replying_to_you": "Vous répond",
     "try_again": "Réessayer",

@@ -12,6 +12,20 @@
     "tooltip_block_self": "لا يمكنك حظر نفسك.",
     "tooltip_send_disabled": "هذا ملفك الشخصي."
   },
+  "account_names": {
+    "apps_note": "تستخدم رسائلك الجديدة في Q-Chat، وتطبيقات Q-App التي تطلب اسمك من Hub، الاسم المختار هنا. يمكن لأي شخص أن يرى أن هذه الأسماء تعود إلى حساب واحد.",
+    "apps_use_other_name": "بعض تطبيقات Q-App المفتوحة لا تستخدم اسمك الحالي بعد.",
+    "list": "أسماؤك",
+    "load_failed": "تعذّر تحميل أسمائك.",
+    "no_match": "لا يوجد اسم يطابق بحثك.",
+    "primary": "أساسي",
+    "primary_name_is": "الاسم الأساسي: {{name}}",
+    "reload_apps": "أعد تحميلها",
+    "search": "ابحث في أسمائك",
+    "switch": "تبديل",
+    "switch_name": "تبديل الاسم",
+    "title": "الاسم"
+  },
   "action": {
     "accept": "موافق",
     "access": "وصول",
@@ -82,7 +96,6 @@
     "notify": "تنبيه",
     "open": "فتح",
     "open_as_qortal_link": "فتح كرابط Qortal",
-    "open_in_new": "فتح في نافذة جديدة",
     "pin": "تثبيت",
     "pin_app": "تثبيت التطبيق",
     "pin_to_dashboard": "تثبيت على لوحة التحكم",
@@ -763,6 +776,10 @@
   "close_quit_completely": "إغلاق تماماً",
   "close_window_behavior": "عند إغلاق النافذة",
   "comment_other": "تعليقات",
+  "composer": {
+    "draft": "مسودة",
+    "draft_unsent": "مسودة غير مرسلة"
+  },
   "contact_other": "اتصالات",
   "core": {
     "block_height": "رقم البلوك",
@@ -954,6 +971,7 @@
       "decrypt_app": "غير قادر على فك تشفير التطبيق الخاص",
       "download_image": "غير قادر على تحميل الصورة. يرجى المحاولة لاحقاً عن طريق زر التحديث",
       "download_private_app": "غير قادر على تحميل التطبيق الخاص",
+      "edit_message_too_long": "لا يمكن تقسيم الرسائل المعدّلة. حجم هذه الرسالة {{size}} بايت من أصل {{maximum}} كحد أقصى.",
       "encrypt_app": "غير قادر على تشفير التطبيق. التطبيق غير منشور",
       "fetch_app": "غير قادر على جلب التطبيق",
       "fetch_publish": "غير قادر على جلب المنشور",
@@ -968,6 +986,8 @@
       "invalid_signature": "توقيع غير صالح",
       "invalid_theme_format": "تنسيق السمة غير صالح",
       "invalid_zip": "ملف zip غير صالح",
+      "long_message_too_many_parts": "هذه الرسالة طويلة جدًا بحيث لا يمكن إرسالها، حتى عند تقسيمها إلى {{maximum}} رسالة.",
+      "long_message_unsplittable": "لا يمكن تقسيم جزء من هذه الرسالة إلى حجم صغير بما يكفي لإرسالها.",
       "message_loading": "خطأ في تحميل الرسالة",
       "message_size": "حجم رسالتك {{ size }} بايت من أقصى حد {{ maximum }}",
       "minting_account_add": "غير قادر على إضافة حساب تعدين",
@@ -1024,6 +1044,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "تم نسخ الرابط إلى الحافظة.",
       "loading": "جارٍ التحميل...",
+      "long_message_split": "رسالة طويلة: سيتم تقسيمها وإرسالها كرسائل منفصلة (العدد: {{count}}).",
       "mentioned": "تم الإشارة إليك",
       "message_with_image": "هذه الرسالة تحتوي بالفعل على صورة",
       "minimal_qort_balance": "امتلاك ما لا يقل عن {{ quantity }} QORT في رصيدك يتيح لك إرسال رسائل الدردشة بسرعة شبه فورية.",
@@ -1074,7 +1095,6 @@
       "replied_to": "رد على {{ person }}",
       "replied_to_deleted_message": "ردّ على رسالة محذوفة",
       "replied_to_you": "↩ ردّ عليك",
-      "replying_to": "ردًا على {{name}}",
       "revert_default": "الرجوع للإعدادات الافتراضية",
       "revert_qdn": "الرجوع إلى QDN",
       "revoke_permission": "إبطال",

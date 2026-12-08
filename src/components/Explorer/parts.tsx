@@ -278,6 +278,8 @@ export function chipAccent(theme: Theme, kind: ChipKind): string {
       return withHue(p.info.main, 45);
     case 'exchange':
       return withHue(p.info.main, 22);
+    default:
+      return p.text.secondary;
   }
 }
 

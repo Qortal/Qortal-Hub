@@ -12,6 +12,20 @@
     "tooltip_block_self": "Vous ne pouvez pas vous bloquer vous‑même.",
     "tooltip_send_disabled": "Ceci est votre propre profil."
   },
+  "account_names": {
+    "apps_note": "Vos nouveaux messages Q-Chat, et les Q-Apps qui demandent votre nom à Hub, utilisent celui choisi ici. Tout le monde peut voir que ces noms appartiennent à un même compte.",
+    "apps_use_other_name": "Certaines Q-Apps ouvertes n'utilisent pas encore votre nom actuel.",
+    "list": "vos noms",
+    "load_failed": "Impossible de charger vos noms.",
+    "no_match": "Aucun nom ne correspond à votre recherche.",
+    "primary": "principal",
+    "primary_name_is": "Nom principal : {{name}}",
+    "reload_apps": "les recharger",
+    "search": "rechercher dans vos noms",
+    "switch": "changer",
+    "switch_name": "changer de nom",
+    "title": "Nom"
+  },
   "action": {
     "accept": "accepter",
     "access": "accéder",
@@ -82,7 +96,6 @@
     "notify": "aviser",
     "open": "ouvrir",
     "open_as_qortal_link": "Ouvrir comme lien Qortal",
-    "open_in_new": "ouvrir dans une nouvelle fenêtre",
     "pin": "épingler",
     "pin_app": "épingler l'application",
     "pin_to_dashboard": "Épingler au tableau de bord",
@@ -719,6 +732,10 @@
   "close_quit_completely": "Quitter complètement",
   "close_window_behavior": "Lors de la fermeture de la fenêtre",
   "comment_other": "commentaires",
+  "composer": {
+    "draft": "brouillon",
+    "draft_unsent": "brouillon non envoyé"
+  },
   "contact_other": "contacts",
   "core": {
     "block_height": "hauteur de blocage",
@@ -910,6 +927,7 @@
       "decrypt_app": "Impossible de décrypter l'application privée '",
       "download_image": "Impossible de télécharger l'image. Veuillez réessayer plus tard en cliquant sur le bouton Actualiser",
       "download_private_app": "Impossible de télécharger l'application privée",
+      "edit_message_too_long": "Les messages modifiés ne peuvent pas être divisés. Celui-ci fait {{size}} octets sur un maximum de {{maximum}}.",
       "encrypt_app": "Impossible de crypter l'application. Application non publiée '",
       "fetch_app": "Impossible de récupérer l'application",
       "fetch_publish": "Impossible de récupérer la publication",
@@ -924,6 +942,8 @@
       "invalid_signature": "signature non valide",
       "invalid_theme_format": "format de thème non valide",
       "invalid_zip": "zip non valide",
+      "long_message_too_many_parts": "Ce message est trop long pour être envoyé, même divisé en {{maximum}} messages.",
+      "long_message_unsplittable": "Une partie de ce message ne peut pas être divisée assez finement pour être envoyée.",
       "message_loading": "Message de chargement d'erreur.",
       "message_size": "votre message fait {{ size }} octets pour un maximum de {{ maximum }} octets",
       "minting_account_add": "Impossible d'ajouter un compte de pénitence",
@@ -980,6 +1000,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "lien copié dans le presse-papiers.",
       "loading": "Chargement...",
+      "long_message_split": "Message long : il sera envoyé en {{count}} messages.",
       "mentioned": "mentionné",
       "message_with_image": "Ce message a déjà une image",
       "minimal_qort_balance": "Avoir au moins {{ quantity }} QORT sur votre solde vous permet d’envoyer des messages de chat à une vitesse quasi instantanée.",
@@ -1030,7 +1051,6 @@
       "replied_to": "a répondu à {{ person }}",
       "replied_to_deleted_message": "a répondu à un message supprimé",
       "replied_to_you": "↩ vous a répondu",
-      "replying_to": "réponse à {{name}}",
       "revert_default": "revenir à la valeur par défaut",
       "revert_qdn": "revenir à QDN",
       "revoke_permission": "Révoquer",

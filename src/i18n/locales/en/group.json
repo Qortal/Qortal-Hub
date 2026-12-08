@@ -97,15 +97,22 @@
     "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
     "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
     "gsk_title": "Group Secret Key (GSK)",
+    "public_group_note": "This group is public, so its messages aren't encrypted and Q-Chat needs no group secret key or admin secret key. Q-Apps can still use them for their own data.",
     "publish_ask": "Publish ASK",
     "publish_gsk": "Publish GSK",
-    "published": "Secret key published. It may take a few minutes to appear."
+    "published": "Secret key published. It may take a few minutes to appear.",
+    "qapp_keys_toggle": "Keys for Q-Apps"
   },
   "advanced_options": "advanced options",
   "announcement_placeholder": "Write an announcement...",
   "apps": {
     "dashboard": "1. Apps Dashboard",
     "navigation": "2. Apps Navigation"
+  },
+  "avatar_admin": {
+    "check_failed": "couldn't check the group's admins, so nothing was published. Please try again.",
+    "not_allowed": "only admins of a group without an owner can change its avatar.",
+    "note": "This group has no owner, so its admins set its avatar. Hub shows the newest avatar a current admin published."
   },
   "block_delay": {
     "maximum": "maximum Block delay",
@@ -601,7 +608,6 @@
     "member": "member",
     "member_number": "number of members",
     "member_other": "members",
-    "messaging": "messaging",
     "name": "group name",
     "no_groups_found": "no groups found",
     "open": "open (public)",
@@ -787,8 +793,6 @@
   "join_requests": "join requests",
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "You",
   "latest_mails": "latest Q-Mails",
   "member_category": {
     "admins": "admins",
@@ -798,6 +802,9 @@
     "members": "members",
     "offline": "offline",
     "park": "park"
+  },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
   },
   "message": {
     "error": {
@@ -809,6 +816,7 @@
       "group_promotion": "error publishing the promotion. Please try again",
       "group_secret_key": "cannot get group secret key",
       "name_required": "please provide a name",
+      "no_admin_names": "no admin of this group has a registered name, so it has no key file",
       "notify_admins": "try notifying an admin from the list of admins below:",
       "qortals_required": "you need at least {{ quantity }} QORT to send a message",
       "thread_id": "unable to locate thread Id",
@@ -923,6 +931,10 @@
     "open_failed": "The operating system could not open this file.",
     "open_file": "Open file",
     "quick_reactions": "Quick reactions",
+    "reactors": {
+      "more": "and {{number}} more",
+      "you": "You"
+    },
     "replied_to_deleted": "Replied to deleted message",
     "replying_to_you": "Replying to you",
     "try_again": "Try again",

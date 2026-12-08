@@ -17,6 +17,7 @@ import type { QuitterDashboardFeedCache } from '../components/Widgets/quitter/qu
 import type { P2pHealthLevel } from '../lib/p2pHealth';
 import {
   isScopeMuted,
+  getGroupBadgeCountConsideringMute,
   groupHasUnreadConsideringMute,
 } from '../utils/qChatNotificationSettings';
 
@@ -123,12 +124,20 @@ export const muteExpiryTickAtom = atom(0);
 /**
  * Tracks unread welcome-post event IDs per group (groupId → Set<eventId>).
  * Populated in processReticulumBackgroundEvent when qchatSystem.type ===
- * 'group-welcome' is detected. Used by derived red-dot atoms to subtract
- * welcome-post unreads when notifyOnWelcomePosts is false. Cleared when
- * a group's summary drops to zero unread.
+ * 'group-welcome' is detected. The bell reads it to take welcome posts out
+ * of a group's mention count when notifyOnWelcomePosts is false. Cleared
+ * when a group's summary drops to zero unread.
  */
 export const unreadWelcomeEventIdsAtom = atom<Record<string, Set<string>>>({});
 export const groupsOwnerNamesAtom = atomWithReset({});
+/**
+ * For groups owned by the null account: the name whose picture is the group's
+ * avatar ('' for none), per group id, with the node and time of the answer.
+ * Filled by `useGroupAvatarNames`.
+ */
+export const groupAvatarAdminNamesAtom = atomWithReset<
+  Record<string, { name: string; base: string; at: number }>
+>({});
 export const groupsPropertiesAtom = atomWithReset({});
 export const hasSettingsChangedAtom = atomWithReset(false);
 export const isDisabledEditorEnterAtom = atomWithReset(false);
@@ -300,24 +309,11 @@ export const qWalletsWorkspaceFullScreenAtom = atomWithStorage<boolean>(
   false
 );
 
-/** Persisted: true = chat widget is closed (hidden). Reopen via right sidebar. */
-export const chatWidgetClosedAtom = atomWithStorage<boolean>(
-  'qortal_chat_widget_closed',
-  false
-);
-
 export const disableDevLogsAtom = atomWithStorage<boolean>(
   'qortal_disable_dev_logs',
   true,
   electronStorage as any
 );
-
-/** Persisted: global chat widget position and size. Saved only on drag/resize end. */
-export const globalChatWidgetBoundsAtom = atomWithStorage<{
-  x: number;
-  width: number;
-  height: number;
-} | null>('qortal_chat_widget_bounds', null, undefined, { getOnInit: true });
 
 /** Persisted: group chat Q-Manager popup size. */
 export const groupQManagerPopupSizeAtom = atomWithStorage<{
@@ -946,9 +942,7 @@ export const groupChatHasUnreadAtom = atom((get) => {
       const groupSettings = muteCache[String(group?.groupId)];
       const result = groupHasUnreadConsideringMute(
         groupSettings,
-        group?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        group?.reticulumChatSummary
       );
       return result;
     }
@@ -982,6 +976,39 @@ export const hasUnreadGroupsAtom = atom((get) => {
   return get(groupChatHasUnreadAtom) || get(groupsAnnHasUnreadAtom);
 });
 
+/**
+ * Derived: a group holds something meant for the user, an unread mention of
+ * them or reply to them in a channel that isn't muted: what the number on the
+ * group's icon in Q-Chat's rail counts. Plain unread messages don't.
+ */
+export const groupChatHasMentionOrReplyAtom = atom((get) => {
+  get(muteExpiryTickAtom);
+  const groups = get(memberGroupsWithReticulumChatAtom);
+  if (!groups?.length || !get(userInfoAtom)?.address) return false;
+  const muteCache = get(notificationSettingsCacheAtom);
+  return groups.some((group: any) => {
+    if (group?.groupId === '0') return false;
+    return (
+      getGroupBadgeCountConsideringMute(
+        muteCache[String(group?.groupId)],
+        group?.reticulumChatSummary
+      ) > 0
+    );
+  });
+});
+
+/**
+ * The groups' part of the Q-Chat dot outside Q-Chat (the side panel). With
+ * Reticulum chat only mentions of the user and replies to them count; other
+ * unread messages wait in Q-Chat, where the group icons show them as dots.
+ * Legacy group chat can't tell those apart, so any unread message counts.
+ */
+export const groupChatWantsAttentionAtom = atom((get) =>
+  get(reticulumChatEnabledAtom)
+    ? get(groupChatHasMentionOrReplyAtom)
+    : get(hasUnreadGroupsAtom)
+);
+
 /** Derived: is the selected group's chat unread? Key: selectedGroupId (string) or empty. */
 export const isUnreadChatAtomFamily = atomFamily((selectedGroupId: string) =>
   atom((get) => {
@@ -1000,9 +1027,7 @@ export const isUnreadChatAtomFamily = atomFamily((selectedGroupId: string) =>
       const groupSettings = muteCache[String(selectedGroupId)];
       return groupHasUnreadConsideringMute(
         groupSettings,
-        findGroup?.reticulumChatSummary,
-        0,
-        get(globalNotificationFormAtom)
+        findGroup?.reticulumChatSummary
       );
     }
     if (!findGroup?.data || !findGroup?.timestamp) return false;

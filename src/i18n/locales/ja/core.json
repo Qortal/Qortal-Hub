@@ -12,6 +12,20 @@
     "tooltip_block_self": "自分自身をブロックすることはできません。",
     "tooltip_send_disabled": "これはあなた自身のプロフィールです。"
   },
+  "account_names": {
+    "apps_note": "新しい Q-Chat のメッセージと、Hub に名前を問い合わせる Q-App は、ここで選んだ名前を使います。これらの名前が同じアカウントのものであることは誰でも確認できます。",
+    "apps_use_other_name": "開いている一部の Q-App は、まだ現在の名前を使っていません。",
+    "list": "あなたの名前",
+    "load_failed": "名前を読み込めませんでした。",
+    "no_match": "検索に一致する名前はありません。",
+    "primary": "プライマリ",
+    "primary_name_is": "プライマリ名: {{name}}",
+    "reload_apps": "再読み込み",
+    "search": "名前を検索",
+    "switch": "切り替え",
+    "switch_name": "名前を切り替え",
+    "title": "名前"
+  },
   "action": {
     "accept": "受け入れる",
     "access": "アクセス",
@@ -82,7 +96,6 @@
     "notify": "通知します",
     "open": "開ける",
     "open_as_qortal_link": "Qortal リンクとして開く",
-    "open_in_new": "新しいウィンドウで開く",
     "pin": "ピン留め",
     "pin_app": "アプリをピン留め",
     "pin_to_dashboard": "ダッシュボードにピン留め",
@@ -719,6 +732,10 @@
   "close_quit_completely": "完全に終了",
   "close_window_behavior": "ウィンドウを閉じるとき",
   "comment_other": "コメント",
+  "composer": {
+    "draft": "下書き",
+    "draft_unsent": "未送信の下書き"
+  },
   "contact_other": "連絡先",
   "core": {
     "block_height": "ブロックの高さ",
@@ -910,6 +927,7 @@
       "decrypt_app": "プライベートアプリを復号化できません」",
       "download_image": "画像をダウンロードできません。リフレッシュボタンをクリックして、後でもう一度やり直してください",
       "download_private_app": "プライベートアプリをダウンロードできません",
+      "edit_message_too_long": "編集したメッセージは分割できません。このメッセージは {{size}} バイトで、上限は {{maximum}} バイトです。",
       "encrypt_app": "アプリを暗号化できません。公開されていないアプリ」",
       "fetch_app": "アプリを取得できません",
       "fetch_publish": "公開を取得できません",
@@ -924,6 +942,8 @@
       "invalid_signature": "無効な署名",
       "invalid_theme_format": "無効なテーマ形式",
       "invalid_zip": "無効なzip",
+      "long_message_too_many_parts": "このメッセージは {{maximum}} 件に分割しても長すぎるため、送信できません。",
+      "long_message_unsplittable": "このメッセージの一部は、送信できる大きさまで分割できません。",
       "message_loading": "メッセージの読み込みエラー。",
       "message_size": "メッセージは {{ size }} バイトです（最大 {{ maximum }} バイト）",
       "minting_account_add": "ミントアカウントを追加できません",
@@ -980,6 +1000,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "リンクをクリップボードにコピーしました。",
       "loading": "読み込み中...",
+      "long_message_split": "長いメッセージです。{{count}} 件のメッセージに分けて送信されます。",
       "mentioned": "言及された",
       "message_with_image": "このメッセージにはすでに画像があります",
       "minimal_qort_balance": "残高に少なくとも {{ quantity }} QORT があると、ほぼ即時の速度でチャットメッセージを送信できます。",
@@ -1030,7 +1051,6 @@
       "replied_to": "{{ person }} に返信",
       "replied_to_deleted_message": "削除されたメッセージに返信しました",
       "replied_to_you": "↩ あなたに返信しました",
-      "replying_to": "{{name}} に返信中",
       "revert_default": "デフォルトに戻します",
       "revert_qdn": "QDNに戻ります",
       "revoke_permission": "取り消す",

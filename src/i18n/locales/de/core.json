@@ -12,6 +12,20 @@
     "tooltip_block_self": "Du kannst dich nicht selbst sperren.",
     "tooltip_send_disabled": "Das ist dein eigenes Profil."
   },
+  "account_names": {
+    "apps_note": "Ihre neuen Q-Chat-Nachrichten und Q-Apps, die Hub nach Ihrem Namen fragen, verwenden den hier gewählten. Jeder kann sehen, dass diese Namen zu einem Konto gehören.",
+    "apps_use_other_name": "Einige geöffnete Q-Apps verwenden Ihren aktuellen Namen noch nicht.",
+    "list": "Ihre Namen",
+    "load_failed": "Ihre Namen konnten nicht geladen werden.",
+    "no_match": "Kein Name passt zu Ihrer Suche.",
+    "primary": "primär",
+    "primary_name_is": "Primärer Name: {{name}}",
+    "reload_apps": "neu laden",
+    "search": "Ihre Namen durchsuchen",
+    "switch": "wechseln",
+    "switch_name": "Namen wechseln",
+    "title": "Name"
+  },
   "action": {
     "accept": "akzeptieren",
     "access": "Zugang",
@@ -82,7 +96,6 @@
     "notify": "benachrichtigen",
     "open": "öffnen",
     "open_as_qortal_link": "Als Qortal-Link öffnen",
-    "open_in_new": "in neuem fenster öffnen",
     "pin": "anheften",
     "pin_app": "App anheften",
     "pin_to_dashboard": "ans Dashboard anheften",
@@ -719,6 +732,10 @@
   "close_quit_completely": "Vollständig beenden",
   "close_window_behavior": "Beim Schließen des Fensters",
   "comment_other": "Kommentare",
+  "composer": {
+    "draft": "Entwurf",
+    "draft_unsent": "nicht gesendeter Entwurf"
+  },
   "contact_other": "Kontakte",
   "core": {
     "block_height": "Blockhöhe",
@@ -910,6 +927,7 @@
       "decrypt_app": "Private App kann nicht entschlüsseln '",
       "download_image": "Image kann nicht heruntergeladen werden. Bitte versuchen Sie es später erneut, indem Sie auf die Schaltfläche Aktualisieren klicken",
       "download_private_app": "Private App kann nicht heruntergeladen werden",
+      "edit_message_too_long": "Bearbeitete Nachrichten können nicht aufgeteilt werden. Diese hat {{size}} Bytes bei einem Maximum von {{maximum}}.",
       "encrypt_app": "App kann nicht verschlüsseln. App nicht veröffentlicht '",
       "fetch_app": "App kann nicht abrufen",
       "fetch_publish": "Veröffentlichung kann nicht abrufen",
@@ -924,6 +942,8 @@
       "invalid_signature": "Ungültige Signatur",
       "invalid_theme_format": "Ungültiges Themenformat",
       "invalid_zip": "Ungültiges Reißverschluss",
+      "long_message_too_many_parts": "Diese Nachricht ist zu lang zum Senden, selbst aufgeteilt in {{maximum}} Nachrichten.",
+      "long_message_unsplittable": "Ein Teil dieser Nachricht lässt sich nicht klein genug aufteilen, um gesendet zu werden.",
       "message_loading": "Fehlerladelademeldung.",
       "message_size": "Ihre Nachricht hat {{ size }} Bytes, maximal erlaubt sind {{ maximum }} Bytes.",
       "minting_account_add": "Es kann kein Münzkonto hinzufügen",
@@ -980,6 +1000,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "link in die zwischenablage kopiert.",
       "loading": "Laden...",
+      "long_message_split": "Lange Nachricht: Sie wird als {{count}} Nachrichten gesendet.",
       "mentioned": "erwähnt",
       "message_with_image": "Diese Nachricht hat bereits ein Bild",
       "minimal_qort_balance": "Wenn du mindestens {{ quantity }} QORT auf deinem Guthaben hast, kannst du Chatnachrichten nahezu in Echtzeit senden.",
@@ -1030,7 +1051,6 @@
       "replied_to": "antwortete {{ person }}",
       "replied_to_deleted_message": "hat auf eine gelöschte Nachricht geantwortet",
       "replied_to_you": "↩ hat dir geantwortet",
-      "replying_to": "antwortet auf {{name}}",
       "revert_default": "zurück zu Standard zurückkehren",
       "revert_qdn": "zurück zu QDN zurückkehren",
       "revoke_permission": "Widerrufen",

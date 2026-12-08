@@ -23,6 +23,7 @@ import PaymentTransactionUntyped from './PaymentTransaction';
 import TransferAssetTransactionUntyped from './TransferAssetTransaction';
 import publicKeyToAddressUntyped from '../utils/generateWallet/publicKeyToAddress';
 import {
+  BalanceReadFailedError,
   balanceToAtomic,
   checkSignedTransactionFee,
   checkValueTransferFee,
@@ -313,6 +314,7 @@ describe('qortBalanceToAtomic', () => {
     expect(qortBalanceToAtomic('3.25000000')).toBe(BigInt(325000000));
   });
 
+  // Not 0, which is an empty wallet: a balance that can't be read says so.
   it.each([
     [undefined],
     [null],
@@ -327,8 +329,11 @@ describe('qortBalanceToAtomic', () => {
     [{ error: 102 }],
     [['100']],
     [true],
-  ])('reads %j as nothing to spend', (balance) => {
-    expect(qortBalanceToAtomic(balance)).toBe(BigInt(0));
+  ])('refuses %j as a balance that could not be read', (balance) => {
+    expect(() => qortBalanceToAtomic(balance)).toThrow(BalanceReadFailedError);
+    expect(() => qortBalanceToAtomic(balance)).toThrow(
+      /^question:message\.error\.fetch_balance$/
+    );
   });
 });
 

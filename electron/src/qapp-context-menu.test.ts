@@ -39,6 +39,7 @@ import {
   type QAppMenuParams,
 } from './qapp-context-menu';
 import {
+  MAX_MEDIA_SRC,
   QAPP_GUEST_ISOLATED_WORLD,
   QAPP_MENU_CHANNELS,
   QAPP_MENU_GUEST_KEY,
@@ -767,7 +768,7 @@ describe("a video the app's preload found", () => {
     expect(
       withFoundVideo(plain, {
         ...found,
-        src: `data:,${'x'.repeat(1_000_001)}`,
+        src: `data:,${'x'.repeat(MAX_MEDIA_SRC + 1)}`,
       })
     ).toBe(plain);
   });
@@ -802,7 +803,7 @@ describe("a picture the app's preload found", () => {
     expect(withFoundPicture(plain, { ...found, src: 7 })).toBe(plain);
     expect(
       withFoundPicture(plain, {
-        src: `data:image/png;base64,${'A'.repeat(1_000_001)}`,
+        src: `data:image/png;base64,${'A'.repeat(MAX_MEDIA_SRC + 1)}`,
         loaded: true,
       })
     ).toBe(plain);

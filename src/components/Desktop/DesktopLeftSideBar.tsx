@@ -41,7 +41,7 @@ import {
 } from './sidePanel';
 import {
   enabledDevModeAtom,
-  hasUnreadGroupsAtom,
+  groupChatWantsAttentionAtom,
   isNewTabWindowAtom,
   qortinoAgentOpenAtom,
   supportChatOpenAtom,
@@ -320,7 +320,8 @@ export const DesktopSideBar = ({
 }: DesktopSideBarProps) => {
   const isEnabledDevMode = useAtomValue(enabledDevModeAtom);
   const setIsNewTabWindow = useSetAtom(isNewTabWindowAtom);
-  const hasUnreadGroups = useAtomValue(hasUnreadGroupsAtom);
+  // Groups dot it only for mentions of you and replies to you; DMs always.
+  const groupsWantAttention = useAtomValue(groupChatWantsAttentionAtom);
   const theme = useTheme();
   const { t } = useTranslation(['core', 'node']);
   const nodeState = useNodeState();
@@ -381,7 +382,7 @@ export const DesktopSideBar = ({
     offsetY: number;
     pointerId: number;
   } | null>(null);
-  const hasUnreadChat = hasUnreadDirects || hasUnreadGroups;
+  const hasUnreadChat = hasUnreadDirects || groupsWantAttention;
   const effectiveUnreadChat = hasUnreadChat;
   const qortinoOpen = useAtomValue(qortinoAgentOpenAtom);
   const isQChatActive =

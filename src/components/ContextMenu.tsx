@@ -20,6 +20,7 @@ import FolderRoundedIcon from '@mui/icons-material/FolderRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import UploadRoundedIcon from '@mui/icons-material/UploadRounded';
 import { useTranslation } from 'react-i18next';
 import { executeEvent } from '../utils/events';
 import { txListAtom, notificationSettingsCacheAtom } from '../atoms/global';
@@ -30,6 +31,7 @@ import { QORTAL_PROTOCOL } from '../constants/constants.ts';
 import { CustomizedSnackbars } from './Snackbar/Snackbar';
 import { GroupScoreBadge } from './Group/ReticulumGroupLevel';
 import { replyFailureMessage } from './Group/messageChannelReply';
+import { GROUP_ROLES_CHANGED_EVENT } from './Group/useOpenGroupRoles';
 import { NotificationSettingsSubmenu } from './NotificationSettingsSubmenu';
 import { MuteSubmenu } from './MuteSubmenu';
 import { SortGroupsSubmenu } from './Group/SortGroupsSubmenu';
@@ -130,6 +132,7 @@ export const ContextMenu = ({
   onCreateChannel = undefined,
   onOpenHiddenUsers = undefined,
   onOpenUpdateGroup = undefined,
+  onChangeGroupAvatar = undefined,
   showGroupInfo = true,
   showStandardActions = true,
 }) => {
@@ -289,6 +292,9 @@ export const ContextMenu = ({
       // shared helper checks both and is tested.
       const failure = replyFailureMessage(response);
       if (failure) throw new Error(failure);
+      executeEvent(GROUP_ROLES_CHANGED_EVENT, {
+        groupId: displayedGroupInfo.groupId,
+      });
       setTxList((previous) => [
         {
           ...(typeof response === 'object' && response ? response : {}),
@@ -406,6 +412,19 @@ export const ContextMenu = ({
               <EditRoundedIcon sx={itemIconSx} />
               <Typography component="span" sx={itemTextSx}>
                 {t('group:context_menu.update_group')}
+              </Typography>
+            </Item>
+          )}
+          {reticulumGroup && onChangeGroupAvatar && (
+            <Item
+              onClick={() => {
+                contextMenu.hideAll();
+                onChangeGroupAvatar();
+              }}
+            >
+              <UploadRoundedIcon sx={itemIconSx} />
+              <Typography component="span" sx={itemTextSx}>
+                {t('group:context_menu.change_group_avatar')}
               </Typography>
             </Item>
           )}

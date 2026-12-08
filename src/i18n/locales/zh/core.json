@@ -12,6 +12,20 @@
     "tooltip_block_self": "您不能屏蔽自己。",
     "tooltip_send_disabled": "这是您自己的资料。"
   },
+  "account_names": {
+    "apps_note": "你在 Q-Chat 的新消息，以及向 Hub 询问你名称的 Q-App，都会使用这里选择的名称。任何人都能看出这些名称属于同一个账户。",
+    "apps_use_other_name": "一些已打开的 Q-App 尚未使用你当前的名称。",
+    "list": "你的名称",
+    "load_failed": "无法加载你的名称。",
+    "no_match": "没有名称与搜索匹配。",
+    "primary": "主要",
+    "primary_name_is": "主要名称：{{name}}",
+    "reload_apps": "重新加载",
+    "search": "搜索你的名称",
+    "switch": "切换",
+    "switch_name": "切换名称",
+    "title": "名称"
+  },
   "action": {
     "accept": "接受",
     "access": "使用权",
@@ -82,7 +96,6 @@
     "notify": "通知",
     "open": "打开",
     "open_as_qortal_link": "作为 Qortal 链接打开",
-    "open_in_new": "在新窗口中打开",
     "pin": "固定",
     "pin_app": "固定应用",
     "pin_to_dashboard": "固定到仪表板",
@@ -719,6 +732,10 @@
   "close_quit_completely": "完全退出",
   "close_window_behavior": "关闭窗口时",
   "comment_other": "评论",
+  "composer": {
+    "draft": "草稿",
+    "draft_unsent": "未发送的草稿"
+  },
   "contact_other": "联系人",
   "core": {
     "block_height": "块高度",
@@ -910,6 +927,7 @@
       "decrypt_app": "无法解密私人应用程序'",
       "download_image": "无法下载图像。请单击“刷新”按钮，请稍后再试",
       "download_private_app": "无法下载私人应用",
+      "edit_message_too_long": "已编辑的消息无法拆分。此消息为 {{size}} 字节，上限为 {{maximum}} 字节。",
       "encrypt_app": "无法加密应用程序。应用未发布'",
       "fetch_app": "无法获取应用",
       "fetch_publish": "无法获取发布",
@@ -924,6 +942,8 @@
       "invalid_signature": "无效的签名",
       "invalid_theme_format": "无效的主题格式",
       "invalid_zip": "无效拉链",
+      "long_message_too_many_parts": "此消息太长，即使拆分为 {{maximum}} 条消息也无法发送。",
+      "long_message_unsplittable": "此消息的某一部分无法拆分到足以发送的大小。",
       "message_loading": "错误加载消息。",
       "message_size": "消息大小为 {{ size }} 字节，最大 {{ maximum }} 字节",
       "minting_account_add": "无法添加薄荷帐户",
@@ -980,6 +1000,7 @@
       "hub_notification_settings_desc": "Choose which Hub features appear in your notification panel.",
       "link_copied": "链接已复制到剪贴板。",
       "loading": "加载中...",
+      "long_message_split": "长消息：将分为 {{count}} 条消息发送。",
       "mentioned": "提及",
       "message_with_image": "此消息已经有一个图像",
       "minimal_qort_balance": "账户中至少拥有 {{ quantity }} QORT，可让您以接近即时的速度发送聊天消息。",
@@ -1030,7 +1051,6 @@
       "replied_to": "回复了 {{ person }}",
       "replied_to_deleted_message": "回复了一条已删除的消息",
       "replied_to_you": "↩ 回复了你",
-      "replying_to": "正在回复 {{name}}",
       "revert_default": "还原为默认值",
       "revert_qdn": "还原为QDN",
       "revoke_permission": "撤销",

@@ -42,6 +42,9 @@ import { HubsIcon } from '../../assets/Icons/HubsIcon';
 import { MessagingIcon } from '../../assets/Icons/MessagingIcon';
 import { ContextMenu } from '../ContextMenu';
 import { prefetchReticulumGroupAboutMetadata } from './ReticulumGroupAbout';
+import { groupAvatarUrl, isNullOwner } from './groupAvatarName';
+import { useGroupAvatarName } from './useGroupAvatarNames';
+import { useGroupAvatarPicture } from './groupAvatarPicture';
 import { getBaseApiReact } from '../../App';
 import { formatEmailDate } from './qmailUtils';
 import CampaignIcon from '@mui/icons-material/Campaign';
@@ -49,6 +52,7 @@ import MarkChatUnreadIcon from '@mui/icons-material/MarkChatUnread';
 import LockIcon from '@mui/icons-material/Lock';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import { CustomButton } from '../../styles/App-styles';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import PersonOffIcon from '@mui/icons-material/PersonOff';
@@ -80,7 +84,6 @@ import {
   timestampEnterDataSelector,
   notificationSettingsCacheAtom,
   muteExpiryTickAtom,
-  unreadWelcomeEventIdsAtom,
   globalNotificationFormAtom,
   DEFAULT_GLOBAL_NOTIF_FORM,
 } from '../../atoms/global';
@@ -89,9 +92,9 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
   groupHasUnreadConsideringMute,
+  getGroupBadgeCountConsideringMute,
   getGroupUnreadCountConsideringMute,
-  getWelcomeUnreadCount,
-  shouldShowMentionBadge,
+  groupHasMentionConsideringMute,
   DEFAULT_NOTIFICATION_SETTINGS,
   applyNotificationSettingsToAllGroups,
   setGlobalNotificationSettings,
@@ -129,6 +132,9 @@ import {
 } from './SortGroupsSubmenu';
 import { QChatWhatsNewDialog } from './QChatWhatsNewDialog';
 import { subscribeToEvent, unsubscribeFromEvent } from '../../utils/events';
+import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import { groupIdsWithDrafts } from '../../utils/chatDrafts';
+import { DraftBadge } from '../Chat/DraftBadge';
 import {
   ReticulumUnreadCountBadge,
   RETICULUM_NOTIFICATION_RED,
@@ -1308,6 +1314,12 @@ const GroupListInner = ({
   const muteSettingsCache = useAtomValue(notificationSettingsCacheAtom);
   useAtomValue(muteExpiryTickAtom);
   const railMode = Boolean(reticulumChatEnabled);
+  const draftKeys = useChatDraftKeys(myAddress);
+  // A draft in any of a group's channels marks the group.
+  const draftGroupIds = useMemo(
+    () => groupIdsWithDrafts(draftKeys),
+    [draftKeys]
+  );
   const [manualGroupOrder, setManualGroupOrder] = useState<string[]>(
     readReticulumGroupOrder
   );
@@ -1590,6 +1602,7 @@ const GroupListInner = ({
                     selectedGroupId={selectedGroup?.groupId ?? null}
                     getUserSettings={getUserSettings}
                     myAddress={myAddress}
+                    hasDraft={draftGroupIds.has(String(group.groupId))}
                     reticulumChatEnabled={reticulumChatEnabled}
                     railMode
                     desktopSideView={desktopSideView}
@@ -1952,6 +1965,7 @@ const GroupListInner = ({
               selectedGroupId={selectedGroup?.groupId ?? null}
               getUserSettings={getUserSettings}
               myAddress={myAddress}
+              hasDraft={draftGroupIds.has(String(group.groupId))}
               reticulumChatEnabled={reticulumChatEnabled}
               desktopSideView={desktopSideView}
             />
@@ -2023,6 +2037,8 @@ interface GroupItemProps {
   selectedGroupId: string | null;
   getUserSettings: () => Promise<any>;
   myAddress: string;
+  /** One of the group's chats holds an unsent draft (utils/chatDrafts). */
+  hasDraft?: boolean;
   reticulumChatEnabled?: boolean;
   railMode?: boolean;
   desktopSideView: string;
@@ -2036,6 +2052,7 @@ const GroupItem = memo(
     selectedGroupId,
     getUserSettings,
     myAddress,
+    hasDraft = false,
     reticulumChatEnabled = false,
     railMode = false,
     desktopSideView,
@@ -2043,9 +2060,7 @@ const GroupItem = memo(
     const theme = useTheme();
     const { t } = useTranslation(['core', 'group']);
     const muteSettingsCache = useAtomValue(notificationSettingsCacheAtom);
-    const welcomeUnreadMap = useAtomValue(unreadWelcomeEventIdsAtom);
     useAtomValue(muteExpiryTickAtom);
-    const globalNotifForm = useAtomValue(globalNotificationFormAtom);
     const { attributes, listeners, setNodeRef, isDragging } = useSortable({
       id: String(group?.groupId),
       disabled: !railMode,
@@ -2055,6 +2070,12 @@ const GroupItem = memo(
       groupAnnouncementSelector(group?.groupId)
     );
     const groupProperty = useAtomValue(groupPropertySelector(group?.groupId));
+    const avatarOwner = groupProperty?.owner ?? group?.owner;
+    const avatarName = useGroupAvatarName(
+      group?.groupId,
+      avatarOwner,
+      ownerName
+    );
     const groupChatTimestamp = useAtomValue(
       groupChatTimestampSelector(group?.groupId)
     );
@@ -2079,12 +2100,18 @@ const GroupItem = memo(
     const createdAvatarPreview = useAtomValue(
       createdGroupAvatarPreviewSelector(String(group?.groupId))
     );
+    // A group handed to the null account shows its admins' picture: the one
+    // picked at Create no longer has the last word (groupAvatarName.ts).
+    const shownCreatedPreview = isNullOwner(avatarOwner)
+      ? null
+      : createdAvatarPreview;
     const avatarUrl = useMemo(() => {
-      if (createdAvatarPreview) return createdAvatarPreview;
-      if (!ownerName) return null;
-      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${group?.groupId}?async=true`;
-    }, [createdAvatarPreview, ownerName, group?.groupId]);
-    const isAvatarLoaded = Boolean(avatarUrl) && loadedAvatarUrl === avatarUrl;
+      if (shownCreatedPreview) return shownCreatedPreview;
+      return groupAvatarUrl(getBaseApiReact(), avatarName, group?.groupId);
+    }, [shownCreatedPreview, avatarName, group?.groupId]);
+    // Tried again while Core still builds it (groupAvatarPicture.ts).
+    const avatarSrc = useGroupAvatarPicture(avatarUrl);
+    const isAvatarLoaded = Boolean(avatarSrc) && loadedAvatarUrl === avatarSrc;
 
     useEffect(() => {
       if (railMode) prefetchReticulumGroupAboutMetadata(group);
@@ -2103,13 +2130,13 @@ const GroupItem = memo(
 
     const handleAvatarClick = useCallback(
       (event) => {
-        if (!avatarUrl || !isAvatarLoaded) return;
+        if (!avatarSrc || !isAvatarLoaded) return;
         event.preventDefault();
         stopEvent(event);
-        setPreviewSrc(avatarUrl);
+        setPreviewSrc(avatarSrc);
         setIsPreviewOpen(true);
       },
-      [avatarUrl, isAvatarLoaded, stopEvent]
+      [avatarSrc, isAvatarLoaded, stopEvent]
     );
 
     const handleClosePreview = useCallback(() => {
@@ -2119,49 +2146,27 @@ const GroupItem = memo(
 
     const isSelected = group?.groupId === selectedGroupId;
     const groupMuteSettings = muteSettingsCache[String(group?.groupId)];
-    const welcomeUnreadCount = getWelcomeUnreadCount(
-      welcomeUnreadMap,
-      String(group?.groupId)
-    );
-    const notifyOnWelcomePosts =
-      groupMuteSettings?.notifyOnWelcomePosts ??
-      globalNotifForm.notifyOnWelcomePosts ??
-      true;
     const reticulumFilteredUnreadCount = Math.max(
       0,
       getGroupUnreadCountConsideringMute(
         groupMuteSettings,
-        group?.reticulumChatSummary,
-        welcomeUnreadCount,
-        globalNotifForm
+        group?.reticulumChatSummary
       )
     );
-    const reticulumReplyCount = Math.max(
-      0,
-      Number(group?.reticulumChatSummary?.replyCount || 0)
+    // The number in the badge: mentions of you and replies to you only. Other
+    // unread messages show the badge as a dot, without a number. Mute-aware, so
+    // a muted channel never adds to it.
+    const reticulumBadgeCount = getGroupBadgeCountConsideringMute(
+      groupMuteSettings,
+      group?.reticulumChatSummary
     );
-    // What the badge shows. It used the raw `replyCount`, so a muted group still
-    // displayed a number while its dot was correctly suppressed: the two halves
-    // disagreed. Use the mute-aware count, and keep the reply count only as a
-    // floor so a channel with replies but no filtered total still shows a figure.
-    const reticulumBadgeCount =
-      reticulumFilteredUnreadCount > 0
-        ? Math.max(reticulumFilteredUnreadCount, reticulumReplyCount)
-        : 0;
     const hasReticulumUnread = reticulumFilteredUnreadCount > 0;
-    // Welcome posts nobody has read must not mask a real @mention. Subtracting
-    // the welcome count by hand is wrong at the boundary: one stale welcome id
-    // from another device makes `1 - 1 > 0` false and the mention badge
-    // disappears. The decision lives in `shouldShowMentionBadge` so it can be
-    // tested without mounting the row; it applies the same clamp the rest of the
-    // codebase uses.
-    const hasReticulumMention = shouldShowMentionBadge({
-      hasUnreadMention: group?.reticulumChatSummary?.hasUnreadMention,
-      mentionCount: group?.reticulumChatSummary?.mentionCount,
-      notifyOnWelcomePosts,
-      welcomeUnreadCount,
-      unreadCount: group?.reticulumChatSummary?.unreadCount,
-    });
+    // The @ marker: an unread mention of you in the channels the number
+    // counts, so the two agree (a muted channel's mention shows neither).
+    const hasReticulumMention = groupHasMentionConsideringMute(
+      groupMuteSettings,
+      group?.reticulumChatSummary
+    );
     // `isGroupMuted` used to be computed here and never read. It also called
     // isScopeMuted + groupHasUnreadConsideringMute on every row, on every
     // render, for a value nothing consumed — which defeated `memo` on this item.
@@ -2202,6 +2207,11 @@ const GroupItem = memo(
       group?.groupType === 'CLOSED';
     const isOpenGroup = !isClosedGroup;
 
+    const groupName =
+      group.groupId === '0'
+        ? t('group:groups_widget.group_general')
+        : group.groupName;
+
     if (railMode) {
       // Reuse the already-translated keys rather than hardcoded English, the
       // same way GroupsWidget reads them.
@@ -2239,14 +2249,14 @@ const GroupItem = memo(
             },
           }}
           alt={group?.groupName?.charAt(0)}
-          src={avatarUrl || undefined}
+          src={avatarSrc}
           imgProps={{
             onLoad: () => {
-              setLoadedAvatarUrl(avatarUrl);
+              setLoadedAvatarUrl(avatarSrc);
             },
             onError: () => {
               setLoadedAvatarUrl((currentUrl) =>
-                currentUrl === avatarUrl ? null : currentUrl
+                currentUrl === avatarSrc ? null : currentUrl
               );
             },
           }}
@@ -2304,6 +2314,7 @@ const GroupItem = memo(
               >
                 {groupLabel}
               </Typography>
+              {hasDraft && <DraftBadge fontSize={11} />}
             </Box>
           }
           slotProps={{
@@ -2423,9 +2434,7 @@ const GroupItem = memo(
 
                 {(groupHasUnreadConsideringMute(
                   groupMuteSettings,
-                  group?.reticulumChatSummary,
-                  welcomeUnreadCount,
-                  globalNotifForm
+                  group?.reticulumChatSummary
                 ) ||
                   (!reticulumChatEnabled &&
                     group?.data &&
@@ -2452,9 +2461,7 @@ const GroupItem = memo(
                 {hasReticulumMention &&
                   groupHasUnreadConsideringMute(
                     groupMuteSettings,
-                    group?.reticulumChatSummary,
-                    welcomeUnreadCount,
-                    globalNotifForm
+                    group?.reticulumChatSummary
                   ) && (
                     <AlternateEmailIcon
                       sx={{
@@ -2469,6 +2476,26 @@ const GroupItem = memo(
                       }}
                     />
                   )}
+
+                {hasDraft && (
+                  <EditRoundedIcon
+                    titleAccess={t('core:composer.draft_unsent', {
+                      postProcess: 'capitalizeFirstChar',
+                    })}
+                    sx={{
+                      backgroundColor: theme.palette.background.surface,
+                      borderRadius: '50%',
+                      boxSizing: 'content-box',
+                      color: 'warning.main',
+                      fontSize: 12,
+                      left: 0,
+                      padding: '2px',
+                      position: 'absolute',
+                      top: 0,
+                      zIndex: 2,
+                    }}
+                  />
+                )}
 
                 {!reticulumChatEnabled &&
                   announcement &&
@@ -2608,7 +2635,7 @@ const GroupItem = memo(
                     ...getClickableAvatarSx(theme, isAvatarLoaded),
                   }}
                   alt={group?.groupName?.charAt(0)}
-                  src={avatarUrl || undefined}
+                  src={avatarSrc}
                   onClick={handleAvatarClick}
                   onMouseDown={(event) => {
                     if (isAvatarLoaded) {
@@ -2622,11 +2649,11 @@ const GroupItem = memo(
                   }}
                   imgProps={{
                     onLoad: () => {
-                      setLoadedAvatarUrl(avatarUrl);
+                      setLoadedAvatarUrl(avatarSrc);
                     },
                     onError: () => {
                       setLoadedAvatarUrl((currentUrl) =>
-                        currentUrl === avatarUrl ? null : currentUrl
+                        currentUrl === avatarSrc ? null : currentUrl
                       );
                     },
                   }}
@@ -2645,9 +2672,32 @@ const GroupItem = memo(
 
             <ListItemText
               primary={
-                group.groupId === '0'
-                  ? t('group:groups_widget.group_general')
-                  : group.groupName
+                hasDraft ? (
+                  <Box
+                    component="span"
+                    sx={{
+                      alignItems: 'center',
+                      display: 'flex',
+                      gap: '6px',
+                      minWidth: 0,
+                    }}
+                  >
+                    <Box
+                      component="span"
+                      sx={{
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {groupName}
+                    </Box>
+                    <DraftBadge />
+                  </Box>
+                ) : (
+                  groupName
+                )
               }
               secondary={
                 !group?.timestamp
@@ -2712,9 +2762,7 @@ const GroupItem = memo(
             >
               {(groupHasUnreadConsideringMute(
                 groupMuteSettings,
-                group?.reticulumChatSummary,
-                welcomeUnreadCount,
-                globalNotifForm
+                group?.reticulumChatSummary
               ) ||
                 (!reticulumChatEnabled &&
                   group?.data &&
@@ -2738,9 +2786,7 @@ const GroupItem = memo(
               {hasReticulumMention &&
                 groupHasUnreadConsideringMute(
                   groupMuteSettings,
-                  group?.reticulumChatSummary,
-                  welcomeUnreadCount,
-                  globalNotifForm
+                  group?.reticulumChatSummary
                 ) && (
                   <AlternateEmailIcon
                     sx={{
