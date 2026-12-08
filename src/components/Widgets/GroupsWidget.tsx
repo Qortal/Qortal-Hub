@@ -51,6 +51,7 @@ import {
   joinRequestsCacheAtom,
   memberGroupsWithReticulumChatAtom,
   myGroupsWhereIAmAdminAtom,
+  muteExpiryTickAtom,
   notificationSettingsCacheAtom,
   globalNotificationFormAtom,
   reticulumChatEnabledAtom,
@@ -67,7 +68,11 @@ import {
   getBlueTier1ButtonSx,
   getBlueTier1PillSurface,
 } from '../Group/groupActivityColorSystem';
-import { getGroupUnreadCountConsideringMute } from '../../utils/qChatNotificationSettings';
+import {
+  getGroupMentionCountConsideringMute,
+  getGroupUnreadCountConsideringMute,
+  groupHasMentionConsideringMute,
+} from '../../utils/qChatNotificationSettings';
 import { GroupActivityEmptyStateGraphic } from '../Group/GroupActivityEmptyStateGraphic';
 import { GROUP_ROLES_CHANGED_EVENT } from '../Group/useOpenGroupRoles';
 import {
@@ -891,6 +896,9 @@ export const GroupsWidget = ({
   const dismissedIdsMutationVersionRef = useRef(0);
   const muteCache = useAtomValue(notificationSettingsCacheAtom);
   const globalNotifForm = useAtomValue(globalNotificationFormAtom);
+  // A timed mute runs out by the clock: the counts below are worked out again
+  // at each tick, as the rail's are.
+  const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
   const [activeTab, setActiveTab] = useState<GroupsWidgetTab>('notifications');
   const [manualGroupOrder, setManualGroupOrder] = useState(
     readReticulumGroupOrder
@@ -1036,9 +1044,9 @@ export const GroupsWidget = ({
               )
             )
           );
-          const mentionCount = Math.max(
-            0,
-            Math.trunc(Number(summary?.mentionCount) || 0)
+          // Muted channels' mentions are left out, as the rail's @ leaves them.
+          const mentionCount = Math.trunc(
+            getGroupMentionCountConsideringMute(groupSettings, summary)
           );
           if (newMessageCount === 0 && mentionCount === 0) return null;
 
@@ -1060,8 +1068,10 @@ export const GroupsWidget = ({
             isEncryptedLike: false,
             isGenericMessage: false,
             isUnread: true,
-            hasUnreadMention:
-              mentionCount > 0 || summary?.hasUnreadMention === true,
+            hasUnreadMention: groupHasMentionConsideringMute(
+              groupSettings,
+              summary
+            ),
             mentionCount,
             newMessageCount,
             openedAt: 0,
@@ -1139,10 +1149,13 @@ export const GroupsWidget = ({
       .slice(0, GROUP_NOTIFICATION_PREVIEW_LIMIT);
   }, [
     currentAddress,
+    globalNotifForm,
     groupChatTimestamps,
     groupsProperties,
     manualGroupOrder,
     memberGroups,
+    muteCache,
+    muteExpiryTick,
     ownerNamesByGroupId,
     reticulumChatEnabled,
     t,
