@@ -70,7 +70,9 @@ when Hub quit or crashed goes at Hub's next start.
   video's own tags and chapters are left out.
 - A name typed with another type, such as `song.mp3` or `song.avi`, is
   saved as `song.m4a`, and as `song (1).m4a` when that one is taken: the
-  dialog asked only about the name it showed.
+  dialog asked only about the name it showed. When `song.m4a` and
+  `song (1).m4a` to `song (99).m4a` are all taken, the notice says
+  "Couldn't save".
 - The sound is copied next to the chosen file under a passing name and
   renamed once it is whole. So a file the user chose to replace stays as it
   was until then, and a save that fails or is cancelled leaves nothing new.
@@ -82,6 +84,9 @@ when Hub quit or crashed goes at Hub's next start.
 The saves notice shows "Getting the video…" with its percent, then
 "Saving…" or "Converting…", with a percent when the video's length is
 known. Cancel stops either step, and a save still waiting for its turn.
+A save that can't start once the dialog is answered (no name free, or Hub
+can't make its own folder for the video) shows "Couldn't save" there too.
+Nothing starts when Hub locks or the app closes meanwhile.
 
 The item shows only when Hub's ffmpeg writes M4A (the AAC encoder and the
 MP4 muxer). Hub asks it once, when the first app opens; a look-up that

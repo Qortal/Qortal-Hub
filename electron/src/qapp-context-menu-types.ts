@@ -129,7 +129,8 @@ export type QAppSaveUpdate = {
   percent?: number;
   /**
    * A video's sound: the video is fetched first, then its sound is written
-   * (converted when it isn't AAC or Opus).
+   * (converted when it isn't AAC or Opus). Only while it is saving: the
+   * update that ends a save has none.
    */
   step?: 'downloading' | 'converting';
   /** Why a video's sound wasn't saved, when it can be told. */

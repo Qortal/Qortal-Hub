@@ -92,7 +92,7 @@ describe('QAppSavesNotice', () => {
     expect(screen.getByText('Saving…')).toBeInTheDocument();
     send({ ...sound, step: 'converting', percent: 55 });
     expect(screen.getByText('Converting… 55%')).toBeInTheDocument();
-    send({ ...sound, step: 'converting', state: 'done', percent: 100 });
+    send({ ...sound, state: 'done', percent: 100 });
     expect(screen.getByText('Saved')).toBeInTheDocument();
   });
 

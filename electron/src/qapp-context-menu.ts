@@ -1715,6 +1715,9 @@ export class QAppContextMenus {
   ) {
     if (save.state !== 'saving') return;
     save.state = state;
+    // A step belongs to a save that is running: the update that ends it
+    // has none.
+    save.step = undefined;
     save.endedAt = Date.now();
     if (error) save.error = error;
     if (state === 'done') save.percent = 100;
@@ -1822,18 +1825,29 @@ export class QAppContextMenus {
     // Hub locked, or the app went away, while the dialog was open.
     if (this.locked || guest.isDestroyed()) return false;
     const outputPath = m4aPath(choice.filePath, this.deps.fileExists);
-    if (!outputPath) return false;
-    let workDir: string;
+    if (!outputPath) {
+      // Every name for it is taken.
+      this.notSaved(url, `${withoutKnownExtension(choice.filePath)}.m4a`);
+      return true;
+    }
+    let workDir: string | null;
     try {
       workDir = await tools.workFolder();
     } catch {
-      return false;
+      workDir = null;
     }
     if (this.locked || guest.isDestroyed()) {
-      void fs
-        .rm(workDir, { recursive: true, force: true })
-        .catch(() => undefined);
+      if (workDir) {
+        void fs
+          .rm(workDir, { recursive: true, force: true })
+          .catch(() => undefined);
+      }
       return false;
+    }
+    // Hub's own folder for the video couldn't be made.
+    if (!workDir) {
+      this.notSaved(url, outputPath);
+      return true;
     }
     this.download(guest, url, outputPath, {
       title: withoutKnownExtension(path.basename(choice.filePath)),
@@ -2079,12 +2093,12 @@ export class QAppContextMenus {
     return true;
   }
 
-  private download(
-    guest: WebContents,
+  /** A save's record: its first update puts its card on screen. */
+  private newSave(
     url: string,
     chosenPath: string,
     sound?: SoundSave
-  ) {
+  ): SaveRecord {
     const saveId = randomUUID();
     let first = true;
     const save: SaveRecord = {
@@ -2111,8 +2125,23 @@ export class QAppContextMenus {
       },
     };
     this.saves.set(saveId, save);
-    this.byTag.set(save.tagged, save);
     this.forgetOldSaves();
+    return save;
+  }
+
+  /** A save that couldn't start: its card says "Couldn't save". */
+  private notSaved(url: string, chosenPath: string) {
+    this.end(this.newSave(url, chosenPath), 'failed');
+  }
+
+  private download(
+    guest: WebContents,
+    url: string,
+    chosenPath: string,
+    sound?: SoundSave
+  ) {
+    const save = this.newSave(url, chosenPath, sound);
+    this.byTag.set(save.tagged, save);
     this.watchSession(guest.session);
     const timer = setTimeout(
       () => stopWaiting('failed'),

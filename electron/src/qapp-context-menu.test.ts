@@ -2770,6 +2770,57 @@ describe('QAppContextMenus', () => {
       expect(lastSave().name).toBe('song (1).m4a');
     });
 
+    it("says it couldn't save the sound when every name for it is taken", async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song.mp3'),
+      };
+      existing.add(path.join(DOWNLOADS, 'song.m4a'));
+      for (let count = 1; count < 100; count += 1) {
+        existing.add(path.join(DOWNLOADS, `song (${count}).m4a`));
+      }
+      const open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(true);
+      expect(saveUpdates()).toEqual([
+        {
+          saveId: expect.any(String),
+          name: 'song.m4a',
+          state: 'failed',
+          first: true,
+        },
+      ]);
+      // Nothing was fetched, and no folder made for it.
+      expect(guest.downloads).toEqual([]);
+      expect(folders).toEqual([]);
+      expect(menus.showSaved(lastSave().saveId)).toBe(false);
+    });
+
+    it("says it couldn't save the sound when Hub's folder for the video can't be made", async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song'),
+      };
+      deps.sound = {
+        ...deps.sound,
+        workFolder: async () => {
+          throw new Error('no folder');
+        },
+      };
+      const open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(true);
+      expect(saveUpdates()).toEqual([
+        {
+          saveId: expect.any(String),
+          name: 'song.m4a',
+          state: 'failed',
+          first: true,
+        },
+      ]);
+      expect(guest.downloads).toEqual([]);
+    });
+
     it('says why it failed: no sound, a full disk, or neither', async () => {
       await setupWithSound();
       for (const [code, error] of [
@@ -2798,6 +2849,43 @@ describe('QAppContextMenus', () => {
       expect(lastSave().state).toBe('failed');
       expect(runs).toEqual([]);
       expect(await removed(folders[0])).toBe(true);
+    });
+
+    it('ends a save with an update that has no step', async () => {
+      await setupWithSound();
+      // Saved, after converting.
+      let { item } = await startSave();
+      await downloaded(item);
+      runs[0].request.onStart({ converts: true, knowsLength: true });
+      expect(lastSave().step).toBe('converting');
+      runs[0].finish();
+      await settle();
+      expect(lastSave().state).toBe('done');
+      expect(lastSave()).not.toHaveProperty('step');
+
+      // Failed while converting.
+      guest.downloads = [];
+      hub.sent = [];
+      ({ item } = await startSave());
+      await downloaded(item);
+      runs[1].request.onStart({ converts: true, knowsLength: true });
+      runs[1].fail('sound-failed');
+      await settle();
+      expect(lastSave().state).toBe('failed');
+      expect(lastSave()).not.toHaveProperty('step');
+
+      // Cancelled, or failed, while the video was being fetched.
+      for (const ending of ['cancelled', 'failed'] as const) {
+        guest.downloads = [];
+        hub.sent = [];
+        const started = await startSave();
+        expect(lastSave().step).toBe('downloading');
+        if (ending === 'cancelled') menus.cancelSave(started.saveId);
+        else started.item.emit('done', {}, 'interrupted');
+        await settle();
+        expect(lastSave().state).toBe(ending);
+        expect(lastSave()).not.toHaveProperty('step');
+      }
     });
 
     it('Cancel stops the download, or the sound being written', async () => {
@@ -2833,24 +2921,33 @@ describe('QAppContextMenus', () => {
       expect(await removed(folders[0])).toBe(true);
     });
 
-    it('starts nothing, keeping no folder, when the dialog is cancelled, no name is free, Hub locks or the app goes', async () => {
+    it('starts nothing, keeping no folder, when the dialog is cancelled, Hub locks or the app goes', async () => {
       await setupWithSound();
       dialogAnswer = { canceled: true };
       let open = await rightClick(video);
       expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
 
-      dialogAnswer = {
-        canceled: false,
-        filePath: path.join(DOWNLOADS, 'song.mp3'),
-      };
+      // Hub locks while the dialog is open: no card, also when every name
+      // for it is taken.
       existing.add(path.join(DOWNLOADS, 'song.m4a'));
       for (let count = 1; count < 100; count += 1) {
         existing.add(path.join(DOWNLOADS, `song (${count}).m4a`));
       }
+      const ask = deps.showSaveDialog;
+      deps.showSaveDialog = vi.fn(async () => {
+        menus.setHubLocked(true);
+        return { canceled: false, filePath: path.join(DOWNLOADS, 'song.mp3') };
+      });
       open = await rightClick(video);
       expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+      menus.setHubLocked(false);
+      deps.showSaveDialog = ask;
       existing.clear();
 
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song'),
+      };
       // Hub locks while Hub's folder for it is made.
       const tools = deps.sound;
       deps.sound = {
@@ -2859,6 +2956,18 @@ describe('QAppContextMenus', () => {
           const folder = await tools.workFolder();
           menus.setHubLocked(true);
           return folder;
+        },
+      };
+      open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+      menus.setHubLocked(false);
+
+      // Or while that folder couldn't be made: no card on a locked Hub.
+      deps.sound = {
+        ...tools,
+        workFolder: async () => {
+          menus.setHubLocked(true);
+          throw new Error('no folder');
         },
       };
       open = await rightClick(video);
