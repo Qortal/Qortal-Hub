@@ -29,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { visuallyHiddenSx } from '../Apps/AppsLibrary/libraryStyles';
 import { homeWindowWiderThan } from '../Group/HomeDesktop/homeWindows';
 import { DestinationPicker, destinationAppName } from './DestinationPicker';
 import { itemStatusText } from './itemStatus';
@@ -733,19 +734,7 @@ export const VideoPublisher = () => {
       >
         {inputs}
         {dropOverlay}
-        <Box
-          aria-live="polite"
-          role="status"
-          sx={{
-            clip: 'rect(0 0 0 0)',
-            // In px: in sx, 1 would be 100 % of the window.
-            height: '1px',
-            overflow: 'hidden',
-            position: 'absolute',
-            whiteSpace: 'nowrap',
-            width: '1px',
-          }}
-        >
+        <Box aria-live="polite" role="status" sx={visuallyHiddenSx}>
           {announcement}
         </Box>
         {toolProblem ? (
