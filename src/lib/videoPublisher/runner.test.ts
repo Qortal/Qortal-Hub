@@ -317,6 +317,16 @@ describe('fees and the account', () => {
     }
   );
 
+  it('compares the balance it read, by the rule publishOnQDN reads it with', async () => {
+    // Core writes 8 decimals. Text with more is rounded as payments round it,
+    // half-up to 1e-8 QORT, and that is the balance compared and given back.
+    fetchMock.mockReturnValue(answer('0.009999995'));
+    await expect(checkPublishBalance('Qaddr', 0.01)).resolves.toEqual({
+      balance: 0.01,
+      enough: true,
+    });
+  });
+
   it('reads every balance Core can give', async () => {
     // 0E-8 arrives as 0; the most is all the QORT there is, about 10.6
     // million.

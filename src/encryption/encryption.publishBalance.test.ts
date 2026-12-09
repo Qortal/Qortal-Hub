@@ -44,11 +44,14 @@ const answer = (status: number, body: string) => ({
 
 type Answer = ReturnType<typeof answer>;
 
-/** A node that answers the fee as Core does, and the balance with `balance`. */
-function stubNode(balance: Answer | Error) {
+/**
+ * A node that answers the balance with `balance`, and the fee with `fee`
+ * (as Core does when not given).
+ */
+function stubNode(balance: Answer | Error, fee: Answer = answer(200, FEE)) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url.startsWith(`${NODE}/transactions/unitfee?txType=ARBITRARY&`)) {
-      return answer(200, FEE);
+      return fee;
     }
     if (url === `${NODE}/addresses/balance/${ADDRESS}`) {
       if (balance instanceof Error) throw balance;
@@ -104,6 +107,37 @@ describe('publishOnQDN reads the QORT balance before it signs', () => {
       expect(messageOf(await publishError())).toBe(
         'Your QORT balance is insufficient'
       );
+      expect(publishData).not.toHaveBeenCalled();
+    }
+  );
+
+  it('compares the balance it read, by the rule payments read it with', async () => {
+    // Core writes 8 decimals. Text with more is rounded as payments round it,
+    // half-up to 1e-8 QORT: 0.009999995 is 0.01, which pays the 0.01 fee.
+    stubNode(answer(200, '"0.009999995"'));
+    await expect(publish()).resolves.toEqual({ signature: 'PUBLISHED' });
+  });
+
+  it('takes the fee also as text of whole 1e-8 units', async () => {
+    stubNode(answer(200, '0.01000000'), answer(200, '"1000000"'));
+    await expect(publish()).resolves.toEqual({ signature: 'PUBLISHED' });
+  });
+
+  // Core answers the fee as a whole number of 1e-8 units. With an empty
+  // wallet, a fee read as 0 would let the publish go on.
+  it.each([
+    ['an error object', '{"fee":1000000}'],
+    ['null', 'null'],
+    ['an empty text', '""'],
+    ['an empty list', '[]'],
+    ['false', 'false'],
+    ['a part of a unit', '0.5'],
+    ['a page that is not JSON', '<html><body>OK</body></html>'],
+  ])(
+    'says the fee could not be read, and stops before it signs, for %s',
+    async (_label, body) => {
+      stubNode(answer(200, '0E-8'), answer(200, body));
+      expect(messageOf(await publishError())).toBe('Unable to get fee');
       expect(publishData).not.toHaveBeenCalled();
     }
   );

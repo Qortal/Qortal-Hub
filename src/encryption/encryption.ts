@@ -21,6 +21,7 @@ import {
 import { publishData } from '../qdn/publish/publish.ts';
 import {
   BalanceReadFailedError,
+  feeToAtomic,
   qortBalanceToAtomic,
 } from '../transactions/paymentSafety.ts';
 import { getData } from '../utils/chromeStorage.ts';
@@ -75,15 +76,16 @@ const lookupFailed = (error: Error, response?: Response) =>
     : error;
 
 /**
- * The account's QORT balance as the node answers it: a JSON number, 0 for an
- * address that never held QORT. A read that gives no balance (an error
- * answer, a page that isn't JSON, or JSON that isn't a balance) throws
- * "Unable to fetch balance", never that the wallet is empty, and the publish
- * stops before anything is signed. A network error (no answer at all, or one
- * cut off while it is read) goes on as it is, as the fee read's does, and the
+ * The account's QORT balance in 1e-8 units, read from the node's answer (a
+ * JSON number, 0 for an address that never held QORT) by the rule payments
+ * use, `qortBalanceToAtomic`. A read that gives no balance (an error answer,
+ * a page that isn't JSON, or JSON that isn't a balance) throws "Unable to
+ * fetch balance", never that the wallet is empty, and the publish stops
+ * before anything is signed. A network error (no answer at all, or one cut
+ * off while it is read) goes on as it is, as the fee read's does, and the
  * video publisher tries again.
  */
-async function getQortBalanceInfo() {
+async function getQortBalanceInfo(): Promise<bigint> {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
@@ -97,10 +99,17 @@ async function getQortBalanceInfo() {
     return undefined;
   });
   // Throws BalanceReadFailedError for anything that isn't a balance.
-  qortBalanceToAtomic(data);
-  return data;
+  return qortBalanceToAtomic(data);
 }
 
+/**
+ * The ARBITRARY fee as QORT text, as getFee gives a payment's. Core answers it
+ * as a whole number of 1e-8 units. An answer that isn't one (an error answer,
+ * a page that isn't JSON, or JSON that isn't a fee: null, '' and [] included)
+ * throws "Unable to get fee", never a fee of 0, and the publish stops before
+ * anything is signed. A network error goes on as it is, as the balance read's
+ * does.
+ */
 async function getArbitraryPublishFee() {
   const validApi = await getBaseApi();
   const timestamp = Date.now();
@@ -111,8 +120,18 @@ async function getArbitraryPublishFee() {
   if (!response?.ok) {
     throw lookupFailed(new Error('Unable to get fee'), response);
   }
-  const fee = await response.json();
-  return Number(fee) / 1e8;
+  const fee = await response.json().catch((error: unknown) => {
+    if (error instanceof TypeError) throw error;
+    return undefined;
+  });
+  const units =
+    typeof fee === 'number' || (typeof fee === 'string' && /^\d+$/.test(fee))
+      ? Number(fee)
+      : NaN;
+  if (!Number.isSafeInteger(units) || units < 0) {
+    throw new Error('Unable to get fee');
+  }
+  return (units / 1e8).toFixed(8);
 }
 
 async function getKeyPair() {
@@ -561,7 +580,8 @@ export const publishOnQDN = async ({
     getArbitraryPublishFee(),
   ]);
 
-  if (+balance < fee) {
+  // Both in 1e-8 units, as a payment compares them.
+  if (balance < feeToAtomic(fee)) {
     throw new Error(
       i18n.t('question:message.error.insufficient_balance_qort', {
         postProcess: 'capitalizeFirstChar',

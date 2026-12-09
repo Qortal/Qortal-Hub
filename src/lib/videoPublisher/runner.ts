@@ -373,21 +373,22 @@ export async function checkPublishBalance(
   const answer = await nodeJson(
     `/addresses/balance/${encodeURIComponent(address)}`
   );
-  // The rule publishOnQDN reads it with: Number() alone takes null, '' and []
-  // for 0 QORT.
+  // Read by the rule publishOnQDN uses, and compared as read: Number() alone
+  // takes null, '' and [] for 0 QORT.
+  let units: number;
   try {
-    qortBalanceToAtomic(answer);
+    units = Number(qortBalanceToAtomic(answer));
   } catch {
     throw new VideoPublishError('network', 'balance');
   }
-  const balance = Number(answer);
-  if (!publicKey) return { balance, enough: balance >= needed };
+  const balance = units / 1e8;
+  if (!publicKey) return { balance, enough: units >= feeUnits(needed) };
   const pending = await unconfirmedOf(publicKey);
   if (!pending) throw new VideoPublishError('network', 'unconfirmed');
   const pendingTotal = pending.reduce((sum, tx) => sum + pendingUnits(tx), 0);
   return {
     balance,
-    enough: feeUnits(balance) - pendingTotal >= feeUnits(needed),
+    enough: units - pendingTotal >= feeUnits(needed),
   };
 }
 
