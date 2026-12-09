@@ -16,6 +16,7 @@ import {
   readPreviewState,
   removeHostedItem,
   resourcePath,
+  SCAN_KEEP,
   scanHosted,
   type HostedItem,
 } from './nodeData';
@@ -125,6 +126,57 @@ describe("the node's shared data", () => {
       [2, 3],
       [3, 3],
     ]);
+  });
+
+  it("keeps the biggest of every page, biggest first, in whatever order Core's pages come", async () => {
+    // Each page smallest first, sizes that repeat across pages, and the
+    // biggest item last on the last page.
+    const sized = (prefix: string, sizes: number[]) =>
+      sizes.map((totalSpace) =>
+        item({ signature: `${prefix}${totalSpace}`, totalSpace })
+      );
+    const oneTo250 = Array.from({ length: 250 }, (_, index) => index + 1);
+    const pages = [
+      sized('a', oneTo250),
+      sized('b', oneTo250),
+      [
+        ...sized('c', [249, 250]),
+        item({ signature: 'big', totalSpace: 1_000_000 }),
+      ],
+    ];
+    fetchMock.mockImplementation(async (url) => {
+      const offset = Number(new URL(url).searchParams.get('offset'));
+      return respond({
+        count: 503,
+        items: pages[offset / 250] ?? [],
+        totalSpace: 0,
+      });
+    });
+
+    const { biggest } = await scanHosted(NODE, undefined, undefined, {
+      pageSize: 250,
+    });
+
+    const signatures = biggest.map((entry) => entry.signature);
+    expect(biggest).toHaveLength(SCAN_KEEP);
+    // Equal sizes stay in the order they were read.
+    expect(signatures.slice(0, 7)).toEqual([
+      'big',
+      'a250',
+      'b250',
+      'c250',
+      'a249',
+      'b249',
+      'c249',
+    ]);
+    // The last place goes to the first of two equal items read.
+    expect(signatures.slice(-3)).toEqual(['a3', 'b3', 'a2']);
+    expect(
+      biggest.every(
+        (entry, index) =>
+          index === 0 || entry.totalSpace <= biggest[index - 1].totalSpace
+      )
+    ).toBe(true);
   });
 
   it('starts over when Core counts its list again meanwhile', async () => {

@@ -300,6 +300,45 @@ describe('fees and the account', () => {
     );
   });
 
+  it.each([
+    ['null', null],
+    ['an empty text', ''],
+    ['an empty list', []],
+    ['an error object', { error: 5 }],
+    ['text', 'abc'],
+  ])(
+    'gives no balance for %s in place of one, never 0 QORT',
+    async (_, body) => {
+      fetchMock.mockReturnValue(answer(body));
+      await expect(checkPublishBalance('Qaddr', 0.01)).rejects.toMatchObject({
+        code: 'network',
+        detail: 'balance',
+      });
+    }
+  );
+
+  it('compares the balance it read, by the rule publishOnQDN reads it with', async () => {
+    // Core writes 8 decimals. Text with more is rounded as payments round it,
+    // half-up to 1e-8 QORT, and that is the balance compared and given back.
+    fetchMock.mockReturnValue(answer('0.009999995'));
+    await expect(checkPublishBalance('Qaddr', 0.01)).resolves.toEqual({
+      balance: 0.01,
+      enough: true,
+    });
+  });
+
+  it('reads every balance Core can give', async () => {
+    // 0E-8 arrives as 0; the most is all the QORT there is, about 10.6
+    // million.
+    for (const balance of [0, 1e-8, 0.01, 10626852.25]) {
+      fetchMock.mockReturnValue(answer(balance));
+      await expect(checkPublishBalance('Qaddr', 0.01)).resolves.toEqual({
+        balance,
+        enough: balance >= 0.01,
+      });
+    }
+  });
+
   it("takes the fees of the account's unconfirmed transactions off the balance", async () => {
     // A video published a moment ago: its two fees aren't confirmed yet.
     fetchMock.mockImplementation(async (url: string) =>
