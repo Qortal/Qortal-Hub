@@ -129,13 +129,17 @@ export const BookmarkRow = ({
   appName: string;
   badge?: ReactNode;
   name: string;
+  /**
+   * A private app's bookmark: its app, or null when the bookmark doesn't
+   * name it, shown locked. Left out for a page.
+   */
   privateApp?: PinnedApp | null;
   subtitle: string;
 } & Omit<RowProps, 'icon' | 'title' | 'subtitle'>) => (
   <BookmarkListRow
     {...rowProps}
     icon={
-      privateApp ? (
+      privateApp !== undefined ? (
         <LauncherPinIcon app={privateApp} size={BOOKMARK_ROW_ICON_PX} />
       ) : (
         <LauncherAppIcon

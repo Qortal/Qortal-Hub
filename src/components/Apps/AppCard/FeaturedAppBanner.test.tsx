@@ -227,6 +227,33 @@ describe('FeaturedAppBanner', () => {
     expect(qTube()).toHaveAccessibleName('core:action.open');
   });
 
+  it('changes Download to Open also when the cards are told apart by a key', () => {
+    const theme = createTheme();
+    const getKey = (app: (typeof apps)[number]) => `${app.service}/${app.name}`;
+    const banner = (featuredApps: typeof apps) => (
+      <ThemeProvider theme={theme}>
+        <FeaturedAppBanner featuredApps={featuredApps} getKey={getKey} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(banner(apps));
+    const qTube = () =>
+      within(screen.getByRole('article', { name: 'Q-Tube' })).getByRole(
+        'button',
+        { name: /core:action/ }
+      );
+    expect(qTube()).toHaveAccessibleName('core:action.download');
+
+    rerender(
+      banner(
+        apps.map((app) =>
+          app.name === 'Q-Tube' ? { ...app, status: { status: 'READY' } } : app
+        )
+      )
+    );
+
+    expect(qTube()).toHaveAccessibleName('core:action.open');
+  });
+
   it('moves to the next card with the arrow keys', () => {
     renderBanner();
     const first = screen.getByRole('button', { name: 'Torq' });

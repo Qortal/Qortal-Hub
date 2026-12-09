@@ -641,6 +641,28 @@ describe('LauncherSaved', () => {
       );
     });
 
+    it('shows a pinned private app’s logo on its folder’s picture, as the bookmarks menu does', () => {
+      const logo = 'data:image/png;base64,bG9nbw==';
+      const withLogo = {
+        ...privatePin,
+        privateAppProperties: { ...privatePin.privateAppProperties, logo },
+      };
+      const helper = bookmark('p1', 'Q-Minter', {
+        name: 'Minter Helper',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        folderId: 'f1',
+        privateApp: { groupId: 5 },
+      });
+      renderSaved([withLogo], {
+        bookmarks: bookmarkStore([folder('f1', 'Media')], [helper]),
+      });
+
+      expect(tile('Media · 1').querySelector('img')?.getAttribute('src')).toBe(
+        logo
+      );
+    });
+
     it('opens a private app from its folder decrypted, not as a page', async () => {
       const user = userEvent.setup();
       renderSaved([privatePin], {
@@ -692,10 +714,12 @@ describe('LauncherSaved', () => {
       expect(savedBookmarks().bookmarks).toEqual([]);
     });
 
-    it('offers no folder to a private app whose group isn’t known', () => {
-      const { groupId: _groupId, ...withoutGroup } =
-        privatePin.privateAppProperties;
-      renderSaved([{ ...privatePin, privateAppProperties: withoutGroup }], {
+    it.each([
+      ['isn’t known', undefined],
+      ['is 0, which is none', 0],
+    ])('offers no folder to a private app whose group %s', (_, groupId) => {
+      const properties = { ...privatePin.privateAppProperties, groupId };
+      renderSaved([{ ...privatePin, privateAppProperties: properties }], {
         bookmarks: bookmarkStore([folder('f1', 'Media')]),
       });
 
@@ -706,6 +730,110 @@ describe('LauncherSaved', () => {
       expect(
         screen.getByRole('menuitem', { name: 'core:action.unpin_app' })
       ).toBeVisible();
+    });
+
+    it('shows a private app’s bookmark that doesn’t name its group locked in its folder, and opens nothing', async () => {
+      const user = userEvent.setup();
+      const helper = {
+        ...bookmark('p1', 'Publisher', {
+          name: 'Team notes',
+          service: 'DOCUMENT',
+          identifier: 'helper',
+          folderId: 'f1',
+          privateApp: { groupId: 5 },
+        }),
+        privateApp: {} as never,
+      };
+      renderSaved(threePins, {
+        bookmarks: bookmarkStore([folder('f1', 'Media')], [helper]),
+      });
+      await user.click(tile('Media · 1'));
+
+      const helperTile = within(
+        screen.getByRole('group', { name: 'Media' })
+      ).getByRole('button', { name: 'Team notes' });
+      expect(within(helperTile).getByTestId('LockIcon')).toBeTruthy();
+      await user.click(helperTile);
+
+      expect(openPrivateApp).not.toHaveBeenCalled();
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+    });
+
+    describe('pinned without its group', () => {
+      const { groupId: _groupId, ...withoutGroup } =
+        privatePin.privateAppProperties;
+      const pinWithoutGroup = {
+        ...privatePin,
+        privateAppProperties: {
+          ...withoutGroup,
+          logo: 'data:image/png;base64,bG9nbw==',
+        },
+      };
+      /** The private app's bookmark in folder `f1`, with what it keeps. */
+      const helperIn = (privateApp: unknown) =>
+        ({
+          ...bookmark('p1', 'Q-Minter', {
+            name: 'Team notes',
+            service: 'DOCUMENT',
+            identifier: 'helper',
+            folderId: 'f1',
+          }),
+          privateApp,
+        }) as AppBookmark;
+      const helperTile = () =>
+        within(screen.getByRole('group', { name: 'Media' })).getByRole(
+          'button',
+          { name: 'Team notes' }
+        );
+
+      it('shows the app in the row, and its bookmark without its group locked in its folder, opening nothing', async () => {
+        const user = userEvent.setup();
+        renderSaved([pinWithoutGroup], {
+          bookmarks: bookmarkStore([folder('f1', 'Media')], [helperIn({})]),
+        });
+
+        expect(rowTiles()).toEqual(['Minter Helper', 'Media · 1']);
+        // Neither the folder's picture nor the tile shows the pin's logo.
+        expect(tile('Media · 1').querySelector('img')).toBeNull();
+        await user.click(tile('Media · 1'));
+        expect(helperTile().querySelector('img')).toBeNull();
+        expect(within(helperTile()).getByTestId('LockIcon')).toBeTruthy();
+        await user.click(helperTile());
+
+        expect(openPrivateApp).not.toHaveBeenCalled();
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'addTab',
+          expect.anything()
+        );
+      });
+
+      it('opens the bookmark in its folder from what it keeps', async () => {
+        const user = userEvent.setup();
+        renderSaved([pinWithoutGroup], {
+          bookmarks: bookmarkStore(
+            [folder('f1', 'Media')],
+            [helperIn({ groupId: 5 })]
+          ),
+        });
+        await user.click(tile('Media · 1'));
+
+        await user.click(helperTile());
+
+        expect(openPrivateApp).toHaveBeenCalledWith(
+          {
+            name: 'Q-Minter',
+            service: 'DOCUMENT',
+            identifier: 'helper',
+            groupId: 5,
+            appName: 'Team notes',
+          },
+          false,
+          undefined
+        );
+      });
     });
 
     it('shows a private app that is no longer pinned in its folder, and opens it decrypted', async () => {

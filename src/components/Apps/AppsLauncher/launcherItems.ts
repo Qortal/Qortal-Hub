@@ -100,7 +100,8 @@ const validFolderId = (bookmark: AppBookmark, folderIds: Set<string>) =>
  *
  * - A pinned app whose start page is bookmarked in a folder shows there, not
  *   in the row. Bookmarked outside a folder, only the pinned app shows. A
- *   private app's bookmark of itself counts as its start page.
+ *   private app's bookmark of itself counts as its start page, when the pin
+ *   names its group too (`canBeInFolder`).
  * - The pinned apps keep the order of the pin list. Folders and bookmarks
  *   stay after the pinned app they were last placed behind; new ones come
  *   last.
@@ -119,8 +120,13 @@ export function buildLauncherItems(
   const publicPins = new Map<string, LauncherPin>();
   const privatePins = new Map<string, LauncherPin>();
   for (const pin of pins) {
-    if (pin.app.isPrivate) privatePins.set(privateAppKeyOfPin(pin.app), pin);
-    else publicPins.set(pin.key.toLowerCase(), pin);
+    if (!pin.app.isPrivate) {
+      publicPins.set(pin.key.toLowerCase(), pin);
+    } else if (canBeInFolder(pin)) {
+      // Only a private app whose resource and group are known stands for its
+      // bookmark: the bookmark of any other shows as itself.
+      privatePins.set(privateAppKeyOfPin(pin.app), pin);
+    }
   }
   /** The pinned app a bookmark stands for, if any. */
   const pinOf = (bookmark: AppBookmark) => {
