@@ -110,7 +110,8 @@ one fee.
   gone from QDN's copy and stays on this device, which offers it again (see
   Merging), unless that Hub unpinned the app: it showed the app in the row,
   where unpinning was all there was to do, so the bookmark goes with the pin.
-  A record without its group is skipped too, never read as a page.
+  A record without its group (0 is none) is skipped too, never read as a
+  page.
 - `appBookmarks`, `launcherOrder` and the order of `sortablePinnedApps` are
   made as those older Hubs and GO make them, without these bookmarks: they
   would open one as a page, and they show the app in the row, where the pin
@@ -122,8 +123,13 @@ one fee.
   rules fill the bookmarks from `appBookmarks`.
 - In the bookmarks store such a bookmark has the resource as `service`,
   `appName` and `identifier`, an empty `path`, and `privateApp: { groupId }`.
-  The launcher, the apps bar and the bookmarks menu open it decrypted, as the
-  app's pin; the top bar suggests the pinned app, not its bookmark.
+  The launcher, the apps bar and the bookmarks menu open it decrypted: as the
+  app's pin when the pin names its group, else from what the bookmark keeps
+  when it names its resource and group. When neither does (a bookmark kept
+  on this device from before, say), it shows locked in the launcher and the
+  bookmarks menu and opens nothing, never a page; the apps bar and the
+  launcher's search leave it out. The top bar suggests the pinned app, not
+  its bookmark.
 
 ## Order
 

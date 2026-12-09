@@ -43,7 +43,9 @@ export const useOpenLauncherBookmark = () => {
   return useCallback(
     async (bookmark: AppBookmark): Promise<boolean> => {
       if (isPrivateAppBookmark(bookmark)) {
-        return openPin(privateAppOfBookmark(bookmark));
+        // One that doesn't name its app opens nothing, never a page.
+        const app = privateAppOfBookmark(bookmark);
+        return app ? openPin(app) : false;
       }
       openLauncherBookmark(bookmark, launcherTabId);
       return true;

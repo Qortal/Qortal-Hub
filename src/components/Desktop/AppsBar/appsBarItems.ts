@@ -55,7 +55,8 @@ export type AppsBarBookmarkItem = {
   folderName: string | null;
   /**
    * For a private app's bookmark, the app it opens, decrypted: the pinned
-   * app, with its logo, or one made from the bookmark. Null for a page.
+   * app, with its logo, when the pin names its group (the launcher pairs no
+   * other), or one made from the bookmark. Null for a page.
    */
   privateApp: PinnedApp | null;
 };
@@ -121,11 +122,14 @@ export function buildAppsBarItems(
     bookmark: AppBookmark,
     folderName: string | null,
     pin: LauncherPin | null
-  ): AppsBarBookmarkItem => {
+  ): AppsBarBookmarkItem | null => {
     const id = bookmarkItemId(bookmark);
     const privateApp = isPrivateAppBookmark(bookmark)
       ? (pin?.app ?? privateAppOfBookmark(bookmark))
       : null;
+    // A private app's bookmark that doesn't name its app isn't shown: the
+    // bar would open it as a page.
+    if (isPrivateAppBookmark(bookmark) && !privateApp) return null;
     return {
       type: 'bookmark',
       id,
@@ -161,7 +165,7 @@ export function buildAppsBarItems(
   )) {
     if (tile.type === 'bookmark') {
       const item = bookmarkItem(tile.bookmark, null, tile.pin);
-      if (isNew(item.id)) items.push(item);
+      if (item && isNew(item.id)) items.push(item);
       continue;
     }
 
@@ -171,7 +175,7 @@ export function buildAppsBarItems(
       const inside: AppsBarBookmarkItem[] = [];
       for (const child of tile.children) {
         const item = bookmarkItem(child.bookmark, tile.folder.name, child.pin);
-        if (isNew(item.id)) inside.push(item);
+        if (item && isNew(item.id)) inside.push(item);
       }
       items.push({
         type: 'folder',
