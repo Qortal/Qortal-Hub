@@ -21,7 +21,6 @@ import {
   findPrivatePin,
   makePinLogo,
   pinLogoHash,
-  pinLogoOf,
   withPinLogo,
 } from '../components/Apps/AppsLauncher/privateAppLogos';
 import { pinKeyOf } from '../components/Apps/AppsLauncher/savedAppsKeys';
@@ -76,7 +75,10 @@ export const useHandlePrivateApps = () => {
       store.get(sortablePinnedAppsAtom) as PinnedApp[],
       key
     );
-    if (!pinned || pinLogoOf(pinned)?.hash === hash) return;
+    // A logo the pin has for this hash stays, also one kept whole where it
+    // couldn't be made small: it isn't drawn again at every open.
+    const shown = pinned?.privateAppProperties;
+    if (!pinned || (shown?.logo && shown.logoHash === hash)) return;
     const source = `data:image/png;base64,${base64Logo}`;
     // Where it can't be made small, this Hub shows it as it is.
     const logo = (await makePinLogo(source)) ?? source;
@@ -285,6 +287,11 @@ export const useHandlePrivateApps = () => {
           const logo = UintToObject?.logo
             ? `data:image/png;base64,${UintToObject?.logo}`
             : null;
+          // The tab and a pin made here show the whole logo: the hash a pin
+          // keeps with its small copy stays off them, so a pin made from the
+          // tab is made small at its next open.
+          const { logoHash: _pinLogoHash, ...properties } =
+            privateAppProperties ?? {};
 
           const dataBody = {
             identifier: privateAppProperties?.identifier,
@@ -293,7 +300,7 @@ export const useHandlePrivateApps = () => {
             url: previewUrl,
             isPreview: true,
             isPrivate: true,
-            privateAppProperties: { ...privateAppProperties, logo, appName },
+            privateAppProperties: { ...properties, logo, appName },
             filePath: '',
             refreshFunc: (tabId) => {
               void refreshFunc(tabId);
@@ -321,11 +328,7 @@ export const useHandlePrivateApps = () => {
               const updatedApps = upsertPrivatePinnedApp(prev, {
                 isPrivate: true,
                 isPreview: true,
-                privateAppProperties: {
-                  ...privateAppProperties,
-                  logo,
-                  appName,
-                },
+                privateAppProperties: { ...properties, logo, appName },
               });
 
               saveToLocalStorage(
