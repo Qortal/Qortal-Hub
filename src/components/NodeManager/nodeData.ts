@@ -153,7 +153,7 @@ export const scanHosted = async (
 ): Promise<HostedScan> => {
   const names = new Map<string, NameShare>();
   const services = new Map<string, ServiceShare>();
-  const biggest: HostedItem[] = [];
+  let biggest: HostedItem[] = [];
   let newest: HostedItem[] = [];
   let count: number | null = null;
   let totalSpace = 0;
@@ -193,9 +193,13 @@ export const scanHosted = async (
       service.count += 1;
       service.space += item.totalSpace;
       services.set(item.service, service);
-      // Core lists the biggest on disk first.
-      if (biggest.length < SCAN_KEEP) biggest.push(item);
     }
+    // Both lists are sorted here, whatever order Core's pages come in; equal
+    // items stay in the order they were read.
+    biggest = biggest
+      .concat(page.items)
+      .sort((a, b) => b.totalSpace - a.totalSpace)
+      .slice(0, SCAN_KEEP);
     newest = newest
       .concat(page.items)
       .sort((a, b) => b.timestamp - a.timestamp)

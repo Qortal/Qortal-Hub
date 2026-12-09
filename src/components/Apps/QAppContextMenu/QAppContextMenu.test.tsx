@@ -313,6 +313,29 @@ describe('QAppContextMenu', () => {
     expect(item.textContent).not.toMatch(/video/i);
   });
 
+  it("offers a video's sound with a line saying it keeps its quality", async () => {
+    placeApp({ left: 0, top: 40, width: 800, height: 560 });
+    renderMenu();
+    show(
+      editMenu({
+        items: [
+          { action: 'saveVideo' },
+          { action: 'saveSoundM4a', hint: 'original-quality' },
+        ],
+      })
+    );
+    const item = screen.getByRole('menuitem', { name: /save the sound/i });
+    expect(item.textContent).toBe('Save the sound…M4A, original quality');
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(api.qappMenuAct).toHaveBeenCalledWith(
+        'menu-1',
+        'saveSoundM4a',
+        undefined
+      )
+    );
+  });
+
   it('closes with nothing chosen and hands the keyboard back to the app', async () => {
     const view = placeApp({ left: 0, top: 40, width: 800, height: 560 });
     const focus = vi.fn();

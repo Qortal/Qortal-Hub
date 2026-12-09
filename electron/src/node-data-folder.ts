@@ -1,3 +1,4 @@
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import fs from 'fs';
 import path from 'path';
 
@@ -85,3 +86,41 @@ export const showHostedFolder = async (
   }
   return state === 'invalid' || !coreDir ? 'invalid' : 'missing';
 };
+
+/**
+ * The Node Manager's Data section's requests about a publish's folder on this
+ * PC. Each runs `checkSender` first: it throws for a sender it doesn't accept,
+ * so that request is refused before anything is read or opened.
+ */
+export function registerNodeDataFolderIpc({
+  ipcMain,
+  checkSender,
+  coreFolder,
+  show,
+}: {
+  ipcMain: Pick<IpcMain, 'handle'>;
+  checkSender: (event: IpcMainInvokeEvent) => void;
+  /** Core's own folder on this PC. */
+  coreFolder: () => Promise<string | null>;
+  show: (folder: string) => void;
+}): void {
+  // Opens the file manager at one publish's folder in Core's data folder.
+  ipcMain.handle('nodeData:showFolder', async (event, signature: unknown) => {
+    checkSender(event);
+    try {
+      return await showHostedFolder(await coreFolder(), signature, show);
+    } catch {
+      return 'invalid';
+    }
+  });
+
+  // Whether that folder is still there.
+  ipcMain.handle('nodeData:folderState', async (event, signature: unknown) => {
+    checkSender(event);
+    try {
+      return await hostedFolderState(await coreFolder(), signature);
+    } catch {
+      return 'unknown';
+    }
+  });
+}

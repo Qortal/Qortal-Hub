@@ -19,6 +19,7 @@
  * to the Hub page, which carries them out with Hub's own openers.
  */
 import { createHash, randomUUID } from 'crypto';
+import { promises as fs } from 'fs';
 import path from 'path';
 import type {
   DownloadItem,
@@ -50,6 +51,8 @@ import {
   type QAppSaveUpdate,
   type QAppVideoAt,
 } from './qapp-context-menu-types';
+import type { SoundSaveRequest } from './video-tool-sound';
+import { videoToolErrorCode } from './video-tool-types';
 
 /** A menu left open longer than this does nothing. */
 export const MENU_TTL_MS = QAPP_MENU_TTL_MS;
@@ -69,6 +72,8 @@ const MAX_FILE_NAME_BYTES = 200;
  * so each download is matched to the one save that started it.
  */
 const SAVE_TAG = '#qortal-hub-save-';
+/** A video saved for its sound goes into Hub's own folder under this name. */
+const SOUND_SOURCE = 'source';
 /** A save's tag is watched this long after it ended, to stop a late download. */
 export const LATE_DOWNLOAD_MS = 10 * 60_000;
 /** A call into the app's page that hasn't answered by then has failed. */
@@ -136,6 +141,19 @@ export type QAppMenuParams = {
   };
 };
 
+/**
+ * Saving a video's sound as M4A with the Video publisher's ffmpeg
+ * (video-tool.ts), when this Hub has it. It runs in main, so the publisher's
+ * window needn't be on Home.
+ */
+export type QAppSoundTools = {
+  /** Whether this Hub's ffmpeg writes M4A; rejects when it couldn't tell. */
+  available: () => Promise<boolean>;
+  /** A fresh folder of Hub's own for the fetched video. */
+  workFolder: () => Promise<string>;
+  save: (request: SoundSaveRequest) => Promise<{ bytes: number }>;
+};
+
 /** A Q-App tab's webview as Hub registered it. */
 export type QAppMenuGuest = {
   tabId: string;
@@ -182,6 +200,8 @@ export type QAppMenuDeps = {
   now?: () => Date;
   saveStartTimeoutMs?: number;
   guestCallTimeoutMs?: number;
+  /** Saving a video's sound as M4A, when this Hub can. */
+  sound?: QAppSoundTools;
 };
 
 // Control characters, and the ones that turn text around.
@@ -274,6 +294,40 @@ const ADDED_EXTENSIONS = new Set([
   '.7z',
   '.tar',
   '.gz',
+]);
+/**
+ * Video and sound types a name may carry besides the known ones: a video's
+ * sound saved as M4A drops them too (clip.avi gives clip.m4a).
+ */
+const MORE_MEDIA_EXTENSIONS = new Set([
+  '.avi',
+  '.wmv',
+  '.asf',
+  '.flv',
+  '.f4v',
+  '.mpg',
+  '.mpeg',
+  '.m2v',
+  '.ts',
+  '.m2ts',
+  '.mts',
+  '.3gp',
+  '.3g2',
+  '.vob',
+  '.ogm',
+  '.mxf',
+  '.rm',
+  '.rmvb',
+  '.divx',
+  '.wma',
+  '.aif',
+  '.aiff',
+  '.ac3',
+  '.mka',
+  '.mp2',
+  '.m4b',
+  '.amr',
+  '.caf',
 ]);
 /** Extensions that say a typed name has its type already. */
 const KNOWN_EXTENSIONS = new Set([
@@ -1013,6 +1067,48 @@ export function withFileExtension(
   return chosen;
 }
 
+/** A file name without the type it names ("clip.mp4" → "clip"). */
+export function withoutKnownExtension(name: string): string {
+  const extension = path.extname(name);
+  const type = extension.toLowerCase();
+  return KNOWN_EXTENSIONS.has(type) || MORE_MEDIA_EXTENSIONS.has(type)
+    ? name.slice(0, -extension.length)
+    : name;
+}
+
+/**
+ * The path a video's sound is saved to: the dialog's answer when it ends in
+ * .m4a; else with .m4a in place of the type typed ("song.mp3") or added to
+ * the name, under a name not taken yet (the dialog asked about overwriting
+ * only the name it showed). Null when all those names are taken.
+ */
+export function m4aPath(
+  chosen: string,
+  exists: (filePath: string) => boolean
+): string | null {
+  if (path.extname(chosen).toLowerCase() === '.m4a') return chosen;
+  const base = withoutKnownExtension(chosen);
+  for (let count = 0; count < 100; count += 1) {
+    const candidate = `${base}${count ? ` (${count})` : ''}.m4a`;
+    if (!exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** The QDN name a file on the app's node is published under, else ''. */
+export function publisherOf(url: string, nodeOrigin: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return '';
+  }
+  if (parsed.origin !== nodeOrigin) return '';
+  // /arbitrary/<SERVICE>/<name>[/…]
+  const segments = parsed.pathname.split('/');
+  return segments[1] === 'arbitrary' && segments[3] ? decode(segments[3]) : '';
+}
+
 /** The spelling suggestions shown: the first few, cleaned. */
 export function spellingSuggestions(params: QAppMenuParams): string[] {
   const words = Array.isArray(params.dictionarySuggestions)
@@ -1027,11 +1123,13 @@ export function spellingSuggestions(params: QAppMenuParams): string[] {
  * The menu for what's under the pointer, grouped, with separators: a
  * misspelled word, a link, a picture or video, editing or the text
  * selected, the app's page where nothing else is, and dev mode's items.
+ * `canSaveSound`: this Hub's ffmpeg can save a video's sound.
  */
 export function menuItemsFor(
   params: QAppMenuParams,
   guest: QAppMenuGuest,
-  settings: QAppMenuContext = NO_SETTINGS
+  settings: QAppMenuContext = NO_SETTINGS,
+  canSaveSound = false
 ): QAppMenuItem[] {
   const groups: QAppMenuEntry[][] = [];
   const editable = params.isEditable === true;
@@ -1088,6 +1186,11 @@ export function menuItemsFor(
       group.push({ action, disabled: true, reason: 'streamed' });
     } else if (savableUrl(src, guest.nodeOrigin)) {
       group.push({ action });
+      // A video's sound on its own, as M4A: kept as it is when it is AAC or
+      // Opus (nearly every video on QDN), else converted.
+      if (params.mediaType === 'video' && flags.hasAudio && canSaveSound) {
+        group.push({ action: 'saveSoundM4a', hint: 'original-quality' });
+      }
     }
     if (params.mediaType === 'video' && inPage) {
       if (!flags.inError) {
@@ -1179,6 +1282,19 @@ type SaveRecord = {
   percent?: number;
   endedAt?: number;
   tell: () => void;
+  /** A video's sound: the video goes to Hub's folder, then its sound out. */
+  sound?: SoundSave;
+  step?: QAppSaveUpdate['step'];
+  error?: QAppSaveUpdate['error'];
+};
+
+type SoundSave = {
+  title: string;
+  artist: string;
+  /** Hub's own folder for the fetched video, removed when the save ends. */
+  workDir: string;
+  /** Stops writing the sound (and one cancelled while downloading). */
+  abort: AbortController;
 };
 
 const SAVE_ACTIONS = new Set<QAppMenuAction>([
@@ -1205,6 +1321,9 @@ export class QAppContextMenus {
   private settings: QAppMenuSettings = NO_SETTINGS;
   /** Each app's latest right-click, so only its menu shows. */
   private readonly rightClicks = new WeakMap<WebContents, number>();
+  /** Whether this Hub can save a video's sound: null until ffmpeg answers. */
+  private soundSaves: boolean | null = null;
+  private askingSound = false;
 
   constructor(private readonly deps: QAppMenuDeps) {}
 
@@ -1216,6 +1335,7 @@ export class QAppContextMenus {
   attach(guest: WebContents): void {
     if (this.attached.has(guest)) return;
     this.attached.add(guest);
+    this.askSoundSaves();
     guest.on('context-menu', (_event, params) =>
       this.open(guest, params as unknown as QAppMenuParams)
     );
@@ -1235,6 +1355,7 @@ export class QAppContextMenus {
   open(guest: WebContents, params: QAppMenuParams): void {
     if (this.locked || guest.isDestroyed()) return;
     if (!this.deps.guestInfo(guest)) return;
+    this.askSoundSaves();
     const ticket = (this.rightClicks.get(guest) ?? 0) + 1;
     this.rightClicks.set(guest, ticket);
     const inMainFrame = !params.frame || params.frame === guest.mainFrame;
@@ -1263,10 +1384,12 @@ export class QAppContextMenus {
     if (this.locked || guest.isDestroyed()) return;
     const info = this.deps.guestInfo(guest);
     if (!info) return;
-    const items = menuItemsFor(params, info, {
-      ...this.settings,
-      inMainFrame,
-    });
+    const items = menuItemsFor(
+      params,
+      info,
+      { ...this.settings, inMainFrame },
+      this.soundSaves === true
+    );
     if (!items.length) return;
     const hub = this.deps.hubPage();
     if (!hub || hub.isDestroyed()) return;
@@ -1384,6 +1507,8 @@ export class QAppContextMenus {
       }
       case 'saveVideoFrame':
         return this.saveVideoFrame(record);
+      case 'saveSoundM4a':
+        return this.saveSound(record);
       case 'pictureInPicture':
       case 'exitPictureInPicture':
         // Called as the user's own click: Chromium opens picture in
@@ -1509,6 +1634,10 @@ export class QAppContextMenus {
   cancelSave(saveId: unknown): boolean {
     const save = typeof saveId === 'string' ? this.saves.get(saveId) : null;
     if (!save || save.state !== 'saving') return false;
+    // A video's sound: stops its writing, or the one that would follow the
+    // download (cancelled just as the download ended).
+    save.sound?.abort.abort();
+    if (save.sound && save.step !== 'downloading') return true;
     if (save.item) save.item.cancel();
     else save.stopWaiting?.();
     return true;
@@ -1539,13 +1668,18 @@ export class QAppContextMenus {
     save.item = item;
     save.stopWaiting?.();
     save.stopWaiting = undefined;
-    save.filePath = withFileExtension(
-      save.chosenPath,
-      item.getFilename(),
-      this.deps.fileExists
-    );
-    save.name = path.basename(save.filePath);
-    item.setSavePath(save.filePath);
+    if (save.sound) {
+      // The video goes to Hub's own folder: only its sound is saved.
+      item.setSavePath(path.join(save.sound.workDir, SOUND_SOURCE));
+    } else {
+      save.filePath = withFileExtension(
+        save.chosenPath,
+        item.getFilename(),
+        this.deps.fileExists
+      );
+      save.name = path.basename(save.filePath);
+      item.setSavePath(save.filePath);
+    }
     item.on('updated', () => {
       const total = item.getTotalBytes();
       if (total <= 0) return;
@@ -1558,6 +1692,10 @@ export class QAppContextMenus {
       save.tell();
     });
     item.once('done', (_done, state) => {
+      if (state === 'completed' && save.sound) {
+        void this.writeSound(save);
+        return;
+      }
       this.end(
         save,
         state === 'completed'
@@ -1570,12 +1708,154 @@ export class QAppContextMenus {
     save.tell();
   }
 
-  private end(save: SaveRecord, state: QAppSaveState) {
+  private end(
+    save: SaveRecord,
+    state: QAppSaveState,
+    error?: SaveRecord['error']
+  ) {
     if (save.state !== 'saving') return;
     save.state = state;
+    // A step belongs to a save that is running: the update that ends it
+    // has none.
+    save.step = undefined;
     save.endedAt = Date.now();
+    if (error) save.error = error;
     if (state === 'done') save.percent = 100;
     save.tell();
+    // The fetched video goes; only its sound stays.
+    if (save.sound) {
+      void fs
+        .rm(save.sound.workDir, { recursive: true, force: true })
+        .catch(() => undefined);
+    }
+  }
+
+  /** The fetched video's sound, written where the dialog said. */
+  private async writeSound(save: SaveRecord) {
+    const tools = this.deps.sound;
+    const sound = save.sound;
+    if (!tools || !sound) {
+      this.end(save, 'failed');
+      return;
+    }
+    // The percent so far was the download's.
+    save.step = undefined;
+    save.percent = undefined;
+    save.tell();
+    try {
+      await tools.save({
+        inputPath: path.join(sound.workDir, SOUND_SOURCE),
+        outputPath: save.chosenPath,
+        title: sound.title,
+        artist: sound.artist,
+        signal: sound.abort.signal,
+        onStart: ({ converts, knowsLength }) => {
+          if (save.state !== 'saving' || (!converts && !knowsLength)) return;
+          if (converts) save.step = 'converting';
+          // A percent only for a video whose length is known.
+          if (knowsLength) save.percent = 0;
+          save.tell();
+        },
+        onProgress: ({ percent }) => {
+          const shown = Math.min(99, Math.floor(percent));
+          if (save.state !== 'saving' || shown === save.percent) return;
+          save.percent = shown;
+          save.tell();
+        },
+      });
+      save.filePath = save.chosenPath;
+      this.end(save, 'done');
+    } catch (error) {
+      const code = videoToolErrorCode(error);
+      if (code === 'cancelled') this.end(save, 'cancelled');
+      else {
+        this.end(
+          save,
+          'failed',
+          code === 'no-audio'
+            ? 'no-sound'
+            : code === 'disk-full'
+              ? 'disk-full'
+              : undefined
+        );
+      }
+    }
+  }
+
+  /**
+   * Whether this Hub's ffmpeg can save a video's sound, asked when the
+   * first app opens: right-clicks don't wait for it. An answer that didn't
+   * come is asked for again at the next right-click.
+   */
+  private askSoundSaves() {
+    const sound = this.deps.sound;
+    if (!sound || this.soundSaves !== null || this.askingSound) return;
+    this.askingSound = true;
+    void Promise.resolve()
+      .then(() => sound.available())
+      .then(
+        (available) => {
+          this.soundSaves = available === true;
+        },
+        () => undefined
+      )
+      .finally(() => {
+        this.askingSound = false;
+      });
+  }
+
+  /**
+   * A video's sound as M4A: the Save dialog first, then the video is fetched
+   * through the app (into Hub's own folder) and the Video publisher's ffmpeg
+   * writes its sound where the dialog said.
+   */
+  private async saveSound(record: MenuRecord): Promise<boolean> {
+    const { guest, info, params } = record;
+    const tools = this.deps.sound;
+    const url = params.srcURL;
+    if (!tools || !savableUrl(url, info.nodeOrigin)) return false;
+    const name = withoutKnownExtension(
+      saveFileName({ url, appName: info.appName, now: this.now() })
+    );
+    const choice = await this.deps.showSaveDialog({
+      defaultPath: path.join(this.deps.downloadsDir(), `${name}.m4a`),
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    });
+    if (choice.canceled || !choice.filePath) return false;
+    // Hub locked, or the app went away, while the dialog was open.
+    if (this.locked || guest.isDestroyed()) return false;
+    const outputPath = m4aPath(choice.filePath, this.deps.fileExists);
+    if (!outputPath) {
+      // Every name for it is taken.
+      this.notSaved(url, `${withoutKnownExtension(choice.filePath)}.m4a`);
+      return true;
+    }
+    let workDir: string | null;
+    try {
+      workDir = await tools.workFolder();
+    } catch {
+      workDir = null;
+    }
+    if (this.locked || guest.isDestroyed()) {
+      if (workDir) {
+        void fs
+          .rm(workDir, { recursive: true, force: true })
+          .catch(() => undefined);
+      }
+      return false;
+    }
+    // Hub's own folder for the video couldn't be made.
+    if (!workDir) {
+      this.notSaved(url, outputPath);
+      return true;
+    }
+    this.download(guest, url, outputPath, {
+      title: withoutKnownExtension(path.basename(choice.filePath)),
+      artist: publisherOf(url, info.nodeOrigin),
+      workDir,
+      abort: new AbortController(),
+    });
+    return true;
   }
 
   showSaved(saveId: unknown): boolean {
@@ -1813,12 +2093,18 @@ export class QAppContextMenus {
     return true;
   }
 
-  private download(guest: WebContents, url: string, chosenPath: string) {
+  /** A save's record: its first update puts its card on screen. */
+  private newSave(
+    url: string,
+    chosenPath: string,
+    sound?: SoundSave
+  ): SaveRecord {
     const saveId = randomUUID();
     let first = true;
     const save: SaveRecord = {
       name: path.basename(chosenPath),
       state: 'saving',
+      ...(sound ? { sound, step: 'downloading' as const } : {}),
       // A link's own fragment means nothing to a download.
       tagged: `${url.split('#')[0]}${SAVE_TAG}${saveId}`,
       chosenPath,
@@ -1830,6 +2116,8 @@ export class QAppContextMenus {
           name: save.name,
           state: save.state,
           ...(save.percent === undefined ? {} : { percent: save.percent }),
+          ...(save.step ? { step: save.step } : {}),
+          ...(save.error ? { error: save.error } : {}),
           ...(first ? { first: true } : {}),
         };
         first = false;
@@ -1837,8 +2125,23 @@ export class QAppContextMenus {
       },
     };
     this.saves.set(saveId, save);
-    this.byTag.set(save.tagged, save);
     this.forgetOldSaves();
+    return save;
+  }
+
+  /** A save that couldn't start: its card says "Couldn't save". */
+  private notSaved(url: string, chosenPath: string) {
+    this.end(this.newSave(url, chosenPath), 'failed');
+  }
+
+  private download(
+    guest: WebContents,
+    url: string,
+    chosenPath: string,
+    sound?: SoundSave
+  ) {
+    const save = this.newSave(url, chosenPath, sound);
+    this.byTag.set(save.tagged, save);
     this.watchSession(guest.session);
     const timer = setTimeout(
       () => stopWaiting('failed'),

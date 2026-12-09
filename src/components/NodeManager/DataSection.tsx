@@ -270,10 +270,14 @@ const useFolder = (signature: string, nodeBase: string) => {
       ? found.state
       : 'checking';
   const show = () =>
-    void bridge?.showFolder?.(signature).then((result) => {
-      // Gone since it was asked.
-      if (result === 'missing') setFound({ signature, state: 'missing' });
-    });
+    void bridge
+      ?.showFolder?.(signature)
+      .then((result) => {
+        // Gone since it was asked.
+        if (result === 'missing') setFound({ signature, state: 'missing' });
+      })
+      // Refused or failed in Hub's main process: the file stays as it was.
+      .catch(() => undefined);
   return { show, state };
 };
 
