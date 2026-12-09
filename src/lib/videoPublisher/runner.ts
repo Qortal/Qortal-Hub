@@ -17,6 +17,7 @@ import { getBaseApi } from '../../background/background';
 import { publishOnQDN } from '../../encryption/encryption';
 import { videoToolErrorCode } from '../../../electron/src/video-tool-types';
 import { needsApiKey, NodeAnswerError } from '../../qdn/publish/nodeAnswer';
+import { qortBalanceToAtomic } from '../../transactions/paymentSafety';
 import { isVideoPublishError, VideoPublishError } from './errors';
 import type { PublishStep } from './types';
 
@@ -361,26 +362,33 @@ function pendingUnits(tx: PendingTransaction): number {
  * and those the balance can't pay for never confirm. A node that can't list
  * them gives no answer (it throws), never "nothing pending". Without the
  * public key they can't be asked for, so only the confirmed balance is
- * compared; the window passes the signed-in account's key.
+ * compared; the window passes the signed-in account's key. An answer that
+ * isn't a balance throws too, never reads as 0 QORT.
  */
 export async function checkPublishBalance(
   address: string,
   needed: number,
   publicKey?: string | null
 ): Promise<{ balance: number; enough: boolean }> {
-  const balance = Number(
-    await nodeJson(`/addresses/balance/${encodeURIComponent(address)}`)
+  const answer = await nodeJson(
+    `/addresses/balance/${encodeURIComponent(address)}`
   );
-  if (!Number.isFinite(balance)) {
+  // Read by the rule publishOnQDN uses, and compared as read: Number() alone
+  // takes null, '' and [] for 0 QORT.
+  let units: number;
+  try {
+    units = Number(qortBalanceToAtomic(answer));
+  } catch {
     throw new VideoPublishError('network', 'balance');
   }
-  if (!publicKey) return { balance, enough: balance >= needed };
+  const balance = units / 1e8;
+  if (!publicKey) return { balance, enough: units >= feeUnits(needed) };
   const pending = await unconfirmedOf(publicKey);
   if (!pending) throw new VideoPublishError('network', 'unconfirmed');
   const pendingTotal = pending.reduce((sum, tx) => sum + pendingUnits(tx), 0);
   return {
     balance,
-    enough: feeUnits(balance) - pendingTotal >= feeUnits(needed),
+    enough: units - pendingTotal >= feeUnits(needed),
   };
 }
 
