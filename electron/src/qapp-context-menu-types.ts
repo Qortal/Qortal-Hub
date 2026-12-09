@@ -69,6 +69,7 @@ export type QAppMenuAction =
   | 'copyPicture'
   | 'saveVideo'
   | 'saveSound'
+  | 'saveSoundM4a'
   | 'saveLinkedFile'
   | 'copyLink'
   | 'openLink'
@@ -94,6 +95,8 @@ export type QAppMenuEntry = {
    * hasn't loaded.
    */
   reason?: 'streamed';
+  /** A second line under the item: a video's sound keeps its quality. */
+  hint?: 'original-quality';
   /** A spelling suggestion's place in the list. */
   index?: number;
   /**
@@ -124,6 +127,14 @@ export type QAppSaveUpdate = {
   state: QAppSaveState;
   /** 0 to 100, when the size is known. */
   percent?: number;
+  /**
+   * A video's sound: the video is fetched first, then its sound is written
+   * (converted when it isn't AAC or Opus). Only while it is saving: the
+   * update that ends a save has none.
+   */
+  step?: 'downloading' | 'converting';
+  /** Why a video's sound wasn't saved, when it can be told. */
+  error?: 'no-sound' | 'disk-full';
   /**
    * Set on a save's first update only: a page that comes later (another
    * account signed in) doesn't take up a save it never saw starting.

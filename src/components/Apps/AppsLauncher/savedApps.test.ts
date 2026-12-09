@@ -751,6 +751,45 @@ describe('a private app in a folder', () => {
     expect(read.bookmarks.size).toBe(0);
   });
 
+  it('skips a private app’s record with group 0, which is no group', () => {
+    const read = readSavedApps({
+      savedApps: {
+        v: 1,
+        pins: [],
+        folders: [],
+        bookmarks: [
+          {
+            k: TOOL_KEY,
+            id: 'p1',
+            name: 'Tool',
+            privateApp: {
+              service: 'DOCUMENT',
+              name: 'Publisher',
+              identifier: 'tool-1',
+              groupId: 0,
+            },
+            folder: null,
+            pos: 'V',
+            at: 5,
+          },
+          {
+            k: 'private|DOCUMENT|publisher|tool-2',
+            id: 'p2',
+            name: 'Tool',
+            service: 'DOCUMENT',
+            appName: 'Publisher',
+            identifier: 'tool-2',
+            privateApp: { groupId: 0 },
+            folder: null,
+            pos: 'V',
+            at: 5,
+          },
+        ],
+      },
+    })!;
+    expect(read.bookmarks.size).toBe(0);
+  });
+
   it('records nothing after a round trip, and a new group when it has one', () => {
     const apps = savedFrom(launcherWithPrivateApp());
     expect(recordStores(apps, deriveLauncher(apps), () => 999).isChanged).toBe(

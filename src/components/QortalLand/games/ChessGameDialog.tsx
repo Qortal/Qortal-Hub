@@ -14,6 +14,7 @@ import {
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import chessPieceSprite from '../../../assets/chess/cburnett-chess-pieces.svg';
+import { visuallyHiddenSx } from '../../Apps/AppsLibrary/libraryStyles';
 import {
   chessPieceKind,
   chessPieceSeat,
@@ -710,20 +711,7 @@ export function ChessGameDialog({
                   material={-materialDifference}
                   name={opponentName}
                 />
-                <Typography
-                  aria-live="polite"
-                  sx={{
-                    border: 0,
-                    clip: 'rect(0 0 0 0)',
-                    height: '1px',
-                    margin: '-1px',
-                    overflow: 'hidden',
-                    padding: 0,
-                    position: 'absolute',
-                    whiteSpace: 'nowrap',
-                    width: '1px',
-                  }}
-                >
+                <Typography aria-live="polite" sx={visuallyHiddenSx}>
                   {promotion
                     ? 'Choose a promotion piece'
                     : selectionHint ||

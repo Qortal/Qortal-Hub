@@ -66,6 +66,22 @@ export const pinLogoOf = (
   return isPinLogo(logo) && isHash(hash) ? { logo, hash } : null;
 };
 
+/**
+ * Whether a private pin shows a logo for the app's logo with `hash`: one it
+ * can be saved with, or `whole`, the app's logo as it is, which the pin keeps
+ * where it couldn't be made small.
+ */
+export const pinShowsLogo = (
+  app: PinnedApp | null | undefined,
+  hash: string,
+  whole: string
+): boolean => {
+  if (!isHash(hash)) return false;
+  if (pinLogoOf(app)?.hash === hash) return true;
+  const properties = app?.isPrivate ? app.privateAppProperties : null;
+  return !!whole && properties?.logoHash === hash && properties.logo === whole;
+};
+
 const withLogo = (app: PinnedApp, logo: SavedLogo): PinnedApp => ({
   ...app,
   privateAppProperties: {

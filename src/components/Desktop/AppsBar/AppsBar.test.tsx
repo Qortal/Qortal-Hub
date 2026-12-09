@@ -410,6 +410,10 @@ describe('a bookmark folder in the bar', () => {
       pins: [{ isPrivate: true, privateAppProperties: properties }],
     });
     await waitFor(() => expect(itemNames()).toEqual(['Tools']));
+    // The folder's picture shows the app's logo, as the bookmarks menu does.
+    expect(itemOf('Tools').querySelector('img')?.getAttribute('src')).toBe(
+      properties.logo
+    );
     await user.click(itemOf('Tools'));
     const list = await screen.findByRole('menu', { name: 'Tools' });
     const row = within(list).getByRole('menuitem', { name: /Team notes/ });
@@ -422,6 +426,78 @@ describe('a bookmark folder in the bar', () => {
       expect(openPrivateApp).toHaveBeenCalledWith(properties, false, undefined)
     );
     expect(executeEvent).not.toHaveBeenCalledWith('addTab', expect.anything());
+  });
+
+  describe('with its private app pinned without its group', () => {
+    const pins = [
+      {
+        isPrivate: true,
+        privateAppProperties: {
+          name: 'Publisher',
+          service: 'DOCUMENT',
+          identifier: 'helper',
+          appName: 'Team notes',
+          logo: 'data:image/png;base64,bG9nbw==',
+        },
+      },
+    ];
+    /** The private app's bookmark in folder `f1`, with what it keeps. */
+    const helperIn = (privateApp: unknown) =>
+      ({
+        ...bookmark('p1', 'Team notes', {
+          appName: 'Publisher',
+          folderId: 'f1',
+        }),
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        privateApp,
+      }) as AppBookmark;
+
+    it('shows the app in the row, and leaves out its bookmark without its group', async () => {
+      const { user } = await show({
+        folders: [folder('f1', 'Tools')],
+        bookmarks: [helperIn({})],
+        pins,
+      });
+      await waitFor(() => expect(itemNames()).toEqual(['Team notes', 'Tools']));
+      expect(itemOf('Tools').querySelector('img')).toBeNull();
+
+      await user.click(itemOf('Tools'));
+
+      expect(
+        await screen.findByText('core:bookmarks.no_bookmarks_folder')
+      ).toBeVisible();
+    });
+
+    it('opens its bookmark from what it keeps', async () => {
+      openPrivateApp.mockResolvedValue(true);
+      const { user } = await show({
+        folders: [folder('f1', 'Tools')],
+        bookmarks: [helperIn({ groupId: 5 })],
+        pins,
+      });
+      await waitFor(() => expect(itemNames()).toEqual(['Team notes', 'Tools']));
+      await user.click(itemOf('Tools'));
+      const list = await screen.findByRole('menu', { name: 'Tools' });
+
+      await user.click(
+        within(list).getByRole('menuitem', { name: /Team notes/ })
+      );
+
+      await waitFor(() =>
+        expect(openPrivateApp).toHaveBeenCalledWith(
+          {
+            name: 'Publisher',
+            service: 'DOCUMENT',
+            identifier: 'helper',
+            groupId: 5,
+            appName: 'Team notes',
+          },
+          false,
+          undefined
+        )
+      );
+    });
   });
 
   it('says when there is nothing in it', async () => {

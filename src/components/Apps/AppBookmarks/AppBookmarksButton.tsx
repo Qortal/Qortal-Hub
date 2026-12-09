@@ -193,7 +193,9 @@ export function AppBookmarksButton({
 
   /**
    * The private app a bookmark is of, opened decrypted: the pinned app, with
-   * its logo, or one made from the bookmark. Null for a page.
+   * its logo, when the pin names its group, or one made from the bookmark.
+   * Null for a page, and for a private app's bookmark that doesn't name its
+   * app.
    */
   const privateAppOf = (bookmark: AppBookmark): PinnedApp | null =>
     isPrivateAppBookmark(bookmark)
@@ -406,9 +408,11 @@ export function AppBookmarksButton({
   };
 
   const openBookmark = (bookmark: AppBookmark) => {
-    const privateApp = privateAppOf(bookmark);
-    if (privateApp) {
-      // A private app opens decrypted, as its pin does.
+    if (isPrivateAppBookmark(bookmark)) {
+      // A private app opens decrypted, as its pin does; a bookmark that
+      // doesn't name its app opens nothing, never a page.
+      const privateApp = privateAppOf(bookmark);
+      if (!privateApp) return;
       closePopover();
       void openPin(privateApp).then((opened) => {
         if (opened) executeEvent('open-apps-mode', {});
@@ -622,7 +626,9 @@ export function AppBookmarksButton({
         openItemContextMenu(event, { type: 'bookmark', bookmark })
       }
       onMore={(event) => openItemMenu(event, { type: 'bookmark', bookmark })}
-      privateApp={privateAppOf(bookmark)}
+      privateApp={
+        isPrivateAppBookmark(bookmark) ? privateAppOf(bookmark) : undefined
+      }
       subtitle={
         // While searching, where it was found matters more than what it is.
         folder

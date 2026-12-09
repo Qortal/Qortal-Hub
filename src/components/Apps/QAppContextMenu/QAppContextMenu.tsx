@@ -22,6 +22,7 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import InsertLinkRoundedIcon from '@mui/icons-material/InsertLinkRounded';
 import LibraryAddRoundedIcon from '@mui/icons-material/LibraryAddRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
+import MusicNoteRoundedIcon from '@mui/icons-material/MusicNoteRounded';
 import OpenInBrowserRoundedIcon from '@mui/icons-material/OpenInBrowserRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PersonSearchRoundedIcon from '@mui/icons-material/PersonSearchRounded';
@@ -61,6 +62,7 @@ const LABEL_KEYS: Record<
   copyPicture: 'core:qapp_menu.copy_picture',
   saveVideo: 'core:qapp_menu.save_video',
   saveSound: 'core:qapp_menu.save_sound',
+  saveSoundM4a: 'core:qapp_menu.save_sound_m4a',
   saveLinkedFile: 'core:qapp_menu.save_linked_file',
   copyLink: 'core:qapp_menu.copy_link',
   openLink: 'core:qapp_menu.open_link',
@@ -91,6 +93,7 @@ const ICONS: Partial<Record<QAppMenuAction, ReactNode>> = {
   copyPicture: <ContentCopyRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
   saveVideo: <DownloadRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
   saveSound: <DownloadRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
+  saveSoundM4a: <MusicNoteRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
   saveLinkedFile: <DownloadRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
   copyLink: <LinkRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
   openLink: <OpenInNewRoundedIcon sx={{ fontSize: ICON_SIZE }} />,
@@ -467,7 +470,9 @@ export function QAppContextMenu() {
                   ? t('core:qapp_menu.streamed', {
                       postProcess: 'capitalizeFirstChar',
                     })
-                  : undefined
+                  : item.hint === 'original-quality'
+                    ? t('core:qapp_menu.save_sound_m4a_hint')
+                    : undefined
               }
             />
           </MenuItem>

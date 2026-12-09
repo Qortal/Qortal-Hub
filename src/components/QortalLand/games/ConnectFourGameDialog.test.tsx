@@ -140,13 +140,20 @@ describe('Qonnect Four game dialog', () => {
     ).toBeTruthy();
   });
 
-  it('reserves a fixed status line while a move is awaiting acknowledgement', () => {
+  it('tells screen readers a placed move is waiting for confirmation, from a 1 px box', () => {
     const current = match({ ...createConnectFourState(2), ply: 1 });
     renderGame({ ...current, pendingMoveId: crypto.randomUUID() });
 
     const status = screen.getByTestId('connect-four-board-status');
     expect(status).toHaveTextContent('Move placed — waiting for confirmation…');
-    expect(status).toHaveStyle({ lineHeight: '15px', minHeight: '15px' });
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toHaveStyle({
+      height: '1px',
+      overflow: 'hidden',
+      position: 'absolute',
+      width: '1px',
+    });
+    expect(status).not.toHaveStyle({ minHeight: '15px' });
   });
 
   it('shows the final summary and offers a rematch', () => {
