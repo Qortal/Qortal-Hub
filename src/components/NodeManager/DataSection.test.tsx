@@ -437,6 +437,58 @@ describe('DataSection', () => {
       }
     ));
 
+  it("changes nothing when Hub's main process refuses a folder request", () => {
+    const refused = new Error('IPC is restricted to the Hub main document');
+    return withFolders(
+      async (signature) => {
+        if (signature === 'Other-AUDIO-old') throw refused;
+        return 'present';
+      },
+      async (showFolder) => {
+        // What Node reports as rejected with nothing to handle it.
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+          showFolder.mockRejectedValue(refused);
+          renderSection({ name: 'Other', seq: 1 });
+          fireEvent.click(
+            await screen.findByRole('button', {
+              name: 'Show VIDEO clip in its folder',
+            })
+          );
+          // No answer about its folder: no folder button.
+          expect(
+            screen.queryByRole('button', {
+              name: 'Show AUDIO old in its folder',
+            })
+          ).toBeNull();
+          // The file's window has the same button.
+          fireEvent.click(screen.getByRole('row', { name: 'VIDEO clip' }));
+          const dialog = await screen.findByRole('dialog', {
+            name: 'VIDEO · Other',
+          });
+          fireEvent.click(
+            await within(dialog).findByRole('button', {
+              name: 'Show in folder',
+            })
+          );
+          expect(showFolder).toHaveBeenCalledTimes(2);
+          // Node reports such a rejection once the current task ends.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+
+          expect(unhandled).toEqual([]);
+          expect(
+            within(dialog).getByRole('button', { name: 'Show in folder' })
+          ).toBeInTheDocument();
+          expect(screen.queryByText('gone from this PC')).toBeNull();
+        } finally {
+          process.off('unhandledRejection', onUnhandled);
+        }
+      }
+    );
+  });
+
   it("says a file is gone from this PC when its folder isn't there", () =>
     withFolders(
       async (signature) =>

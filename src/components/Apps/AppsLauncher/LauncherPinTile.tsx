@@ -50,27 +50,32 @@ export const LauncherPinIcon = ({
   app,
   size = LAUNCHER_ICON_SIZE_PX,
 }: {
-  app: PinnedApp;
+  /**
+   * The app; null for a private app's bookmark that doesn't name its app
+   * (`privateAppOfBookmark`), shown locked.
+   */
+  app: PinnedApp | null;
   /** How big the picture is; the launcher's tile size by default. */
   size?: number;
 }) => {
-  const privateLogo = app.privateAppProperties?.logo;
+  const isPrivate = !app || app.isPrivate;
+  const privateLogo = app?.privateAppProperties?.logo;
   // The lock and the mark in the corner keep their share of the picture.
   const lockSize = Math.round(size * 0.46);
   const badgeLockSize = Math.max(8, Math.round(size * 0.21));
 
   return (
     <LauncherAppIcon
-      appName={app.isPrivate ? null : app.name}
+      appName={isPrivate ? null : app.name}
       badge={
-        app.isPrivate && privateLogo ? (
+        isPrivate && privateLogo ? (
           <LockIcon sx={{ fontSize: badgeLockSize }} />
         ) : null
       }
       size={size}
-      src={app.isPrivate ? privateLogo : null}
+      src={isPrivate ? privateLogo : null}
     >
-      {app.isPrivate && !privateLogo ? (
+      {isPrivate && !privateLogo ? (
         <LockIcon sx={{ fontSize: lockSize }} />
       ) : null}
     </LauncherAppIcon>

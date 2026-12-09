@@ -19,6 +19,7 @@ import {
   useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { visuallyHiddenSx } from '../../Apps/AppsLibrary/libraryStyles';
 import {
   CONNECT_FOUR_COLUMNS,
   CONNECT_FOUR_ROWS,
@@ -796,21 +797,7 @@ export function ConnectFourGameDialog({
                     }}
                   >
                     {match.phase === 'reconnecting' && (
-                      <Typography
-                        sx={{
-                          border: 0,
-                          clip: 'rect(0 0 0 0)',
-                          height: '1px',
-                          margin: '-1px',
-                          overflow: 'hidden',
-                          padding: 0,
-                          position: 'absolute',
-                          whiteSpace: 'nowrap',
-                          width: '1px',
-                        }}
-                      >
-                        Game paused
-                      </Typography>
+                      <Typography sx={visuallyHiddenSx}>Game paused</Typography>
                     )}
                     <Stack
                       alignItems="center"
@@ -1113,19 +1100,7 @@ export function ConnectFourGameDialog({
                       aria-live="polite"
                       data-testid="connect-four-board-status"
                       noWrap
-                      sx={{
-                        border: 0,
-                        clip: 'rect(0 0 0 0)',
-                        height: '1px',
-                        lineHeight: '15px',
-                        margin: '-1px',
-                        minHeight: '15px',
-                        overflow: 'hidden',
-                        padding: 0,
-                        position: 'absolute',
-                        whiteSpace: 'nowrap',
-                        width: '1px',
-                      }}
+                      sx={visuallyHiddenSx}
                     >
                       {match.pendingMoveId
                         ? 'Move placed — waiting for confirmation…'
@@ -1236,19 +1211,7 @@ export function ConnectFourGameDialog({
                         >
                           {resultSubtitle}
                         </Typography>
-                        <Typography
-                          sx={{
-                            border: 0,
-                            clip: 'rect(0 0 0 0)',
-                            height: '1px',
-                            margin: '-1px',
-                            overflow: 'hidden',
-                            padding: 0,
-                            position: 'absolute',
-                            whiteSpace: 'nowrap',
-                            width: '1px',
-                          }}
-                        >
+                        <Typography sx={visuallyHiddenSx}>
                           {state.ply} moves against {opponentName}
                         </Typography>
                       </Box>

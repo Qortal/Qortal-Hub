@@ -82,13 +82,28 @@ export function QAppSavesNotice() {
 
   const status = (save: QAppSaveUpdate) => {
     switch (save.state) {
-      case 'saving':
+      case 'saving': {
+        // A video's sound: the video is fetched first, then its sound is
+        // written (converted when it isn't AAC or Opus).
+        const [plain, withPercent] =
+          save.step === 'downloading'
+            ? [
+                'core:qapp_menu.getting_video',
+                'core:qapp_menu.getting_video_percent',
+              ]
+            : save.step === 'converting'
+              ? [
+                  'core:qapp_menu.converting',
+                  'core:qapp_menu.converting_percent',
+                ]
+              : ['core:qapp_menu.saving', 'core:qapp_menu.saving_percent'];
         return save.percent === undefined
-          ? t('core:qapp_menu.saving', { postProcess: 'capitalizeFirstChar' })
-          : t('core:qapp_menu.saving_percent', {
+          ? t(plain, { postProcess: 'capitalizeFirstChar' })
+          : t(withPercent, {
               percent: save.percent,
               postProcess: 'capitalizeFirstChar',
             });
+      }
       case 'done':
         return t('core:qapp_menu.saved', {
           postProcess: 'capitalizeFirstChar',
@@ -98,9 +113,14 @@ export function QAppSavesNotice() {
           postProcess: 'capitalizeFirstChar',
         });
       default:
-        return t('core:qapp_menu.save_failed', {
-          postProcess: 'capitalizeFirstChar',
-        });
+        return t(
+          save.error === 'no-sound'
+            ? 'core:qapp_menu.no_sound'
+            : save.error === 'disk-full'
+              ? 'core:qapp_menu.disk_full'
+              : 'core:qapp_menu.save_failed',
+          { postProcess: 'capitalizeFirstChar' }
+        );
     }
   };
 

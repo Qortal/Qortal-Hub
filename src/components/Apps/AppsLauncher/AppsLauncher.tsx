@@ -266,7 +266,9 @@ const AppsLauncherPage = ({
             }
             continue;
           }
+          // One that doesn't name its app can't be opened from here.
           const app = privateAppOfBookmark(bookmark);
+          if (!app) continue;
           results.push({
             key: `bookmark-${bookmark.id}`,
             label,

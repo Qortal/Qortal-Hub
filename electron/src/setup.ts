@@ -1,5 +1,5 @@
 import { registerMainWindowWalletStorage } from './main-window-storage';
-import { hostedFolderState, showHostedFolder } from './node-data-folder';
+import { registerNodeDataFolderIpc } from './node-data-folder';
 import { qortaldir, winjar } from './core-constants';
 import {
   installMainWindowNavigationPolicy,
@@ -2639,27 +2639,14 @@ const coreFolderForNodeData = async () =>
   (await customQortalInstalledDir()) ||
   (process.platform === 'win32' ? path.dirname(winjar) : qortaldir);
 
-// Opens the file manager at one publish's folder in Core's data folder (the
-// Node Manager's Data section, for a node on this PC).
-ipcMain.handle('nodeData:showFolder', async (_event, signature: unknown) => {
-  try {
-    return await showHostedFolder(
-      await coreFolderForNodeData(),
-      signature,
-      (folder) => shell.showItemInFolder(folder)
-    );
-  } catch {
-    return 'invalid';
-  }
-});
-
-// Whether that folder is still there.
-ipcMain.handle('nodeData:folderState', async (_event, signature: unknown) => {
-  try {
-    return await hostedFolderState(await coreFolderForNodeData(), signature);
-  } catch {
-    return 'unknown';
-  }
+// A publish's folder in Core's data folder: whether it's still there, and the
+// file manager opened at it (the Node Manager's Data section, for a node on
+// this PC).
+registerNodeDataFolderIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  coreFolder: coreFolderForNodeData,
+  show: (folder) => shell.showItemInFolder(folder),
 });
 
 ipcMain.handle('coreSetup:installCore', async (event) => {
@@ -3421,6 +3408,12 @@ const qappContextMenus = new QAppContextMenus({
   showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
   fileExists: (filePath) => fs.existsSync(filePath),
   guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  // A video's sound, saved with the Video publisher's ffmpeg.
+  sound: {
+    available: () => videoTool.canSaveSound(),
+    workFolder: () => videoTool.soundWorkFolder(),
+    save: (request) => videoTool.saveSound(request),
+  },
 });
 registerQAppMenuIpc({
   ipcMain,

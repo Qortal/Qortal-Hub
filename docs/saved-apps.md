@@ -110,7 +110,8 @@ one fee.
   gone from QDN's copy and stays on this device, which offers it again (see
   Merging), unless that Hub unpinned the app: it showed the app in the row,
   where unpinning was all there was to do, so the bookmark goes with the pin.
-  A record without its group is skipped too, never read as a page.
+  A record without its group (0 is none) is skipped too, never read as a
+  page.
 - `appBookmarks`, `launcherOrder` and the order of `sortablePinnedApps` are
   made as those older Hubs and GO make them, without these bookmarks: they
   would open one as a page, and they show the app in the row, where the pin
@@ -122,8 +123,13 @@ one fee.
   rules fill the bookmarks from `appBookmarks`.
 - In the bookmarks store such a bookmark has the resource as `service`,
   `appName` and `identifier`, an empty `path`, and `privateApp: { groupId }`.
-  The launcher, the apps bar and the bookmarks menu open it decrypted, as the
-  app's pin; the top bar suggests the pinned app, not its bookmark.
+  The launcher, the apps bar and the bookmarks menu open it decrypted: as the
+  app's pin when the pin names its group, else from what the bookmark keeps
+  when it names its resource and group. When neither does (a bookmark kept
+  on this device from before, say), it shows locked in the launcher and the
+  bookmarks menu and opens nothing, never a page; the apps bar and the
+  launcher's search leave it out. The top bar suggests the pinned app, not
+  its bookmark.
 
 ## Order
 
@@ -177,8 +183,11 @@ one fee.
   of it (`privateAppProperties.logo`: WebP, or PNG, at most 96 px on its
   longer side) with the SHA-256 of the app's own logo (`logoHash`).
 - Opening a pinned private app from anywhere gives its pin the logo the app
-  has, when the pin has none or one with another hash: only for the account
-  that opened it, while it is signed in.
+  has, when the pin has none, one with another hash, or one that is neither
+  small enough to save (see below) nor the app's whole logo: only for the
+  account that opened it, while it is signed in. Where the logo can't be made
+  small, the pin keeps it whole with its hash, and it isn't drawn again at
+  the next open.
 - `privateAppLogos` carries those copies, keyed as pins are (see Keys): `logo`
   is a data URL of at most 16,384 characters, `hash` 64 hex characters, at
   most 100 of them. A save writes one for each private app it pins: this
