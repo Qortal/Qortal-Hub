@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import { prepareQAppRequest, type QAppRequest } from './qapp-request-transport';
 import { installQAppMenuGuest } from './qapp-menu-guest';
+import { installQAppMemoryGuest } from './qapp-guest-memory';
 
 // This preload runs only in an isolated Q-App guest. No Electron API is exposed
 // to the page. Core's q-apps.js posts UI requests to window.parent; in a guest
@@ -244,3 +245,6 @@ ipcRenderer.on('qapp:event', (_event, data) => {
 // Hub's right-click menu: the element right-clicked, for the items that act
 // on it, and Shift+right-click in apps with a menu of their own.
 installQAppMenuGuest();
+
+// Dev Mode's memory figures for the tab's hover card.
+installQAppMemoryGuest(ipcRenderer);

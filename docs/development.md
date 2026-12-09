@@ -127,6 +127,41 @@ compatibility transform that would invalidate source maps. Normal builds retain
 their existing browser targets. Profiles from older builds must be inspected with
 their matching assets; rebuilding does not repair an existing recording's maps.
 
+## A tab's memory in Dev Mode
+
+With Dev Mode on (Settings), pointing at the tab of a Q-App, a website or a
+Dev Mode preview shows a card with its name and two figures for the process
+of its page:
+
+- **Memory**: the process's private memory footprint, the memory only this
+  process holds, as Chromium's task manager counts it.
+- **JS heap**: the JavaScript heap in use.
+
+They are read from the moment the pointer is on the tab, and again every two
+seconds while the card shows. They go when it closes, so a later look starts
+afresh. Nothing is read while the tab is dragged or its menu is open, nor once
+Escape has closed the card with the pointer still on the tab, until the card
+shows again or the pointer comes back. While the card shows, screen readers read
+it as the tab's description. Sizes count as Chromium's task manager counts them:
+Electron gives both figures in KB of 1,024 bytes, and 1 MB is 1,024 KB, so the
+task manager's 40,960K shows here as 40 MB.
+
+Hub's page asks the preload in the tab's webview
+(`electron/src/qapp-guest-memory.ts`), which reads its own process with
+`process.getProcessMemoryInfo()` and `process.getHeapStatistics()` and answers
+Hub's page alone: the page in the tab has no way to ask or to answer. A page
+that doesn't answer within 1.5 seconds shows as not responding: a busy one, or
+one still loading, after a reload say. An asleep tab has no process, and its
+card says it sleeps. A tab with no page to ask, such as a private app's tab
+still being downloaded and decrypted again, or one showing an error, says its
+page isn't loaded. Frames from another site run in processes of their own and
+are not counted. Each webview has a process of its own, also two tabs of one app
+(measured with Electron 44); should Chromium ever put two tabs in one process,
+both show that process's figures.
+
+Outside Dev Mode nothing is read, and the tabs show the cards they showed
+before.
+
 ## Build Qortal-Hub from Source
 
 Follow these steps:

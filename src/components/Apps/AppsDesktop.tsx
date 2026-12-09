@@ -67,6 +67,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import {
   appsSubPageCanGoBackAtom,
+  enabledDevModeAtom,
   navigationControllerAtom,
   isNewTabWindowAtom,
   userInfoAtom,
@@ -1978,6 +1979,9 @@ export const AppsDesktop = ({
       ? () => closeTabs(tabIds, { showTabId: menuTabId })
       : undefined;
 
+  // In Dev Mode a tab's hover card shows its page's memory (tabMemory.ts).
+  const isDevModeOn = useAtomValue(enabledDevModeAtom);
+
   // A restored tab loads the first time it is selected; a private app's
   // waits until it is reopened. A tab put to sleep loads again when selected.
   const isTabLoaded = (tab) =>
@@ -1996,6 +2000,11 @@ export const AppsDesktop = ({
       isDevApp={isLocalDevTab(tab)}
       isPinned={isPinnedTab(tab)}
       isSelected={tab?.tabId === selectedTab?.tabId}
+      memoryView={
+        isDevModeOn && holdsAnApp(tab)
+          ? () => iframeRefs.current[tab.tabId]?.current
+          : undefined
+      }
       tabInteractionLockedRef={tabInteractionLockedRef}
       widthPx={isPinnedTab(tab) ? PINNED_TAB_WIDTH_PX : shownTabWidthPx}
       isEntering={enteringTabIds.includes(tab?.tabId)}

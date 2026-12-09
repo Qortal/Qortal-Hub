@@ -445,6 +445,12 @@ describe('formatting', () => {
     expect(formatBytes(900, 'en')).toBe('900 byte');
   });
 
+  it('gives sizes in units of 1,024 when asked', () => {
+    expect(formatBytes(41_943_040, 'en', 1024)).toBe('40 MB');
+    expect(formatBytes(1_610_612_736, 'en', 1024)).toBe('1.5 GB');
+    expect(formatBytes(1_024_000, 'en', 1024)).toBe('1,000 kB');
+  });
+
   it("matches the P2P health rule's words: one peer is enough", () => {
     // health_rule says "at least one peer": keep the text true.
     expect(P2P_HEALTH_MIN_RECEIVING_PEERS).toBe(1);
