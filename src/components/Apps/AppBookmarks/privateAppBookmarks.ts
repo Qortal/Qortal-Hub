@@ -16,9 +16,19 @@ import type { AppBookmark, PrivateAppBookmark } from './bookmarkTypes';
  * bookmark for a page, so it is never saved where they read bookmarks.
  */
 
-const isGroupId = (value: unknown): value is number | string =>
-  (typeof value === 'number' && Number.isFinite(value)) ||
-  (typeof value === 'string' && value.trim() !== '');
+/**
+ * A group's id as decrypting takes it (`qappGroupIdOf` in qortal/get.ts): a
+ * positive whole number, or one in digits. 0 is no group.
+ */
+const isGroupId = (value: unknown): value is number | string => {
+  const id =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\d{1,15}$/.test(value)
+        ? Number(value)
+        : NaN;
+  return Number.isSafeInteger(id) && id > 0;
+};
 
 const textOf = (value: unknown) =>
   typeof value === 'string' && value.trim() !== '' ? value : null;
@@ -63,7 +73,8 @@ export const privateAppKeyOfBookmark = (bookmark: {
 
 /**
  * The private app a bookmark is of among the pinned apps, with its logo, or
- * null when it isn't pinned.
+ * null when it isn't pinned, or its pin doesn't name its resource and group
+ * (`privateAppBookmarkTarget`): then the bookmark stands for itself.
  */
 export const findPinnedPrivateApp = (
   pinnedApps: PinnedApp[] | null | undefined,
@@ -72,7 +83,10 @@ export const findPinnedPrivateApp = (
   const key = privateAppKeyOfBookmark(bookmark);
   return (
     (pinnedApps ?? []).find(
-      (app) => !!app?.isPrivate && privateAppKeyOfPin(app) === key
+      (app) =>
+        !!app?.isPrivate &&
+        privateAppKeyOfPin(app) === key &&
+        !!privateAppBookmarkTarget(app.privateAppProperties)
     ) ?? null
   );
 };

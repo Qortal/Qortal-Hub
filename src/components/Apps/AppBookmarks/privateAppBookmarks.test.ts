@@ -12,6 +12,7 @@ import {
   privateAppKeyOfBookmark,
   privateAppKeyOfPin,
   privateAppOfBookmark,
+  readPrivateAppBookmark,
 } from './privateAppBookmarks';
 
 const privatePin = (name: string, identifier: string): PinnedApp => ({
@@ -60,6 +61,19 @@ describe('private app bookmarks', () => {
     expect(findPinnedPrivateApp([other, own], bookmark)).toBe(own);
   });
 
+  it.each([
+    ['no group', undefined],
+    ['group 0', 0],
+  ])(
+    'takes no pin with %s for a bookmark’s app: the bookmark stands for itself',
+    (_, groupId) => {
+      const pin = privatePin('Publisher', 'helper');
+      pin.privateAppProperties = { ...pin.privateAppProperties, groupId };
+
+      expect(findPinnedPrivateApp([pin], privateBookmark())).toBeNull();
+    }
+  );
+
   it('makes the pin a private app’s bookmark stands for', () => {
     expect(privateAppOfBookmark(privateBookmark())).toEqual({
       isPrivate: true,
@@ -76,6 +90,11 @@ describe('private app bookmarks', () => {
   it.each([
     ['no group', { privateApp: {} as AppBookmark['privateApp'] }],
     ['a blank group', { privateApp: { groupId: ' ' } }],
+    ['group 0, which is none', { privateApp: { groupId: 0 } }],
+    ['group 0 in digits', { privateApp: { groupId: '0' } }],
+    ['a negative group', { privateApp: { groupId: -5 } }],
+    ['a group that isn’t whole', { privateApp: { groupId: 5.5 } }],
+    ['a group that isn’t digits', { privateApp: { groupId: 'five' } }],
     ['no identifier', { identifier: '' }],
     ['no publisher', { appName: '' }],
   ])(
@@ -84,4 +103,17 @@ describe('private app bookmarks', () => {
       expect(privateAppOfBookmark(privateBookmark(fields))).toBeNull();
     }
   );
+
+  it('takes a group in digits, as decrypting does', () => {
+    const app = privateAppOfBookmark(
+      privateBookmark({ privateApp: { groupId: '5' } })
+    );
+
+    expect(app?.privateAppProperties?.groupId).toBe('5');
+  });
+
+  it('reads no group 0 from what a bookmark keeps', () => {
+    expect(readPrivateAppBookmark({ groupId: 0 })).toBeNull();
+    expect(readPrivateAppBookmark({ groupId: 5 })).toEqual({ groupId: 5 });
+  });
 });

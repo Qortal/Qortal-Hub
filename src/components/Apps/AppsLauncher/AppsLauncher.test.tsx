@@ -500,6 +500,54 @@ describe('AppsLauncher', () => {
       );
     });
 
+    describe('pinned without its group', () => {
+      const { groupId: _groupId, ...withoutGroup } =
+        privatePin.privateAppProperties;
+      const pinWithoutGroup = {
+        ...privatePin,
+        privateAppProperties: withoutGroup,
+      };
+
+      it('isn’t offered by its bookmark’s name when the bookmark doesn’t name its group either', async () => {
+        const user = userEvent.setup();
+        const store = helperInFolder();
+        store.bookmarks[0].name = 'Mint toolbox';
+        (store.bookmarks[0] as { privateApp: unknown }).privateApp = {};
+        installBookmarkStorage(store);
+        await renderLauncher({}, [pinWithoutGroup]);
+
+        await user.type(searchBox(), 'toolbox{Enter}');
+
+        expect(openPrivateApp).not.toHaveBeenCalled();
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'addTab',
+          expect.anything()
+        );
+      });
+
+      it('is opened by its bookmark’s name from what the bookmark keeps', async () => {
+        const user = userEvent.setup();
+        const store = helperInFolder();
+        store.bookmarks[0].name = 'Mint toolbox';
+        installBookmarkStorage(store);
+        await renderLauncher({}, [pinWithoutGroup]);
+
+        await user.type(searchBox(), 'toolbox{Enter}');
+
+        expect(openPrivateApp).toHaveBeenCalledWith(
+          {
+            name: 'Q-Minter',
+            service: 'DOCUMENT',
+            identifier: 'helper',
+            groupId: 5,
+            appName: 'Mint toolbox',
+          },
+          false,
+          undefined
+        );
+      });
+    });
+
     it('is found and opened decrypted when it is no longer pinned', async () => {
       const user = userEvent.setup();
       installBookmarkStorage(helperInFolder());

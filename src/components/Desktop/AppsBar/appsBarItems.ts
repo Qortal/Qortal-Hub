@@ -55,7 +55,8 @@ export type AppsBarBookmarkItem = {
   folderName: string | null;
   /**
    * For a private app's bookmark, the app it opens, decrypted: the pinned
-   * app, with its logo, or one made from the bookmark. Null for a page.
+   * app, with its logo, when the pin names its group (the launcher pairs no
+   * other), or one made from the bookmark. Null for a page.
    */
   privateApp: PinnedApp | null;
 };
