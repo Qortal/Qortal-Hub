@@ -444,6 +444,30 @@ duration`), `speed` and ETA. Events go to the renderer that started the
   place), from `ffmpeg -encoders`; a look-up that failed is asked again
   next time, not kept.
 
+### Sound saved from a Q-App's menu
+
+`saveSound({ inputPath, outputPath, title, artist, onStart, onProgress,
+signal })` saves a video's sound as M4A for the right-click menu in Q-Apps
+("Save the sound…", [docs/qapp-right-click-menu.md](qapp-right-click-menu.md#a-videos-sound)).
+Only main calls it, with a video the menu fetched into
+`video-publisher-jobs/sound-<id>/` and the path the Save dialog gave; the
+renderer has no bridge to it. ffprobe picks the default sound track (else
+the first); AAC and Opus are copied (`-c:a copy`), anything else becomes AAC
+at 192 kb/s (stereo at most). `onStart` says whether the sound is converted
+and whether the video's length is known; `onProgress` comes only then. The
+file is written in its own `sound-<id>/` folder, then copied next to the
+chosen path as `.qortal-hub-sound-<id>.part` and renamed into place, so a
+file being replaced stays until the new one is whole; a failed or cancelled
+copy removes the passing file. No room (`ENOSPC`, `EDQUOT`, or ffmpeg's
+words for them) ends as `disk-full`. It runs outside the job queue (two at
+a time, low priority), so a conversion the publisher is running goes on.
+`canSaveSound()` reads `ffmpeg -encoders` and `-muxers` for the AAC encoder
+and the MP4 muxer; a look-up that failed isn't kept. Cancel (the signal)
+and quitting kill its ffmpeg or ffprobe, and the save ends once that has
+exited, as the publisher's jobs do, so the files it had open can go (Windows
+can't remove an open file). A save still waiting for its turn ends at once.
+`build-ffmpeg.mjs` is unchanged: it already builds both.
+
 ### Frames
 
 `frames(target, { count | times, width })`: `-ss <t> -i <file> -frames:v 1

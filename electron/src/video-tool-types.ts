@@ -305,14 +305,20 @@ export type VideoToolErrorCode =
   | 'save-failed'
   /** A saved video was moved or deleted since. */
   | 'saved-missing'
-  /** Hub is quitting: nothing new starts. */
+  /** Hub is quitting: nothing new starts (or a sound save was cancelled). */
   | 'cancelled'
-  /** This system can't do it (pausing on Windows). */
+  /** This system can't do it (pausing on Windows, M4A without AAC). */
   | 'not-supported'
   /** A conversion is running or waiting: an estimate would slow it. */
   | 'busy'
   /** ffmpeg couldn't encode an estimate's piece. */
-  | 'estimate-failed';
+  | 'estimate-failed'
+  /** Saving a video's sound: the file has no sound track. */
+  | 'no-audio'
+  /** Saving a video's sound: ffmpeg failed, or wrote nothing. */
+  | 'sound-failed'
+  /** The disk filled up while saving a video's sound. */
+  | 'disk-full';
 
 /** Thrown messages look like "[video-tool:no-video] details". */
 export const videoToolErrorMessage = (

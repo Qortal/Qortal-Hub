@@ -19,6 +19,7 @@ import {
   VIDEO_TOOL_MAX_CHUNK_BYTES,
   VIDEO_TOOL_MAX_SUBTITLE_BYTES,
   VIDEO_TOOL_PREVIEW_SCHEME,
+  videoToolErrorCode,
   videoToolErrorMessage,
 } from './video-tool-types';
 import type {
@@ -62,6 +63,12 @@ import {
 } from './video-tool-plan';
 import { FfmpegProgressParser, jobProgress } from './video-tool-progress';
 import {
+  keepsSoundAsIs,
+  pickSoundStream,
+  soundArgs,
+  type SoundSaveRequest,
+} from './video-tool-sound';
+import {
   PICKABLE_EXTENSIONS,
   VideoSourceRegistry,
   type SourceEntry,
@@ -100,6 +107,16 @@ const MEASURE_TIMEOUT_MS = 10 * 60_000;
 const STREAM_SUBTITLE_TIMEOUT_MS = 30 * 60_000;
 /** Probes and frame grabs that may run at once (encodes run one at a time). */
 const SMALL_RUN_CONCURRENCY = 3;
+/**
+ * Sound saves that run at once: they handle sound only, so they don't wait
+ * for the publisher's encodes, and two at a time stay light.
+ */
+const SOUND_RUN_CONCURRENCY = 2;
+/** A sound save's own folder in the jobs folder. */
+const SOUND_FOLDER_PREFIX = 'sound-';
+const SOUND_FILE = 'sound.m4a';
+/** No room to write: a full disk, or the user's quota on it used up. */
+const NO_ROOM = /ENOSPC|EDQUOT|No space left on device|Disk quota exceeded/i;
 const STDERR_TAIL_BYTES = 4096;
 /** After encoding, subtitles fill the last few percent. */
 const ENCODE_SHARE_WITH_SUBTITLES = 97;
@@ -340,6 +357,8 @@ type RunOptions = {
   keepStdout?: number;
   timeoutMs?: number;
   lowPriority?: boolean;
+  /** Stops the process (it ends as cancelled) when aborted. */
+  signal?: AbortSignal;
 };
 
 export type VideoToolDeps = {
@@ -765,6 +784,12 @@ export class VideoToolService {
    * version): an older or partial build left in place can't convert.
    */
   private writers: boolean | null = null;
+  /**
+   * Whether this ffmpeg writes M4A (the AAC encoder and the MP4 muxer),
+   * known once a look-up answered.
+   */
+  private soundWriters: boolean | null = null;
+  private readonly soundRuns = limiter(SOUND_RUN_CONCURRENCY);
   /** Hub is quitting: nothing new starts. */
   private stopping = false;
   /** Files saved through the dialog, per page: openSaved opens only these. */
@@ -848,7 +873,7 @@ export class VideoToolService {
     options: RunOptions,
     job?: Job
   ): Promise<RunResult> {
-    if (this.stopping) {
+    if (this.stopping || options.signal?.aborted) {
       return Promise.reject(new VideoToolError('cancelled'));
     }
     return new Promise((resolve, reject) => {
@@ -876,15 +901,24 @@ export class VideoToolService {
       let stderrTail = '';
       let timer: NodeJS.Timeout | undefined;
       let settled = false;
+      // Cancel kills the process; the run ends once it has exited, so the
+      // files it had open are free to remove by then.
+      let cancelled = false;
+      const onAbort = () => {
+        cancelled = true;
+        child.kill('SIGKILL');
+      };
       const finish = (error: Error | null, result?: RunResult) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
         this.children.delete(child);
         if (job?.child === child) job.child = undefined;
         if (error) reject(error);
         else resolve(result);
       };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
       child.stdout?.on('data', (data: Buffer) => {
         if (options.onStdout) options.onStdout(data.toString('utf8'));
         if (options.keepStdout === undefined) return;
@@ -901,14 +935,18 @@ export class VideoToolService {
           -STDERR_TAIL_BYTES
         );
       });
-      child.on('error', (error) => finish(error));
+      child.on('error', (error) =>
+        finish(cancelled ? new VideoToolError('cancelled') : error)
+      );
       child.on('close', (code, signal) =>
-        finish(null, {
-          code,
-          signal,
-          stdout: Buffer.concat(stdout),
-          stderrTail: stderrTail.trim(),
-        })
+        cancelled
+          ? finish(new VideoToolError('cancelled'))
+          : finish(null, {
+              code,
+              signal,
+              stdout: Buffer.concat(stdout),
+              stderrTail: stderrTail.trim(),
+            })
       );
       if (options.timeoutMs) {
         timer = setTimeout(() => {
@@ -973,6 +1011,219 @@ export class VideoToolService {
       freeBytes,
       canPause: this.canPause(),
     };
+  }
+
+  /**
+   * Whether this Hub can save a video's sound as M4A: ffmpeg and ffprobe
+   * came with it, and its ffmpeg has the AAC encoder and the MP4 muxer.
+   * Rejects when ffmpeg couldn't be asked: that says nothing, so it is asked
+   * again the next time.
+   */
+  async canSaveSound(): Promise<boolean> {
+    if (this.soundWriters !== null) return this.soundWriters;
+    if (!this.hasBinaries()) return false;
+    const list = async (flag: '-encoders' | '-muxers') => {
+      const result = await this.run('ffmpeg', ['-hide_banner', flag], {
+        keepStdout: 1 * MiB,
+        timeoutMs: VERSION_TIMEOUT_MS,
+      });
+      if (result.code !== 0) {
+        throw new Error(`ffmpeg ${flag} failed: ${result.stderrTail}`);
+      }
+      return result.stdout.toString('utf8');
+    };
+    const [encoders, muxers] = await Promise.all([
+      list('-encoders'),
+      list('-muxers'),
+    ]);
+    this.soundWriters =
+      /^\s*A\S*\s+aac\s/m.test(encoders) && /^\s*\S*E\S*\s+mp4\s/m.test(muxers);
+    if (!this.soundWriters) {
+      this.deps.log?.('[VideoTool] ffmpeg lacks the AAC encoder or MP4 muxer');
+    }
+    return this.soundWriters;
+  }
+
+  /**
+   * A fresh folder in the jobs folder for one sound save's files (the video
+   * the menu downloads). The caller removes it; one a crash left behind goes
+   * at the next start, with the jobs folder.
+   */
+  async soundWorkFolder(): Promise<string> {
+    const dir = path.join(
+      this.jobsRoot(),
+      `${SOUND_FOLDER_PREFIX}${randomUUID()}`
+    );
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  /**
+   * Saves a video's sound as M4A at the path the Save dialog gave. Main
+   * calls it, never a page: both paths are main's own. It doesn't use the
+   * publisher's queue, so it runs with the Video publisher window hidden,
+   * closed or never opened, and next to a conversion the publisher is
+   * running.
+   */
+  async saveSound(request: SoundSaveRequest): Promise<{ bytes: number }> {
+    const { inputPath, outputPath, signal } = request;
+    if (this.stopping || signal?.aborted) {
+      throw new VideoToolError('cancelled');
+    }
+    if (
+      typeof inputPath !== 'string' ||
+      typeof outputPath !== 'string' ||
+      !path.isAbsolute(inputPath) ||
+      !path.isAbsolute(outputPath) ||
+      inputPath.includes('\0') ||
+      outputPath.includes('\0')
+    ) {
+      throw new VideoToolError('invalid-request', 'paths');
+    }
+    if (!(await this.canSaveSound())) {
+      throw new VideoToolError('not-supported', 'm4a');
+    }
+    let started = false;
+    const run = this.soundRuns(async () => {
+      started = true;
+      if (this.stopping || signal?.aborted) {
+        throw new VideoToolError('cancelled');
+      }
+      const work = await this.soundWorkFolder();
+      try {
+        const json = await this.probeSound(inputPath, signal);
+        const stream = pickSoundStream(json);
+        if (!stream) throw new VideoToolError('no-audio');
+        const durationSec = Number(json.format?.duration);
+        const output = path.join(work, SOUND_FILE);
+        const parser = new FfmpegProgressParser();
+        request.onStart?.({
+          converts: !keepsSoundAsIs(stream.codec),
+          knowsLength: durationSec > 0,
+        });
+        const result = await this.run(
+          'ffmpeg',
+          soundArgs({
+            input: inputPath,
+            output,
+            stream,
+            title: request.title,
+            artist: request.artist,
+          }),
+          {
+            lowPriority: true,
+            signal,
+            onStdout: (text) => {
+              const samples = parser.push(text);
+              if (!request.onProgress || !(durationSec > 0)) return;
+              for (const sample of samples) {
+                request.onProgress({
+                  percent: jobProgress(sample, { durationSec }).percent,
+                });
+              }
+            },
+          }
+        );
+        // Cancelled, or Hub quit (shutdown kills every ffmpeg).
+        if (signal?.aborted || this.stopping) {
+          throw new VideoToolError('cancelled');
+        }
+        if (result.code !== 0) {
+          throw new VideoToolError(
+            NO_ROOM.test(result.stderrTail) ? 'disk-full' : 'sound-failed',
+            result.stderrTail
+          );
+        }
+        const size = await fs.stat(output).then(
+          (stats) => stats.size,
+          () => 0
+        );
+        if (!size) throw new VideoToolError('sound-failed', 'empty output');
+        // Copied under a passing name beside the chosen one, then renamed
+        // to it: a copy cut short (a full disk, Cancel, Hub quitting)
+        // leaves nothing there, and a file the user chose to replace stays
+        // as it was until the new one is whole.
+        const passing = path.join(
+          path.dirname(outputPath),
+          `.qortal-hub-sound-${randomUUID().slice(0, 8)}.part`
+        );
+        try {
+          await fs.copyFile(output, passing);
+          if (signal?.aborted || this.stopping) {
+            throw new VideoToolError('cancelled');
+          }
+          await fs.rename(passing, outputPath);
+        } catch (error) {
+          await fs.rm(passing, { force: true }).catch(() => undefined);
+          if (error instanceof VideoToolError) throw error;
+          throw new VideoToolError(
+            NO_ROOM.test(String(error?.code ?? error?.message ?? error))
+              ? 'disk-full'
+              : 'save-failed',
+            String(error?.message ?? error)
+          );
+        }
+        return { bytes: size };
+      } finally {
+        await fs
+          .rm(work, { recursive: true, force: true })
+          .catch(() => undefined);
+      }
+    });
+    if (!signal) return run;
+    // Cancelled while waiting for one of the slots: it ends at once (when
+    // its turn comes it starts nothing). Once started, it ends when its
+    // ffmpeg or ffprobe has.
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (!started) reject(new VideoToolError('cancelled'));
+      };
+      // Cancel may have come while this Hub's ffmpeg was being asked.
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+      run.then(resolve, reject).finally(() => {
+        signal.removeEventListener('abort', onAbort);
+      });
+    });
+  }
+
+  /** ffprobe's view of a file main holds: its sound tracks and length. */
+  private async probeSound(
+    filePath: string,
+    signal?: AbortSignal
+  ): Promise<FfprobeJson> {
+    const result = await this.run(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        '-select_streams',
+        'a',
+        `file:${filePath}`,
+      ],
+      {
+        keepStdout: MAX_PROBE_OUTPUT_BYTES,
+        timeoutMs: PROBE_TIMEOUT_MS,
+        signal,
+      }
+    ).catch((error) => {
+      if (videoToolErrorCode(error) === 'cancelled') throw error;
+      throw new VideoToolError('probe-failed', String(error?.message ?? error));
+    });
+    // Hub quit meanwhile (shutdown kills every ffprobe).
+    if (this.stopping) throw new VideoToolError('cancelled');
+    if (result.code !== 0) {
+      throw new VideoToolError('probe-failed', result.stderrTail);
+    }
+    try {
+      return JSON.parse(result.stdout.toString('utf8')) as FfprobeJson;
+    } catch {
+      throw new VideoToolError('probe-failed', 'unreadable ffprobe output');
+    }
   }
 
   async addFiles(ownerId: number, files: unknown): Promise<VideoSource[]> {
