@@ -100,13 +100,24 @@ export const TaskManager = ({
     setTaskWindowOpen(popoverOpen);
   }, [popoverOpen, setTaskWindowOpen]);
   useEffect(() => () => setTaskWindowOpen(false), [setTaskWindowOpen]);
-  // Another account (or signed out) closes the window.
+  // Another account (or signed out) closes the window, and stops the checks
+  // of the last one's tasks. App empties the task list on sign-out, so the
+  // effects below don't start them again. At sign-in and on a restart the
+  // address comes after this mounted: the checks running then are that
+  // account's own, so they go on.
   const account = userInfo?.address ?? null;
   const windowAccount = useRef(account);
   useEffect(() => {
-    if (windowAccount.current === account) return;
+    const last = windowAccount.current;
+    if (last === account) return;
     windowAccount.current = account;
     setWindowOpen(false);
+    if (last == null) return;
+    for (const timer of Object.values(intervals.current)) clearInterval(timer);
+    intervals.current = {};
+    for (const timer of Object.values(membershipIntervals.current))
+      clearInterval(timer);
+    membershipIntervals.current = {};
   }, [account]);
   // Where each transaction stands, read while the window is open or one is
   // on its way (then on each new block, so the button turns as soon as it
