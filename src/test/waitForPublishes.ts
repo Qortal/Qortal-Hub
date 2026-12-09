@@ -7,7 +7,11 @@
 import { waitFor } from '@testing-library/react';
 import { expect } from 'vitest';
 
-/** One budget for every such wait: under Vitest's 5 s per test. */
+/**
+ * A ceiling for each wait, under Vitest's 5 s per test, so a publish that
+ * never comes fails here, with the count. A test that waits more than once
+ * can still reach Vitest's limit first.
+ */
 const PUBLISH_WAIT_MS = 4_000;
 
 /**
@@ -20,5 +24,5 @@ export const waitForPublishes = (
 ) =>
   waitFor(() => expect(publishes).toHaveLength(count), {
     timeout: PUBLISH_WAIT_MS,
-    interval: 5,
+    interval: 25,
   });

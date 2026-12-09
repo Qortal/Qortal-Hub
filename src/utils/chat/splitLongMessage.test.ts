@@ -634,6 +634,19 @@ describe('splitChatDocument', () => {
     // split runs, outside the size checks: work a count of the checks misses.
     const reads = new Array<number>(1400).fill(0);
     let counting = false;
+    // Reads count while the split runs, and not in the size checks the test
+    // makes for it.
+    const countReads = <T>(on: boolean, run: () => T): T => {
+      const was = counting;
+      counting = on;
+      try {
+        return run();
+      } finally {
+        counting = was;
+      }
+    };
+    const whileCounting = <T>(run: () => T) => countReads(true, run);
+    const withoutCounting = <T>(run: () => T) => countReads(false, run);
     const pasted = doc(
       ...reads.map((_, i) => {
         const value = `${words(22, i)} ${i % 3 ? 'é👍🏽' : ''}`;
@@ -658,19 +671,17 @@ describe('splitChatDocument', () => {
     const split = (input: ChatDocNode, maxParts?: number) => {
       const sizes: number[] = [];
       reads.fill(0);
-      counting = true;
-      const result = splitChatDocument(
-        input,
-        (part) => {
-          counting = false;
-          sizes.push(jsonPayloadSize(part));
-          const fitted = fits(part);
-          counting = true;
-          return fitted;
-        },
-        { maxParts }
+      const result = whileCounting(() =>
+        splitChatDocument(
+          input,
+          (part) =>
+            withoutCounting(() => {
+              sizes.push(jsonPayloadSize(part));
+              return fits(part);
+            }),
+          { maxParts }
+        )
       );
-      counting = false;
       return { result, sizes };
     };
     const splitWhole = (input: ChatDocNode) => {
@@ -689,7 +700,9 @@ describe('splitChatDocument', () => {
 
     splitWhole(oneParagraph);
     splitWhole(pasted);
-    // A paragraph's text is read twice when the paste is read in, then for
+    // Every paragraph's reads are counted,
+    expect(Math.min(...reads)).toBeGreaterThan(0);
+    // and a paragraph's text is read twice when the paste is read in, then for
     // each part tried around it (44 times at most here), not again for every
     // part of the paste.
     expect(Math.max(...reads)).toBeLessThan(100);
