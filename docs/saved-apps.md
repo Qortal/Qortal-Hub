@@ -177,8 +177,11 @@ one fee.
   of it (`privateAppProperties.logo`: WebP, or PNG, at most 96 px on its
   longer side) with the SHA-256 of the app's own logo (`logoHash`).
 - Opening a pinned private app from anywhere gives its pin the logo the app
-  has, when the pin has none or one with another hash: only for the account
-  that opened it, while it is signed in.
+  has, when the pin has none, one with another hash, or one that is neither
+  small enough to save (see below) nor the app's whole logo: only for the
+  account that opened it, while it is signed in. Where the logo can't be made
+  small, the pin keeps it whole with its hash, and it isn't drawn again at
+  the next open.
 - `privateAppLogos` carries those copies, keyed as pins are (see Keys): `logo`
   is a data URL of at most 16,384 characters, `hash` 64 hex characters, at
   most 100 of them. A save writes one for each private app it pins: this

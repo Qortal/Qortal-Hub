@@ -443,6 +443,29 @@ describe('useHandlePrivateApps openApp', () => {
       );
     });
 
+    it.each([
+      ['text that isn’t a picture', 'not a logo'],
+      [
+        'a picture of a type pins don’t keep',
+        'data:image/svg+xml;base64,PHN2Zz4=',
+      ],
+      ['a logo too big for a pin that isn’t the app’s', BIG_WHOLE],
+      ['a number', 42],
+    ])(
+      'is made again where the pin has the logo’s hash with %s',
+      async (_what, kept) => {
+        store.set(sortablePinnedAppsAtom, [
+          minterPin({ logo: kept, logoHash: HASH }),
+        ] as never);
+        await open();
+
+        await vi.waitFor(() =>
+          expect(pins()).toEqual([minterPin({ logo: SMALL, logoHash: HASH })])
+        );
+        expect(logos.make).toHaveBeenCalledWith(WHOLE);
+      }
+    );
+
     it('goes to no other account that signs in meanwhile', async () => {
       let finish: (logo: string) => void = () => undefined;
       logos.make.mockImplementation(
