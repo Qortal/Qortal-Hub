@@ -25,6 +25,7 @@ import {
   fakeProbe,
   FRAME_DATA_URL,
 } from '../../test/mocks/videoTool';
+import { waitForPublishes } from '../../test/waitForPublishes';
 import {
   VIDEO_PUBLISHER_DEFAULT_SETTINGS,
   VIDEO_PUBLISHER_IDLE_RUN,
@@ -267,7 +268,7 @@ describe('VideoPublisherController', () => {
     expect(store.get(videoRunAtom).itemIds).toEqual([first.id, second.id]);
 
     tool.finishJob('job-1');
-    await settle();
+    await waitForPublishes(publishes, 1);
     expect(publishes[0].steps.map((step) => step.kind)).toEqual([
       'video',
       'metadata',
@@ -275,7 +276,7 @@ describe('VideoPublisherController', () => {
     publishes[0].resolve();
     await settle();
     tool.finishJob('job-2');
-    await settle();
+    await waitForPublishes(publishes, 2);
     expect(publishes[1].steps.map((step) => step.kind)).toContain('post');
     publishes[1].resolve();
     await settle();
@@ -445,7 +446,7 @@ describe('VideoPublisherController', () => {
     tool.finishJob('job-1', {
       subtitles: [{ id: 's0', language: 'en', bytes: 20 }],
     });
-    await settle();
+    await waitForPublishes(publishes, 1);
     expect(tool.readText).toHaveBeenCalledWith('job-1', 's0');
     expect(publishes[0].steps.map((step) => step.kind)).toEqual([
       'video',
@@ -700,7 +701,7 @@ describe('VideoPublisherController', () => {
       expect(tool.remakeSubtitles).not.toHaveBeenCalled();
 
       tool.finishJob('job-1');
-      await settle();
+      await waitForPublishes(publishes, 1);
       expect(tool.remakeSubtitles).toHaveBeenCalledTimes(1);
       const [jobId, list] = vi.mocked(tool.remakeSubtitles).mock.calls[0];
       expect(jobId).toBe('job-1');
@@ -928,7 +929,7 @@ describe('VideoPublisherController', () => {
     tool.finishJob('job-1', {
       subtitles: [{ id: 's0', language: 'en', bytes: 20 }],
     });
-    await settle();
+    await waitForPublishes(publishes, 1);
     // The VIDEO went up, its subtitle didn't.
     failSteps(publishes[0], ':subtitle:0', ':metadata');
     await settle();
@@ -944,7 +945,7 @@ describe('VideoPublisherController', () => {
     controller.start(ACCOUNT);
     await settle();
     tool.finishJob('job-1');
-    await settle();
+    await waitForPublishes(publishes, 1);
     failSteps(publishes[0], ':metadata');
     await settle();
     const first = items()[0];
@@ -957,14 +958,14 @@ describe('VideoPublisherController', () => {
     controller.start(ACCOUNT);
     await settle();
     tool.finishJob('job-2');
-    await settle();
+    await waitForPublishes(publishes, 2);
     publishes[1].resolve();
     await settle();
     // Only the new run's video counts in its progress.
     expect(store.get(videoRunAtom).itemIds).toEqual([items()[1].id]);
 
     controller.retry(first.id);
-    await settle();
+    await waitForPublishes(publishes, 3);
     const retried = publishes[2];
     // Q-Tube still, with the same VIDEO: it's not uploaded (or paid) again.
     expect(retried.steps.map((entry) => entry.kind)).toEqual([
@@ -2628,12 +2629,12 @@ describe('VideoPublisherController', () => {
       for (let index = 1; index <= names.length; index += 1) {
         await settle();
         tool.finishJob(`job-${index}`, { subtitles: tracks });
-        await settle();
-        publishes[publishes.length - 1].resolve();
+        await waitForPublishes(publishes, index);
+        publishes[index - 1].resolve();
       }
-      await settle();
-      expect(publishes[publishes.length - 1].steps[0].kind).toBe('playlist');
-      publishes[publishes.length - 1].resolve();
+      await waitForPublishes(publishes, names.length + 1);
+      expect(publishes[names.length].steps[0].kind).toBe('playlist');
+      publishes[names.length].resolve();
       await settle();
       expect(controller.published.map((entry) => entry.kind)).toEqual([
         'series',
@@ -2662,8 +2663,7 @@ describe('VideoPublisherController', () => {
       controller.start(ACCOUNT);
       await settle();
       tool.finishJob('job-1');
-      await settle();
-      expect(publishes).toHaveLength(1);
+      await waitForPublishes(publishes, 1);
       const sent = publishes[0].steps.map((step) => {
         const data = (step.data ?? {}) as { base64?: string };
         return [
@@ -2683,8 +2683,7 @@ describe('VideoPublisherController', () => {
       controller.start(ACCOUNT);
       await settle();
       tool.finishJob('job-1');
-      await settle();
-      expect(publishes).toHaveLength(1);
+      await waitForPublishes(publishes, 1);
       const sent = publishes[0].steps
         .map((step) => `${step.description ?? ''}\n${decode(step)}`)
         .join('\n');

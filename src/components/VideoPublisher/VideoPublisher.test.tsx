@@ -38,6 +38,7 @@ import {
   type FakeVideoTool,
   fakeProbe,
 } from '../../test/mocks/videoTool';
+import { waitForPublishes } from '../../test/waitForPublishes';
 import {
   setVideoPublisherControllerForTests,
   VideoPublisherController,
@@ -380,13 +381,13 @@ describe('VideoPublisher', () => {
     act(() => tool.finishJob('job-2'));
     await settle();
     // The first goes up to Q-Tube, then the second to Torq.
-    await waitFor(() => expect(publishes).toHaveLength(1));
+    await waitForPublishes(publishes, 1);
     expect(publishes[0].steps.map((step) => step.kind)).toEqual([
       'video',
       'metadata',
     ]);
     await act(async () => publishes[0].resolve());
-    await waitFor(() => expect(publishes).toHaveLength(2));
+    await waitForPublishes(publishes, 2);
     expect(publishes[1].steps.map((step) => step.kind)).toContain('post');
     await act(async () => publishes[1].resolve());
     await waitFor(() =>
@@ -940,7 +941,7 @@ describe('VideoPublisher', () => {
     expect(resources).toHaveLength(2);
     expect(resources[0]).toMatchObject({ service: 'VIDEO', name: 'Tester' });
     expect(fee).toBeCloseTo(0.02, 8);
-    await waitFor(() => expect(publishes).toHaveLength(1));
+    await waitForPublishes(publishes, 1);
   });
 
   it('holds a video that came out shorter than its original, and says why', async () => {
@@ -1218,8 +1219,8 @@ describe('VideoPublisher', () => {
       within(talk).getByText(/^MP4 · 120 MB · 720p · 1280×720$/)
     ).toHaveTextContent(/^Converted MP4/);
     fireEvent.click(within(talk).getByRole('button', { name: 'Publish it' }));
-    await settle();
-    expect(publishes).toHaveLength(1);
+    // Its subtitle's identifier is hashed on Node's thread pool first.
+    await waitForPublishes(publishes, 1);
   });
 
   it('says when a video can go up as it is, and its button follows Keep as is', async () => {

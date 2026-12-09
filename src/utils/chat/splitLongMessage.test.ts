@@ -629,45 +629,91 @@ describe('splitChatDocument', () => {
     expect(split).toBeGreaterThan(25);
   }, 20_000);
 
-  it('splits a 200 KB paste well under a second', () => {
-    const paragraphs = Array.from({ length: 1400 }, (_, i) =>
-      paragraph(text(`${words(22, i)} ${i % 3 ? 'é👍🏽' : ''}`))
+  it('splits a 200 KB paste with a few small checks per part', () => {
+    // Each paragraph of the paste counts the times its text is read while the
+    // split runs, outside the size checks: work a count of the checks misses.
+    const reads = new Array<number>(1400).fill(0);
+    let counting = false;
+    // Reads count while the split runs, and not in the size checks the test
+    // makes for it.
+    const countReads = <T>(on: boolean, run: () => T): T => {
+      const was = counting;
+      counting = on;
+      try {
+        return run();
+      } finally {
+        counting = was;
+      }
+    };
+    const whileCounting = <T>(run: () => T) => countReads(true, run);
+    const withoutCounting = <T>(run: () => T) => countReads(false, run);
+    const pasted = doc(
+      ...reads.map((_, i) => {
+        const value = `${words(22, i)} ${i % 3 ? 'é👍🏽' : ''}`;
+        const node: ChatDocNode = { type: 'text' };
+        Object.defineProperty(node, 'text', {
+          enumerable: true,
+          get: () => {
+            if (counting) reads[i]++;
+            return value;
+          },
+        });
+        return paragraph(node);
+      })
     );
-    const pasted = doc(...paragraphs);
     const oneParagraph = doc(paragraph(text(words(33000))));
     expect(chatDocumentText(pasted).length).toBeGreaterThan(200_000);
     expect(chatDocumentText(oneParagraph).length).toBeGreaterThan(200_000);
     const fits = jsonPayloadFits(MAX_SIZE_MESSAGE);
-
-    for (const input of [pasted, oneParagraph]) {
-      let calls = 0;
-      const started = performance.now();
-      const parts = partsOf(
+    // The checks and the reads are counted, not timed, so a slow or busy
+    // machine gets the same answer. `sizes` holds the size of each part
+    // checked.
+    const split = (input: ChatDocNode, maxParts?: number) => {
+      const sizes: number[] = [];
+      reads.fill(0);
+      const result = whileCounting(() =>
         splitChatDocument(
           input,
-          (part) => {
-            calls++;
-            return fits(part);
-          },
-          { maxParts: Infinity }
+          (part) =>
+            withoutCounting(() => {
+              sizes.push(jsonPayloadSize(part));
+              return fits(part);
+            }),
+          { maxParts }
         )
       );
-      const elapsed = performance.now() - started;
-      expect(elapsed).toBeLessThan(1000);
+      return { result, sizes };
+    };
+    const splitWhole = (input: ChatDocNode) => {
+      const { result, sizes } = split(input, Infinity);
+      const parts = partsOf(result);
       expect(parts.length).toBeGreaterThan(50);
-      // A binary search, not a scan: a few dozen calls per part at most.
-      expect(calls / parts.length).toBeLessThan(30);
+      // A binary search, not a scan: a few dozen checks per part at most,
+      expect(sizes.length / parts.length).toBeLessThan(30);
+      // and after the first one, of the whole paste, none of a part more
+      // than twice the limit.
+      expect(Math.max(...sizes.slice(1))).toBeLessThan(2 * MAX_SIZE_MESSAGE);
       expect(
         parts.map((part) => nonWhitespace(chatDocumentText(part))).join('')
       ).toBe(nonWhitespace(chatDocumentText(input)));
-    }
+    };
 
-    // With the default limit the same paste is refused quickly.
-    const started = performance.now();
-    expect(splitChatDocument(pasted, fits)).toEqual({
-      error: 'too_many_parts',
-    });
-    expect(performance.now() - started).toBeLessThan(500);
+    splitWhole(oneParagraph);
+    splitWhole(pasted);
+    // Every paragraph's reads are counted,
+    expect(Math.min(...reads)).toBeGreaterThan(0);
+    // and a paragraph's text is read twice when the paste is read in, then for
+    // each part tried around it (44 times at most here), not again for every
+    // part of the paste.
+    expect(Math.max(...reads)).toBeLessThan(100);
+
+    // With the default limit the same paste is refused after the checks for
+    // the parts it may send, and its end is never built: the last paragraph
+    // is read only when the paste is read in.
+    const { result, sizes } = split(pasted);
+    expect(result).toEqual({ error: 'too_many_parts' });
+    expect(sizes.length).toBeLessThan(30 * MAX_SPLIT_MESSAGE_PARTS);
+    expect(reads[reads.length - 1]).toBeLessThan(10);
   });
 });
 
