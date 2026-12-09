@@ -282,4 +282,20 @@ describe('reading a transaction', () => {
     expect(txReads()).toBe(3);
     expect(result.current.reads[SIG]).toEqual({ state: 'found', tx });
   });
+
+  it('cuts a read short once it is unmounted, leaving nothing to run later', async () => {
+    const { unmount } = read('open');
+    await pass(0);
+    expect(txReads()).toBe(1);
+    const [, init] = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/transactions/signature/')
+    )!;
+    unmount();
+    await pass(0);
+    expect(init?.signal?.aborted).toBe(true);
+    // Not even the read's time limit.
+    expect(vi.getTimerCount()).toBe(0);
+    await pass(CHAIN_READ_TIMEOUT_MS * 2);
+    expect(txReads()).toBe(1);
+  });
 });

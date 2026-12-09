@@ -1,6 +1,7 @@
 import { ThemeProvider, type Theme } from '@mui/material/styles';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -26,7 +27,11 @@ vi.mock('../Chat/reticulumJoinUnreadBaseline', () => ({
 }));
 
 import '../../i18n/i18n';
-import { txListAtom, userInfoAtom } from '../../atoms/global';
+import { memberGroupsAtom, txListAtom, userInfoAtom } from '../../atoms/global';
+import {
+  applyReticulumJoinUnreadBaseline,
+  resolveReticulumMembershipJoinedAt,
+} from '../Chat/reticulumJoinUnreadBaseline';
 import { darkTheme } from '../../styles/theme-dark';
 import { lightTheme } from '../../styles/theme-light';
 import {
@@ -81,6 +86,33 @@ const txReads = (signature?: string) =>
         `http://node.test/transactions/signature/${signature ?? ''}`
       )
     ).length;
+
+/**
+ * From now on the node's answers to `path` wait until `answer` gives one,
+ * and aren't cut short by their signal (kept in `signals`): so what Hub does
+ * with an answer that comes late is seen.
+ */
+const holdReads = (path: string) => {
+  const answerOthers = fetchMock.getMockImplementation() as (
+    input: string,
+    init?: RequestInit
+  ) => Promise<Response>;
+  let give: (body: string) => void = () => {};
+  const body = new Promise<string>((resolve) => {
+    give = resolve;
+  });
+  const signals: (AbortSignal | null | undefined)[] = [];
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    if (String(input) !== `http://node.test${path}`)
+      return answerOthers(input, init);
+    signals.push(init?.signal);
+    return new Response(await body);
+  });
+  return {
+    signals,
+    answer: (value: unknown) => give(JSON.stringify(value)),
+  };
+};
 
 beforeEach(() => {
   node = { height: 2_816_751, txs: {}, tipTime: null, interval: 73_000 };
@@ -175,14 +207,18 @@ const groupTx = {
   blockHeight: 2_816_749,
 };
 
-const renderTasks = (records: object[], theme: Theme = lightTheme) => {
+const renderTasks = (
+  records: object[],
+  theme: Theme = lightTheme,
+  getUserInfo: () => Promise<void> = vi.fn(async () => {})
+) => {
   const store = createStore();
   store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
   store.set(txListAtom, records as never);
   render(
     <Provider store={store}>
       <ThemeProvider theme={theme}>
-        <TaskManager getUserInfo={vi.fn(async () => {})} />
+        <TaskManager getUserInfo={getUserInfo} />
       </ThemeProvider>
     </Provider>
   );
@@ -564,6 +600,28 @@ describe('reading the node', () => {
     ).toBeNull();
   });
 
+  it('keeps nothing of a read that closing the window stopped, also past the read’s time limit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: 'hang' };
+    // Done, as Hub's own check says: with the window closed, it isn't read.
+    renderTasks([{ ...nameRecord, done: true }]);
+    let dialog = openWindow();
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    await closeWindow();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHAIN_READ_TIMEOUT_MS);
+    });
+
+    // Read again at once, with no failure said for the read cut short.
+    dialog = openWindow();
+    await act(async () => {});
+    expect(txReads(SIG_NAME)).toBe(2);
+    expect(within(dialog).getByText('Checking with the node…')).toBeTruthy();
+    expect(
+      within(dialog).queryByText("Couldn't read it from the node")
+    ).toBeNull();
+  });
+
   it('reads at once on opening again a few seconds after closing, when it kept nothing', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     node.txs = { [SIG_NAME]: 'fail' };
@@ -854,6 +912,382 @@ describe('more of the window', () => {
   });
 });
 
+describe('the signed-in account', () => {
+  const updateTx = {
+    type: 'UPDATE_GROUP',
+    signature: SIG_GROUP,
+    timestamp: SENT,
+    groupId: 7,
+    blockHeight: 2_816_700,
+  };
+  /** A group update on its way: only TaskManager's own check marks it done. */
+  const updateRecord = () => ({
+    signature: SIG_GROUP,
+    type: 'updated-group',
+    label: 'Updating group Second',
+    labelDone: 'Updated group Second',
+    done: false,
+    timestamp: SENT,
+  });
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const doneOf = (store: ReturnType<typeof createStore>, signature: string) =>
+    (store.get(txListAtom) as { signature?: string; done: boolean }[]).find(
+      (record) => record?.signature === signature
+    )?.done;
+  const groupReads = () =>
+    fetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith('http://node.test/groups/member/')
+    ).length;
+  /** From now on the node lists `address` in group 7. */
+  const nodeListsInGroup = (address: string) => {
+    const answer = fetchMock.getMockImplementation() as (
+      input: string,
+      init?: RequestInit
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: string, init?: RequestInit) =>
+      String(input) === `http://node.test/groups/member/${address}`
+        ? new Response(JSON.stringify([{ groupId: 7, groupName: 'Second' }]))
+        : answer(input, init)
+    );
+  };
+  /**
+   * Mounted signed in before the account's details came, as at sign-in and
+   * on a restart, and a task started then.
+   */
+  const renderBeforeDetails = (records: object[]) => {
+    const store = createStore();
+    store.set(userInfoAtom, null);
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={lightTheme}>
+          <TaskManager getUserInfo={vi.fn(async () => {})} />
+        </ThemeProvider>
+      </Provider>
+    );
+    act(() => {
+      store.set(txListAtom, records as never);
+    });
+    return store;
+  };
+  /** The account's details come: Hub's 'userInfo' answer. */
+  const detailsCome = (store: ReturnType<typeof createStore>) =>
+    act(() => {
+      store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+    });
+
+  it('still marks a group update done when the account’s details come after it started', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_GROUP]: updateTx };
+    const store = renderBeforeDetails([updateRecord()]);
+    await pass(0);
+    detailsCome(store);
+    // TaskManager's own check: once a minute, then a minute's wait.
+    await pass(125_000);
+    expect(doneOf(store, SIG_GROUP)).toBe(true);
+  });
+
+  it('still refreshes the reward share list when the account’s details come after it was sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {
+      [SIG_SHARE]: {
+        type: 'REWARD_SHARE',
+        signature: SIG_SHARE,
+        timestamp: SENT,
+        creatorAddress: ACCOUNT,
+        blockHeight: 2_816_700,
+      },
+    };
+    const refreshed = vi.fn<(event: Event) => void>();
+    subscribeToEvent('refresh-rewardshare-list', refreshed);
+    try {
+      const store = renderBeforeDetails([
+        {
+          signature: SIG_SHARE,
+          type: 'add-rewardShare',
+          label: 'Adding a reward share',
+          labelDone: 'Reward share added',
+          done: false,
+          timestamp: SENT,
+        },
+      ]);
+      await pass(0);
+      detailsCome(store);
+      await pass(125_000);
+      // Minting reads its reward shares again.
+      expect(refreshed).toHaveBeenCalledTimes(1);
+      expect(doneOf(store, SIG_SHARE)).toBe(true);
+    } finally {
+      unsubscribeFromEvent('refresh-rewardshare-list', refreshed);
+    }
+  });
+
+  it('stops checking a join once another account signs in, and adds none of its groups there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // A join on its way: Hub asks the node for the account's groups.
+    const store = renderTasks([{ ...groupRecord, done: false }]);
+    await act(async () => {});
+    const reads = groupReads();
+    expect(reads).toBeGreaterThan(0);
+
+    // Another account: App's sign-out empties the task list with it.
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+    // The first account's join lands meanwhile.
+    nodeListsInGroup(ACCOUNT);
+    await pass(10_000);
+    expect(groupReads()).toBe(reads);
+    expect(store.get(memberGroupsAtom)).toEqual([]);
+  });
+
+  it('checks a group update again when it is listed again for its account, after another account', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_GROUP]: updateTx };
+    const update = updateRecord();
+    const store = renderTasks([update]);
+    await pass(0);
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+    // The first account again, with its update listed again.
+    act(() => {
+      store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+      store.set(txListAtom, [update] as never);
+    });
+    await pass(125_000);
+    expect(doneOf(store, SIG_GROUP)).toBe(true);
+  });
+
+  it('confirms a join when it is listed again for its account, after another account', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const join = { ...groupRecord, done: false };
+    const store = renderTasks([join]);
+    await pass(0);
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+    // The first account again, with its join listed again.
+    act(() => {
+      store.set(userInfoAtom, { address: ACCOUNT, name: 'Viewer' });
+      store.set(txListAtom, [join] as never);
+    });
+    nodeListsInGroup(ACCOUNT);
+    await pass(10_000);
+    expect(doneOf(store, SIG_GROUP)).toBe(true);
+    expect(store.get(memberGroupsAtom)).toEqual([
+      { groupId: 7, groupName: 'Second' },
+    ]);
+  });
+
+  /** Another account: App's sign-out empties the task list with it. */
+  const otherAccount = (store: ReturnType<typeof createStore>) =>
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+
+  it('adds nothing of a join to the next account’s groups when the node answers its check after the account changed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reads = holdReads(`/groups/member/${ACCOUNT}`);
+    const store = renderTasks([{ ...groupRecord, done: false }]);
+    await pass(0);
+    // The check waits for the node when another account signs in, with a
+    // group of its own.
+    expect(reads.signals).toHaveLength(1);
+    otherAccount(store);
+    const otherGroups = [{ groupId: 9, groupName: 'Third' }];
+    act(() => {
+      store.set(memberGroupsAtom, otherGroups as never);
+    });
+    // The read is cut short, and an answer that comes anyway is dropped.
+    expect(reads.signals[0]?.aborted).toBe(true);
+    reads.answer([{ groupId: 7, groupName: 'Second' }]);
+    await pass(10_000);
+    expect(store.get(memberGroupsAtom)).toEqual(otherGroups);
+  });
+
+  it('adds nothing of a join to the groups when the node answers its check after signing out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reads = holdReads(`/groups/member/${ACCOUNT}`);
+    const store = renderTasks([{ ...groupRecord, done: false }]);
+    await pass(0);
+    expect(reads.signals).toHaveLength(1);
+    // Signing out takes the nav bar, and the window with it.
+    cleanup();
+    expect(reads.signals[0]?.aborted).toBe(true);
+    reads.answer([{ groupId: 7, groupName: 'Second' }]);
+    await pass(10_000);
+    expect(store.get(memberGroupsAtom)).toEqual([]);
+  });
+
+  it('finishes nothing of a check waiting out its minute when the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = {
+      [SIG_SHARE]: {
+        type: 'REWARD_SHARE',
+        signature: SIG_SHARE,
+        timestamp: SENT,
+        creatorAddress: ACCOUNT,
+        blockHeight: 2_816_700,
+      },
+    };
+    const refreshed = vi.fn<(event: Event) => void>();
+    subscribeToEvent('refresh-rewardshare-list', refreshed);
+    try {
+      const store = renderTasks([
+        {
+          signature: SIG_SHARE,
+          type: 'add-rewardShare',
+          label: 'Adding a reward share',
+          labelDone: 'Reward share added',
+          done: false,
+          timestamp: SENT,
+        },
+      ]);
+      // Found at the first check, a minute in, then a minute's wait.
+      await pass(90_000);
+      otherAccount(store);
+      // Nothing of the last account's checks is left to run.
+      await pass(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await pass(125_000);
+      expect(refreshed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribeFromEvent('refresh-rewardshare-list', refreshed);
+    }
+  });
+
+  const shareRecord = () => ({
+    signature: SIG_SHARE,
+    type: 'add-rewardShare',
+    label: 'Adding a reward share',
+    labelDone: 'Reward share added',
+    done: false,
+    timestamp: SENT,
+  });
+
+  it('cuts a sent transaction’s check short when the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reads = holdReads(`/transactions/signature/${SIG_SHARE}`);
+    const store = renderTasks([shareRecord()]);
+    await pass(59_000);
+    const before = reads.signals.length;
+    // The first check, a minute in, waits for the node.
+    await pass(2_000);
+    const check = reads.signals.slice(before);
+    expect(check).toHaveLength(1);
+    otherAccount(store);
+    expect(check[0]?.aborted).toBe(true);
+  });
+
+  it('logs nothing of the reads it cuts short when the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: nameTx };
+    // These reads end as a browser's do once their signal is aborted.
+    const held = [
+      `/transactions/signature/${SIG_SHARE}`,
+      `/names/primary/${ACCOUNT}`,
+    ];
+    const answerOthers = fetchMock.getMockImplementation() as (
+      input: string,
+      init?: RequestInit
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((input: string, init?: RequestInit) => {
+      if (!held.includes(String(input).slice('http://node.test'.length)))
+        return answerOthers(input, init);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('The read was cut short', 'AbortError'))
+        );
+      });
+    });
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const store = renderTasks([
+        { ...nameRecord, creatorAddress: ACCOUNT },
+        shareRecord(),
+      ]);
+      // A minute in, the share's check waits for the node; a minute after
+      // the registration was found, so does the look for its name.
+      await pass(122_000);
+      otherAccount(store);
+      await pass(0);
+      const aborts = [...logged.mock.calls, ...errors.mock.calls]
+        .flat()
+        .filter((value) => (value as Error | null)?.name === 'AbortError');
+      expect(aborts).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
+  describe('a name registration', () => {
+    // A new one each time: Hub's check marks the record itself done.
+    const registration = () => ({ ...nameRecord, creatorAddress: ACCOUNT });
+    const nameLooks = () =>
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).startsWith('http://node.test/names/primary/')
+      ).length;
+
+    it('stops looking for the name when the account changes', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      node.txs = { [SIG_NAME]: nameTx };
+      const store = renderTasks([registration()]);
+      // Found at the first check, a minute in; after a minute's wait the
+      // name is looked for every 5 s.
+      await pass(122_000);
+      expect(nameLooks()).toBe(1);
+      otherAccount(store);
+      await pass(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await pass(60_000);
+      expect(nameLooks()).toBe(1);
+    });
+
+    it('doesn’t read the account’s details again for a name found after the account changed', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      node.txs = { [SIG_NAME]: nameTx };
+      const reads = holdReads(`/names/primary/${ACCOUNT}`);
+      const getUserInfo = vi.fn(async () => {});
+      const store = renderTasks([registration()], lightTheme, getUserInfo);
+      await pass(122_000);
+      // The first look waits for the node when another account signs in.
+      expect(reads.signals).toHaveLength(1);
+      otherAccount(store);
+      // The look is cut short, and an answer that comes anyway is dropped.
+      expect(reads.signals[0]?.aborted).toBe(true);
+      reads.answer({ name: 'Publisher' });
+      await pass(10_000);
+      expect(getUserInfo).not.toHaveBeenCalled();
+    });
+  });
+
+  it('applies a joined group’s read baseline no more once the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const baseline = vi.mocked(applyReticulumJoinUnreadBaseline);
+    baseline.mockClear();
+    vi.mocked(resolveReticulumMembershipJoinedAt).mockResolvedValueOnce(SENT);
+    nodeListsInGroup(ACCOUNT);
+    const store = renderTasks([{ ...groupRecord, done: false }]);
+    // Confirmed at once: applied then, and again 1.5, 4 and 10 s later.
+    await pass(2_000);
+    expect(baseline).toHaveBeenCalledTimes(2);
+    otherAccount(store);
+    await pass(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await pass(10_000);
+    expect(baseline).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('when the last task is done', () => {
   it('keeps the window open on Done until it is closed, then the button is neutral', async () => {
     node.txs = { [SIG_GROUP]: { ...groupTx, blockHeight: undefined } };
@@ -1097,6 +1531,60 @@ describe('a transaction Hub only knows as sent', () => {
       await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
     });
     expect(doneOf(store)).toBe(true);
+  });
+
+  it('is checked no more once another account signs in, which sees nothing of it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_SHARE]: paymentTx };
+    const store = renderTasks([sent()]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    // Read for the bar's button, then checked.
+    const reads = txReads(SIG_SHARE);
+    expect(reads).toBe(2);
+
+    // Another account: App's sign-out empties the task list with it.
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+    // The first account's send reaches its block meanwhile.
+    node.txs[SIG_SHARE] = { ...paymentTx, blockHeight: 2_816_751 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS * 3);
+    });
+    expect(txReads(SIG_SHARE)).toBe(reads);
+    expect(store.get(txListAtom)).toEqual([]);
+    expect(barButton().getAttribute('data-state')).toBe('idle');
+    expect(within(openWindow()).getByText('No transactions yet')).toBeTruthy();
+  });
+
+  it('cuts a check under way short when another account signs in, and writes nothing of its answer there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_SHARE]: paymentTx };
+    const store = renderTasks([sent()]);
+    // Read for the bar's button; the check 20 s in waits for the node.
+    await act(async () => {});
+    const reads = holdReads(`/transactions/signature/${SIG_SHARE}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    expect(reads.signals).toHaveLength(1);
+
+    act(() => {
+      store.set(userInfoAtom, { address: MINTER, name: 'Other' });
+      store.set(txListAtom, [] as never);
+    });
+    expect(reads.signals[0]?.aborted).toBe(true);
+    const written = vi.fn();
+    const stopListening = store.sub(txListAtom, written);
+    reads.answer({ ...paymentTx, blockHeight: 2_816_751 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SENT_CHECK_INTERVAL_MS);
+    });
+    stopListening();
+    expect(written).not.toHaveBeenCalled();
   });
 
   it('is checked again after a check the node doesn’t answer', async () => {
