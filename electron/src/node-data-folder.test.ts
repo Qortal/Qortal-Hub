@@ -1,3 +1,4 @@
+import type { IpcMainInvokeEvent } from 'electron';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   coreDataDir,
   hostedFolderState,
+  registerNodeDataFolderIpc,
   showHostedFolder,
   signatureFolder,
 } from './node-data-folder';
@@ -68,5 +70,64 @@ describe('node data folders', () => {
       recursive: true,
     });
     expect(await hostedFolderState(core, SIG)).toBe('present');
+  });
+});
+
+describe('node data folder IPC', () => {
+  type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
+  // The sender check given here accepts the main window's event only.
+  const MAIN_WINDOW = { sender: { id: 1 } } as IpcMainInvokeEvent;
+  const OTHER_PAGE = { sender: { id: 2 } } as IpcMainInvokeEvent;
+  const REFUSED = 'IPC is restricted to the Hub main document';
+  const coreFolder = vi.fn<() => Promise<string | null>>();
+  const show = vi.fn<(folder: string) => void>();
+  let handlers: Map<string, Handler>;
+  let folder = '';
+
+  const call = async (
+    event: IpcMainInvokeEvent,
+    channel: string,
+    ...args: unknown[]
+  ) => handlers.get(channel)?.(event, ...args);
+
+  beforeEach(async () => {
+    handlers = new Map();
+    coreFolder.mockReset();
+    coreFolder.mockResolvedValue(core);
+    show.mockReset();
+    registerNodeDataFolderIpc({
+      ipcMain: {
+        handle: (channel, handler) => {
+          handlers.set(channel, handler);
+        },
+      },
+      checkSender: (event) => {
+        if (event !== MAIN_WINDOW) throw new Error(REFUSED);
+      },
+      coreFolder,
+      show,
+    });
+    folder = path.join(core, 'data', '2v', 'hs', SIG);
+    await fs.promises.mkdir(folder, { recursive: true });
+  });
+
+  it("answers the main window: the folder's state, and the file manager at it", async () => {
+    expect(await call(MAIN_WINDOW, 'nodeData:folderState', SIG)).toBe(
+      'present'
+    );
+    expect(await call(MAIN_WINDOW, 'nodeData:showFolder', SIG)).toBe('shown');
+    expect(show).toHaveBeenCalledWith(folder);
+  });
+
+  it('refuses any other sender before reading or opening anything', async () => {
+    await expect(call(OTHER_PAGE, 'nodeData:folderState', SIG)).rejects.toThrow(
+      REFUSED
+    );
+    await expect(call(OTHER_PAGE, 'nodeData:showFolder', SIG)).rejects.toThrow(
+      REFUSED
+    );
+    // Core's folder wasn't even looked up.
+    expect(coreFolder).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
   });
 });
