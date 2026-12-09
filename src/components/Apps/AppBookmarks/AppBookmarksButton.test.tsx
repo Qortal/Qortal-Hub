@@ -275,6 +275,20 @@ describe('the bookmarks menu', () => {
     );
   });
 
+  it('shows a private app’s bookmark that doesn’t name its group locked, and opens nothing', async () => {
+    const { user } = await show(
+      [],
+      [{ ...helperBookmark(), privateApp: {} as AppBookmark['privateApp'] }]
+    );
+
+    const row = rowOf('Team notes');
+    expect(within(row).getByTestId('LockIcon')).toBeTruthy();
+    await user.click(row);
+
+    expect(openPrivateApp).not.toHaveBeenCalled();
+    expect(executeEvent).not.toHaveBeenCalledWith('addTab', expect.anything());
+  });
+
   it('renames a private app’s bookmark with no link to edit, and keeps what decrypts it', async () => {
     const { kept, user } = await show([], [helperBookmark()]);
 

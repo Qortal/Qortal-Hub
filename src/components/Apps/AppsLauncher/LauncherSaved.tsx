@@ -30,16 +30,14 @@ import {
   sortablePinnedAppsAtom,
 } from '../../../atoms/global';
 import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
+import { folderPictures } from '../AppBookmarks/bookmarkList';
 import { buildBookmarkLink } from '../AppBookmarks/bookmarkStorage';
 import type {
   AppBookmark,
   AppBookmarkFolder,
   AppBookmarksForAddress,
 } from '../AppBookmarks/bookmarkTypes';
-import {
-  isPrivateAppBookmark,
-  privateAppBookmarkTarget,
-} from '../AppBookmarks/privateAppBookmarks';
+import { privateAppBookmarkTarget } from '../AppBookmarks/privateAppBookmarks';
 import { saveToLocalStorage } from '../AppsNavBarDesktop';
 import {
   LauncherBookmarkIcon,
@@ -105,16 +103,20 @@ import { useLauncherView } from './useLauncherView';
 // The same ids as the bookmarks menu makes.
 const uid = new ShortUniqueId({ length: 10 });
 
-const folderPictures = (item: LauncherFolderItem): FolderPicture[] =>
-  item.children.map((child) =>
-    isPrivateAppBookmark(child.bookmark)
-      ? // A private app's logo, or a lock until it was opened.
-        {
-          key: child.key,
-          src: child.pin?.app.privateAppProperties?.logo ?? null,
-        }
-      : { key: child.key, appName: child.bookmark.appName }
+/**
+ * The small pictures on a folder, as the bookmarks menu shows them: a private
+ * app's is its pin's logo, or a lock until it was opened.
+ */
+const folderPicturesOf = (item: LauncherFolderItem): FolderPicture[] => {
+  const pinOf = new Map(
+    item.children.map((child) => [child.bookmark, child.pin] as const)
   );
+  return folderPictures(
+    item.folder,
+    item.children.map((child) => child.bookmark),
+    (bookmark) => pinOf.get(bookmark)?.app ?? null
+  );
+};
 
 const folderLabel = (item: LauncherFolderItem) =>
   `${item.folder.name} · ${item.children.length}`;
@@ -489,7 +491,7 @@ export const LauncherSaved = ({
         <LauncherTile
           {...buttonProps}
           aria-expanded={item.isOpen}
-          icon={<LauncherFolderIcon pictures={folderPictures(item)} />}
+          icon={<LauncherFolderIcon pictures={folderPicturesOf(item)} />}
           label={folderLabel(item)}
           onClick={() =>
             setView(setFolderOpen(view, item.folder.id, !item.isOpen))
@@ -613,7 +615,7 @@ export const LauncherSaved = ({
             </DraggedTile>
           ) : draggedFolder ? (
             <DraggedTile>
-              <LauncherFolderIcon pictures={folderPictures(draggedFolder)} />
+              <LauncherFolderIcon pictures={folderPicturesOf(draggedFolder)} />
             </DraggedTile>
           ) : null}
         </DragOverlay>,

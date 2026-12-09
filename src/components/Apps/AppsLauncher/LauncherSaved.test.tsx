@@ -641,6 +641,28 @@ describe('LauncherSaved', () => {
       );
     });
 
+    it('shows a pinned private app’s logo on its folder’s picture, as the bookmarks menu does', () => {
+      const logo = 'data:image/png;base64,bG9nbw==';
+      const withLogo = {
+        ...privatePin,
+        privateAppProperties: { ...privatePin.privateAppProperties, logo },
+      };
+      const helper = bookmark('p1', 'Q-Minter', {
+        name: 'Minter Helper',
+        service: 'DOCUMENT',
+        identifier: 'helper',
+        folderId: 'f1',
+        privateApp: { groupId: 5 },
+      });
+      renderSaved([withLogo], {
+        bookmarks: bookmarkStore([folder('f1', 'Media')], [helper]),
+      });
+
+      expect(tile('Media · 1').querySelector('img')?.getAttribute('src')).toBe(
+        logo
+      );
+    });
+
     it('opens a private app from its folder decrypted, not as a page', async () => {
       const user = userEvent.setup();
       renderSaved([privatePin], {
@@ -706,6 +728,36 @@ describe('LauncherSaved', () => {
       expect(
         screen.getByRole('menuitem', { name: 'core:action.unpin_app' })
       ).toBeVisible();
+    });
+
+    it('shows a private app’s bookmark that doesn’t name its group locked in its folder, and opens nothing', async () => {
+      const user = userEvent.setup();
+      const helper = {
+        ...bookmark('p1', 'Publisher', {
+          name: 'Team notes',
+          service: 'DOCUMENT',
+          identifier: 'helper',
+          folderId: 'f1',
+          privateApp: { groupId: 5 },
+        }),
+        privateApp: {} as never,
+      };
+      renderSaved(threePins, {
+        bookmarks: bookmarkStore([folder('f1', 'Media')], [helper]),
+      });
+      await user.click(tile('Media · 1'));
+
+      const helperTile = within(
+        screen.getByRole('group', { name: 'Media' })
+      ).getByRole('button', { name: 'Team notes' });
+      expect(within(helperTile).getByTestId('LockIcon')).toBeTruthy();
+      await user.click(helperTile);
+
+      expect(openPrivateApp).not.toHaveBeenCalled();
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
     });
 
     it('shows a private app that is no longer pinned in its folder, and opens it decrypted', async () => {

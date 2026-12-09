@@ -1,5 +1,5 @@
 import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
-import { resourceIdentifierKey } from '../resourceIdentifier';
+import { resourceKey } from '../resourceKey';
 import type { AppBookmark, PrivateAppBookmark } from './bookmarkTypes';
 
 /**
@@ -41,28 +41,13 @@ export const readPrivateAppBookmark = (
 };
 
 /**
- * A private app's encrypted resource as saved apps key it (`pinKeyOf`), so a
- * bookmark finds its app's pin again after a trip to QDN and back.
+ * The key of a pinned private app, to find its bookmark by: its encrypted
+ * resource's, as saved apps key the pin (`pinKeyOf`), so a bookmark finds its
+ * app's pin again after a trip to QDN and back.
  */
-const privateResourceKey = (
-  service: unknown,
-  name: unknown,
-  identifier: unknown
-) =>
-  [
-    String(service ?? '')
-      .trim()
-      .toUpperCase(),
-    String(name ?? '')
-      .trim()
-      .toLowerCase(),
-    resourceIdentifierKey(identifier),
-  ].join('|');
-
-/** The key of a pinned private app, to find its bookmark by. */
 export const privateAppKeyOfPin = (app: PinnedApp | null | undefined) => {
   const properties = app?.privateAppProperties;
-  return privateResourceKey(
+  return resourceKey(
     properties?.service,
     properties?.name,
     properties?.identifier
@@ -74,8 +59,7 @@ export const privateAppKeyOfBookmark = (bookmark: {
   service?: unknown;
   appName?: unknown;
   identifier?: unknown;
-}) =>
-  privateResourceKey(bookmark.service, bookmark.appName, bookmark.identifier);
+}) => resourceKey(bookmark.service, bookmark.appName, bookmark.identifier);
 
 /**
  * The private app a bookmark is of among the pinned apps, with its logo, or
@@ -127,15 +111,28 @@ export const privateAppBookmarkTarget = (
 
 /**
  * The private app a bookmark stands for, as a pin: what opens it, and what
- * shows it when it isn't pinned. Its logo comes back once it is opened.
+ * shows it when it isn't pinned. Its logo comes back once it is opened. Null
+ * when the bookmark doesn't name its resource and group, as nothing could
+ * open it: it shows locked and opens nothing, never a page.
  */
-export const privateAppOfBookmark = (bookmark: AppBookmark): PinnedApp => ({
-  isPrivate: true,
-  privateAppProperties: {
+export const privateAppOfBookmark = (
+  bookmark: AppBookmark
+): PinnedApp | null => {
+  const target = privateAppBookmarkTarget({
     name: bookmark.appName,
     service: bookmark.service,
     identifier: bookmark.identifier,
     groupId: bookmark.privateApp?.groupId,
-    appName: bookmark.name,
-  },
-});
+  });
+  if (!target) return null;
+  return {
+    isPrivate: true,
+    privateAppProperties: {
+      name: target.appName,
+      service: target.service,
+      identifier: target.identifier,
+      groupId: target.privateApp.groupId,
+      appName: bookmark.name,
+    },
+  };
+};

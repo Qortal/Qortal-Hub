@@ -454,6 +454,22 @@ describe('AppsLauncher', () => {
       updatedAt: 1,
     });
 
+    it('isn’t offered when its bookmark doesn’t name its group, rather than open as a page', async () => {
+      const user = userEvent.setup();
+      const store = helperInFolder();
+      (store.bookmarks[0] as { privateApp: unknown }).privateApp = {};
+      installBookmarkStorage(store);
+      await renderLauncher({}, []);
+
+      await user.type(searchBox(), 'minter{Enter}');
+
+      expect(openPrivateApp).not.toHaveBeenCalled();
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+    });
+
     it('is found once, as the pinned app', async () => {
       const user = userEvent.setup();
       installBookmarkStorage(helperInFolder());

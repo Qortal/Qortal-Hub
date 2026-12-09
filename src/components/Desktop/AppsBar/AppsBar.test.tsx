@@ -410,6 +410,10 @@ describe('a bookmark folder in the bar', () => {
       pins: [{ isPrivate: true, privateAppProperties: properties }],
     });
     await waitFor(() => expect(itemNames()).toEqual(['Tools']));
+    // The folder's picture shows the app's logo, as the bookmarks menu does.
+    expect(itemOf('Tools').querySelector('img')?.getAttribute('src')).toBe(
+      properties.logo
+    );
     await user.click(itemOf('Tools'));
     const list = await screen.findByRole('menu', { name: 'Tools' });
     const row = within(list).getByRole('menuitem', { name: /Team notes/ });

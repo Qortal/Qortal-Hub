@@ -1,6 +1,6 @@
 import type { PinnedApp } from '../../../utils/pinnedAppsSettings';
 import { normalizeBookmarkPath } from '../AppBookmarks/bookmarkStorage';
-import { resourceIdentifierKey } from '../resourceIdentifier';
+import { keyPart, resourceKey } from '../resourceKey';
 
 /**
  * The keys that tell saved apps apart across devices.
@@ -10,30 +10,11 @@ import { resourceIdentifierKey } from '../resourceIdentifier';
  * - A private app's bookmark: `private|SERVICE|name|identifier`, its
  *   encrypted resource, which no page bookmark's key can be.
  *
- * The service is in upper case and the name trimmed and in lower case, since
- * Qortal names don't differ by case. The identifier is kept as it is, except
- * that a missing one, '', 'null' and 'default' all mean the name's default
- * resource. A bookmark's path loses its leading and trailing '/', its query
- * and its fragment. In each part '%' is written '%25' and '|' '%7C', so no
- * part can run into the next.
+ * The resource's part is `resourceKey`'s. A bookmark's path loses its
+ * leading and trailing '/', its query and its fragment, and is written as
+ * `keyPart` writes each part, so it can't run into the rest.
  */
-const part = (value: string) =>
-  value.replace(/%/g, '%25').replace(/\|/g, '%7C');
-
-const text = (value: unknown) => (typeof value === 'string' ? value : '');
-
-export const resourceKey = (
-  service: unknown,
-  name: unknown,
-  identifier?: unknown
-): string =>
-  [
-    text(service).trim().toUpperCase(),
-    text(name).trim().toLowerCase(),
-    resourceIdentifierKey(identifier),
-  ]
-    .map(part)
-    .join('|');
+export { resourceKey };
 
 /** The key of a pinned app; a private app is its encrypted resource. */
 export const pinKeyOf = (app: PinnedApp): string => {
@@ -63,6 +44,8 @@ export const bookmarkKeyOf = (bookmark: {
   identifier?: unknown;
   path?: unknown;
 }): string =>
-  `${resourceKey(bookmark?.service, bookmark?.appName, bookmark?.identifier)}|${part(
-    normalizeBookmarkPath(text(bookmark?.path))
+  `${resourceKey(bookmark?.service, bookmark?.appName, bookmark?.identifier)}|${keyPart(
+    normalizeBookmarkPath(
+      typeof bookmark?.path === 'string' ? bookmark.path : ''
+    )
   )}`;
