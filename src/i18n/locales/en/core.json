@@ -550,6 +550,7 @@
     "locked_kept_open": "locked tabs stay open. Close each one on its own to confirm.",
     "memory": "memory",
     "memory_no_answer": "the page isn't responding",
+    "memory_not_loaded": "the page isn't loaded",
     "new_tab": "new tab",
     "pin": "pin tab",
     "pin_to_bookmarks": "pin to bookmarks",

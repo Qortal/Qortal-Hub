@@ -550,6 +550,7 @@
     "locked_kept_open": "as abas bloqueadas continuam abertas. Feche-as uma a uma para confirmar.",
     "memory": "memória",
     "memory_no_answer": "a página não responde",
+    "memory_not_loaded": "a página não está carregada",
     "new_tab": "nova aba",
     "pin": "fixar aba",
     "pin_to_bookmarks": "fixar nos marcadores",

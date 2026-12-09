@@ -480,12 +480,17 @@ export const formatAgo = (
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'];
 
 /** "3.5 GB": a size in the largest unit that keeps it at 1 or more. */
-export const formatBytes = (bytes: number, language: string): string => {
+export const formatBytes = (
+  bytes: number,
+  language: string,
+  // The units' own sizes: a kilobyte is 1,000 bytes, or 1,024 as Chromium
+  // counts memory.
+  unitSize: 1000 | 1024 = 1000
+): string => {
   let value = Math.max(0, bytes);
   let unit = 0;
-  // The units' own sizes: a kilobyte is 1,000 bytes.
-  while (value >= 1000 && unit < BYTE_UNITS.length - 1) {
-    value /= 1000;
+  while (value >= unitSize && unit < BYTE_UNITS.length - 1) {
+    value /= unitSize;
     unit += 1;
   }
   return new Intl.NumberFormat(safeLanguage(language), {

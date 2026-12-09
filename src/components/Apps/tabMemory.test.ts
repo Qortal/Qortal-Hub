@@ -105,7 +105,7 @@ describe('readTabMemory', () => {
     await expect(reading).resolves.toEqual({ kind: 'no-answer' });
   });
 
-  it('says nothing of a page taken away before it answered', async () => {
+  it('takes a page taken away before it answered as not loaded', async () => {
     const view = fakeView(null);
 
     const reading = readTabMemory(view);
@@ -113,11 +113,11 @@ describe('readTabMemory', () => {
     view.isConnected = false;
     await vi.advanceTimersByTimeAsync(TAB_MEMORY_ANSWER_MS);
 
-    await expect(reading).resolves.toEqual({ kind: 'unavailable' });
+    await expect(reading).resolves.toEqual({ kind: 'not-loaded' });
     expect(view.listeners()).toBe(0);
   });
 
-  it('has nothing to read without a page to ask', async () => {
+  it('says there is no loaded page without one ready to ask', async () => {
     const detached = fakeView(figures);
     detached.isConnected = false;
     const loading = fakeView(figures);
@@ -129,7 +129,7 @@ describe('readTabMemory', () => {
 
     for (const view of [null, undefined, {}, detached, loading, failing]) {
       await expect(readTabMemory(view)).resolves.toEqual({
-        kind: 'unavailable',
+        kind: 'not-loaded',
       });
     }
     expect(loading.listeners()).toBe(0);

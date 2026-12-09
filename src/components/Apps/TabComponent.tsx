@@ -183,7 +183,7 @@ const TabComponent = ({
   const interactionLockRef = tabInteractionLockedRef ?? localInteractionLockRef;
   // The memory is read from the moment the pointer is on the tab, so the
   // card has its figures when it opens, and while the card shows them, its
-  // fade included. The card's own lines say when they are in it: MUI
+  // fade included. What the card holds (InCard) says when it shows: MUI
   // closes the card without onClose while its title is empty (in a drag or
   // with the menu open). Nothing is read in a drag or with the menu open,
   // nor once the card has closed (Escape, say) with the pointer still on
@@ -586,7 +586,8 @@ const TabComponent = ({
     ) : showsMemory ? (
       <>
         <Box sx={{ fontWeight: 600 }}>{label}</Box>
-        <TabMemoryLines memory={memory} onInCard={setMemoryInCard} />
+        <TabMemoryLines memory={memory} />
+        <InCard onInCard={setMemoryInCard} />
       </>
     ) : iconOnly ? (
       label

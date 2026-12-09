@@ -550,6 +550,7 @@
     "locked_kept_open": "已锁定的标签页保持打开。请逐个关闭以确认。",
     "memory": "内存",
     "memory_no_answer": "页面无响应",
+    "memory_not_loaded": "页面未加载",
     "new_tab": "新标签页",
     "pin": "固定标签页",
     "pin_to_bookmarks": "固定到书签",

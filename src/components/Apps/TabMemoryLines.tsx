@@ -1,6 +1,5 @@
 import { Box } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../NodeManager/nodeOverview';
 import type { TabMemoryState } from './useTabMemory';
@@ -9,11 +8,6 @@ const capitalized = { postProcess: 'capitalizeFirstChar' } as const;
 
 type TabMemoryLinesProps = {
   memory: TabMemoryState;
-  /**
-   * Told true while the card holds these lines, and false once they go:
-   * the card has them from its opening until its fade ends.
-   */
-  onInCard?: (inCard: boolean) => void;
 };
 
 /**
@@ -21,15 +15,12 @@ type TabMemoryLinesProps = {
  * memory footprint and its JavaScript heap, quietly, as figures that keep
  * their width while they change. Nothing when there is nothing to show.
  */
-export const TabMemoryLines = ({ memory, onInCard }: TabMemoryLinesProps) => {
+export const TabMemoryLines = ({ memory }: TabMemoryLinesProps) => {
   const { t, i18n } = useTranslation(['core']);
-  useEffect(() => {
-    if (!onInCard) return;
-    onInCard(true);
-    return () => onInCard(false);
-  }, [onInCard]);
   if (memory.status === 'off') return null;
-  const size = (kb: number) => formatBytes(kb * 1024, i18n.language);
+  // Electron gives KB of 1,024 bytes, and Chromium's task manager counts
+  // 1 MB as 1,024 of them: its 40,960K is 40 MB here too.
+  const size = (kb: number) => formatBytes(kb * 1024, i18n.language, 1024);
   const figure = (kb: number | null) => (kb === null ? '…' : size(kb));
   const measured = memory.status === 'measured' ? memory.memory : null;
 
@@ -49,9 +40,14 @@ export const TabMemoryLines = ({ memory, onInCard }: TabMemoryLinesProps) => {
         rowGap: '1px',
       })}
     >
-      {memory.status === 'no-answer' ? (
+      {memory.status === 'no-answer' || memory.status === 'not-loaded' ? (
         <Box sx={{ gridColumn: '1 / -1', opacity: 0.72 }}>
-          {t('core:app_tab.memory_no_answer', capitalized)}
+          {t(
+            memory.status === 'no-answer'
+              ? 'core:app_tab.memory_no_answer'
+              : 'core:app_tab.memory_not_loaded',
+            capitalized
+          )}
         </Box>
       ) : (
         <>

@@ -95,6 +95,44 @@ describe('useTabMemory', () => {
     expect(last(seen)).toEqual({ status: 'measuring' });
   });
 
+  it('says when there is no page to ask yet, and reads it once there is', async () => {
+    const page = pageAnswering();
+    let view: unknown = null;
+    const seen: TabMemoryState[] = [];
+    render(<Probe active getView={() => view} seen={seen} />);
+    await wait(0);
+    expect(last(seen)).toEqual({ status: 'not-loaded' });
+
+    view = page.view;
+    await wait(TAB_MEMORY_EVERY_MS + 10);
+    expect(last(seen)).toEqual({
+      status: 'measured',
+      memory: { footprintKB: 2_048, heapUsedKB: 1_024 },
+    });
+  });
+
+  it('gives nothing for a page that answers without figures', async () => {
+    const view = Object.assign(new EventTarget(), {
+      isConnected: true,
+      send: vi.fn(async (channel: string, request: { requestId: number }) => {
+        setTimeout(() => {
+          view.dispatchEvent(
+            Object.assign(new Event('ipc-message'), {
+              channel,
+              args: [{ requestId: request.requestId }],
+            })
+          );
+        }, 10);
+      }),
+    });
+    const seen: TabMemoryState[] = [];
+    render(<Probe active getView={() => view} seen={seen} />);
+    await wait(10);
+
+    expect(view.send).toHaveBeenCalledTimes(1);
+    expect(last(seen)).toEqual({ status: 'off' });
+  });
+
   it('asks one read at a time of a page that is slow to answer', async () => {
     const page = pageAnswering();
     page.silence();

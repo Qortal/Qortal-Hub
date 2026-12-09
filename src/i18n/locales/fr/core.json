@@ -550,6 +550,7 @@
     "locked_kept_open": "les onglets verrouillés restent ouverts. Fermez-les un par un pour confirmer.",
     "memory": "mémoire",
     "memory_no_answer": "la page ne répond pas",
+    "memory_not_loaded": "la page n'est pas chargée",
     "new_tab": "nouvel onglet",
     "pin": "épingler l'onglet",
     "pin_to_bookmarks": "épingler aux favoris",

@@ -550,6 +550,7 @@
     "locked_kept_open": "las pestañas bloqueadas siguen abiertas. Ciérralas una por una para confirmar.",
     "memory": "memoria",
     "memory_no_answer": "la página no responde",
+    "memory_not_loaded": "la página no está cargada",
     "new_tab": "nueva pestaña",
     "pin": "fijar pestaña",
     "pin_to_bookmarks": "fijar en marcadores",

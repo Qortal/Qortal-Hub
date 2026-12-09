@@ -550,6 +550,7 @@
     "locked_kept_open": "le schede bloccate restano aperte. Chiudile una alla volta per confermare.",
     "memory": "memoria",
     "memory_no_answer": "la pagina non risponde",
+    "memory_not_loaded": "la pagina non è caricata",
     "new_tab": "nuova scheda",
     "pin": "fissa scheda",
     "pin_to_bookmarks": "fissa nei segnalibri",

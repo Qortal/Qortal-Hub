@@ -8,7 +8,8 @@ import {
  *
  * The figures come from the page's own process: Hub's page asks the preload
  * in the tab's webview, which reads its process and answers Hub's page alone
- * (electron/src/qapp-guest-memory.ts). Both are in KB.
+ * (electron/src/qapp-guest-memory.ts). Both are in KB of 1,024 bytes, as
+ * Electron gives them.
  */
 export type TabMemory = {
   /** The process's private memory footprint. */
@@ -21,7 +22,9 @@ export type TabMemoryReading =
   | { kind: 'measured'; memory: TabMemory }
   /** It has a page, which did not answer in time: busy, or hung. */
   | { kind: 'no-answer' }
-  /** No page to ask (not loaded yet, failed or gone), or no figures. */
+  /** No page to ask yet: not loaded, still loading, failed or replaced. */
+  | { kind: 'not-loaded' }
+  /** Its page answered without figures. */
   | { kind: 'unavailable' };
 
 /** How long a page has to answer. */
@@ -64,7 +67,7 @@ export function readTabMemory(
   answerMs = TAB_MEMORY_ANSWER_MS
 ): Promise<TabMemoryReading> {
   if (!isGuestView(view) || !view.isConnected) {
-    return Promise.resolve({ kind: 'unavailable' });
+    return Promise.resolve({ kind: 'not-loaded' });
   }
   lastRequestId += 1;
   const requestId = lastRequestId;
@@ -88,24 +91,24 @@ export function readTabMemory(
     };
     // A webview taken away meanwhile (the tab moved to another node, or a
     // private app's new build: AppViewer puts in a new webview) hasn't
-    // stopped answering: its tab has a new one to ask. A page that reloads
-    // in the same webview gives no answer until it has loaded, and shows as
-    // not responding.
+    // stopped answering: its tab has a new one, still loading. A page that
+    // reloads in the same webview gives no answer until it has loaded, and
+    // shows as not responding.
     const timer = setTimeout(
       () =>
         finish(
-          view.isConnected ? { kind: 'no-answer' } : { kind: 'unavailable' }
+          view.isConnected ? { kind: 'no-answer' } : { kind: 'not-loaded' }
         ),
       answerMs
     );
     view.addEventListener('ipc-message', onAnswer);
     try {
       Promise.resolve(view.send(QAPP_MEMORY_CHANNEL, { requestId })).catch(() =>
-        finish({ kind: 'unavailable' })
+        finish({ kind: 'not-loaded' })
       );
     } catch {
       // A webview takes messages once its first page is ready.
-      finish({ kind: 'unavailable' });
+      finish({ kind: 'not-loaded' });
     }
   });
 }

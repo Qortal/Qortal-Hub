@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { readTabMemory, type TabMemory } from './tabMemory';
 
 export type TabMemoryState =
-  /** Nothing to show: not asked, or no page to ask. */
+  /** Nothing to show: not asked, or its page gave no figures. */
   | { status: 'off' }
   /** Asked; no answer yet. */
   | { status: 'measuring' }
   | { status: 'measured'; memory: TabMemory }
   /** The page did not answer in time. */
-  | { status: 'no-answer' };
+  | { status: 'no-answer' }
+  /** No page to ask yet: the figures come once it has loaded. */
+  | { status: 'not-loaded' };
 
 /** How often the figures are read again while the card shows. */
 export const TAB_MEMORY_EVERY_MS = 2_000;
@@ -44,7 +46,9 @@ export function useTabMemory(
           ? { status: 'measured', memory: reading.memory }
           : reading.kind === 'no-answer'
             ? { status: 'no-answer' }
-            : OFF
+            : reading.kind === 'not-loaded'
+              ? { status: 'not-loaded' }
+              : OFF
       );
       timer = setTimeout(read, TAB_MEMORY_EVERY_MS);
     };

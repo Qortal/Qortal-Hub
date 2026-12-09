@@ -550,6 +550,7 @@
     "locked_kept_open": "ロックされたタブは開いたままです。確認するには、1つずつ閉じてください。",
     "memory": "メモリ",
     "memory_no_answer": "ページが応答していません",
+    "memory_not_loaded": "ページが読み込まれていません",
     "new_tab": "新しいタブ",
     "pin": "タブをピン留め",
     "pin_to_bookmarks": "ブックマークにピン留め",

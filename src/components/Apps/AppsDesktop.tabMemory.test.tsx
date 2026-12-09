@@ -20,7 +20,7 @@ import {
 } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../i18n/i18n';
-import { enabledDevModeAtom } from '../../atoms/global';
+import { enabledDevModeAtom, userInfoAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
 import { executeEvent } from '../../utils/events';
 import { QCHAT_INTERNAL_TAB_ID } from '../../utils/openQChatTab';
@@ -105,9 +105,16 @@ const Harness = () => {
 
 let store: ReturnType<typeof createStore>;
 
-const renderApps = ({ devMode }: { devMode: boolean }) => {
+const renderApps = ({
+  address,
+  devMode,
+}: {
+  address?: string;
+  devMode: boolean;
+}) => {
   store = createStore();
   store.set(enabledDevModeAtom, devMode);
+  if (address) store.set(userInfoAtom, { address });
   render(
     <Provider store={store}>
       <ThemeProvider theme={lightTheme}>
@@ -161,7 +168,7 @@ afterEach(() => {
 
 describe('AppsDesktop: tab memory in Dev Mode', () => {
   it("shows each tab's own page's memory in its card", async () => {
-    // 164,044 KB is 168 MB, 300,000 KB 307 MB.
+    // 164,044 KB is 160 MB, 300,000 KB 293 MB (1 MB is 1,024 KB).
     pageOf('App 1', 164_044, 41_250);
     pageOf('App 2', 300_000, 60_000);
     renderApps({ devMode: true });
@@ -170,16 +177,16 @@ describe('AppsDesktop: tab memory in Dev Mode', () => {
 
     pointTo('App 1');
     await waitFor(() =>
-      expect(screen.getByRole('tooltip')).toHaveTextContent('Memory168 MB')
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Memory160 MB')
     );
     leave('App 1');
     await waitFor(() => expect(memoryShown()).toBeNull());
 
     pointTo('App 2');
     await waitFor(() =>
-      expect(screen.getByRole('tooltip')).toHaveTextContent('Memory307 MB')
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Memory293 MB')
     );
-    expect(screen.getByRole('tooltip')).toHaveTextContent('JS heap61 MB');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('JS heap59 MB');
   });
 
   it('stops reading, and takes the figures away, when Dev Mode is turned off', async () => {
@@ -187,7 +194,7 @@ describe('AppsDesktop: tab memory in Dev Mode', () => {
     renderApps({ devMode: true });
     openApp('App 1');
     pointTo('App 1');
-    await waitFor(() => expect(memoryShown()).toHaveTextContent('168 MB'));
+    await waitFor(() => expect(memoryShown()).toHaveTextContent('160 MB'));
 
     act(() => store.set(enabledDevModeAtom, false));
     const reads = page.send.mock.calls.length;
@@ -207,6 +214,51 @@ describe('AppsDesktop: tab memory in Dev Mode', () => {
 
     expect(screen.queryByRole('tooltip')).toBeNull();
     expect(page.send).not.toHaveBeenCalled();
+  });
+
+  it("says a restored private app's page isn't loaded while it has none", async () => {
+    const privateApp = {
+      service: 'DOCUMENT',
+      name: 'Private-App',
+      identifier: 'app-id',
+      groupId: 7,
+    };
+    localStorage.setItem(
+      'ext_open_tabs:QTester',
+      JSON.stringify({
+        version: 1,
+        selectedTabId: null,
+        tabs: [
+          {
+            tabId: 'p1',
+            ...privateApp,
+            isPrivate: true,
+            privateAppProperties: privateApp,
+          },
+        ],
+      })
+    );
+    renderApps({ address: 'QTester', devMode: true });
+
+    // Restored, it sleeps until it is selected.
+    pointTo('Private-App');
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'Asleep to save memory'
+      )
+    );
+    leave('Private-App');
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+
+    // Selected, it is downloaded and decrypted again: no page yet.
+    fireEvent.click(tabButton('Private-App'));
+    pointTo('Private-App');
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        "The page isn't loaded"
+      )
+    );
+    expect(screen.queryByTestId('app-viewer')).toBeNull();
   });
 
   it("gives Q-Chat's tab and a launcher tab no card, as before", async () => {

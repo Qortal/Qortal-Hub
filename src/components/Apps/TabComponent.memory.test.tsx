@@ -58,7 +58,7 @@ const pageWith = (start: Figures) => {
   };
 };
 
-// 164,044 KB is 168 MB; 41,250 KB is 42 MB.
+// 164,044 KB is 160 MB; 41,250 KB is 40 MB (1 MB is 1,024 KB).
 const FIGURES = { footprintKB: 164_044, heapUsedKB: 41_250 };
 
 // As AppsDesktop's strip: a drag starts once the pointer moved 8 px.
@@ -178,10 +178,22 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(CARD_DELAY_MS);
 
     expect(card()).toHaveTextContent('Opened-App');
-    expect(card()).toHaveTextContent('Memory168 MB');
-    expect(card()).toHaveTextContent('JS heap42 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
+    expect(card()).toHaveTextContent('JS heap40 MB');
     // A description: the tab keeps its name.
     expect(theTab()).toHaveAccessibleName('Opened-App');
+  });
+
+  it("counts sizes as Chromium's task manager does: 1 MB is 1,024 KB", async () => {
+    // Electron's KB, which the task manager shows as 40,960K and 6,861K.
+    const { view } = pageWith({ footprintKB: 40_960, heapUsedKB: 6_861 });
+    renderTab({ memoryView: () => view });
+
+    await user.hover(theTab());
+    await wait(CARD_DELAY_MS);
+
+    expect(card()).toHaveTextContent('Memory40 MB');
+    expect(card()).toHaveTextContent('JS heap6.7 MB');
   });
 
   it('has its figures when the card opens, as it reads from the hover', async () => {
@@ -193,7 +205,7 @@ describe('TabComponent memory in Dev Mode', () => {
     expect(card()).toBeNull();
     await wait(CARD_DELAY_MS);
 
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
     expect(card()).not.toHaveTextContent('…');
   });
 
@@ -207,8 +219,8 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(TAB_MEMORY_EVERY_MS);
 
     expect(page.view.send).toHaveBeenCalledTimes(2);
-    expect(card()).toHaveTextContent('Memory205 MB');
-    expect(card()).toHaveTextContent('JS heap51 MB');
+    expect(card()).toHaveTextContent('Memory195 MB');
+    expect(card()).toHaveTextContent('JS heap49 MB');
 
     await user.unhover(theTab());
     await wait(TAB_MEMORY_EVERY_MS * 5);
@@ -220,7 +232,7 @@ describe('TabComponent memory in Dev Mode', () => {
     renderTab({ memoryView: () => page.view });
     await user.hover(theTab());
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
     await user.unhover(theTab());
     await wait(1_000);
 
@@ -229,7 +241,7 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(CARD_DELAY_MS);
 
     expect(card()).toHaveTextContent('Memory…');
-    expect(card()).not.toHaveTextContent('168 MB');
+    expect(card()).not.toHaveTextContent('160 MB');
   });
 
   it("says when the page isn't responding", async () => {
@@ -255,17 +267,25 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(TAB_MEMORY_EVERY_MS);
 
     expect(second.view.send).toHaveBeenCalledTimes(1);
-    expect(card()).toHaveTextContent('Memory307 MB');
+    expect(card()).toHaveTextContent('Memory293 MB');
   });
 
-  it('shows only the name while its page is not there to ask', async () => {
-    renderTab({ memoryView: () => null });
+  it("says its page isn't loaded while it has none to ask", async () => {
+    let view: unknown = null;
+    renderTab({ memoryView: () => view });
 
-    await user.hover(theTab());
+    // With no page to ask, the read ends at once.
+    await act(() => user.hover(theTab()));
     await wait(CARD_DELAY_MS);
-
     expect(card()).toHaveTextContent('Opened-App');
-    expect(screen.queryByTestId('tab-memory')).toBeNull();
+    expect(card()).toHaveTextContent("The page isn't loaded");
+    expect(theTab()).toHaveAccessibleDescription(/The page isn't loaded/);
+
+    // Its page loads: the next read has its figures.
+    view = pageWith(FIGURES).view;
+    await wait(TAB_MEMORY_EVERY_MS);
+    expect(card()).toHaveTextContent('Memory160 MB');
+    expect(card()).not.toHaveTextContent("isn't loaded");
   });
 
   it('reads nothing for an asleep tab, whose card says it sleeps', async () => {
@@ -338,7 +358,7 @@ describe('TabComponent memory in Dev Mode', () => {
     const tab = theTab();
     move(elsewhere(), tab);
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
 
     // On a Mac a click doesn't focus a button, so the tab never had it.
     fireEvent.contextMenu(tab, { clientX: 10, clientY: 10 });
@@ -378,7 +398,7 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(CARD_DELAY_MS);
 
     expect(view.send).toHaveBeenCalledTimes(2);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
   });
 
   it('reads nothing after a menu opened from the keyboard that the pointer went over', async () => {
@@ -432,7 +452,7 @@ describe('TabComponent memory in Dev Mode', () => {
     renderTab({ memoryView: () => view });
     move(elsewhere(), theTab());
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
 
     // The tab moves only sideways, so the pointer, going down, leaves it
     // while the drag goes on.
@@ -469,7 +489,7 @@ describe('TabComponent memory in Dev Mode', () => {
     keyboardFocus = true;
     act(() => theTab().focus());
     await wait(CARD_DELAY_MS + 50);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
 
     act(() => theTab().blur());
     await wait(TAB_MEMORY_EVERY_MS * 3);
@@ -487,7 +507,7 @@ describe('TabComponent memory in Dev Mode', () => {
     await wait(50);
 
     // MUI's closing fade: the card is still on screen.
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
     await wait(TAB_MEMORY_EVERY_MS * 3);
     expect(card()).toBeNull();
     expect(view.send).toHaveBeenCalledTimes(1);
@@ -498,7 +518,7 @@ describe('TabComponent memory in Dev Mode', () => {
     renderTab({ memoryView: () => view });
     move(elsewhere(), theTab());
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
 
     // MUI closes an open card on Escape; the pointer stays where it was.
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -511,7 +531,7 @@ describe('TabComponent memory in Dev Mode', () => {
     move(theTab(), elsewhere());
     move(elsewhere(), theTab());
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
     expect(view.send).toHaveBeenCalledTimes(reads + 1);
   });
 
@@ -528,7 +548,7 @@ describe('TabComponent memory in Dev Mode', () => {
     move(elsewhere(), theTab());
     await wait(CARD_DELAY_MS);
 
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
   });
 
   it('is described by its card while the card shows, beside its drag instructions', async () => {
@@ -539,12 +559,12 @@ describe('TabComponent memory in Dev Mode', () => {
 
     move(elsewhere(), theTab());
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
     expect(theTab().getAttribute('aria-describedby')!.split(' ')).toEqual([
       card()!.id,
       dragInstructions,
     ]);
-    expect(theTab()).toHaveAccessibleDescription(/Memory.*168 MB/);
+    expect(theTab()).toHaveAccessibleDescription(/Memory.*160 MB/);
 
     move(theTab(), elsewhere());
     await wait(TAB_MEMORY_EVERY_MS);
@@ -560,7 +580,7 @@ describe('TabComponent memory in Dev Mode', () => {
     expect(document.getElementById(dragInstructions!)).not.toBeNull();
     move(elsewhere(), tab);
     await wait(CARD_DELAY_MS);
-    expect(card()).toHaveTextContent('Memory168 MB');
+    expect(card()).toHaveTextContent('Memory160 MB');
 
     // A right-click on the open card's tab, as on a Mac: the focus stays
     // where it was. The pointer goes over the menu, and a click a moment

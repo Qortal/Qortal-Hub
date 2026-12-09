@@ -550,6 +550,7 @@
     "locked_kept_open": "lukustatud vahelehed jäävad avatuks. Sulge need ükshaaval, et kinnitada.",
     "memory": "mälu",
     "memory_no_answer": "leht ei vasta",
+    "memory_not_loaded": "leht ei ole laaditud",
     "new_tab": "uus vaheleht",
     "pin": "kinnita vaheleht",
     "pin_to_bookmarks": "kinnita järjehoidjatesse",
