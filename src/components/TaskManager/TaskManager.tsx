@@ -89,6 +89,22 @@ export const TaskManager = ({
   const membershipIntervals = useRef<
     Record<string, ReturnType<typeof setInterval>>
   >({});
+  // The checks below run for the account they started for: aborting the
+  // run's signal clears their timers, cuts short the reads that take it,
+  // and drops whatever they would still write.
+  const checksRun = useRef<AbortController | null>(null);
+  const checksSignal = () =>
+    (checksRun.current ??= new AbortController()).signal;
+  /** Ends every check under way: for another account, and on unmount. */
+  const clearTimers = () => {
+    for (const timer of Object.values(intervals.current)) clearInterval(timer);
+    intervals.current = {};
+    for (const timer of Object.values(membershipIntervals.current))
+      clearInterval(timer);
+    membershipIntervals.current = {};
+    checksRun.current?.abort();
+    checksRun.current = null;
+  };
   const theme = useTheme();
   const { t, i18n } = useTranslation(['auth', 'core', 'group', 'question']);
 
@@ -100,11 +116,11 @@ export const TaskManager = ({
     setTaskWindowOpen(popoverOpen);
   }, [popoverOpen, setTaskWindowOpen]);
   useEffect(() => () => setTaskWindowOpen(false), [setTaskWindowOpen]);
-  // Another account (or signed out) closes the window, and stops the checks
-  // of the last one's tasks. App empties the task list on sign-out, so the
-  // effects below don't start them again. At sign-in and on a restart the
-  // address comes after this mounted: the checks running then are that
-  // account's own, so they go on.
+  // Another account (or signed out) closes the window, and ends the checks
+  // of the last one's tasks, also those waiting for the node. App empties
+  // the task list on sign-out, so the effects below don't start them again.
+  // At sign-in and on a restart the address comes after this mounted: the
+  // checks running then are that account's own, so they go on.
   const account = userInfo?.address ?? null;
   const windowAccount = useRef(account);
   useEffect(() => {
@@ -113,11 +129,7 @@ export const TaskManager = ({
     windowAccount.current = account;
     setWindowOpen(false);
     if (last == null) return;
-    for (const timer of Object.values(intervals.current)) clearInterval(timer);
-    intervals.current = {};
-    for (const timer of Object.values(membershipIntervals.current))
-      clearInterval(timer);
-    membershipIntervals.current = {};
+    clearTimers();
   }, [account]);
   // Where each transaction stands, read while the window is open or one is
   // on its way (then on each new block, so the button turns as soon as it
@@ -246,6 +258,7 @@ export const TaskManager = ({
    */
   const watchUntilInBlock = (record: Record<string, any>) => {
     const signature = record.signature;
+    const signal = checksSignal();
     // When it was sent, as the node's answer says; without one, from now, so
     // a read that doesn't find it yet isn't taken for a drop.
     const sentAt = Number(record.timestamp) || Date.now();
@@ -253,13 +266,14 @@ export const TaskManager = ({
     const check = async () => {
       if (busy) return;
       busy = true;
-      const timed = timedSignal(undefined, CHAIN_READ_TIMEOUT_MS);
+      const timed = timedSignal(signal, CHAIN_READ_TIMEOUT_MS);
       try {
         const read = await readTransaction(
           getBaseApiReact(),
           signature,
           timed.signal
         );
+        if (signal.aborted) return;
         const dropped =
           read.state === 'unknown' &&
           Date.now() - sentAt > SENT_DROPPED_AFTER_MS;
@@ -292,6 +306,7 @@ export const TaskManager = ({
     { signature }: { signature: string },
     callback?: (ok: boolean) => void
   ) => {
+    const signal = checksSignal();
     let stop = false;
     const getAnswer = async () => {
       const getTx = async () => {
@@ -305,11 +320,8 @@ export const TaskManager = ({
         try {
           const txTransaction = await getTx();
           if (!txTransaction.error && txTransaction.signature) {
-            await new Promise((res) =>
-              setTimeout(() => {
-                res(null);
-              }, TIME_MINUTES_1_IN_MILLISECONDS)
-            );
+            await wait(signal, TIME_MINUTES_1_IN_MILLISECONDS);
+            if (signal.aborted) return;
             setTxList((prev) => {
               const previousData = [...prev];
               const findTxWithSignature = previousData.findIndex(
@@ -393,13 +405,15 @@ export const TaskManager = ({
       if (!address) continue;
       const intervalKey = `${tx?.signature || groupId}:${address}`;
       if (membershipIntervals.current[intervalKey]) continue;
+      const signal = checksSignal();
       let requestInFlight = false;
       const reconcileMembership = async () => {
         if (requestInFlight) return;
         requestInFlight = true;
         try {
           const response = await fetch(
-            `${getBaseApiReact()}/groups/member/${encodeURIComponent(address)}`
+            `${getBaseApiReact()}/groups/member/${encodeURIComponent(address)}`,
+            { signal }
           );
           if (!response.ok) return;
           const value = await response.json();
@@ -416,6 +430,7 @@ export const TaskManager = ({
             groupId,
             address
           ).catch(() => null);
+          if (signal.aborted) return;
           const confirmedMembership = joinedAt
             ? { ...confirmedGroup, reticulumJoinedAt: joinedAt }
             : confirmedGroup;
@@ -447,13 +462,13 @@ export const TaskManager = ({
 
           if (joinedAt) {
             for (const delay of [0, 1_500, 4_000, 10_000]) {
-              window.setTimeout(() => {
+              later(signal, delay, () => {
                 void applyReticulumJoinUnreadBaseline({
                   address,
                   groupId,
                   joinedAt,
                 });
-              }, delay);
+              });
             }
           }
         } catch {
@@ -470,20 +485,11 @@ export const TaskManager = ({
     }
   }, [setMemberGroups, setTxList, txList, userInfo?.address]);
 
-  useEffect(
-    () => () => {
-      for (const timer of Object.values(intervals.current)) {
-        clearInterval(timer);
-      }
-      for (const timer of Object.values(membershipIntervals.current)) {
-        clearInterval(timer);
-      }
-    },
-    []
-  );
+  useEffect(() => () => clearTimers(), []);
 
   const checkForName = useCallback(async (address) => {
     if (!address) return;
+    const signal = checksSignal();
     const startTime = Date.now();
     const TIMEOUT = 5 * 60 * 1000; // 5 minutes
     const INTERVAL = 5000; // every 5 seconds
@@ -495,7 +501,7 @@ export const TaskManager = ({
         );
         const nameData = await response.json();
 
-        if (nameData?.name) {
+        if (nameData?.name && !signal.aborted) {
           getUserInfo();
           return true;
         }
@@ -510,7 +516,7 @@ export const TaskManager = ({
       if (found) return; // stop polling
 
       if (Date.now() - startTime < TIMEOUT) {
-        setTimeout(checkLoop, INTERVAL);
+        later(signal, INTERVAL, () => void checkLoop());
       }
     };
 
@@ -713,4 +719,26 @@ function useNow(ticking: boolean) {
     return () => window.clearInterval(timer);
   }, [ticking]);
   return now;
+}
+
+/** Waits `ms`, or until `signal` is aborted: its timer is cleared then. */
+function wait(signal: AbortSignal, ms: number) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    let timer = 0;
+    const end = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      resolve();
+    };
+    timer = window.setTimeout(end, ms);
+    signal.addEventListener('abort', end);
+  });
+}
+
+/** Runs `run` after `ms`, unless `signal` is aborted by then. */
+function later(signal: AbortSignal, ms: number, run: () => void) {
+  void wait(signal, ms).then(() => {
+    if (!signal.aborted) run();
+  });
 }
