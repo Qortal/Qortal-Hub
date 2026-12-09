@@ -140,6 +140,18 @@ describe('VideoPublisherController', () => {
   /** The job started last. */
   const lastJob = () => `job-${vi.mocked(tool.startJob).mock.calls.length}`;
 
+  /**
+   * Waits until the controller has asked for exactly `count` publishes. A
+   * Torq post's identifier and each subtitle's are hashed first, on Node's
+   * thread pool, which a fixed number of settle() turns doesn't always cover
+   * on a busy machine.
+   */
+  const waitForPublishes = (count: number) =>
+    vi.waitFor(() => expect(publishes).toHaveLength(count), {
+      timeout: 4_000,
+      interval: 5,
+    });
+
   /** The node refuses the publish: the run stops. */
   const refuse = (publish: Publish) => {
     const refused = { code: 'refused' } as never;
@@ -275,7 +287,7 @@ describe('VideoPublisherController', () => {
     publishes[0].resolve();
     await settle();
     tool.finishJob('job-2');
-    await settle();
+    await waitForPublishes(2);
     expect(publishes[1].steps.map((step) => step.kind)).toContain('post');
     publishes[1].resolve();
     await settle();
@@ -445,7 +457,7 @@ describe('VideoPublisherController', () => {
     tool.finishJob('job-1', {
       subtitles: [{ id: 's0', language: 'en', bytes: 20 }],
     });
-    await settle();
+    await waitForPublishes(1);
     expect(tool.readText).toHaveBeenCalledWith('job-1', 's0');
     expect(publishes[0].steps.map((step) => step.kind)).toEqual([
       'video',
@@ -700,7 +712,7 @@ describe('VideoPublisherController', () => {
       expect(tool.remakeSubtitles).not.toHaveBeenCalled();
 
       tool.finishJob('job-1');
-      await settle();
+      await waitForPublishes(1);
       expect(tool.remakeSubtitles).toHaveBeenCalledTimes(1);
       const [jobId, list] = vi.mocked(tool.remakeSubtitles).mock.calls[0];
       expect(jobId).toBe('job-1');
@@ -928,7 +940,7 @@ describe('VideoPublisherController', () => {
     tool.finishJob('job-1', {
       subtitles: [{ id: 's0', language: 'en', bytes: 20 }],
     });
-    await settle();
+    await waitForPublishes(1);
     // The VIDEO went up, its subtitle didn't.
     failSteps(publishes[0], ':subtitle:0', ':metadata');
     await settle();
@@ -957,7 +969,7 @@ describe('VideoPublisherController', () => {
     controller.start(ACCOUNT);
     await settle();
     tool.finishJob('job-2');
-    await settle();
+    await waitForPublishes(2);
     publishes[1].resolve();
     await settle();
     // Only the new run's video counts in its progress.
@@ -2628,12 +2640,12 @@ describe('VideoPublisherController', () => {
       for (let index = 1; index <= names.length; index += 1) {
         await settle();
         tool.finishJob(`job-${index}`, { subtitles: tracks });
-        await settle();
-        publishes[publishes.length - 1].resolve();
+        await waitForPublishes(index);
+        publishes[index - 1].resolve();
       }
-      await settle();
-      expect(publishes[publishes.length - 1].steps[0].kind).toBe('playlist');
-      publishes[publishes.length - 1].resolve();
+      await waitForPublishes(names.length + 1);
+      expect(publishes[names.length].steps[0].kind).toBe('playlist');
+      publishes[names.length].resolve();
       await settle();
       expect(controller.published.map((entry) => entry.kind)).toEqual([
         'series',
@@ -2662,8 +2674,7 @@ describe('VideoPublisherController', () => {
       controller.start(ACCOUNT);
       await settle();
       tool.finishJob('job-1');
-      await settle();
-      expect(publishes).toHaveLength(1);
+      await waitForPublishes(1);
       const sent = publishes[0].steps.map((step) => {
         const data = (step.data ?? {}) as { base64?: string };
         return [
@@ -2683,8 +2694,7 @@ describe('VideoPublisherController', () => {
       controller.start(ACCOUNT);
       await settle();
       tool.finishJob('job-1');
-      await settle();
-      expect(publishes).toHaveLength(1);
+      await waitForPublishes(1);
       const sent = publishes[0].steps
         .map((step) => `${step.description ?? ''}\n${decode(step)}`)
         .join('\n');

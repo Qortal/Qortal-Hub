@@ -1218,8 +1218,8 @@ describe('VideoPublisher', () => {
       within(talk).getByText(/^MP4 · 120 MB · 720p · 1280×720$/)
     ).toHaveTextContent(/^Converted MP4/);
     fireEvent.click(within(talk).getByRole('button', { name: 'Publish it' }));
-    await settle();
-    expect(publishes).toHaveLength(1);
+    // Its subtitle's identifier is hashed on Node's thread pool first.
+    await waitFor(() => expect(publishes).toHaveLength(1));
   });
 
   it('says when a video can go up as it is, and its button follows Keep as is', async () => {
