@@ -6,8 +6,9 @@ offers what is under the pointer:
 - **A link:** open it, copy it. An `/arbitrary/…` file also gets "Save
   linked file as…".
 - **A picture:** save it, copy it, or copy it as a Qortal link for Q-Chat.
-- **A video:** save it, copy or save its frame, and picture in picture. A
-  sound gets "Save sound as…".
+- **A video:** save it, save its sound as M4A (see
+  [A video's sound](#a-videos-sound)), copy or save its frame, and picture in
+  picture. A sound gets "Save sound as…".
 - **A Qortal name or address:** "Look up", which opens Hub's user lookup
   (see [Names and addresses](#names-and-addresses)).
 - **Text:**
@@ -44,6 +45,58 @@ shows a menu of its own.
 The menu acts only on the user's click in it. An app can't open it or choose
 an item, and what the menu reads from the page is checked in Hub's main
 process (`electron/src/qapp-context-menu.ts`).
+
+## A video's sound
+
+"Save the sound…" saves a video's sound on its own, as an M4A file. It shows
+under "Save video as…", with "M4A, original quality" below it, for a video
+from the app's node or one the app plays from a `blob:` address, when the
+video has sound. Hub asks where to save it, fetches the video through the
+app as "Save video as…" does, but into a folder of its own, and writes the
+sound with the ffmpeg that comes with Hub for the Video publisher
+(`saveSound` in `electron/src/video-tool.ts`). The fetched video goes once
+the save ends, whether it was saved, cancelled or failed; a folder left
+when Hub quit or crashed goes at Hub's next start.
+
+- AAC sound, which most videos on QDN have, and Opus sound, which the Video
+  publisher makes, go into the M4A as they are: nothing is converted, so the
+  sound is the original, saved in a moment once the video is fetched.
+- Any other sound (MP3, AC-3, Vorbis…) is converted to AAC at 192 kb/s,
+  surround mixed down to stereo. The notice then says "Converting…".
+- The default sound track is saved, else the first one. A video without
+  sound ends with "This video has no sound".
+- The file's title is the name typed in the dialog, and its artist the name
+  the video is published under, read from its address on the node. The
+  video's own tags and chapters are left out.
+- A name typed with another type, such as `song.mp3` or `song.avi`, is
+  saved as `song.m4a`, and as `song (1).m4a` when that one is taken: the
+  dialog asked only about the name it showed. When `song.m4a` and
+  `song (1).m4a` to `song (99).m4a` are all taken, the notice says
+  "Couldn't save".
+- The sound is copied next to the chosen file under a passing name and
+  renamed once it is whole. So a file the user chose to replace stays as it
+  was until then, and a save that fails or is cancelled leaves nothing new.
+  No room to write the sound (a full disk, or the user's disk quota used
+  up) ends with "Not enough free space". A full disk while the video is
+  fetched shows the usual failure, as for the other saves: Electron gives
+  no reason for a download that stopped.
+
+The saves notice shows "Getting the video…" with its percent, then
+"Saving…" or "Converting…", with a percent when the video's length is
+known. Cancel stops either step, and a save still waiting for its turn.
+A save that can't start once the dialog is answered (no name free, or Hub
+can't make its own folder for the video) shows "Couldn't save" there too.
+Nothing starts when Hub locks or the app closes meanwhile.
+
+The item shows only when Hub's ffmpeg writes M4A (the AAC encoder and the
+MP4 muxer). Hub asks it once, when the first app opens; a look-up that
+failed is asked again at the next right-click. A Hub packaged with
+`QORTAL_SKIP_FFMPEG=1` has no ffmpeg, so no item. The Video publisher window
+needn't be open: the save runs in Hub's main process, two at a time, next
+to a conversion the publisher is running.
+
+Opus in an M4A was checked with ffmpeg and GStreamer, which play it. Apple's
+players and car stereos weren't checked; some may not play Opus in an M4A.
 
 ## Names and addresses
 

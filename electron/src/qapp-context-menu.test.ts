@@ -1,5 +1,7 @@
 import { createHash } from 'crypto';
 import { EventEmitter } from 'events';
+import { promises as fsPromises } from 'fs';
+import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -18,9 +20,11 @@ import {
   isQortalAddress,
   lookUpName,
   lookUpText,
+  m4aPath,
   menuItemsFor,
   openableLink,
   pictureEmbedLink,
+  publisherOf,
   qortinoText,
   readElementInfo,
   readFoundName,
@@ -34,10 +38,12 @@ import {
   savableUrl,
   screenRect,
   withFileExtension,
+  withoutKnownExtension,
   type QAppMenuDeps,
   type QAppMenuGuest,
   type QAppMenuParams,
 } from './qapp-context-menu';
+import type { SoundSaveRequest } from './video-tool-sound';
 import {
   MAX_MEDIA_SRC,
   QAPP_GUEST_ISOLATED_WORLD,
@@ -47,6 +53,10 @@ import {
   type QAppMenuOpen,
   type QAppSaveUpdate,
 } from './qapp-context-menu-types';
+import {
+  videoToolErrorMessage,
+  type VideoToolErrorCode,
+} from './video-tool-types';
 
 const NODE = 'http://127.0.0.1:12391';
 const DOWNLOADS = path.join(path.sep, 'home', 'user', 'Downloads');
@@ -1027,6 +1037,53 @@ describe('menuItemsFor', () => {
     ).toEqual(['saveSound']);
   });
 
+  it("offers a video's sound as M4A when this Hub's ffmpeg can write it", () => {
+    const video = (overrides: Partial<QAppMenuParams>, canSaveSound = true) =>
+      menuItemsFor(
+        params({
+          mediaType: 'video',
+          srcURL: `${NODE}/arbitrary/VIDEO/Publisher/vid-1`,
+          mediaFlags: { canSave: true, hasAudio: true },
+          ...overrides,
+        }),
+        guestInfo,
+        undefined,
+        canSaveSound
+      );
+    expect(video({})).toEqual([
+      { action: 'saveVideo' },
+      { action: 'saveSoundM4a', hint: 'original-quality' },
+      { action: 'copyVideoFrame' },
+      { action: 'saveVideoFrame' },
+    ]);
+    // Not without that ffmpeg, without sound, for a stream or another
+    // site's video.
+    expect(actions(video({}, false))).not.toContain('saveSoundM4a');
+    expect(
+      actions(video({ mediaFlags: { canSave: true, hasAudio: false } }))
+    ).not.toContain('saveSoundM4a');
+    expect(
+      actions(
+        video({
+          srcURL: `blob:${NODE}/0f8a`,
+          mediaFlags: { canSave: false, hasAudio: true },
+        })
+      )
+    ).not.toContain('saveSoundM4a');
+    expect(
+      actions(video({ srcURL: 'https://example.org/clip.mp4' }))
+    ).not.toContain('saveSoundM4a');
+    // A sound is saved as it is.
+    expect(
+      actions(
+        video({
+          mediaType: 'audio',
+          srcURL: `${NODE}/arbitrary/AUDIO/Publisher/song-1`,
+        })
+      )
+    ).toEqual(['saveSound']);
+  });
+
   it('offers the link items a link allows', () => {
     expect(
       actions(
@@ -1398,7 +1455,7 @@ describe('QAppContextMenus', () => {
   let existing: Set<string>;
   let written: [string, string][];
 
-  const setup = () => {
+  const setup = (sound?: QAppMenuDeps['sound']) => {
     guest = new FakeGuest();
     hub = new FakeHub();
     info = { ...guestInfo };
@@ -1433,6 +1490,7 @@ describe('QAppContextMenus', () => {
       fileExists: (filePath) => existing.has(filePath),
       now: () => NOW,
       saveStartTimeoutMs: 1000,
+      sound,
     };
     menus = new QAppContextMenus(deps);
     menus.attach(guest as never);
@@ -2478,6 +2536,464 @@ describe('QAppContextMenus', () => {
     open = await rightClick({ linkURL: 'https://example.org/a' });
     expect(await menus.act(open.menuId, 'openWebLink')).toBe(false);
   });
+  describe("saving a video's sound", () => {
+    const video = {
+      mediaType: 'video',
+      srcURL: `${NODE}/arbitrary/VIDEO/Publisher/vid-1`,
+      mediaFlags: { canSave: true, hasAudio: true },
+    };
+    /** One sound save main ran: the test ends it. */
+    type SoundRun = {
+      request: SoundSaveRequest;
+      finish: () => void;
+      fail: (code: VideoToolErrorCode) => void;
+    };
+    let runs: SoundRun[];
+    let folders: string[];
+    let available: () => Promise<boolean>;
+    /** Where this test's folders for fetched videos go. */
+    let tempRoot: string;
+    const tempRoots: string[] = [];
+
+    /** The Video publisher's ffmpeg, as main hands it to the menu. */
+    const soundTools = (): QAppMenuDeps['sound'] => ({
+      available: () => available(),
+      workFolder: async () => {
+        const folder = await fsPromises.mkdtemp(path.join(tempRoot, 'sound-'));
+        folders.push(folder);
+        return folder;
+      },
+      save: (request) =>
+        new Promise((resolve, reject) => {
+          const cancelled = () =>
+            reject(new Error(videoToolErrorMessage('cancelled')));
+          if (request.signal?.aborted) return cancelled();
+          request.signal?.addEventListener('abort', cancelled);
+          runs.push({
+            request,
+            finish: () => resolve({ bytes: 1000 }),
+            fail: (code) => reject(new Error(videoToolErrorMessage(code))),
+          });
+        }),
+    });
+
+    /** Hub with that ffmpeg, once main knows it writes M4A. */
+    const setupWithSound = async (answer = async () => true) => {
+      runs = [];
+      folders = [];
+      available = answer;
+      tempRoot = await fsPromises.mkdtemp(
+        path.join(os.tmpdir(), 'qapp-menu-sound-')
+      );
+      tempRoots.push(tempRoot);
+      setup(soundTools());
+      await settle();
+    };
+
+    afterEach(async () => {
+      for (const root of tempRoots.splice(0)) {
+        await fsPromises.rm(root, { recursive: true, force: true });
+      }
+    });
+
+    const exists = (filePath: string) =>
+      fsPromises.stat(filePath).then(
+        () => true,
+        () => false
+      );
+    /** The fetched video's folder goes once the save ended. */
+    const removed = async (folder: string) => {
+      for (let turn = 0; turn < 200 && (await exists(folder)); turn += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      return !(await exists(folder));
+    };
+    const sounds = (open: QAppMenuOpen) =>
+      open.items.filter(
+        (item) => !('separator' in item) && item.action === 'saveSoundM4a'
+      );
+
+    /** Right-click the video, choose its sound, and the download comes. */
+    const startSave = async () => {
+      const open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(true);
+      const item = new FakeItem(guest.downloads[0], 'vid-1.mp4');
+      guest.session.emit('will-download', downloadEvent(), item, guest);
+      return { item, saveId: saveUpdates()[0].saveId };
+    };
+    const downloaded = async (item: FakeItem) => {
+      item.emit('done', {}, 'completed');
+      await settle();
+    };
+
+    it('asks once whether ffmpeg writes M4A, and offers the sound only then', async () => {
+      const answer = vi.fn(async () => true);
+      await setupWithSound(answer);
+      let open = await rightClick(video);
+      expect(sounds(open)).toEqual([
+        { action: 'saveSoundM4a', hint: 'original-quality' },
+      ]);
+      open = await rightClick(video);
+      expect(sounds(open)).toHaveLength(1);
+      expect(answer).toHaveBeenCalledTimes(1);
+
+      await setupWithSound(async () => false);
+      expect(sounds(await rightClick(video))).toEqual([]);
+    });
+
+    it("asks again at the next right-click when ffmpeg couldn't tell", async () => {
+      let asked = 0;
+      await setupWithSound(async () => {
+        asked += 1;
+        if (asked === 1) throw new Error('ffmpeg did not answer');
+        return true;
+      });
+      await rightClick(video);
+      const open = await rightClick(video);
+      expect(sounds(open)).toHaveLength(1);
+      await rightClick(video);
+      expect(asked).toBe(2);
+    });
+
+    it("fetches the video into Hub's own folder and writes its sound where the dialog said", async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song'),
+      };
+      const { item, saveId } = await startSave();
+      expect(deps.showSaveDialog).toHaveBeenCalledWith({
+        defaultPath: path.join(DOWNLOADS, 'vid-1.m4a'),
+        properties: ['createDirectory', 'showOverwriteConfirmation'],
+      });
+      const source = path.join(folders[0], 'source');
+      expect(item.savePath).toBe(source);
+      item.received = 500;
+      item.emit('updated');
+      await downloaded(item);
+      expect(runs).toHaveLength(1);
+      expect(runs[0].request).toMatchObject({
+        inputPath: source,
+        outputPath: path.join(DOWNLOADS, 'song.m4a'),
+        title: 'song',
+        artist: 'Publisher',
+      });
+      runs[0].request.onStart({ converts: false, knowsLength: true });
+      runs[0].request.onProgress({ percent: 40.7 });
+      runs[0].request.onProgress({ percent: 40.9 });
+      runs[0].finish();
+      await settle();
+      expect(
+        saveUpdates().map((update) => [
+          update.state,
+          update.step,
+          update.percent,
+        ])
+      ).toEqual([
+        ['saving', 'downloading', undefined],
+        ['saving', 'downloading', undefined],
+        ['saving', 'downloading', 50],
+        // Then the sound is written (kept as it is: no "converting").
+        ['saving', undefined, undefined],
+        ['saving', undefined, 0],
+        ['saving', undefined, 40],
+        ['done', undefined, 100],
+      ]);
+      expect(saveUpdates().map((update) => update.first === true)).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+      ]);
+      expect(lastSave().name).toBe('song.m4a');
+      expect(menus.showSaved(saveId)).toBe(true);
+      expect(shown).toEqual([path.join(DOWNLOADS, 'song.m4a')]);
+      expect(await removed(folders[0])).toBe(true);
+    });
+
+    it('says "converting" while sound that is not AAC or Opus is converted', async () => {
+      await setupWithSound();
+      const { item } = await startSave();
+      await downloaded(item);
+      runs[0].request.onStart({ converts: true, knowsLength: true });
+      runs[0].request.onProgress({ percent: 55.5 });
+      runs[0].request.onProgress({ percent: 100 });
+      const steps = saveUpdates()
+        .slice(-3)
+        .map((update) => [update.step, update.percent]);
+      expect(steps).toEqual([
+        ['converting', 0],
+        ['converting', 55],
+        // 100 only once the file is there.
+        ['converting', 99],
+      ]);
+      runs[0].finish();
+      await settle();
+      expect(lastSave()).toMatchObject({ state: 'done', percent: 100 });
+    });
+
+    it("shows no percent for a video whose length isn't known", async () => {
+      await setupWithSound();
+      const { item } = await startSave();
+      await downloaded(item);
+      const before = saveUpdates().length;
+      // Kept as it is: nothing new to tell.
+      runs[0].request.onStart({ converts: false, knowsLength: false });
+      expect(saveUpdates()).toHaveLength(before);
+      runs[0].request.onStart({ converts: true, knowsLength: false });
+      expect(
+        saveUpdates()
+          .slice(before)
+          .map((update) => [update.step, update.percent])
+      ).toEqual([['converting', undefined]]);
+      runs[0].finish();
+      await settle();
+      expect(lastSave()).toMatchObject({ state: 'done', percent: 100 });
+    });
+
+    it('always writes an .m4a, under a name not taken yet', async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song.mp3'),
+      };
+      existing.add(path.join(DOWNLOADS, 'song.m4a'));
+      const { item } = await startSave();
+      await downloaded(item);
+      expect(runs[0].request).toMatchObject({
+        outputPath: path.join(DOWNLOADS, 'song (1).m4a'),
+        title: 'song',
+      });
+      expect(lastSave().name).toBe('song (1).m4a');
+    });
+
+    it("says it couldn't save the sound when every name for it is taken", async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song.mp3'),
+      };
+      existing.add(path.join(DOWNLOADS, 'song.m4a'));
+      for (let count = 1; count < 100; count += 1) {
+        existing.add(path.join(DOWNLOADS, `song (${count}).m4a`));
+      }
+      const open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(true);
+      expect(saveUpdates()).toEqual([
+        {
+          saveId: expect.any(String),
+          name: 'song.m4a',
+          state: 'failed',
+          first: true,
+        },
+      ]);
+      // Nothing was fetched, and no folder made for it.
+      expect(guest.downloads).toEqual([]);
+      expect(folders).toEqual([]);
+      expect(menus.showSaved(lastSave().saveId)).toBe(false);
+    });
+
+    it("says it couldn't save the sound when Hub's folder for the video can't be made", async () => {
+      await setupWithSound();
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song'),
+      };
+      deps.sound = {
+        ...deps.sound,
+        workFolder: async () => {
+          throw new Error('no folder');
+        },
+      };
+      const open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(true);
+      expect(saveUpdates()).toEqual([
+        {
+          saveId: expect.any(String),
+          name: 'song.m4a',
+          state: 'failed',
+          first: true,
+        },
+      ]);
+      expect(guest.downloads).toEqual([]);
+    });
+
+    it('says why it failed: no sound, a full disk, or neither', async () => {
+      await setupWithSound();
+      for (const [code, error] of [
+        ['no-audio', 'no-sound'],
+        ['disk-full', 'disk-full'],
+        ['sound-failed', undefined],
+      ] as const) {
+        guest.downloads = [];
+        hub.sent = [];
+        const { item } = await startSave();
+        await downloaded(item);
+        runs[runs.length - 1].fail(code);
+        await settle();
+        expect(lastSave().state).toBe('failed');
+        expect(lastSave().error).toBe(error);
+        expect(menus.showSaved(lastSave().saveId)).toBe(false);
+      }
+      for (const folder of folders) expect(await removed(folder)).toBe(true);
+    });
+
+    it('fails, keeping nothing, when the video could not be fetched', async () => {
+      await setupWithSound();
+      const { item } = await startSave();
+      item.emit('done', {}, 'interrupted');
+      await settle();
+      expect(lastSave().state).toBe('failed');
+      expect(runs).toEqual([]);
+      expect(await removed(folders[0])).toBe(true);
+    });
+
+    it('ends a save with an update that has no step', async () => {
+      await setupWithSound();
+      // Saved, after converting.
+      let { item } = await startSave();
+      await downloaded(item);
+      runs[0].request.onStart({ converts: true, knowsLength: true });
+      expect(lastSave().step).toBe('converting');
+      runs[0].finish();
+      await settle();
+      expect(lastSave().state).toBe('done');
+      expect(lastSave()).not.toHaveProperty('step');
+
+      // Failed while converting.
+      guest.downloads = [];
+      hub.sent = [];
+      ({ item } = await startSave());
+      await downloaded(item);
+      runs[1].request.onStart({ converts: true, knowsLength: true });
+      runs[1].fail('sound-failed');
+      await settle();
+      expect(lastSave().state).toBe('failed');
+      expect(lastSave()).not.toHaveProperty('step');
+
+      // Cancelled, or failed, while the video was being fetched.
+      for (const ending of ['cancelled', 'failed'] as const) {
+        guest.downloads = [];
+        hub.sent = [];
+        const started = await startSave();
+        expect(lastSave().step).toBe('downloading');
+        if (ending === 'cancelled') menus.cancelSave(started.saveId);
+        else started.item.emit('done', {}, 'interrupted');
+        await settle();
+        expect(lastSave().state).toBe(ending);
+        expect(lastSave()).not.toHaveProperty('step');
+      }
+    });
+
+    it('Cancel stops the download, or the sound being written', async () => {
+      await setupWithSound();
+      let { item, saveId } = await startSave();
+      expect(menus.cancelSave(saveId)).toBe(true);
+      expect(item.cancelled).toBe(true);
+      expect(lastSave().state).toBe('cancelled');
+      expect(runs).toEqual([]);
+
+      guest.downloads = [];
+      hub.sent = [];
+      ({ item, saveId } = await startSave());
+      await downloaded(item);
+      expect(menus.cancelSave(saveId)).toBe(true);
+      await settle();
+      expect(runs[0].request.signal.aborted).toBe(true);
+      // The download had ended: it is left alone.
+      expect(item.cancelled).toBe(false);
+      expect(lastSave().state).toBe('cancelled');
+      for (const folder of folders) expect(await removed(folder)).toBe(true);
+    });
+
+    it('writes no sound for a save cancelled as its download ended', async () => {
+      await setupWithSound();
+      const { item, saveId } = await startSave();
+      // The download had just finished: cancelling it does nothing more.
+      item.cancel = () => undefined;
+      expect(menus.cancelSave(saveId)).toBe(true);
+      await downloaded(item);
+      expect(runs).toEqual([]);
+      expect(lastSave().state).toBe('cancelled');
+      expect(await removed(folders[0])).toBe(true);
+    });
+
+    it('starts nothing, keeping no folder, when the dialog is cancelled, Hub locks or the app goes', async () => {
+      await setupWithSound();
+      dialogAnswer = { canceled: true };
+      let open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+
+      // Hub locks while the dialog is open: no card, also when every name
+      // for it is taken.
+      existing.add(path.join(DOWNLOADS, 'song.m4a'));
+      for (let count = 1; count < 100; count += 1) {
+        existing.add(path.join(DOWNLOADS, `song (${count}).m4a`));
+      }
+      const ask = deps.showSaveDialog;
+      deps.showSaveDialog = vi.fn(async () => {
+        menus.setHubLocked(true);
+        return { canceled: false, filePath: path.join(DOWNLOADS, 'song.mp3') };
+      });
+      open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+      menus.setHubLocked(false);
+      deps.showSaveDialog = ask;
+      existing.clear();
+
+      dialogAnswer = {
+        canceled: false,
+        filePath: path.join(DOWNLOADS, 'song'),
+      };
+      // Hub locks while Hub's folder for it is made.
+      const tools = deps.sound;
+      deps.sound = {
+        ...tools,
+        workFolder: async () => {
+          const folder = await tools.workFolder();
+          menus.setHubLocked(true);
+          return folder;
+        },
+      };
+      open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+      menus.setHubLocked(false);
+
+      // Or while that folder couldn't be made: no card on a locked Hub.
+      deps.sound = {
+        ...tools,
+        workFolder: async () => {
+          menus.setHubLocked(true);
+          throw new Error('no folder');
+        },
+      };
+      open = await rightClick(video);
+      expect(await menus.act(open.menuId, 'saveSoundM4a')).toBe(false);
+      menus.setHubLocked(false);
+      deps.sound = tools;
+
+      let answer: (value: { canceled: boolean; filePath?: string }) => void;
+      deps.showSaveDialog = vi.fn(
+        () =>
+          new Promise<{ canceled: boolean; filePath?: string }>((resolve) => {
+            answer = resolve;
+          })
+      );
+      open = await rightClick(video);
+      const leaving = menus.act(open.menuId, 'saveSoundM4a');
+      guest.destroyed = true;
+      answer({ canceled: false, filePath: path.join(DOWNLOADS, 'song') });
+      expect(await leaving).toBe(false);
+
+      expect(guest.downloads).toEqual([]);
+      expect(saveUpdates()).toEqual([]);
+      expect(folders).toHaveLength(1);
+      expect(await removed(folders[0])).toBe(true);
+    });
+  });
 });
 
 describe('registerQAppMenuIpc', () => {
@@ -2538,5 +3054,51 @@ describe('registerQAppMenuIpc', () => {
     const settings = { devMode: true, qortino: false };
     handlers.get(QAPP_MENU_CHANNELS.settings)({ sender: { id: 1 } }, settings);
     expect(menus.setSettings).toHaveBeenCalledWith(settings);
+  });
+});
+
+describe("a video's sound file", () => {
+  it('takes the type off a file name it knows', () => {
+    expect(withoutKnownExtension('clip.mp4')).toBe('clip');
+    expect(withoutKnownExtension('song.MP3')).toBe('song');
+    expect(withoutKnownExtension('notes.v2')).toBe('notes.v2');
+    expect(withoutKnownExtension('vid-1')).toBe('vid-1');
+    // Video and sound types Hub doesn't add to names, too.
+    expect(withoutKnownExtension('clip.avi')).toBe('clip');
+    expect(withoutKnownExtension('talk.WMV')).toBe('talk');
+    expect(withoutKnownExtension('show.m2ts')).toBe('show');
+  });
+
+  it('writes an .m4a under a name not taken yet', () => {
+    const dir = path.join(path.sep, 'music');
+    const at = (name: string) => path.join(dir, name);
+    const none = () => false;
+    expect(m4aPath(at('song'), none)).toBe(at('song.m4a'));
+    expect(m4aPath(at('song.mp3'), none)).toBe(at('song.m4a'));
+    expect(m4aPath(at('song.avi'), none)).toBe(at('song.m4a'));
+    expect(m4aPath(at('live.2024'), none)).toBe(at('live.2024.m4a'));
+    // The dialog asked about overwriting this one already.
+    expect(m4aPath(at('song.M4A'), () => true)).toBe(at('song.M4A'));
+    const taken = new Set([at('song.m4a'), at('song (1).m4a')]);
+    expect(m4aPath(at('song.mp3'), (file) => taken.has(file))).toBe(
+      at('song (2).m4a')
+    );
+    expect(m4aPath(at('song.mp3'), () => true)).toBeNull();
+  });
+
+  it("names the publisher of a file on the app's node only", () => {
+    expect(
+      publisherOf(`${NODE}/arbitrary/VIDEO/Publisher%20Two/vid-1`, NODE)
+    ).toBe('Publisher Two');
+    expect(publisherOf(`${NODE}/arbitrary/VIDEO/Publisher`, NODE)).toBe(
+      'Publisher'
+    );
+    expect(publisherOf(`${NODE}/arbitrary/VIDEO`, NODE)).toBe('');
+    expect(publisherOf(`${NODE}/render/APP/Opened-App`, NODE)).toBe('');
+    expect(publisherOf(`blob:${NODE}/0f8a`, NODE)).toBe('');
+    expect(
+      publisherOf('http://127.0.0.1:9999/arbitrary/VIDEO/Publisher/v', NODE)
+    ).toBe('');
+    expect(publisherOf('not a url', NODE)).toBe('');
   });
 });
