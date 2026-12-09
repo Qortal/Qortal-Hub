@@ -311,7 +311,7 @@ export const TaskManager = ({
     const getAnswer = async () => {
       const getTx = async () => {
         const url = `${getBaseApiReact()}/transactions/signature/${signature}`;
-        const res = await fetch(url);
+        const res = await fetch(url, { signal });
         return await res.json();
       };
 
@@ -339,9 +339,12 @@ export const TaskManager = ({
             clearInterval(intervals.current[signature]);
           }
         } catch (error) {
+          // A read cut short by another account isn't an error.
+          if (signal.aborted) return;
           console.log(error);
+        } finally {
+          stop = false;
         }
-        stop = false;
       }
     };
 
@@ -497,7 +500,8 @@ export const TaskManager = ({
     async function fetchName() {
       try {
         const response = await fetch(
-          `${getBaseApiReact()}/names/primary/${address}`
+          `${getBaseApiReact()}/names/primary/${address}`,
+          { signal }
         );
         const nameData = await response.json();
 
@@ -506,7 +510,7 @@ export const TaskManager = ({
           return true;
         }
       } catch (err) {
-        console.error('Error checking name:', err);
+        if (!signal.aborted) console.error('Error checking name:', err);
       }
       return false;
     }

@@ -1163,6 +1163,72 @@ describe('the signed-in account', () => {
     }
   });
 
+  const shareRecord = () => ({
+    signature: SIG_SHARE,
+    type: 'add-rewardShare',
+    label: 'Adding a reward share',
+    labelDone: 'Reward share added',
+    done: false,
+    timestamp: SENT,
+  });
+
+  it('cuts a sent transaction’s check short when the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reads = holdReads(`/transactions/signature/${SIG_SHARE}`);
+    const store = renderTasks([shareRecord()]);
+    await pass(59_000);
+    const before = reads.signals.length;
+    // The first check, a minute in, waits for the node.
+    await pass(2_000);
+    const check = reads.signals.slice(before);
+    expect(check).toHaveLength(1);
+    otherAccount(store);
+    expect(check[0]?.aborted).toBe(true);
+  });
+
+  it('logs nothing of the reads it cuts short when the account changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    node.txs = { [SIG_NAME]: nameTx };
+    // These reads end as a browser's do once their signal is aborted.
+    const held = [
+      `/transactions/signature/${SIG_SHARE}`,
+      `/names/primary/${ACCOUNT}`,
+    ];
+    const answerOthers = fetchMock.getMockImplementation() as (
+      input: string,
+      init?: RequestInit
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((input: string, init?: RequestInit) => {
+      if (!held.includes(String(input).slice('http://node.test'.length)))
+        return answerOthers(input, init);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('The read was cut short', 'AbortError'))
+        );
+      });
+    });
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const store = renderTasks([
+        { ...nameRecord, creatorAddress: ACCOUNT },
+        shareRecord(),
+      ]);
+      // A minute in, the share's check waits for the node; a minute after
+      // the registration was found, so does the look for its name.
+      await pass(122_000);
+      otherAccount(store);
+      await pass(0);
+      const aborts = [...logged.mock.calls, ...errors.mock.calls]
+        .flat()
+        .filter((value) => (value as Error | null)?.name === 'AbortError');
+      expect(aborts).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
   describe('a name registration', () => {
     // A new one each time: Hub's check marks the record itself done.
     const registration = () => ({ ...nameRecord, creatorAddress: ACCOUNT });
@@ -1196,6 +1262,8 @@ describe('the signed-in account', () => {
       // The first look waits for the node when another account signs in.
       expect(reads.signals).toHaveLength(1);
       otherAccount(store);
+      // The look is cut short, and an answer that comes anyway is dropped.
+      expect(reads.signals[0]?.aborted).toBe(true);
       reads.answer({ name: 'Publisher' });
       await pass(10_000);
       expect(getUserInfo).not.toHaveBeenCalled();
