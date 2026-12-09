@@ -373,6 +373,34 @@ describe('what the apps bar shows', () => {
     });
   });
 
+  it('leaves out a private app’s bookmark that doesn’t name its group, rather than open it as a page', () => {
+    const items = build(
+      [],
+      store(
+        [folder('f1', 'Tools')],
+        [
+          {
+            ...bookmark('p1', 'Team notes', {
+              appName: 'Publisher',
+              folderId: 'f1',
+              identifier: 'helper',
+              service: 'DOCUMENT',
+            }),
+            privateApp: {} as AppBookmark['privateApp'],
+          },
+          bookmark('b1', 'Notes page', {
+            appName: 'Publisher',
+            folderId: 'f1',
+          }),
+        ]
+      )
+    );
+
+    expect(folderOf(items, 'Tools').items.map((item) => item.label)).toEqual([
+      'Notes page',
+    ]);
+  });
+
   it('opens a bookmarked page as a page', () => {
     const items = build(
       [],

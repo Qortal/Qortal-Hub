@@ -275,6 +275,76 @@ describe('the bookmarks menu', () => {
     );
   });
 
+  it.each([
+    ['no group', {} as AppBookmark['privateApp']],
+    ['group 0, which is none', { groupId: 0 }],
+  ])(
+    'shows a private app’s bookmark locked when it has %s, and opens nothing',
+    async (_, privateApp) => {
+      const { user } = await show([], [{ ...helperBookmark(), privateApp }]);
+
+      const row = rowOf('Team notes');
+      expect(within(row).getByTestId('LockIcon')).toBeTruthy();
+      await user.click(row);
+
+      expect(openPrivateApp).not.toHaveBeenCalled();
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+    }
+  );
+
+  describe('pinned without its group', () => {
+    const { groupId: _groupId, ...withoutGroup } =
+      helperPin.privateAppProperties;
+    const pinWithoutGroup = {
+      ...helperPin,
+      privateAppProperties: withoutGroup,
+    };
+
+    it('shows a private app’s bookmark without its group locked, not as its pin, and opens nothing', async () => {
+      const { user } = await show(
+        [folder('f1', 'Tools')],
+        [
+          {
+            ...helperBookmark('f1'),
+            privateApp: {} as AppBookmark['privateApp'],
+          },
+        ],
+        { pinned: [pinWithoutGroup] }
+      );
+
+      // Neither the folder's picture nor the row shows the pin's logo.
+      expect(rowOf('Tools').querySelector('img')).toBeNull();
+      await user.click(rowOf('Tools'));
+      const row = rowOf('Team notes');
+      expect(row.querySelector('img')).toBeNull();
+      expect(within(row).getByTestId('LockIcon')).toBeTruthy();
+      await user.click(row);
+
+      expect(openPrivateApp).not.toHaveBeenCalled();
+      expect(executeEvent).not.toHaveBeenCalledWith(
+        'addTab',
+        expect.anything()
+      );
+    });
+
+    it('opens a private app’s bookmark from what it keeps', async () => {
+      const { user } = await show([], [helperBookmark()], {
+        pinned: [pinWithoutGroup],
+      });
+
+      await user.click(rowOf('Team notes'));
+
+      expect(openPrivateApp).toHaveBeenCalledWith(
+        helperProperties,
+        false,
+        undefined
+      );
+    });
+  });
+
   it('renames a private app’s bookmark with no link to edit, and keeps what decrypts it', async () => {
     const { kept, user } = await show([], [helperBookmark()]);
 

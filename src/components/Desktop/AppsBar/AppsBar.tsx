@@ -26,7 +26,10 @@ import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownR
 import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import { useTranslation } from 'react-i18next';
 import { executeEvent } from '../../../utils/events';
-import { bookmarkSubtitle } from '../../Apps/AppBookmarks/bookmarkList';
+import {
+  bookmarkSubtitle,
+  folderPictures,
+} from '../../Apps/AppBookmarks/bookmarkList';
 import {
   type FolderPicture,
   LauncherAppIcon,
@@ -67,17 +70,22 @@ type AppsBarProps = {
   address: string;
 };
 
-/** The small pictures on a folder: the apps of the bookmarks it holds. */
-const folderPicturesOf = (item: AppsBarFolderItem): FolderPicture[] =>
-  item.items.map(({ bookmark, privateApp }) =>
-    privateApp
-      ? // A private app's logo, or a lock until it was opened.
-        {
-          key: bookmark.id,
-          src: privateApp.privateAppProperties?.logo ?? null,
-        }
-      : { key: bookmark.id, appName: bookmark.appName }
+/**
+ * The small pictures on a folder, as the bookmarks menu shows them: the apps
+ * of the bookmarks it holds, a private app's logo or a lock.
+ */
+const folderPicturesOf = (item: AppsBarFolderItem): FolderPicture[] => {
+  const privateAppOf = new Map(
+    item.items.map(
+      ({ bookmark, privateApp }) => [bookmark, privateApp] as const
+    )
   );
+  return folderPictures(
+    item.folder,
+    item.items.map(({ bookmark }) => bookmark),
+    (bookmark) => privateAppOf.get(bookmark) ?? null
+  );
+};
 
 /** The picture of one item: the pinned app's, the folder's or the app's. */
 const AppsBarIcon = ({
