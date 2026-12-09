@@ -6,6 +6,12 @@ import type { TabMemoryState } from './useTabMemory';
 
 const capitalized = { postProcess: 'capitalizeFirstChar' } as const;
 
+/** The line the card shows in place of the figures, by status. */
+const NOTICE_KEY: Partial<Record<TabMemoryState['status'], string>> = {
+  'no-answer': 'core:app_tab.memory_no_answer',
+  'not-loaded': 'core:app_tab.memory_not_loaded',
+};
+
 type TabMemoryLinesProps = {
   memory: TabMemoryState;
 };
@@ -23,6 +29,7 @@ export const TabMemoryLines = ({ memory }: TabMemoryLinesProps) => {
   const size = (kb: number) => formatBytes(kb * 1024, i18n.language, 1024);
   const figure = (kb: number | null) => (kb === null ? '…' : size(kb));
   const measured = memory.status === 'measured' ? memory.memory : null;
+  const noticeKey = NOTICE_KEY[memory.status];
 
   return (
     <Box
@@ -40,14 +47,9 @@ export const TabMemoryLines = ({ memory }: TabMemoryLinesProps) => {
         rowGap: '1px',
       })}
     >
-      {memory.status === 'no-answer' || memory.status === 'not-loaded' ? (
+      {noticeKey ? (
         <Box sx={{ gridColumn: '1 / -1', opacity: 0.72 }}>
-          {t(
-            memory.status === 'no-answer'
-              ? 'core:app_tab.memory_no_answer'
-              : 'core:app_tab.memory_not_loaded',
-            capitalized
-          )}
+          {t(noticeKey, capitalized)}
         </Box>
       ) : (
         <>

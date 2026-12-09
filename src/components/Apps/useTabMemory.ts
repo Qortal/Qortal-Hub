@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { readTabMemory, type TabMemory } from './tabMemory';
+import {
+  readTabMemory,
+  type TabMemory,
+  type TabMemoryReading,
+} from './tabMemory';
 
 export type TabMemoryState =
   /** Nothing to show: not asked, or its page gave no figures. */
@@ -16,6 +20,16 @@ export type TabMemoryState =
 export const TAB_MEMORY_EVERY_MS = 2_000;
 
 const OFF: TabMemoryState = { status: 'off' };
+
+/** What a reading without figures shows. */
+const STATE_OF: Record<
+  Exclude<TabMemoryReading['kind'], 'measured'>,
+  TabMemoryState
+> = {
+  'no-answer': { status: 'no-answer' },
+  'not-loaded': { status: 'not-loaded' },
+  unavailable: OFF,
+};
 
 /**
  * A tab's memory, read while `active` (the pointer on the tab, or its card
@@ -44,11 +58,7 @@ export function useTabMemory(
       setState(
         reading.kind === 'measured'
           ? { status: 'measured', memory: reading.memory }
-          : reading.kind === 'no-answer'
-            ? { status: 'no-answer' }
-            : reading.kind === 'not-loaded'
-              ? { status: 'not-loaded' }
-              : OFF
+          : (STATE_OF[reading.kind] ?? OFF)
       );
       timer = setTimeout(read, TAB_MEMORY_EVERY_MS);
     };
