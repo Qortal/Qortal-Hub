@@ -21,7 +21,7 @@ import {
   findPrivatePin,
   makePinLogo,
   pinLogoHash,
-  pinLogoOf,
+  pinShowsLogo,
   withPinLogo,
 } from '../components/Apps/AppsLauncher/privateAppLogos';
 import { pinKeyOf } from '../components/Apps/AppsLauncher/savedAppsKeys';
@@ -76,8 +76,10 @@ export const useHandlePrivateApps = () => {
       store.get(sortablePinnedAppsAtom) as PinnedApp[],
       key
     );
-    if (!pinned || pinLogoOf(pinned)?.hash === hash) return;
     const source = `data:image/png;base64,${base64Logo}`;
+    // A logo the pin has for this hash stays, also one kept whole where it
+    // couldn't be made small: it isn't drawn again at every open.
+    if (!pinned || pinShowsLogo(pinned, hash, source)) return;
     // Where it can't be made small, this Hub shows it as it is.
     const logo = (await makePinLogo(source)) ?? source;
     if (getPinnedAppsAccount() !== address) return;
@@ -285,6 +287,12 @@ export const useHandlePrivateApps = () => {
           const logo = UintToObject?.logo
             ? `data:image/png;base64,${UintToObject?.logo}`
             : null;
+          // The tab and a pin made here show the whole logo: the hash a pin
+          // keeps with its small copy stays off them, so a pin made from the
+          // tab is made small at its next open.
+          const { logoHash: _pinLogoHash, ...rest } =
+            privateAppProperties ?? {};
+          const properties = { ...rest, logo, appName };
 
           const dataBody = {
             identifier: privateAppProperties?.identifier,
@@ -293,7 +301,7 @@ export const useHandlePrivateApps = () => {
             url: previewUrl,
             isPreview: true,
             isPrivate: true,
-            privateAppProperties: { ...privateAppProperties, logo, appName },
+            privateAppProperties: properties,
             filePath: '',
             refreshFunc: (tabId) => {
               void refreshFunc(tabId);
@@ -321,11 +329,7 @@ export const useHandlePrivateApps = () => {
               const updatedApps = upsertPrivatePinnedApp(prev, {
                 isPrivate: true,
                 isPreview: true,
-                privateAppProperties: {
-                  ...privateAppProperties,
-                  logo,
-                  appName,
-                },
+                privateAppProperties: properties,
               });
 
               saveToLocalStorage(

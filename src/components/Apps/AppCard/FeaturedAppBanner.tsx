@@ -77,13 +77,12 @@ function featuredAppsAreEqual(
   if (!a || !b || a.length !== b.length) return false;
   const keyOf = next.getKey;
   // The same cards, each with the same button (Open or Download).
-  return a.every((app: any, i: number) =>
-    keyOf
+  return a.every((app: any, i: number) => {
+    const sameCard = keyOf
       ? keyOf(b[i]) === keyOf(app)
-      : b[i]?.name === app?.name &&
-        b[i]?.service === app?.service &&
-        isAppOnNode(b[i]) === isAppOnNode(app)
-  );
+      : b[i]?.name === app?.name && b[i]?.service === app?.service;
+    return sameCard && isAppOnNode(b[i]) === isAppOnNode(app);
+  });
 }
 
 type Edges = { overflow: boolean; canPrev: boolean; canNext: boolean };

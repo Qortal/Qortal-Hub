@@ -14,6 +14,7 @@ import {
   PIN_LOGO_LOAD_MS,
   pinLogoHash,
   pinLogoOf,
+  pinShowsLogo,
   qdnLogosKey,
   readSavedLogos,
   savedLogosField,
@@ -80,6 +81,24 @@ describe('which logos a pin keeps and a save carries', () => {
     expect(pinLogoOf(privatePin(BIG, HASH))).toBeNull();
     expect(pinLogoOf(privatePin(null))).toBeNull();
     expect(pinLogoOf(publicPin)).toBeNull();
+  });
+
+  it('counts a pin as showing the app’s logo only with its hash and a pin logo or the whole logo', () => {
+    // BIG stands for the app's whole logo, too big for a pin.
+    const otherWhole = `data:image/png;base64,${'B'.repeat(MAX_PIN_LOGO_LENGTH)}`;
+    expect(pinShowsLogo(privatePin(SMALL, HASH), HASH, BIG)).toBe(true);
+    expect(pinShowsLogo(privatePin(BIG, HASH), HASH, BIG)).toBe(true);
+    expect(pinShowsLogo(privatePin(BIG, HASH), HASH, otherWhole)).toBe(false);
+    expect(pinShowsLogo(privatePin(SMALL, NEW_HASH), HASH, BIG)).toBe(false);
+    expect(pinShowsLogo(privatePin(BIG), HASH, BIG)).toBe(false);
+    expect(pinShowsLogo(privatePin('not a logo', HASH), HASH, BIG)).toBe(false);
+    expect(pinShowsLogo(privatePin(undefined, HASH), HASH, undefined)).toBe(
+      false
+    );
+    expect(pinShowsLogo(privatePin(SMALL), undefined, BIG)).toBe(false);
+    expect(
+      pinShowsLogo({ ...privatePin(BIG, HASH), isPrivate: false }, HASH, BIG)
+    ).toBe(false);
   });
 });
 
