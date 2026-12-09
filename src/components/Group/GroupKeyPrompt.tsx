@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Paper, Typography } from '@mui/material';
+import {
+  Box,
+  IconButton,
+  Paper,
+  Typography,
+  alpha,
+  useTheme,
+} from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import KeyRoundedIcon from '@mui/icons-material/KeyRounded';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
 import { getBaseApiReact } from '../../App';
@@ -15,7 +24,15 @@ import {
   type GroupKeyPromptReason,
 } from './groupKeyPrompt';
 import { GroupKeyPublishButton } from './GroupKeyPublishButton';
+import { NotifyAdminsButton } from './NotifyAdminsButton';
+import { useMemberGroupName } from '../Chat/groupE2eUi';
 import type { GroupKeyScope } from './groupKeyUnion';
+import {
+  groupKeyWaitingFor,
+  parseGroupMemberRows,
+  type GroupMemberRow,
+} from './groupKeyWaiting';
+import { GroupKeyWaitingMembers } from './GroupKeyWaitingMembers';
 
 /** How often Core's member and admin lists are read while the prompt shows. */
 export const GROUP_KEY_PROMPT_REFRESH_MS = 3 * 60_000;
@@ -52,20 +69,26 @@ const REASON_KEYS: Record<
 };
 
 /** Core's members and admins of the group, or null when it didn't answer. */
-const readGroupLists = async (
-  groupId: number
-): Promise<GroupKeyPromptCore | null> => {
+/** Core's lists, and its member rows (with join times) for who waits. */
+type PromptLists = GroupKeyPromptCore & { rows: GroupMemberRow[] };
+
+const readGroupLists = async (groupId: number): Promise<PromptLists | null> => {
   const read = async (onlyAdmins: boolean) => {
     const response = await fetch(
       `${getBaseApiReact()}/groups/members/${groupId}?limit=0${onlyAdmins ? '&onlyAdmins=true' : ''}`
     );
     if (!response?.ok) return null;
     const data = await response.json();
-    return Array.isArray(data?.members) ? data.members : null;
+    return Array.isArray(data?.members) ? data : null;
   };
   try {
-    const [members, admins] = await Promise.all([read(false), read(true)]);
-    if (!members || !admins) return null;
+    const [membersRead, adminsRead] = await Promise.all([
+      read(false),
+      read(true),
+    ]);
+    if (!membersRead || !adminsRead) return null;
+    const members = membersRead.members;
+    const admins = adminsRead.members;
     const addresses = (list: { member?: unknown }[]) =>
       list
         .map((item) => item?.member)
@@ -80,6 +103,7 @@ const readGroupLists = async (
       members: addresses(members),
       admins: addresses(admins),
       ...(joined.length ? { latestJoined: Math.max(...joined) } : {}),
+      rows: parseGroupMemberRows(membersRead) ?? [],
     };
   } catch {
     return null;
@@ -107,8 +131,10 @@ export function GroupKeyPrompt({
 }) {
   const { t } = useTranslation(['core', 'group']);
   const holds = useAtomValue(groupKeyPromptHoldsAtom);
+  const groupName = useMemberGroupName(groupId);
   const [removals, setRemovals] = useAtom(groupKeyAdminRemovalsAtom);
-  const [core, setCore] = useState<GroupKeyPromptCore | null>(null);
+  const theme = useTheme();
+  const [core, setCore] = useState<PromptLists | null>(null);
   const [hidden, setHidden] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const groupRef = useRef(groupId);
@@ -210,44 +236,121 @@ export function GroupKeyPrompt({
   ]);
 
   if (hidden || prompts.length === 0) return null;
+  // "Ask another admin" for the group key comes with "Notify the admins"
+  // (the `r` note, one per group and reason). Not for the admin key alone:
+  // the note says only that its sender waits for the group key.
+  const notifyScope = prompts.find(
+    ({ scope, prompt }) => scope === 'g' && prompt.action === 'ask'
+  )?.scope;
+  // Who waits for the group key, named under its reason (the same comparison
+  // as the reason: groupKeyWaiting.ts).
+  const waiting =
+    core && g
+      ? groupKeyWaitingFor({ group: g, members: core.rows, me: myAddress })
+      : null;
 
   return (
     <Paper
-      elevation={6}
+      elevation={0}
       role="status"
       sx={{
+        bgcolor: theme.palette.background.paper,
+        border: `1px solid ${theme.palette.divider}`,
+        borderRadius: '16px',
+        boxShadow: theme.shadows[8],
         display: 'flex',
         flexDirection: 'column',
         gap: 1.5,
-        maxWidth: 360,
+        maxWidth: 'calc(100vw - 32px)',
         p: 2,
+        width: 340,
       }}
     >
+      <Box sx={{ alignItems: 'center', display: 'flex', gap: 1.25 }}>
+        <Box
+          aria-hidden
+          sx={{
+            alignItems: 'center',
+            bgcolor: alpha(theme.palette.warning.main, 0.16),
+            borderRadius: '10px',
+            color: theme.palette.warning.main,
+            display: 'flex',
+            flexShrink: 0,
+            height: 32,
+            justifyContent: 'center',
+            width: 32,
+          }}
+        >
+          <KeyRoundedIcon fontSize="small" />
+        </Box>
+        <Typography
+          variant="subtitle2"
+          sx={{ flexGrow: 1, fontWeight: 700, minWidth: 0 }}
+        >
+          {t('group:key_prompt.title', { postProcess: 'capitalizeFirstChar' })}
+        </Typography>
+        <IconButton
+          size="small"
+          aria-label={t('core:action.hide', {
+            postProcess: 'capitalizeFirstChar',
+          })}
+          onClick={() => setHidden(true)}
+          sx={{ color: theme.palette.text.secondary, mr: -0.5 }}
+        >
+          <CloseRoundedIcon fontSize="small" />
+        </IconButton>
+      </Box>
       {prompts.map(({ scope, prompt }) => (
         <Box
           key={scope}
-          sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}
+          sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}
         >
           {prompt.action === 'ask' ? (
-            <Typography variant="body2">
-              {t(
-                scope === 'a'
-                  ? 'group:key_prompt.ask_another_admin_admin_key'
-                  : 'group:key_prompt.ask_another_admin_group_key',
-                { postProcess: 'capitalizeFirstChar' }
+            <>
+              <Typography
+                variant="body2"
+                sx={{ color: theme.palette.text.secondary }}
+              >
+                {t(
+                  scope === 'a'
+                    ? 'group:key_prompt.ask_another_admin_admin_key'
+                    : 'group:key_prompt.ask_another_admin_group_key',
+                  { postProcess: 'capitalizeFirstChar' }
+                )}
+              </Typography>
+              {scope === notifyScope && (
+                <NotifyAdminsButton
+                  groupId={groupId}
+                  groupName={groupName}
+                  reason="r"
+                />
               )}
-            </Typography>
+            </>
           ) : (
             <>
               {prompt.reasons.map((reason) => (
-                <Typography key={reason} variant="body2">
-                  {t(REASON_KEYS[reason][scope], {
-                    postProcess: 'capitalizeFirstChar',
-                  })}
-                </Typography>
+                <Box
+                  key={reason}
+                  sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}
+                >
+                  <Typography
+                    variant="body2"
+                    sx={{ color: theme.palette.text.secondary }}
+                  >
+                    {t(REASON_KEYS[reason][scope], {
+                      postProcess: 'capitalizeFirstChar',
+                    })}
+                  </Typography>
+                  {scope === 'g' && reason === 'members_waiting' && waiting && (
+                    <GroupKeyWaitingMembers waiting={waiting} />
+                  )}
+                </Box>
               ))}
               {hasRegisteredName === false ? (
-                <Typography variant="body2">
+                <Typography
+                  variant="body2"
+                  sx={{ color: theme.palette.text.secondary }}
+                >
                   {t('group:key_prompt.ask_admin_with_name', {
                     postProcess: 'capitalizeFirstChar',
                   })}
@@ -263,11 +366,6 @@ export function GroupKeyPrompt({
           )}
         </Box>
       ))}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <Button size="small" onClick={() => setHidden(true)}>
-          {t('core:action.hide', { postProcess: 'capitalizeFirstChar' })}
-        </Button>
-      </Box>
     </Paper>
   );
 }

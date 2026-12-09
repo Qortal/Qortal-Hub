@@ -8,6 +8,7 @@ import { ReticulumChatManager } from './reticulum-chat';
 import {
   normalizeReticulumChatE2eKeysInput,
   registerReticulumChatE2eIpc,
+  reticulumChatAdminGroupsStaleForRenderer,
   reticulumChatGroupKeyNoticeForRenderer,
   reticulumChatKeysNeededForRenderer,
   RETICULUM_CHAT_E2E_MAX_DM_KEYS_PER_CALL,
@@ -294,6 +295,40 @@ describe('the key IPC handlers', () => {
     });
   });
 
+  it('answers which recorded groups hold sealed events stored here, from one read', () => {
+    const getE2eGroupIds = vi.fn(() => [5, 7, 9]);
+    const getE2eGroupRecords = vi.fn(() => [
+      { groupId: 5, envelopeStored: false },
+      { groupId: 7, envelopeStored: true },
+      { groupId: 9, envelopeStored: false },
+    ]);
+    const { call, hub } = registerWith({ getE2eGroupIds, getE2eGroupRecords });
+    expect(call('reticulumChat:getE2eGroups', hub)).toEqual({
+      success: true,
+      groupIds: [5, 7, 9],
+      envelopeStoredGroupIds: [7],
+    });
+    expect(getE2eGroupRecords).toHaveBeenCalledTimes(1);
+    expect(getE2eGroupIds).not.toHaveBeenCalled();
+    // A manager without the records answers the IDs alone (flag unknown).
+    const older = registerWith({ getE2eGroupIds });
+    expect(older.call('reticulumChat:getE2eGroups', older.hub)).toEqual({
+      success: true,
+      groupIds: [5, 7, 9],
+    });
+    const failing = registerWith({
+      getE2eGroupIds,
+      getE2eGroupRecords: vi.fn(() => {
+        throw new Error('db');
+      }),
+    });
+    expect(failing.call('reticulumChat:getE2eGroups', failing.hub)).toEqual({
+      success: false,
+      groupIds: [],
+      error: 'read_failed',
+    });
+  });
+
   it("pass main's refusals on, and say when nothing runs", () => {
     const manager = {
       setE2eKeys: vi.fn(() => ({ ok: false, reason: 'locked' })),
@@ -508,6 +543,37 @@ describe('key notices for the renderer', () => {
       expect(
         reticulumChatGroupKeyNoticeForRenderer(payload, hub(true))
       ).toBeNull();
+    }
+  });
+});
+
+describe('adminGroupsStale for the renderer', () => {
+  const hub = (locked = false) => ({ isLocked: () => locked });
+
+  it('passes on the group and the account it is for, field by field', () => {
+    expect(
+      reticulumChatAdminGroupsStaleForRenderer(
+        { groupId: GROUP_ID, account: ACCOUNT, extra: 'dropped' },
+        hub()
+      )
+    ).toEqual({ groupId: GROUP_ID, account: ACCOUNT });
+  });
+
+  it('passes nothing on while locked, nor a bad shape', () => {
+    const stale = { groupId: GROUP_ID, account: ACCOUNT };
+    expect(reticulumChatAdminGroupsStaleForRenderer(stale, hub(true))).toBe(
+      null
+    );
+    for (const payload of [
+      null,
+      { ...stale, groupId: 0 },
+      { ...stale, groupId: '4242' },
+      { ...stale, account: '' },
+      { ...stale, account: 'not an address' },
+    ]) {
+      expect(reticulumChatAdminGroupsStaleForRenderer(payload, hub())).toBe(
+        null
+      );
     }
   });
 });

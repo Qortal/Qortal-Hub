@@ -125,6 +125,19 @@ with `validateGroupMembers` (Core asked about many accounts at once, as Hub's
 setup gives it), which `makeManager` passes through when given; it goes
 straight to them after `sendGroupKeyNotice` answers, so wait for it.
 
+## Resources a reader asks for
+
+A history page, a linked event (how a Hub fetches an event after its notice,
+for every event after an author's first), an author's manifest or range, a DM
+page and a Q-Land chat page are started by the reader: it opens the link with
+the signed request in `authMessage`, and the fake bridge hands that request
+to the provider's manager (`authorizeResource`, as the real bridge does)
+before it copies the bytes, matched by the reader's transfer id only
+(`REQUESTER_INITIATED_AUTH_TYPES` in `router.mjs`). So a second event from one
+author arrives, and an admins-only event (left out of group digests) reaches
+the Hubs its provider serves it to and no others. See
+`scenarios/e2e-group-send.mjs`.
+
 ## Things the first spike proved, so you do not rediscover them
 
 - **`signLocalFields` must return `authorAddress` and `authorPublicKey`.** The

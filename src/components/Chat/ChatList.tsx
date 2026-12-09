@@ -145,6 +145,32 @@ type ChatListProps = {
   scrollToMessageNonce?: number;
 };
 
+/**
+ * A Reticulum chat item's payload state, as main set it (`payloadState`, or
+ * the DM chat's `reticulumPayloadState`); undefined for anything else.
+ */
+export const reticulumItemPayloadState = (
+  message: unknown
+): 'plain' | 'opened' | 'waiting_key' | 'unreadable' | undefined => {
+  const item = message as {
+    payloadState?: unknown;
+    reticulumPayloadState?: unknown;
+  } | null;
+  const value = item?.payloadState ?? item?.reticulumPayloadState;
+  return value === 'plain' ||
+    value === 'opened' ||
+    value === 'waiting_key' ||
+    value === 'unreadable'
+    ? value
+    : undefined;
+};
+
+/** A Reticulum chat item's envelope scope; null when it has none. */
+export const reticulumItemE2eScope = (message: unknown): 'g' | 'a' | null => {
+  const value = (message as { e2eScope?: unknown } | null)?.e2eScope;
+  return value === 'g' || value === 'a' ? value : null;
+};
+
 export const ChatList = ({
   initialMessages,
   myAddress,
@@ -1668,6 +1694,14 @@ export const ChatList = ({
                           .reticulumNotEncrypted,
                     }
                   : {}),
+                // So does a Reticulum group message's, when the edit says.
+                ...(typeof chatReferences[message.signature]?.edit
+                  ?.isNotEncrypted === 'boolean'
+                  ? {
+                      isNotEncrypted:
+                        chatReferences[message.signature].edit.isNotEncrypted,
+                    }
+                  : {}),
               };
             }
           }
@@ -1721,6 +1755,11 @@ export const ChatList = ({
     processedRows.forEach((row, index) => {
       const key = String(getMessageKey(messages[index], index));
       const message = row.message;
+      // A key update note is drawn as one only once its sender's role is
+      // known (MessageItem); its row is measured again when that changes.
+      const keyUpdate =
+        (message?.qchatSystem || message?.decryptedData?.qchatSystem)?.type ===
+        'group-key-update';
       const welcome =
         message?.qchatSystem?.type === 'group-welcome'
           ? message.qchatSystem
@@ -1746,6 +1785,12 @@ export const ChatList = ({
               welcome.joinedAddress,
               welcome.groupId,
               welcome.joinedAt,
+            ]
+          : null,
+        keyUpdate
+          ? [
+              reticulumMemberRolesReady,
+              reticulumMemberRolesByAddress?.[message?.sender] ?? null,
             ]
           : null,
       ]);
@@ -1788,6 +1833,7 @@ export const ChatList = ({
     processedRows,
     reticulumChatEnabled,
     reticulumMemberJoinedByAddress,
+    reticulumMemberRolesByAddress,
     reticulumMemberRolesReady,
     rowVirtualizer,
     tempMessages,
@@ -2014,6 +2060,9 @@ export const ChatList = ({
                           isLast={index === messages.length - 1}
                           isGroupedWithPrevious={isGroupedWithPrevious}
                           isPrivate={isPrivate}
+                          isNotEncrypted={message?.isNotEncrypted === true}
+                          e2eScope={reticulumItemE2eScope(message)}
+                          payloadState={reticulumItemPayloadState(message)}
                           isScrollTarget={
                             highlightedMessageIndex === virtualRow.index
                           }

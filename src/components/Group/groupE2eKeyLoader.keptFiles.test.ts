@@ -42,9 +42,9 @@ let files: Record<string, string>;
 let loader: GroupE2eKeyLoader | null = null;
 let states: GroupKeyStates;
 let handed: number[];
-// A run ends by scheduling its next load, which reads the clock: one clock
-// read per finished run.
-let runsDone: number;
+// One load per run (one list): a run is done once its load is and what it
+// does with the list (its states, the keys handed to main) has run.
+let loadsDone: number;
 
 const publish = (name: string, updated: number) => ({
   name,
@@ -55,7 +55,13 @@ const publish = (name: string, updated: number) => ({
 const makeLoader = () => {
   loader = new GroupE2eKeyLoader({
     account: state.account,
-    load: loadGroupKeyUnion,
+    load: async (...args) => {
+      try {
+        return await loadGroupKeyUnion(...args);
+      } finally {
+        loadsDone++;
+      }
+    },
     sendKeys: async ({ group }) => {
       handed.push(group.length);
       return { ok: true };
@@ -67,16 +73,14 @@ const makeLoader = () => {
       states = next;
     },
     random: () => 0,
-    now: () => {
-      runsDone++;
-      return Date.now();
-    },
   });
   return loader;
 };
 
-const runs = (count: number) =>
-  vi.waitFor(() => expect(runsDone).toBe(count), { timeout: 60_000 });
+const runs = async (count: number) => {
+  await vi.waitFor(() => expect(loadsDone).toBe(count), { timeout: 60_000 });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
 
 beforeEach(() => {
   storage.clear();
@@ -84,7 +88,7 @@ beforeEach(() => {
   search = [];
   states = {};
   handed = [];
-  runsDone = 0;
+  loadsDone = 0;
   admins = [{ member: 'QadminOne', primaryName: 'Admin One' }];
   decrypt.mockReset().mockImplementation(async (data: string) => {
     const file = JSON.parse(atob(data));

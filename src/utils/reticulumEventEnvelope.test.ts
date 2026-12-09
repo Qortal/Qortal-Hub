@@ -69,6 +69,8 @@ describe('Reticulum renderer event envelope', () => {
       payloadState: 'opened',
       reticulumPayloadPending: 'waiting_key',
       reticulumPayloadState: 'opened',
+      // Nor can it make a message look admins only.
+      e2eScope: 'a',
     };
 
     const merged = mergeReticulumPayloadWithVerifiedEnvelope(payload, {

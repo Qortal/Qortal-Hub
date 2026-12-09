@@ -140,6 +140,11 @@ export const memberGroupsAtom = atomWithReset([]);
 /** Address whose complete group-membership list has been loaded into memberGroupsAtom. */
 export const memberGroupsLoadedAddressAtom = atomWithReset('');
 export const myGroupsWhereIAmAdminAtom = atomWithReset([]);
+/**
+ * A join-request notification asked for this group's join requests: the
+ * members panel opens them once it shows the group, then clears this.
+ */
+export const joinRequestsOpenGroupIdAtom = atomWithReset<number | null>(null);
 
 export const navigationControllerAtom = atomWithReset({});
 export const oldPinnedAppsAtom = atomWithReset([]);

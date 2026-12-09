@@ -319,12 +319,11 @@ export function buildGroupDigestState(
         channelMap.set(normalizeChannelId(channel.channel_id), channel);
       }
       const channels = [...channelMap.values()];
-      const adminPrivateChannels = new Set(
-        channels
-          .filter((channel) => channel.read_mode === 'admins')
-          .map((channel) => normalizeChannelId(channel.channel_id))
-      );
-      // Channels admins-only by an envelope's scope (no settings readable).
+      // Channels admins-only by an envelope's scope. Their admins-only events
+      // are left out by scope below; the members' events they hold (a
+      // members channel made admins-only, which members see archived) count
+      // as everywhere else, so admins' and members' Hubs agree.
+      const envelopeAdminChannels = new Set<string>();
       for (const row of db
         .prepare(
           `
@@ -335,31 +334,109 @@ export function buildGroupDigestState(
         .all(groupId) as Array<{ channel_id: string }>) {
         const channelId = normalizeChannelId(row.channel_id);
         if (channelId !== 'general' && channelId !== 'qortal-land') {
-          adminPrivateChannels.add(channelId);
+          envelopeAdminChannels.add(channelId);
         }
       }
+      const membersSettingsOfChannel = db.prepare(`
+      SELECT event_type, encrypted_payload FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+        AND event_type IN ('channel_create', 'channel_update', 'channel_archive', 'channel_restore', 'channel_reorder')
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+      ORDER BY timestamp ASC, event_id ASC
+    `);
+      const membersReadModes = new Map<string, string | null>();
+      // A channel's read mode as members' Hubs hold it, as main reads it
+      // (membersReadModeOfChannel): its settings that aren't admins-only, in
+      // turn (null without any); a plain create or update says it, and one
+      // sealed with the group key means members.
+      const membersReadModeOf = (channelId: string): string | null => {
+        if (membersReadModes.has(channelId)) {
+          return membersReadModes.get(channelId) ?? null;
+        }
+        let readMode: string | null = null;
+        for (const row of membersSettingsOfChannel.all(
+          groupId,
+          channelId
+        ) as Array<{ event_type: string; encrypted_payload: string }>) {
+          let data: unknown;
+          try {
+            data = JSON.parse(row.encrypted_payload);
+          } catch {
+            data = null;
+          }
+          const fields =
+            data && typeof data === 'object' && !Array.isArray(data)
+              ? (data as Record<string, unknown>)
+              : {};
+          // A row another Hub instance stored may not be marked yet.
+          if (fields.e2e === 1 && fields.s === 'a') continue;
+          readMode ??= 'members';
+          if (
+            row.event_type !== 'channel_create' &&
+            row.event_type !== 'channel_update'
+          )
+            continue;
+          if (fields.e2e === 1) {
+            readMode = 'members';
+          } else if (
+            fields.readMode === 'admins' ||
+            fields.readMode === 'members'
+          ) {
+            readMode = fields.readMode;
+          }
+        }
+        membersReadModes.set(channelId, readMode);
+        return readMode;
+      };
+      // Admins' channels as every version reads them (plain settings): their
+      // events are left out whole. For a channel also admins-only by an
+      // envelope, the settings of it members' Hubs hold decide.
+      const adminPrivateChannels = new Set(
+        channels
+          .map((channel) => ({
+            channelId: normalizeChannelId(channel.channel_id),
+            readMode: channel.read_mode,
+          }))
+          .filter(({ channelId, readMode }) =>
+            envelopeAdminChannels.has(channelId)
+              ? membersReadModeOf(channelId) === 'admins'
+              : readMode === 'admins'
+          )
+          .map(({ channelId }) => channelId)
+      );
+      // In the heads, an envelope-admins-only channel only while members'
+      // Hubs hold settings of it that say members read it: one made
+      // admins-only from the start is unknown to them.
+      const membersKnowChannel = (channelId: string): boolean =>
+        !adminPrivateChannels.has(channelId) &&
+        (!envelopeAdminChannels.has(channelId) ||
+          membersReadModeOf(channelId) === 'members');
       const candidates = new Map<
         string,
         ReturnType<typeof digestEventFromRow>
       >();
       const addCandidate = (row: DigestEventRow): void => {
         const event = digestEventFromRow(row);
+        // Admins-only events, settings included, never reach members' Hubs.
+        if (row.e2e_scope === 'a') return;
         if (
           !METADATA_EVENT_TYPES.includes(
             event.eventType as (typeof METADATA_EVENT_TYPES)[number]
           ) &&
-          (adminPrivateChannels.has(event.channelId) || row.e2e_scope === 'a')
+          adminPrivateChannels.has(event.channelId)
         ) {
           return;
         }
         candidates.set(event.eventId, event);
       };
+      // Members' reactions where only admins write are left out before the
+      // limit: 3.0.x and GO refuse them, so their windows never hold them.
       const recentRows = db
         .prepare(
           `
       SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
-      WHERE group_id = ? AND ${visibleSql}
+      WHERE group_id = ? AND ${visibleSql} AND write_exempt = 0
       ORDER BY timestamp DESC, event_id DESC
       LIMIT ?
     `
@@ -390,12 +467,13 @@ export function buildGroupDigestState(
         const recentByChannel = db.prepare(`
         SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
         FROM reticulum_chat_events
-        WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
+        WHERE group_id = ? AND channel_id = ? AND ${visibleSql} AND write_exempt = 0
         ORDER BY timestamp DESC, event_id DESC
         LIMIT ?
       `);
         for (const channel of channels) {
-          if (channel.read_mode === 'admins') continue;
+          if (adminPrivateChannels.has(normalizeChannelId(channel.channel_id)))
+            continue;
           const rows = recentByChannel.all(
             groupId,
             normalizeChannelId(channel.channel_id),
@@ -428,21 +506,28 @@ export function buildGroupDigestState(
             : latest,
         null
       );
+      const membersOnlySql =
+        "(e2e_scope IS NULL OR e2e_scope <> 'a') AND write_exempt = 0";
       const recentChannelEvents = db.prepare(`
       SELECT event_id, channel_id, timestamp, feed_timestamp, event_type, expires_at, e2e_scope
       FROM reticulum_chat_events
-      WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
+      WHERE group_id = ? AND channel_id = ? AND ${visibleSql} AND ${membersOnlySql}
       ORDER BY timestamp DESC, event_id DESC
       LIMIT 25
     `);
       const latestChannelCursor = db.prepare(`
       SELECT event_id, feed_timestamp
       FROM reticulum_chat_events
-      WHERE group_id = ? AND channel_id = ? AND ${visibleSql}
+      WHERE group_id = ? AND channel_id = ? AND ${visibleSql} AND ${membersOnlySql}
       ORDER BY feed_timestamp DESC, event_id DESC
       LIMIT 1
     `);
+      // Heads of the channels members read, built from members' events only:
+      // served to any member, so admins' Hubs and members' Hubs give the same.
       const channelHeads = channels
+        .filter((channel) =>
+          membersKnowChannel(normalizeChannelId(channel.channel_id))
+        )
         .map((channel) => {
           const channelId = normalizeChannelId(channel.channel_id);
           const rows = recentChannelEvents.all(
@@ -557,19 +642,43 @@ function prepareResource(
   }
 }
 
-function buildAuthorTree(
-  task: Extract<ReticulumChatWorkerTask, { kind: 'build_author_tree' }>
-): ReticulumChatWorkerResult {
-  const startedAt = Date.now();
-  let db: DB | null = null;
-  try {
-    if (!Number.isInteger(task.groupId) || task.groupId <= 0) {
-      throw new Error('Invalid author tree group');
-    }
-    db = openReadOnlyDatabase(task.dbPath);
-    const heads = db
-      .prepare(
-        `
+/**
+ * The admin streams the database records for the group (admins-only events
+ * travel on these), as `address:streamId` keys. None when the table isn't
+ * there (a database no updated Hub opened yet).
+ */
+function adminAuthorStreamKeys(db: DB, groupId: number): Set<string> {
+  const table = db
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name = 'rchat_admin_author_streams'`
+    )
+    .get();
+  if (!table) return new Set();
+  return new Set(
+    (
+      db
+        .prepare(
+          `SELECT author_address, stream_id FROM rchat_admin_author_streams
+           WHERE group_id = ?`
+        )
+        .all(groupId) as Array<{ author_address: string; stream_id: string }>
+    ).map((row) => `${row.author_address}:${row.stream_id.toLowerCase()}`)
+  );
+}
+
+/**
+ * Each stream's highest sequence number in the group's shared tree, the one
+ * served to any member: admins' own streams stay out, so every member's Hub
+ * builds the same tree as an admin's.
+ */
+function sharedAuthorTreeHeads(
+  db: DB,
+  groupId: number
+): Array<{ authorAddress: string; authorStreamId: string; maxSeq: number }> {
+  const allHeads = db
+    .prepare(
+      `
       SELECT author_address AS authorAddress,
              author_stream_id AS authorStreamId,
              MAX(author_seq) AS maxSeq
@@ -585,12 +694,47 @@ function buildAuthorTree(
       GROUP BY author_address, author_stream_id
       ORDER BY author_address ASC, author_stream_id ASC
     `
+    )
+    .all(groupId, groupId) as Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    maxSeq: number;
+  }>;
+  const adminStreams = adminAuthorStreamKeys(db, groupId);
+  return adminStreams.size
+    ? allHeads.filter(
+        (head) =>
+          !adminStreams.has(
+            `${head.authorAddress}:${String(head.authorStreamId).toLowerCase()}`
+          )
       )
-      .all(task.groupId, task.groupId) as Array<{
-      authorAddress: string;
-      authorStreamId: string;
-      maxSeq: number;
-    }>;
+    : allHeads;
+}
+
+/** The shared tree's heads read from a database file (for checks). */
+export function readSharedAuthorTreeHeads(
+  dbPath: string,
+  groupId: number
+): Array<{ authorAddress: string; authorStreamId: string; maxSeq: number }> {
+  const db = openReadOnlyDatabase(dbPath);
+  try {
+    return sharedAuthorTreeHeads(db, groupId);
+  } finally {
+    db.close();
+  }
+}
+
+function buildAuthorTree(
+  task: Extract<ReticulumChatWorkerTask, { kind: 'build_author_tree' }>
+): ReticulumChatWorkerResult {
+  const startedAt = Date.now();
+  let db: DB | null = null;
+  try {
+    if (!Number.isInteger(task.groupId) || task.groupId <= 0) {
+      throw new Error('Invalid author tree group');
+    }
+    db = openReadOnlyDatabase(task.dbPath);
+    const heads = sharedAuthorTreeHeads(db, task.groupId);
     const {
       buildReticulumChatAuthorTreeSnapshot,
       serializeReticulumChatAuthorTreeSnapshot,

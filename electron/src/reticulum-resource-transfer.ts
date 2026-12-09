@@ -61,6 +61,8 @@ export type ReticulumResourceTransferRequest = {
   relayRequestId?: string;
 };
 
+export type ReticulumResourceServeDecision = boolean | 'withheld';
+
 export type ReticulumResourceTransferOffer = {
   transferId: string;
   contextId: number;
@@ -183,11 +185,15 @@ export type ReticulumResourceTransferOptions<TRequestWire> = {
     },
     ranges: ReticulumResourceByteRange[]
   ) => Promise<TRequestWire[]>;
+  /**
+   * `'withheld'` refuses the request as one for a file this Hub doesn't
+   * hold, so the refusal doesn't tell the requester the file is here.
+   */
   canServeRequest?: (
     contextId: number,
     request: ReticulumResourceTransferRequest,
     manifest: ReticulumResourceManifest
-  ) => boolean | Promise<boolean>;
+  ) => ReticulumResourceServeDecision | Promise<ReticulumResourceServeDecision>;
   parseAuthRequest?: (
     contextId: number,
     auth: Record<string, unknown>,
@@ -1781,11 +1787,14 @@ export class ReticulumResourceTransferManager<
     if (this.canServeRequest) {
       const allowed = await this.canServeRequest(contextId, request, manifest);
       if (this.closed) return;
-      if (!allowed) {
+      if (allowed !== true) {
         await this.bridge.rejectReticulumResourceDetailed?.({
           linkId: payload.linkId,
           transferId,
-          reason: 'request_not_allowed',
+          reason:
+            allowed === 'withheld'
+              ? 'manifest_not_found'
+              : 'request_not_allowed',
         });
         return;
       }

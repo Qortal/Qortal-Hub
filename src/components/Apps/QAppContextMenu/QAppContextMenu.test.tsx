@@ -62,7 +62,7 @@ let observed: ((visible: boolean) => void) | null;
 
 /** An app's webview on screen at `box` of Hub's page (null: not shown). */
 const placeApp = (box: Box | null, guestId = 7) => {
-  const view = document.createElement('webview') as FakeView;
+  const view = document.createElement('webview') as unknown as FakeView;
   view.tabIndex = -1;
   view.box = box;
   view.getBoundingClientRect = () => {

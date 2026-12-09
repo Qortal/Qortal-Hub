@@ -171,6 +171,9 @@ export const TorqComposer = ({
         return;
       }
       if (!imagesRef.current.length) return;
+      // The check ends on the first tick that finds the composer gone, which
+      // frees its previews, or when Home is back (the stopGoneCheck at the
+      // top of this effect).
       goneCheckRef.current = window.setInterval(() => {
         if (!isGone()) return;
         stopGoneCheck();
