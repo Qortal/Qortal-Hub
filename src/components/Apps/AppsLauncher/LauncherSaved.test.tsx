@@ -269,6 +269,28 @@ describe('LauncherSaved', () => {
     expect(onBookmarksChange).not.toHaveBeenCalled();
   });
 
+  it('unpins every pin of a private app pinned under two spellings of its name', async () => {
+    const user = userEvent.setup();
+    // Pinned from the Access form as typed, then again by an update of the
+    // app, with its name as the node writes it.
+    const typed = {
+      ...privatePin,
+      privateAppProperties: {
+        ...privatePin.privateAppProperties,
+        name: 'q-minter',
+      },
+    };
+    const mail = { name: 'Q-Mail', service: 'APP' };
+    const { store } = renderSaved([typed, mail, privatePin]);
+    expect(rowTiles()).toEqual(['Minter Helper', 'Q-Mail']);
+
+    await chooseFromMenu(user, 'Minter Helper', 'core:action.unpin_app');
+
+    expect(rowTiles()).toEqual(['Q-Mail']);
+    expect(store.get(sortablePinnedAppsAtom)).toEqual([mail]);
+    expect(storedPins()).toEqual([mail]);
+  });
+
   it('adds the account’s own website first, and never offers to unpin it', () => {
     renderSaved([{ name: 'Q-Mail', service: 'APP' }], {
       myWebsite: library[1],

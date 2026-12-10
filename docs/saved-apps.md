@@ -76,6 +76,12 @@ one fee.
   fragment. In each part `%` is `%25` and `|` is `%7C`.
 - So a page bookmarked on two devices is one bookmark. Editing a bookmark's
   link removes the old page and adds the new one; its `id` goes along.
+- A private app pinned on this device is told apart by the same rule.
+  Opening it pinned, publishing it or updating it refreshes its pin, also one
+  whose name was written another way, and the pin keeps its own spelling, so
+  its key and its place stay; any other pin of the app goes. The tab's pin
+  button, the launcher, the apps bar and the launcher's search take its pins
+  for one app.
 
 ## Private apps in folders
 

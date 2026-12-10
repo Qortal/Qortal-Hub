@@ -45,7 +45,7 @@ import {
 } from './LauncherBookmarkTile';
 import { isAppStartBookmark } from './launcherItems';
 import { LauncherLibrary } from './LauncherLibrary';
-import { launcherPinLabel } from './launcherPins';
+import { buildLauncherPins, launcherPinLabel } from './launcherPins';
 import { LauncherPinTile } from './LauncherPinTile';
 import { LauncherSaved } from './LauncherSaved';
 import {
@@ -234,7 +234,9 @@ const AppsLauncherPage = ({
             .catch((error) => console.error(error));
         },
       });
-      for (const app of removeBrokenPinnedApps(pinnedApps as PinnedApp[])) {
+      // Each private app once, as the launcher shows it: one pinned twice,
+      // as an older Hub could leave it, is found as its first pin.
+      for (const { app } of buildLauncherPins(pinnedApps as PinnedApp[], [])) {
         if (!app.isPrivate) continue;
         const label = launcherPinLabel(app, privateLabel);
         if (!launcherLabelMatches(label, text)) continue;
