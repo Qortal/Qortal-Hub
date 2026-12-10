@@ -3,6 +3,7 @@ import {
   removeBrokenPinnedApps,
   type PinnedApp,
 } from '../../../utils/pinnedAppsSettings';
+import { privateAppKeyOfPin } from '../AppBookmarks/privateAppBookmarks';
 
 export type LauncherPin = {
   /** Stable key: the drag-and-drop id and the React key. */
@@ -49,8 +50,13 @@ export function buildLauncherPins(
   const result: LauncherPin[] = [];
   for (const pin of pins) {
     const key = getPinnedAppKey(pin);
-    if (seen.has(key)) continue;
+    // A private app is its resource, however its name is written in its
+    // pins: one pinned twice, as an older Hub could leave it, shows once, as
+    // its first pin.
+    const resource = pin.isPrivate ? `private|${privateAppKeyOfPin(pin)}` : key;
+    if (seen.has(key) || seen.has(resource)) continue;
     seen.add(key);
+    seen.add(resource);
     if (pin.isPrivate) {
       result.push({ key, app: pin, isMine: false });
       continue;

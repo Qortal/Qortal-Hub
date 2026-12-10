@@ -432,6 +432,26 @@ describe('AppsLauncher', () => {
     expect(searchBox()).toHaveValue('');
   });
 
+  it('finds a private app pinned twice once, also with its name written another way', async () => {
+    const user = userEvent.setup();
+    const typed = {
+      ...privatePin,
+      privateAppProperties: {
+        ...privatePin.privateAppProperties,
+        name: 'q-minter',
+      },
+    };
+    await renderLauncher({}, [privatePin, typed, privatePin]);
+
+    await user.type(searchBox(), 'minter');
+
+    const results = screen.getByText('core:launcher.results_saved')
+      .parentElement as HTMLElement;
+    expect(
+      within(results).getAllByRole('button', { name: 'Minter Helper' })
+    ).toHaveLength(1);
+  });
+
   describe('a private app put in a folder', () => {
     /** The bookmark a launcher folder keeps for the private app. */
     const helperInFolder = () => ({

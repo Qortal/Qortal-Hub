@@ -606,6 +606,40 @@ describe('useHandlePrivateApps openApp', () => {
       now.mockRestore();
     });
 
+    it('stays pinned once, as it was pinned, when an update pins it with its name as the node writes it', async () => {
+      // Pinned from the Access form with the name typed in lower case; the
+      // publish of an update opens it pinned, with the name as registered.
+      store.set(sortablePinnedAppsAtom, [
+        publicPin,
+        minterPin({ name: 'minter' }),
+      ] as never);
+      await open('bG9nbw==', true);
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([
+          publicPin,
+          minterPin({ name: 'minter', logo: SMALL, logoHash: HASH }),
+        ])
+      );
+      expect(storedPins()).toEqual(pins());
+    });
+
+    it('is pinned once again when an older Hub left it pinned twice', async () => {
+      store.set(sortablePinnedAppsAtom, [
+        minterPin(),
+        publicPin,
+        minterPin({ name: 'minter' }),
+      ] as never);
+      await open('bG9nbw==', true);
+
+      await vi.waitFor(() =>
+        expect(pins()).toEqual([
+          minterPin({ logo: SMALL, logoHash: HASH }),
+          publicPin,
+        ])
+      );
+    });
+
     it('is pinned made small when the app is pinned as it opens', async () => {
       store.set(sortablePinnedAppsAtom, [] as never);
       await open('bG9nbw==', true);

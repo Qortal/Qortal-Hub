@@ -103,6 +103,21 @@ describe('buildLauncherPins', () => {
     expect(pins[0].app).toBe(privatePin);
   });
 
+  it('shows a private app pinned under two spellings of its name once, as its first pin', () => {
+    // Pinned from the Access form as typed, then again by an update of the
+    // app, with its name as the node writes it.
+    const typed = {
+      ...privatePin,
+      privateAppProperties: {
+        ...privatePin.privateAppProperties,
+        name: 'q-minter',
+      },
+    };
+    const pins = buildLauncherPins([typed, privatePin], library);
+    expect(pins).toHaveLength(1);
+    expect(pins[0].app).toBe(typed);
+  });
+
   it('shows an app pinned twice only once', () => {
     const pins = buildLauncherPins(
       [
