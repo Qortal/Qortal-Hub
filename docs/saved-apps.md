@@ -81,7 +81,9 @@ one fee.
   whose name was written another way, and the pin keeps its own spelling, so
   its key and its place stay; any other pin of the app goes. The tab's pin
   button, the launcher, the apps bar and the launcher's search take its pins
-  for one app.
+  for one app. A pin that can't be shown (no name, service or identifier)
+  counts only when written exactly as the app, as before, and the refresh goes
+  to a pin that can.
 
 ## Private apps in folders
 

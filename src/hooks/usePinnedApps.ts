@@ -5,7 +5,7 @@ import {
   sortablePinnedAppsAtom,
 } from '../atoms/global';
 import { saveToLocalStorage } from '../components/Apps/AppsNavBarDesktop';
-import { isSamePrivateApp } from './privatePinnedApps';
+import { isPinOfPrivateApp } from './privatePinnedApps';
 
 const INTERNAL_TAB_SERVICE = 'INTERNAL';
 
@@ -40,19 +40,13 @@ export function pinnedAppOfTab(tab: any) {
 
 /**
  * Whether a pinned app is the one `pinnedAppOfTab` made. A private app is
- * its encrypted resource (`isSamePrivateApp`), however its name is written.
+ * its encrypted resource (`isPinOfPrivateApp`), however its name is written.
  */
 export function isSamePinnedApp(item: any, candidate: any) {
   if (!item || !candidate) return false;
 
   if (candidate?.isPrivate) {
-    return (
-      !!item?.isPrivate &&
-      isSamePrivateApp(
-        item?.privateAppProperties,
-        candidate?.privateAppProperties
-      )
-    );
+    return isPinOfPrivateApp(item, candidate?.privateAppProperties);
   }
 
   return (

@@ -66,4 +66,30 @@ describe('a private app’s tab and its pin', () => {
       [publicPin]
     );
   });
+
+  it('shows as unpinned when its only pin can’t be shown, and its pin button pins it', () => {
+    const atDefault = {
+      ...tab,
+      privateAppProperties: privatePin('Publisher', 'default')
+        .privateAppProperties,
+    };
+    const withoutIdentifier = privatePin('Publisher', '');
+    expect(isPinnedApp([withoutIdentifier], pinnedAppOfTab(atDefault))).toBe(
+      false
+    );
+
+    const store = createStore();
+    store.set(sortablePinnedAppsAtom, [withoutIdentifier] as never);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <Provider store={store}>{children}</Provider>
+    );
+    const { result } = renderHook(() => useTogglePinnedApp(), { wrapper });
+
+    act(() => result.current(pinnedAppOfTab(atDefault)));
+
+    expect(store.get(sortablePinnedAppsAtom)).toEqual([
+      withoutIdentifier,
+      pinnedAppOfTab(atDefault),
+    ]);
+  });
 });

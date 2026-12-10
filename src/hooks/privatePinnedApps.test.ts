@@ -97,6 +97,43 @@ describe('upsertPrivatePinnedApp', () => {
     ).toEqual([privateApp('pinnic', 'new name'), privateApp('notes')]);
   });
 
+  describe('with a pin that can’t be shown (no identifier)', () => {
+    const withoutIdentifier = privateApp('', 'old name');
+
+    it('refreshes the app’s pin that can be shown, and leaves that one', () => {
+      expect(
+        upsertPrivatePinnedApp(
+          [withoutIdentifier, privateApp('default', 'old name')],
+          privateApp('default', 'new name')
+        )
+      ).toEqual([withoutIdentifier, privateApp('default', 'new name')]);
+    });
+
+    it('pins the app again when that is its only pin', () => {
+      expect(
+        upsertPrivatePinnedApp(
+          [withoutIdentifier],
+          privateApp('default', 'new name')
+        )
+      ).toEqual([withoutIdentifier, privateApp('default', 'new name')]);
+    });
+
+    it('keeps the app’s pin that can be shown when an update comes without an identifier', () => {
+      expect(
+        upsertPrivatePinnedApp(
+          [withoutIdentifier, privateApp('default', 'old name')],
+          privateApp('', 'new name')
+        )
+      ).toEqual([privateApp('default', 'new name')]);
+    });
+
+    it('refreshes it when written exactly as the app, as before', () => {
+      expect(
+        upsertPrivatePinnedApp([withoutIdentifier], privateApp('', 'new name'))
+      ).toEqual([privateApp('', 'new name')]);
+    });
+  });
+
   it('does not match a public app with the same name and identifier', () => {
     const publicApp = {
       isPrivate: false,
