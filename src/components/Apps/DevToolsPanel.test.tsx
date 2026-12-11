@@ -184,6 +184,21 @@ describe('DevToolsPanel docking', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('closes through the close it was given last', async () => {
+    let refuse: (docked: boolean) => void = () => undefined;
+    stubApi(new Promise<boolean>((resolve) => (refuse = resolve)));
+    const { guest, onClose, rerender, store } = renderPanel();
+    const later = vi.fn();
+    rerender(
+      <Provider store={store}>
+        <DevToolsPanel guest={guest} onClose={later} />
+      </Provider>
+    );
+    await act(async () => refuse(false));
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('closes the DevTools it asked for when it goes', async () => {
     const api = stubApi();
     const { unmount } = renderPanel();

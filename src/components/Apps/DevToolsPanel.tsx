@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -150,9 +151,12 @@ export function DevToolsPanel({ guest, onClose }: DevToolsPanelProps) {
   // The view is drawn above the page: hidden, the drag's cover gets the
   // pointer over it, and the lock screen shows whole.
   const hiddenRef = useRef(false);
-  hiddenRef.current = dragging || locked;
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  // Written after each render, before the next frame reads them.
+  useLayoutEffect(() => {
+    hiddenRef.current = dragging || locked;
+    onCloseRef.current = onClose;
+  });
   // The app whose DevTools main shows, once it said so.
   const dockedRef = useRef<number | null>(null);
 
