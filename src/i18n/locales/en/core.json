@@ -781,6 +781,11 @@
     "your_published_widgets": "your published widgets"
   },
   "devmode_apps": "dev Mode Apps",
+  "devtools": {
+    "close": "close developer tools",
+    "resize": "resize developer tools",
+    "title": "developer tools"
+  },
   "directory": "directory",
   "dm_friend_events": {
     "they_added_available": "{{name}} added you as a friend. Calling is now available.",

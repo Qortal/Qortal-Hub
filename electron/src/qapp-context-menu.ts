@@ -197,6 +197,8 @@ export type QAppMenuDeps = {
   fileExists: (filePath: string) => boolean;
   /** An app webview by its id: null unless Hub registered it. */
   guestById?: (id: number) => WebContents | null;
+  /** Inspect element: in the app's DevTools docked beside it, when given. */
+  inspectElement?: (guest: WebContents, x: number, y: number) => void;
   now?: () => Date;
   saveStartTimeoutMs?: number;
   guestCallTimeoutMs?: number;
@@ -1561,7 +1563,11 @@ export class QAppContextMenus {
         if (!this.settings.devMode) return false;
         // The point as the right-click gave it (the window's): Electron
         // finds the element under it in the webview.
-        guest.inspectElement(params.x, params.y);
+        if (this.deps.inspectElement) {
+          this.deps.inspectElement(guest, params.x, params.y);
+        } else {
+          guest.inspectElement(params.x, params.y);
+        }
         return true;
       default:
         if (!SAVE_ACTIONS.has(item.action)) return false;

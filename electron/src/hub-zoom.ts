@@ -415,10 +415,14 @@ export function installZoomKeys(
 /**
  * The View menu, laid out as Electron's viewMenu role lays it out, with the
  * same labels and keys. Its zoom items zoom the app on screen, or the Hub
- * page with none (or while Hub is locked).
+ * page with none (or while Hub is locked). Toggle Developer Tools shows them
+ * docked in the window (devtools-dock.ts): the role would open a webview's,
+ * in a window of their own.
  */
 export function viewMenu(
-  getHubPage: () => ZoomTarget | null
+  getHubPage: () => ZoomTarget | null,
+  toggleDevTools: () => void,
+  platform: string = process.platform
 ): MenuItemConstructorOptions {
   // Not by the pointer: it is on the menu, which on some systems the Hub
   // page sees it go to and on others not.
@@ -430,7 +434,11 @@ export function viewMenu(
     submenu: [
       { role: 'reload' },
       { role: 'forceReload' },
-      { role: 'toggleDevTools' },
+      {
+        label: 'Toggle Developer Tools',
+        accelerator: platform === 'darwin' ? 'Alt+Command+I' : 'Ctrl+Shift+I',
+        click: () => toggleDevTools(),
+      },
       { type: 'separator' },
       {
         label: 'Actual Size',
@@ -472,6 +480,11 @@ export function setZoomScreen(screen: {
   // The magnifier now shows another app's zoom, or Hub's; the Hub page says
   // again when the pointer is on it.
   if (state.pointer?.over === 'panel') state.pointer = { over: 'hub' };
+}
+
+/** The tab on screen as the Hub page reported it: null while Hub is locked. */
+export function screenAppTab(): string | null {
+  return state.screen.locked ? null : state.screen.tabId;
 }
 
 /**

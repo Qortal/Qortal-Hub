@@ -98,6 +98,7 @@ import {
   net,
   shell,
   webContents,
+  WebContentsView,
 } from 'electron';
 import electronIsDev from 'electron-is-dev';
 import windowStateKeeper from 'electron-window-state';
@@ -111,12 +112,23 @@ import { installDisplayMediaPicker } from './display-media-picker';
 import { QAppContextMenus, registerQAppMenuIpc } from './qapp-context-menu';
 import { addQortalSpellingTerms } from './qapp-spelling-terms';
 import { installTabShortcuts } from './tab-shortcuts';
-import { followHubZoom, installZoomKeys, menuPopupPoint } from './hub-zoom';
+import {
+  followHubZoom,
+  installZoomKeys,
+  menuPopupPoint,
+  screenAppTab,
+} from './hub-zoom';
 import {
   APP_ZOOM_FILE,
+  HUB_ZOOM_TAB_PREFIXES,
   preparedForGuest,
   registerHubZoomIpc,
 } from './app-zoom';
+import {
+  DEVTOOLS_VIEW_PREFERENCES,
+  DevToolsDock,
+  registerDevToolsDockIpc,
+} from './devtools-dock';
 import {
   DEV_LOGS_DISABLED_STORAGE_KEY,
   log as loggerLog,
@@ -1255,6 +1267,7 @@ export class ElectronCapacitorApp {
       // A Q-App's key presses never reach the Hub page.
       installTabShortcuts(guest, hubPage, process.platform);
       installZoomKeys(guest, hubPage, process.platform);
+      devToolsDock.installKey(guest, process.platform);
       followHubZoom(guest, hubPage);
       qappContextMenus.attach(guest);
       const allowedGuestUrl = (nextUrl: string) => {
@@ -1295,6 +1308,7 @@ export class ElectronCapacitorApp {
       guest.on('render-process-gone', cleanup);
     });
     const clearGuestRegistrations = () => {
+      devToolsDock.closeAll();
       for (const attached of attachedQAppGuests.values()) {
         if (attached.prepared) void cleanupQAppOwner(attached.prepared.owner);
       }
@@ -3348,6 +3362,77 @@ const qappFileWorkers = new QAppFileWorkers();
 const configuredQAppSessions = new Set<string>();
 const qappGuestPreloadPath = join(__dirname, 'qapp-guest-preload.bundle.js');
 
+// DevTools docked in the window: the app on screen's beside it, else the
+// Hub page's (devtools-dock.ts).
+const devToolsHubPage = () => {
+  const mainWindow = myCapacitorApp?.getMainWindow?.();
+  return mainWindow && !mainWindow.isDestroyed()
+    ? mainWindow.webContents
+    : null;
+};
+const devToolsDock = new DevToolsDock({
+  hubPage: devToolsHubPage,
+  screenTabId: screenAppTab,
+  guests: () =>
+    [...attachedQAppGuests.values()].map((attached) => attached.contents),
+  guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  // As the zoom finds a webview's app (registerHubZoomIpc's preparedOf).
+  // Home widgets and Hub's screenshot page are webviews with no tab of
+  // their own.
+  tabOf: (guest) => {
+    const attached = attachedQAppGuests.get(guest.id);
+    if (attached?.contents !== guest) return null;
+    const tabId = preparedForGuest(
+      attached.prepared,
+      preparedQAppGuests.values(),
+      (partition) =>
+        attached.contents.session === session.fromPartition(partition),
+      attached.contents.getURL()
+    )?.owner.tabId;
+    return typeof tabId === 'string' &&
+      !HUB_ZOOM_TAB_PREFIXES.some((prefix) => tabId.startsWith(prefix))
+      ? tabId
+      : null;
+  },
+  createView: () => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    // Only the DevTools load in it: no preload, no Node, its own session.
+    const view = new WebContentsView({
+      webPreferences: { ...DEVTOOLS_VIEW_PREFERENCES },
+    });
+    view.setVisible(false);
+    mainWindow.contentView.addChildView(view);
+    // Hub's tab keys and Toggle Developer Tools work from the DevTools too,
+    // but Ctrl+L clears their console, as in a browser.
+    installTabShortcuts(view.webContents, devToolsHubPage, process.platform, [
+      'focusSearch',
+    ]);
+    devToolsDock.installKey(view.webContents, process.platform);
+    return {
+      webContents: view.webContents,
+      setBounds: (bounds) => view.setBounds(bounds),
+      setVisible: (visible) => view.setVisible(visible),
+      destroy: () => {
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.contentView.removeChildView(view);
+        }
+        if (!view.webContents.isDestroyed()) view.webContents.close();
+      },
+    };
+  },
+});
+registerDevToolsDockIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  dock: devToolsDock,
+});
+
+/** The View menu's Toggle Developer Tools. */
+export function toggleDevTools(): void {
+  devToolsDock.toggle();
+}
+
 // The right-click menu inside Q-Apps and websites: only for webviews Hub
 // registered, while their page is still in their app.
 const qappContextMenus = new QAppContextMenus({
@@ -3408,6 +3493,7 @@ const qappContextMenus = new QAppContextMenus({
   showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
   fileExists: (filePath) => fs.existsSync(filePath),
   guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  inspectElement: (guest, x, y) => devToolsDock.inspect(guest, x, y),
   // A video's sound, saved with the Video publisher's ffmpeg.
   sound: {
     available: () => videoTool.canSaveSound(),

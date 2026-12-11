@@ -48,6 +48,7 @@ import {
   setLastP2POptions,
   startDecentralizedStunAfterP2P,
   isAllowedNodeUrl,
+  toggleDevTools,
 } from './setup';
 import { shutdownPrivateTransportSidecar } from './private-transport-runtime';
 import { viewMenu } from './hub-zoom';
@@ -520,7 +521,7 @@ const hubPageToZoom = () => {
 };
 const appMenuBarMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [
   { role: process.platform === 'darwin' ? 'appMenu' : 'fileMenu' },
-  viewMenu(hubPageToZoom),
+  viewMenu(hubPageToZoom, toggleDevTools),
   { role: 'editMenu' },
 ];
 

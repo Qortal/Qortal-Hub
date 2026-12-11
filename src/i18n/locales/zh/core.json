@@ -781,6 +781,11 @@
     "your_published_widgets": "您发布的小组件"
   },
   "devmode_apps": "开发模式应用程序",
+  "devtools": {
+    "close": "关闭开发者工具",
+    "resize": "调整开发者工具大小",
+    "title": "开发者工具"
+  },
   "directory": "目录",
   "dm_friend_events": {
     "they_added_available": "{{name}} 已将你添加为好友。现在可以通话了。",

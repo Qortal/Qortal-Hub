@@ -260,6 +260,21 @@ describe('installTabShortcuts', () => {
     expect(focus).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves a source the shortcuts it keeps for itself', () => {
+    const { hub, type } = setup();
+    // The DevTools keep Ctrl+L to clear their console.
+    const devTools = new MockWebContents();
+    installTabShortcuts(devTools, () => hub, 'linux', ['focusSearch']);
+
+    expect(type(devTools, ctrl('l', 'KeyL'))).not.toHaveBeenCalled();
+    expect(hub.focusCount).toBe(0);
+    expect(hub.sent).toEqual([]);
+    expect(type(devTools, ctrl('t', 'KeyT'))).toHaveBeenCalled();
+    expect(hub.sent).toEqual([
+      { args: [{ type: 'newTab' }], channel: TAB_SHORTCUT_CHANNEL },
+    ]);
+  });
+
   it('swallows a held key’s repeats without acting on them', () => {
     const { guest, hub, type } = setup();
 

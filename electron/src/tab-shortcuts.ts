@@ -107,7 +107,7 @@ function actionForKeys(
 // The letter the key types, so the shortcuts follow the layout (AZERTY,
 // Dvorak). A layout without Latin letters falls back to the key's place on a
 // US keyboard, as browsers do.
-function typedLetter({ code, key }: TabShortcutKey): string | null {
+export function typedLetter({ code, key }: TabShortcutKey): string | null {
   if (/^[a-z]$/i.test(key)) return key.toLowerCase();
   if (key.length === 1 && key.charCodeAt(0) < 0x80) return null;
   const match = /^Key([A-Z])$/.exec(code);
@@ -141,16 +141,18 @@ type HubPage = KeySource & {
 
 /**
  * Takes the tab shortcuts typed in `source` and hands them to the Hub page.
- * Other keys go on to the page as before.
+ * Other keys go on to the page as before, and so do the shortcuts `source`
+ * keeps for itself.
  */
 export function installTabShortcuts(
   source: KeySource,
   getHubPage: () => HubPage | null,
-  platform: string
+  platform: string,
+  keeps: readonly TabShortcutAction['type'][] = []
 ): void {
   source.on('before-input-event', (event, input) => {
     const shortcut = resolveTabShortcut(input, platform);
-    if (!shortcut) return;
+    if (!shortcut || keeps.includes(shortcut.action.type)) return;
     // This also keeps the View menu's Ctrl+R from reloading the whole Hub.
     event.preventDefault();
     if (!shortcut.run) return;
