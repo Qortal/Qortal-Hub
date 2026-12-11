@@ -781,6 +781,11 @@
     "your_published_widgets": "teie avaldatud vidinad"
   },
   "devmode_apps": "arendusrežiimi rakendused",
+  "devtools": {
+    "close": "sulge arendaja tööriistad",
+    "resize": "muuda arendaja tööriistade suurust",
+    "title": "arendaja tööriistad"
+  },
   "directory": "kataloog",
   "dm_friend_events": {
     "they_added_available": "{{name}} lisas sind sõbraks. Helistamine on nüüd saadaval.",

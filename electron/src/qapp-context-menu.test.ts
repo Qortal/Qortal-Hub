@@ -2148,6 +2148,17 @@ describe('QAppContextMenus', () => {
     expect(guest.inspected).toEqual([[412, 233]]);
   });
 
+  it('inspects in the DevTools docked beside the app when Hub docks them', async () => {
+    setup();
+    const inspectElement = vi.fn();
+    deps.inspectElement = inspectElement;
+    menus.setSettings(DEV_MODE);
+    const open = await rightClick({ x: 412, y: 233 });
+    expect(await menus.act(open.menuId, 'inspectElement')).toBe(true);
+    expect(inspectElement).toHaveBeenCalledWith(guest, 412, 233);
+    expect(guest.inspected).toEqual([]);
+  });
+
   it('answers false when the clipboard refuses a copy', async () => {
     setup();
     deps.writeClipboardText = () => Promise.reject(new Error('busy'));

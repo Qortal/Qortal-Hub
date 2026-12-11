@@ -299,21 +299,43 @@ describe('followHubZoom', () => {
 
 describe('viewMenu', () => {
   const itemsOf = (hub: MockWebContents | null) =>
-    viewMenu(() => hub).submenu as MenuItemConstructorOptions[];
+    viewMenu(
+      () => hub,
+      () => undefined
+    ).submenu as MenuItemConstructorOptions[];
   const click = (items: MenuItemConstructorOptions[], label: string) =>
     items
       .find((item) => item.label === label)
       .click(undefined as never, undefined, undefined as never);
 
+  it('shows the DevTools docked, with the keys of Electron’s item', () => {
+    const toggle = vi.fn();
+    const itemIn = (platform: string) =>
+      (
+        viewMenu(() => null, toggle, platform)
+          .submenu as MenuItemConstructorOptions[]
+      ).find((entry) => entry.label === 'Toggle Developer Tools');
+    const item = itemIn('linux');
+    // The role opens a Q-App webview's DevTools, in a window of their own.
+    expect(item.role).toBeUndefined();
+    expect(item.accelerator).toBe('Ctrl+Shift+I');
+    expect(itemIn('darwin').accelerator).toBe('Alt+Command+I');
+    item.click(undefined as never, undefined, undefined as never);
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
   it('is Electron’s View menu, with zoom items of its own', () => {
-    const menu = viewMenu(() => null);
+    const menu = viewMenu(
+      () => null,
+      () => undefined
+    );
     const items = menu.submenu as MenuItemConstructorOptions[];
 
     expect(menu.label).toBe('View');
     expect(items.map((item) => item.role ?? item.label ?? item.type)).toEqual([
       'reload',
       'forceReload',
-      'toggleDevTools',
+      'Toggle Developer Tools',
       'separator',
       'Actual Size',
       'Zoom In',
@@ -786,7 +808,10 @@ describe('each app’s own zoom', () => {
 
   it('zooms with the View menu the app on screen, wherever the pointer is', () => {
     const { hub, levels, pointerOn, tabA1 } = setup();
-    const items = viewMenu(() => hub).submenu as MenuItemConstructorOptions[];
+    const items = viewMenu(
+      () => hub,
+      () => undefined
+    ).submenu as MenuItemConstructorOptions[];
     const click = (label: string) =>
       items
         .find((item) => item.label === label)

@@ -781,6 +781,11 @@
     "your_published_widgets": "Ihre veröffentlichten Widgets"
   },
   "devmode_apps": "Dev -Modus -Apps",
+  "devtools": {
+    "close": "Entwicklertools schließen",
+    "resize": "Größe der Entwicklertools ändern",
+    "title": "Entwicklertools"
+  },
   "directory": "Verzeichnis",
   "dm_friend_events": {
     "they_added_available": "{{name}} hat dich als Freund hinzugefügt. Anrufe sind jetzt verfügbar.",

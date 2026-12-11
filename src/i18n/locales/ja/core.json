@@ -781,6 +781,11 @@
     "your_published_widgets": "公開済みウィジェット"
   },
   "devmode_apps": "開発モードアプリ",
+  "devtools": {
+    "close": "デベロッパーツールを閉じる",
+    "resize": "デベロッパーツールのサイズを変更",
+    "title": "デベロッパーツール"
+  },
   "directory": "ディレクトリ",
   "dm_friend_events": {
     "they_added_available": "{{name}}があなたを友達に追加しました。通話が利用可能になりました。",

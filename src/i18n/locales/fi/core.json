@@ -781,6 +781,11 @@
     "your_published_widgets": "julkaistut widgetisi"
   },
   "devmode_apps": "kehittäjätilan sovellukset",
+  "devtools": {
+    "close": "sulje kehittäjätyökalut",
+    "resize": "muuta kehittäjätyökalujen kokoa",
+    "title": "kehittäjätyökalut"
+  },
   "directory": "hakemisto",
   "dm_friend_events": {
     "they_added_available": "{{name}} lisäsi sinut ystäväksi. Puhelut ovat nyt käytettävissä.",

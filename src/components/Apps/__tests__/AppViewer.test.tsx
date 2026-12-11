@@ -587,3 +587,102 @@ describe("AppViewer ends a tab's saves with its page", () => {
     expect(isTabBusy('saver')).toBe(false);
   });
 });
+
+// Toggle Developer Tools and Inspect element (electron/src/devtools-dock.ts).
+describe('AppViewer and the DevTools of its app', () => {
+  type Request = { tabId: string; action: 'toggle' | 'open' };
+  const renderWithDevTools = async () => {
+    stubPrepare();
+    let listener: ((request: Request) => void) | null = null;
+    const stop = vi.fn();
+    const api = {
+      dock: vi.fn().mockResolvedValue(true),
+      place: vi.fn().mockResolvedValue(true),
+      undock: vi.fn().mockResolvedValue(true),
+      onRequest: vi.fn((next: (request: Request) => void) => {
+        listener = next;
+        return stop;
+      }),
+    };
+    vi.stubGlobal('hubDevTools', api);
+    const view = render(
+      <AppViewer
+        app={{ tabId: 'opened', name: 'Opened-App', service: 'APP' }}
+        isDevMode={false}
+      />
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector('webview')).not.toBeNull()
+    );
+    const ask = (tabId: string, action: Request['action']) =>
+      act(() => listener?.({ tabId, action }));
+    const panel = () =>
+      view.container.querySelector('[data-testid="devtools-panel"]');
+    return { ...view, api, ask, panel, stop };
+  };
+
+  it('shows them beside the app for its own tab only, and hides them again', async () => {
+    const { ask, container, panel } = await renderWithDevTools();
+    const app = container.querySelector('webview');
+    ask('another-tab', 'toggle');
+    expect(panel()).toBeNull();
+    ask('opened', 'toggle');
+    expect(panel()).not.toBeNull();
+    // The app's own webview stays, so its page doesn't load again; main
+    // shows the DevTools over the panel, in no webview.
+    expect(container.querySelectorAll('webview')).toHaveLength(1);
+    expect(container.querySelector('webview')).toBe(app);
+    ask('opened', 'toggle');
+    expect(panel()).toBeNull();
+    expect(container.querySelector('webview')).toBe(app);
+  });
+
+  it('opens them for Inspect element, and keeps them open', async () => {
+    const { ask, panel } = await renderWithDevTools();
+    ask('opened', 'open');
+    ask('opened', 'open');
+    expect(panel()).not.toBeNull();
+  });
+
+  it('closes them from the panel', async () => {
+    const { ask, panel } = await renderWithDevTools();
+    ask('opened', 'toggle');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'core:devtools.close' })
+    );
+    expect(panel()).toBeNull();
+  });
+
+  it('shows the DevTools of the webview Retry brings, and closes the last one’s', async () => {
+    const { api, ask, container, panel } = await renderWithDevTools();
+    const attach = async (view: Element | null, id: number) => {
+      Object.assign(view as object, { getWebContentsId: () => id });
+      await act(async () => {
+        view?.dispatchEvent(new Event('dom-ready'));
+      });
+    };
+    const original = container.querySelector('webview');
+    ask('opened', 'toggle');
+    await attach(original, 21);
+    expect(api.dock.mock.calls).toEqual([[21]]);
+    act(() =>
+      original?.dispatchEvent(
+        Object.assign(new Event('ipc-message'), { channel: 'qapp:error' })
+      )
+    );
+    expect(panel()).toBeNull();
+    expect(api.undock.mock.calls).toEqual([[21]]);
+    fireEvent.click(screen.getByRole('button', { name: 'core:retry' }));
+    expect(panel()).not.toBeNull();
+    const replacement = container.querySelector('webview');
+    expect(replacement).not.toBe(original);
+    await attach(replacement, 22);
+    expect(api.dock.mock.calls).toEqual([[21], [22]]);
+  });
+
+  it('stops listening when the tab goes', async () => {
+    const { stop, unmount } = await renderWithDevTools();
+    unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+});

@@ -19,6 +19,7 @@ import {
   hasDotSegment,
 } from '../../utils/nodeEndpointPath';
 import { noteTabPageGone } from './tabActivity';
+import { DevToolsPanel, type DevToolsWebview } from './DevToolsPanel';
 
 // True for a tab path with "." or ".." segments (also encoded, or split by
 // characters the URL parser drops), which could take it out of the app's
@@ -65,6 +66,37 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
     const guestHelloRef = useRef(false);
     const preparingRef = useRef(false);
     const preparedScopeRef = useRef<string | null>(null);
+    // The app's webview, numbered: a new one (Retry, another node, a new
+    // build) gets its DevTools anew.
+    const [shownGuest, setShownGuest] = useState<{
+      view: DevToolsWebview;
+      round: number;
+    } | null>(null);
+    const guestRoundRef = useRef(0);
+    const setNativeView = useCallback((view: DevToolsWebview | null) => {
+      nativeViewRef.current = view;
+      if (!view) {
+        setShownGuest(null);
+        return;
+      }
+      guestRoundRef.current += 1;
+      const round = guestRoundRef.current;
+      setShownGuest((current) =>
+        current?.view === view ? current : { view, round }
+      );
+    }, []);
+    const [devToolsOpen, setDevToolsOpen] = useState(false);
+    // Toggle Developer Tools with this tab on screen, or Inspect element in
+    // its app (electron/src/devtools-dock.ts).
+    useEffect(() => {
+      const tabId = app?.tabId;
+      const api = window.hubDevTools;
+      if (!tabId || !api) return;
+      return api.onRequest((request) => {
+        if (request.tabId !== tabId) return;
+        setDevToolsOpen((open) => request.action === 'open' || !open);
+      });
+    }, [app?.tabId]);
     useImperativeHandle(forwardedRef, () => nativeViewRef.current);
     const { path, history, changeCurrentIndex, resetHistory } =
       useQortalMessageListener(
@@ -501,7 +533,8 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
       <Box
         sx={{
           display: 'flex',
-          flexDirection: 'column',
+          // The app, and its DevTools at its right when they show.
+          flexDirection: 'row',
           height: '100%',
           minHeight: 0,
           overflow: 'hidden',
@@ -513,7 +546,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
         {nativeConfig &&
         nativeConfig.scope === guestScope(defaultUrl) &&
         !nativeGuestFailed ? createElement('webview' as any, {
-            ref: nativeViewRef,
+            ref: setNativeView,
             partition: nativeConfig.partition,
             preload: nativeConfig.preload,
             webpreferences: 'contextIsolation=yes,nodeIntegration=no,sandbox=yes,webviewTag=no',
@@ -525,6 +558,7 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
               flex: '1 1 auto',
               height: '100%',
               minHeight: 0,
+              minWidth: 0,
               width: '100%',
             },
           }) : nativeGuestFailed ? (
@@ -535,6 +569,13 @@ export const AppViewer = forwardRef<HTMLIFrameElement, AppViewerProps>(
               </Button>
             </Box>
           ) : null}
+        {devToolsOpen && shownGuest ? (
+          <DevToolsPanel
+            key={shownGuest.round}
+            guest={shownGuest.view}
+            onClose={() => setDevToolsOpen(false)}
+          />
+        ) : null}
       </Box>
     );
   }

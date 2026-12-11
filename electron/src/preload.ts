@@ -19,6 +19,13 @@ import { VIDEO_TOOL_CHANNELS, VIDEO_TOOL_PAGE_ARG } from './video-tool-types';
 import type { VideoJobEvent, VideoToolBridge } from './video-tool-types';
 import { openExternalHttp } from './desktop-shell';
 import { subscribeTabShortcuts, type TabShortcutAction } from './tab-shortcuts';
+import { subscribeDevToolsRequests } from './devtools-dock';
+import {
+  DEVTOOLS_DOCK_CHANNEL,
+  DEVTOOLS_PLACE_CHANNEL,
+  DEVTOOLS_UNDOCK_CHANNEL,
+  type DevToolsRequest,
+} from './devtools-dock-types';
 import {
   QAPP_MENU_CHANNELS,
   type QAppMenuOpen,
@@ -1235,6 +1242,18 @@ try {
         ipcRenderer.removeListener('hubZoom:changed', handler);
       };
     },
+  });
+
+  // DevTools of the app on screen, docked beside it (devtools-dock.ts).
+  contextBridge.exposeInMainWorld('hubDevTools', {
+    dock: (guestId: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_DOCK_CHANNEL, guestId),
+    place: (guestId: unknown, rect: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_PLACE_CHANNEL, guestId, rect),
+    undock: (guestId: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_UNDOCK_CHANNEL, guestId),
+    onRequest: (listener: (request: DevToolsRequest) => void) =>
+      subscribeDevToolsRequests(ipcRenderer, listener),
   });
 
   // Generic persistent store (persistent-store.json, in-memory cache + debounced writes in main)

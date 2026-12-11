@@ -781,6 +781,11 @@
     "your_published_widgets": "i tuoi widget pubblicati"
   },
   "devmode_apps": "app in modalità dev",
+  "devtools": {
+    "close": "chiudi gli strumenti per sviluppatori",
+    "resize": "ridimensiona gli strumenti per sviluppatori",
+    "title": "strumenti per sviluppatori"
+  },
   "directory": "directory",
   "dm_friend_events": {
     "they_added_available": "{{name}} ti ha aggiunto agli amici. Le chiamate sono ora disponibili.",

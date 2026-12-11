@@ -197,6 +197,25 @@ declare global {
         ) => void
       ) => () => void;
     };
+    /** DevTools of the app on screen, docked beside it (devtools-dock.ts). */
+    hubDevTools?: {
+      /** The app's DevTools, in a view over the panel: false if refused. */
+      dock: (guestId: number) => Promise<boolean>;
+      /** Where the view goes, in the page's CSS pixels; null hides it. */
+      place: (
+        guestId: number,
+        rect:
+          | import('../../electron/src/devtools-dock-types').DevToolsRect
+          | null
+      ) => Promise<boolean>;
+      /** Closes the app's DevTools and takes their view away. */
+      undock: (guestId: number) => Promise<boolean>;
+      onRequest: (
+        listener: (
+          request: import('../../electron/src/devtools-dock-types').DevToolsRequest
+        ) => void
+      ) => () => void;
+    };
     coreSetup?: {
       isCoreRunning?: () => Promise<boolean>;
       isCoreRunningOnSystem?: () => Promise<boolean>;

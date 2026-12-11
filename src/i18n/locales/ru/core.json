@@ -803,6 +803,11 @@
     "your_published_widgets": "ваши опубликованные виджеты"
   },
   "devmode_apps": "Dev Mode Apps",
+  "devtools": {
+    "close": "закрыть инструменты разработчика",
+    "resize": "изменить размер инструментов разработчика",
+    "title": "инструменты разработчика"
+  },
   "directory": "каталог",
   "dm_friend_events": {
     "they_added_available": "{{name}} добавил вас в друзья. Звонки теперь доступны.",

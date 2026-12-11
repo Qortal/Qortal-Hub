@@ -825,6 +825,11 @@
     "your_published_widgets": "أدواتك المصغّرة المنشورة"
   },
   "devmode_apps": "تطبيقات وضع المطور",
+  "devtools": {
+    "close": "إغلاق أدوات المطوّرين",
+    "resize": "تغيير حجم أدوات المطوّرين",
+    "title": "أدوات المطوّرين"
+  },
   "directory": "دليل",
   "dm_friend_events": {
     "they_added_available": "أضافك {{name}} كصديق. أصبحت المكالمات متاحة الآن.",

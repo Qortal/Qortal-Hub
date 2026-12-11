@@ -781,6 +781,11 @@
     "your_published_widgets": "vos widgets publiés"
   },
   "devmode_apps": "applications de mode dev",
+  "devtools": {
+    "close": "fermer les outils de développement",
+    "resize": "redimensionner les outils de développement",
+    "title": "outils de développement"
+  },
   "directory": "annuaire",
   "dm_friend_events": {
     "they_added_available": "{{name}} vous a ajouté comme ami. Les appels sont maintenant disponibles.",

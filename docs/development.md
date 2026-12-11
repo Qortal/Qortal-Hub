@@ -162,6 +162,35 @@ both show that process's figures.
 Outside Dev Mode nothing is read, and the tabs show the cards they showed
 before.
 
+## Developer Tools
+
+View > Toggle Developer Tools (Ctrl+Shift+I, or Option+Command+I on a Mac)
+works from the Hub page, from inside a Q-App, a website or a Dev Mode preview,
+and from the DevTools beside an app:
+
+- With the tab of a Q-App, a website or a preview on screen, it shows or hides
+  that tab's DevTools, docked at the right of the tab. Drag the line between
+  them to change the width (Hub keeps it for every tab), or move it with the
+  arrow keys; the cross above the DevTools closes them. Each tab keeps its own
+  DevTools open or closed.
+- Otherwise (Home, Hub's own pages, a Hub window or dialog with the keyboard,
+  or Hub locked) it opens the Hub page's own DevTools, which Electron docks at
+  the window's side as before.
+
+With Dev Mode on, Inspect element in the right-click menu of an app opens that
+tab's DevTools the same way, on the element. A Home widget has no tab, so its
+DevTools still open in a window of their own.
+
+A Q-App is a webview, a page of its own: the Hub page's DevTools don't show
+inside it, and Electron opens a webview's own DevTools in a separate window.
+Hub shows them instead in a view that main puts over the panel beside the app
+(`electron/src/devtools-dock.ts`, `src/components/Apps/DevToolsPanel.tsx`).
+Electron 44 connects DevTools shown in such a view, but not in a webview of
+the Hub page. The view is drawn above the Hub page, so it hides while
+something of Hub's is over the panel (a dialog, menu, card, tooltip or toast),
+while Hub is locked, and while the line beside it is dragged; the panel stays
+empty until it shows again.
+
 ## Build Qortal-Hub from Source
 
 Follow these steps:
