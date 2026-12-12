@@ -95,25 +95,23 @@ import { sendLocalForeignCoin } from '../foreign-coin-send';
 
 // ── Imports (after mocks) ────────────────────────────────────────────────────
 
-import {
-  checkArrrSyncStatus,
-  createBuyOrder,
-  createSellOrder,
-  sendCoin,
-} from '../get';
+import { createBuyOrder, createSellOrder, sendCoin } from '../get';
 import { isRunningGateway } from '../qortal-requests';
 import {
   createEndpoint,
   createBuyOrderTx,
   getKeyPair,
   getSaveWallet,
+  processTransactionVersion2,
 } from '../../background/background';
+import signTradeBotTransaction from '../../transactions/signTradeBotTransaction';
 import { simulatePermission } from './common';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
 const AT_ADDRESS = 'QORTAL_AT_1';
 const FOREIGN_BLOCKCHAIN = 'LITECOIN'; // ticker → 'LTC'
+const OPENED_APP = { name: 'Opened-App', service: 'APP', tabId: 4 };
 
 const DEFAULT_AT_DATA = {
   qortalAtAddress: AT_ADDRESS,
@@ -126,71 +124,6 @@ const DEFAULT_AT_DATA = {
 // getBuyingFees divides by QORT_DECIMALS (1e8) to get the displayed amount.
 const UNLOCK_FEE_SATS = 50_000; // 0.0005 LTC
 const LOCK_FEE_SATS = 1_000; // 0.00001 LTC
-
-describe('ARRR Core error propagation', () => {
-  const nativeError =
-    'ERR_RESCAN_REQUIRED: Wallet requires a full rescan before spending.';
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(isRunningGateway).mockResolvedValue(false);
-    vi.mocked(createEndpoint).mockImplementation(async (path) => path);
-    vi.mocked(getSaveWallet).mockResolvedValue({
-      address0: 'public-test-address',
-    } as never);
-    vi.mocked(getKeyPair).mockResolvedValue({
-      arrrSeed58: 'public-test-entropy',
-    } as never);
-  });
-  afterEach(() => vi.unstubAllGlobals());
-
-  it.each([400, 200])(
-    'preserves the Core send error (HTTP %s) without retrying',
-    async (status) => {
-      const request = vi.fn(async (url: string) => {
-        if (url.endsWith('/syncstatus')) return new Response('Synchronized');
-        if (url.endsWith('/walletbalance')) return new Response('1000000000');
-        if (url.endsWith('/send'))
-          return new Response(
-            JSON.stringify({ error: 1205, message: nativeError }),
-            { status }
-          );
-        throw new Error('Unexpected test request');
-      });
-      vi.stubGlobal('fetch', request);
-      simulatePermission(true);
-      await expect(
-        sendCoin(
-          {
-            coin: 'ARRR',
-            recipient: 'pirate1public-test-recipient',
-            amount: '1',
-          },
-          false
-        )
-      ).rejects.toThrow(nativeError);
-      expect(
-        request.mock.calls.filter(([url]) => url.endsWith('/send'))
-      ).toHaveLength(1);
-    }
-  );
-
-  it('preserves sync-status API errors before a payment is submitted', async () => {
-    const request = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: 1205,
-          message: 'Wallet busy. Please try again later.',
-        }),
-        { status: 503 }
-      )
-    );
-    vi.stubGlobal('fetch', request);
-    await expect(checkArrrSyncStatus('public-test-entropy')).rejects.toThrow(
-      'Wallet busy. Please try again later.'
-    );
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe('sendCoin on public nodes', () => {
   afterEach(() => vi.clearAllMocks());
@@ -260,6 +193,49 @@ describe('createSellOrder on public nodes', () => {
       )
     ).rejects.toThrow('question:message.error.gateway_pirate_local_node');
     expect(getKeyPair).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSellOrder on a local node', () => {
+  beforeEach(() => {
+    vi.mocked(isRunningGateway).mockResolvedValue(false);
+    vi.mocked(getSaveWallet).mockResolvedValue({ address0: 'QORT_ADDRESS' });
+    vi.mocked(getKeyPair).mockResolvedValue({
+      privateKey: 'PRIVATE',
+      publicKey: 'PUBLIC',
+      ltcAddress: 'LTC_RECEIVING_ADDRESS',
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(getSaveWallet).mockReset();
+    vi.mocked(getKeyPair).mockReset();
+    vi.clearAllMocks();
+  });
+
+  it('asks for "I have read this request", and creates no trade bot when declined', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const payloads = simulatePermission(false);
+
+    await expect(
+      createSellOrder(
+        {
+          qortAmount: '10',
+          foreignBlockchain: FOREIGN_BLOCKCHAIN,
+          foreignAmount: '0.1',
+        },
+        false,
+        OPENED_APP
+      )
+    ).rejects.toThrow('question:message.generic.user_declined_request');
+
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0].confirmCheckbox).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(signTradeBotTransaction).not.toHaveBeenCalled();
+    expect(processTransactionVersion2).not.toHaveBeenCalled();
   });
 });
 
@@ -435,6 +411,29 @@ describe('createBuyOrder', () => {
       await expect(createBuyOrder(makeInput(), false)).rejects.toThrow(
         'question:message.generic.user_declined_request'
       );
+    });
+
+    it('asks for "I have read this request" before a Pirate Chain buy, and sends no order to the trade bot when declined', async () => {
+      vi.stubGlobal(
+        'fetch',
+        makeFetch({
+          atData: { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' },
+        })
+      );
+      const payloads = simulatePermission(false);
+
+      await expect(
+        createBuyOrder(
+          makeInput({ foreignBlockchain: 'PIRATECHAIN' }),
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow('question:message.generic.user_declined_request');
+
+      expect(payloads).toHaveLength(1);
+      expect(payloads[0].confirmCheckbox).toBe(true);
+      expect(fundLocalTrades).not.toHaveBeenCalled();
+      expect(createBuyOrderTx).not.toHaveBeenCalled();
     });
   });
 

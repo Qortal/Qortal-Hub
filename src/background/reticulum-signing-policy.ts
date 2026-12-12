@@ -367,6 +367,39 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
     ['type', 'scopeType', 'ownerAddress', 'upToTimestamp', 'signedAt'],
     ['groupId', 'channelId', 'conversationId', 'peerAddress']
   ),
+  // Per-author read coverage, on its own `read_cov` wire. It cannot travel on
+  // RCHAT_READ_SYNC_V1: every released Hub rebuilds that exact field set to
+  // verify the signature, so an added field makes the receipt unverifiable, and
+  // the 383-byte wire budget has no room for it anyway.
+  //
+  // No `upToTimestamp`. The receiver never used it, and on the wire it was the
+  // 13 digits that pushed a generated 39-character channel id over the 383-byte
+  // budget. `signedAt` is strictly increasing per owner, so it identifies the
+  // read on its own; coverage that goes with no receipt has the value 1
+  // (main's `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`), which identifies no
+  // read. Coverage wires only reach peers that negotiate `read_sync_v2`, so
+  // there is no released verifier to stay compatible with.
+  RCHAT_READ_SYNC_COVERAGE_V1: schema(
+    [
+      'type',
+      'ownerAddress',
+      'groupId',
+      'channelId',
+      'signedAt',
+      'coverage',
+      'authorAddress',
+      'authorPublicKey',
+    ],
+    []
+  ),
+  // "Notify the admins": a user's note to a group's owner and admins. The
+  // signer adds authorAddress and authorPublicKey after this check.
+  RCHAT_GROUP_ACCESS_PING_V1: schema([
+    'type',
+    'groupId',
+    'reason',
+    'timestamp',
+  ]),
   RCHAT_DIRECT_CALL_HISTORY_V1: schema([
     'type',
     'ownerAddress',
@@ -431,6 +464,16 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
     'providerPeerHash',
     'timestamp',
   ]),
+  RCHAT_AUTHOR_MANIFEST_REQUEST: schema([
+    'type',
+    'transferId',
+    'groupId',
+    'root',
+    'baseRoot',
+    'requesterPeerHash',
+    'providerPeerHash',
+    'timestamp',
+  ]),
   RCHAT_RESOURCE_AUTH: schema(['type', 'groupId', 'timestamp', 'transferId']),
   RCHAT_GROUP_KEY_DIGEST: schema([
     'type',
@@ -456,12 +499,43 @@ const rchatSchemas: Readonly<Record<string, SigningSchema>> = {
     'requestId',
     'timestamp',
   ]),
+  // A key notice: an admin published a group's (`g`) or admin (`a`) key
+  // file. The signer adds authorAddress and authorPublicKey after this check.
+  RCHAT_GROUP_KEY_NOTICE_V1: schema([
+    'type',
+    'groupId',
+    'scope',
+    'keyNumber',
+    'fingerprint',
+    'memberCount',
+    'kind',
+    'timestamp',
+  ]),
   RCHAT_RESOURCE_REQ: schema([
     'type',
     'eventId',
     'fileHash',
     'byteRanges',
     'groupId',
+    'timestamp',
+  ]),
+  RCHAT_RESOURCE_RECEIPT: schema([
+    'type',
+    'groupId',
+    'fileHash',
+    'sizeBytes',
+    'providerPeerHash',
+    'retentionUntil',
+    'timestamp',
+  ]),
+  RCHAT_DM_RESOURCE_RECEIPT: schema([
+    'type',
+    'conversationId',
+    'peerAddress',
+    'fileHash',
+    'sizeBytes',
+    'providerPeerHash',
+    'retentionUntil',
     'timestamp',
   ]),
   RCHAT_RESOURCE_FIND: schema([
@@ -817,6 +891,36 @@ function assertSafeGroupRtcSignal(payload: Record<string, unknown>): void {
   }
 }
 
+/** How far a key notice's timestamp may be from this PC's clock at signing. */
+const GROUP_KEY_NOTICE_SIGNING_WINDOW_MS = 60_000;
+const GROUP_KEY_NOTICE_MAX_MEMBER_COUNT = 10_000_000;
+
+function assertSafeGroupKeyNotice(payload: Record<string, unknown>): void {
+  if (
+    typeof payload.groupId !== 'number' ||
+    !Number.isSafeInteger(payload.groupId) ||
+    payload.groupId <= 0 ||
+    (payload.scope !== 'g' && payload.scope !== 'a') ||
+    typeof payload.keyNumber !== 'number' ||
+    !Number.isSafeInteger(payload.keyNumber) ||
+    payload.keyNumber < 1 ||
+    payload.keyNumber > 999_999_999 ||
+    typeof payload.fingerprint !== 'string' ||
+    !/^[0-9a-f]{16}$/.test(payload.fingerprint) ||
+    typeof payload.memberCount !== 'number' ||
+    !Number.isSafeInteger(payload.memberCount) ||
+    payload.memberCount < 0 ||
+    payload.memberCount > GROUP_KEY_NOTICE_MAX_MEMBER_COUNT ||
+    (payload.kind !== 'f' && payload.kind !== 'n') ||
+    typeof payload.timestamp !== 'number' ||
+    !Number.isSafeInteger(payload.timestamp) ||
+    Math.abs(Date.now() - payload.timestamp) >
+      GROUP_KEY_NOTICE_SIGNING_WINDOW_MS
+  ) {
+    throw new Error('Group key notice signing payload is invalid');
+  }
+}
+
 function assertSafeRchatRangeRequest(payload: Record<string, unknown>): void {
   const ranges = payload.ranges;
   if (
@@ -973,7 +1077,31 @@ export function assertAllowedReticulumSigningPayload(
     [groupEventSchema, directEventSchema, directEventStreamSchema],
     RCHAT_SIGNING_MAX_BYTES
   );
+  if (payload.type === 'RCHAT_GROUP_KEY_NOTICE_V1') {
+    assertSafeGroupKeyNotice(payload);
+  }
   if (payload.type === 'RCHAT_RANGE_REQ') {
     assertSafeRchatRangeRequest(payload);
+  }
+  if (payload.type === 'RCHAT_GROUP_ACCESS_PING_V1') {
+    assertSafeGroupAccessPing(payload);
+  }
+}
+
+/** How far a note's timestamp may be from this PC's clock when it is signed. */
+const GROUP_ACCESS_PING_SIGNING_WINDOW_MS = 60_000;
+
+function assertSafeGroupAccessPing(payload: Record<string, unknown>): void {
+  const now = Date.now();
+  if (
+    typeof payload.groupId !== 'number' ||
+    !Number.isSafeInteger(payload.groupId) ||
+    payload.groupId <= 0 ||
+    (payload.reason !== 'j' && payload.reason !== 'r') ||
+    typeof payload.timestamp !== 'number' ||
+    !Number.isSafeInteger(payload.timestamp) ||
+    Math.abs(now - payload.timestamp) > GROUP_ACCESS_PING_SIGNING_WINDOW_MS
+  ) {
+    throw new Error('Group access note signing payload is invalid');
   }
 }

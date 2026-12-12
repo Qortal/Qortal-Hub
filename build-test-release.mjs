@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 // Regular desktop test builds. No credentials are accepted as CLI arguments.
+import {
+  isFolderCurrent,
+  recipeOf,
+  programName,
+  makeProgramsRunnable,
+} from './electron/scripts/ffmpeg-release.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +67,41 @@ export function parseOptions(args, host = process) {
   return options;
 }
 
+// The release ZIP is intentionally ignored by Git. Only import its flat
+// payload, never other architectures or arbitrary files from the host.
+export const releaseMediaFiles = (target) => [
+  'BUILD_INFO.json',
+  'NOTICE.txt',
+  programName(target, 'ffmpeg'),
+  programName(target, 'ffprobe'),
+  'dav1d-COPYING',
+  'ffmpeg-COPYING.LGPLv2.1',
+  'ffmpeg-LICENSE.md',
+  'opus-COPYING',
+  'svtav1-LICENSE.md',
+  'svtav1-PATENTS.md',
+];
+
+export function validateReleaseMedia(dir, target) {
+  const recipe = recipeOf(
+    fs.readFileSync(
+      path.join(root, 'electron/scripts/build-ffmpeg.mjs'),
+      'utf8'
+    )
+  );
+  if (!isFolderCurrent(dir, target, recipe, { release: true })) {
+    throw new Error(
+      `Extract the current ffmpeg-${target} release artifact directly into electron/resources/ffmpeg/${target} before building.`
+    );
+  }
+  for (const name of releaseMediaFiles(target)) {
+    const stat = fs.lstatSync(path.join(dir, name));
+    if (!stat.isFile() || !stat.size)
+      throw new Error(`Invalid FFmpeg release file: ${name}`);
+  }
+  return recipe;
+}
+
 // Restrict extraResources to this run's native payloads, even in reused checkouts.
 export function builderConfig(
   options,
@@ -70,6 +111,7 @@ export function builderConfig(
   certificateSha1
 ) {
   const mac = options.platform === 'mac';
+  const mediaTarget = `${mac ? 'darwin' : 'win'}-${options.arch}`;
   const os = mac ? 'darwin' : 'windows';
   const signed = options.signing !== 'unsigned';
   const reticulum = mac ? `reticulum/darwin-${options.arch}` : 'reticulum';
@@ -94,6 +136,11 @@ export function builderConfig(
     forceCodeSigning: signed,
     afterSign: null,
     extraResources: [
+      {
+        from: `resources/ffmpeg/${mediaTarget}`,
+        to: `ffmpeg/${mediaTarget}`,
+        filter: releaseMediaFiles(mediaTarget),
+      },
       ...[
         'presence_bridge.py',
         'masque_discovery_codec.py',
@@ -313,6 +360,10 @@ export async function buildTestRelease(
       'Use the regular desktop main branch. Hosted/daemon checkouts cannot produce desktop test releases.'
     );
   }
+  const mediaTarget = `${mac ? 'darwin' : 'win'}-${options.arch}`;
+  const mediaDir = path.join(electron, 'resources/ffmpeg', mediaTarget);
+  validateReleaseMedia(mediaDir, mediaTarget);
+  makeProgramsRunnable(mediaDir, mediaTarget);
   const source = {
     branch: branch || 'detached',
     commit: git(['rev-parse', 'HEAD']),
@@ -433,6 +484,8 @@ export async function buildTestRelease(
     `qortal-private-transport${extension}`
   );
   const payloads = [
+    path.join(mediaDir, `ffmpeg${extension}`),
+    path.join(mediaDir, `ffprobe${extension}`),
     path.join(nativeDir, `rnsd${extension}`),
     path.join(nativeDir, `presence_bridge${extension}`),
     sidecar,
@@ -503,6 +556,9 @@ export async function buildTestRelease(
     mac ? `reticulum/darwin-${options.arch}` : 'reticulum'
   );
   for (const file of [
+    ...releaseMediaFiles(mediaTarget).map((name) =>
+      path.join(resources, 'ffmpeg', mediaTarget, name)
+    ),
     path.join(packagedReticulum, `rnsd${extension}`),
     path.join(packagedReticulum, `presence_bridge${extension}`),
     path.join(

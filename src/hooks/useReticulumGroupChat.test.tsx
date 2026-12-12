@@ -341,6 +341,126 @@ describe('useReticulumGroupChat', () => {
     );
   });
 
+  it('replaces a known event when main sends it opened', async () => {
+    getMessageHistory.mockResolvedValue([
+      { ...event('sealed', 'general', 460), payloadState: 'waiting_key' },
+    ]);
+    const { result } = renderHook(() => useReticulumGroupChat(42, 'general'));
+    await waitFor(() => expect(result.current.events).toHaveLength(1));
+
+    act(() => {
+      listeners[0]({
+        event: {
+          ...event('sealed', 'general', 460),
+          payloadState: 'opened',
+          openedPayload: '{"messageText":"opened text"}',
+        },
+      });
+    });
+
+    await waitFor(
+      () => {
+        expect(result.current.events).toEqual([
+          expect.objectContaining({
+            eventId: 'sealed',
+            payloadState: 'opened',
+            openedPayload: '{"messageText":"opened text"}',
+          }),
+        ]);
+      },
+      { timeout: 1200 }
+    );
+  });
+
+  it('drops the opened text when a newer copy of the event no longer has it', async () => {
+    getMessageHistory.mockResolvedValue([
+      {
+        ...event('sealed', 'general', 470),
+        payloadState: 'opened',
+        openedPayload: '{"messageText":"opened text"}',
+      },
+    ]);
+    const { result } = renderHook(() => useReticulumGroupChat(42, 'general'));
+    await waitFor(() => expect(result.current.events).toHaveLength(1));
+
+    act(() => {
+      listeners[0]({
+        event: {
+          ...event('sealed', 'general', 470),
+          payloadState: 'waiting_key',
+        },
+      });
+    });
+
+    await waitFor(
+      () => {
+        expect(result.current.events[0]).toMatchObject({
+          payloadState: 'waiting_key',
+        });
+      },
+      { timeout: 1200 }
+    );
+    expect(
+      (result.current.events[0] as { openedPayload?: string }).openedPayload
+    ).toBeUndefined();
+  });
+
+  it('keeps the opened copy when names resolve for an older copy of the event', async () => {
+    const historyNames = deferred<Record<string, string>>();
+    const liveNames = deferred<Record<string, string>>();
+    vi.mocked(getPrimaryNamesForAddresses).mockClear();
+    vi.mocked(getPrimaryNamesForAddresses)
+      .mockReturnValueOnce(historyNames.promise)
+      .mockReturnValueOnce(liveNames.promise);
+    getMessageHistory.mockResolvedValue([
+      { ...event('sealed', 'general', 480), payloadState: 'waiting_key' },
+    ]);
+    const { result } = renderHook(() => useReticulumGroupChat(42, 'general'));
+    await waitFor(() => expect(result.current.events).toHaveLength(1));
+
+    act(() => {
+      listeners[0]({
+        event: {
+          ...event('sealed', 'general', 480),
+          payloadState: 'opened',
+          openedPayload: '{"messageText":"opened text"}',
+        },
+      });
+    });
+    await waitFor(
+      () =>
+        expect(result.current.events[0]).toMatchObject({
+          payloadState: 'opened',
+        }),
+      { timeout: 1200 }
+    );
+    await waitFor(() =>
+      expect(
+        vi.mocked(getPrimaryNamesForAddresses).mock.calls.length
+      ).toBeGreaterThanOrEqual(2)
+    );
+
+    // The history copy's names arrive after the opened copy replaced it.
+    await act(async () => {
+      historyNames.resolve({ Qauthor: 'Publisher' });
+      await historyNames.promise;
+    });
+    await act(async () => {
+      liveNames.resolve({ Qauthor: 'Publisher' });
+      await liveNames.promise;
+    });
+
+    await waitFor(() =>
+      expect(result.current.events[0]).toMatchObject({
+        senderName: 'Publisher',
+      })
+    );
+    expect(result.current.events[0]).toMatchObject({
+      payloadState: 'opened',
+      openedPayload: '{"messageText":"opened text"}',
+    });
+  });
+
   it('does not restore stale history after a silence change', async () => {
     const staleHistory = deferred<unknown[]>();
     getMessageHistory

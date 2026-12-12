@@ -20,6 +20,7 @@ import {
   unsubscribeFromEvent,
 } from '../../utils/events';
 import { getFee } from '../../background/background.ts';
+import { assertPublicKeyForAddress } from '../../encryption/addressKeyCheck';
 import { FidgetSpinner } from 'react-loader-spinner';
 import { useModal } from '../../hooks/useModal.tsx';
 import { useAtom, useSetAtom } from 'jotai';
@@ -39,11 +40,18 @@ import {
   countRewardDay,
 } from './MintingStats.tsx';
 import { CustomizedSnackbars } from '../Snackbar/Snackbar';
+import { HUB_REQUEST } from '../../qortal/requestingApp';
 
 export type AddressLevelEntry = {
   level: number;
   count: number;
 };
+
+// The window's two columns follow its own width, not Hub's. A Hub window
+// 1728 px wide zoomed to 120 % is 1440 px wide, below MUI's xl (1536), while
+// this window keeps its 1180 px: room for both columns.
+const MINTING_WINDOW = 'minting-window';
+const TWO_COLUMNS = `@container ${MINTING_WINDOW} (min-width: 900px)`;
 
 export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
   const setTxList = useSetAtom(txListAtom);
@@ -270,7 +278,8 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
                 value: val,
               },
               180000,
-              true
+              true,
+              HUB_REQUEST
             )
             .then((response) => {
               if (!response?.error) {
@@ -322,7 +331,8 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
                 value: val,
               },
               180000,
-              true
+              true,
+              HUB_REQUEST
             )
             .then((response) => {
               if (!response?.error) {
@@ -479,23 +489,25 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
   const startMinting = async () => {
     try {
       setIsLoading(true);
+      // The self share and the minting key are made from this key: it must
+      // be this account's own.
+      const publicKey = assertPublicKeyForAddress(
+        accountInfo?.publicKey,
+        myAddress
+      );
       const latestRewardShares = await getRewardShares(myAddress);
       const rewardSharesToCheck = latestRewardShares || rewardShares;
       const findRewardShare = findSelfRewardShare(rewardSharesToCheck);
       if (findRewardShare) {
-        const privateRewardShare = await getRewardSharePrivateKey(
-          accountInfo?.publicKey
-        );
+        const privateRewardShare = await getRewardSharePrivateKey(publicKey);
         addMintingAccount(privateRewardShare);
       } else {
-        await createRewardShare(accountInfo?.publicKey, myAddress);
+        await createRewardShare(publicKey, myAddress);
         setShowWaitDialog(true);
         await waitUntilRewardShareIsConfirmed();
         await showNext({ message: '' });
 
-        const privateRewardShare = await getRewardSharePrivateKey(
-          accountInfo?.publicKey
-        );
+        const privateRewardShare = await getRewardSharePrivateKey(publicKey);
 
         setShowWaitDialog(false);
         addMintingAccount(privateRewardShare);
@@ -958,6 +970,8 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
               theme.palette.mode === 'dark'
                 ? '0 34px 120px rgba(0,0,0,0.46)'
                 : '0 28px 88px rgba(18,28,45,0.16)',
+            containerName: MINTING_WINDOW,
+            containerType: 'inline-size',
             display: 'flex',
             flexDirection: 'column',
             height: { xs: 'calc(100vh - 32px)', md: 'min(86vh, 920px)' },
@@ -1105,14 +1119,14 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
               gap: 2.75,
               alignItems: 'start',
               gridAutoRows: 'max-content',
-              gridTemplateColumns: {
-                xs: 'minmax(0, 1fr)',
-                xl: '360px minmax(0, 1fr)',
-              },
+              gridTemplateColumns: 'minmax(0, 1fr)',
               minHeight: 0,
               overflowY: 'auto',
               px: { xs: 2, md: 2.75 },
               py: { xs: 2.25, md: 2.75 },
+              [TWO_COLUMNS]: {
+                gridTemplateColumns: '360px minmax(0, 1fr)',
+              },
             }}
           >
             <Box
@@ -1528,17 +1542,16 @@ export const Minting = ({ setIsOpenMinting, myAddress, show }) => {
             <Box
               aria-busy={isStatsLoading}
               sx={{
-                borderLeft: {
-                  xs: 'none',
-                  xl: `1px solid ${alpha(theme.palette.common.white, theme.palette.mode === 'dark' ? 0.04 : 0.06)}`,
-                },
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 2.4,
                 minWidth: 0,
                 opacity: isStatsLoading ? 0.62 : 1,
-                pl: { xs: 0, xl: 3 },
                 transition: 'opacity 0.2s ease',
+                [TWO_COLUMNS]: {
+                  borderLeft: `1px solid ${alpha(theme.palette.common.white, theme.palette.mode === 'dark' ? 0.04 : 0.06)}`,
+                  pl: 3,
+                },
               }}
             >
               <Box

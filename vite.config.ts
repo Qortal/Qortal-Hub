@@ -92,6 +92,13 @@ export default defineConfig({
       },
       output: {
         manualChunks(id) {
+          // Rollup puts its CommonJS helpers in the chunk of their first user,
+          // which is Phaser. The main chunk then imports that chunk for the
+          // helpers, so Phaser (1.7 MB, only used by QortalLand) would load
+          // and run at every start. A chunk of their own avoids that.
+          if (id === '\0commonjsHelpers.js') {
+            return 'commonjsHelpers';
+          }
           if (id.includes('node_modules')) {
             if (id.includes('/node_modules/phaser/')) {
               return 'phaser';
@@ -121,8 +128,16 @@ export default defineConfig({
     ],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}', 'electron/src/**/*.test.ts'],
+    include: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'electron/src/**/*.test.ts',
+      'electron/scenarios/**/*.test.ts',
+    ],
     environmentMatchGlobs: [['electron/**', 'node']],
+    // Leave Vitest's 5s default in place. A suite that genuinely needs longer
+    // should say so on its own `describe`, as AppPublishWidget already does,
+    // so the allowance is tied to the file that needs it rather than lifting
+    // the limit for every test in the repo.
   } as any,
   assetsInclude: ['**/*.wasm'],
   plugins: [

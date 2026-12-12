@@ -28,6 +28,13 @@ universal command is not used by this workflow.
 
 ## Prepare a native host
 
+Stage the matching FFmpeg release before a local build. For Windows, follow
+the [Windows artifact instructions](docker-cross-builds.md#windows-local-dockerwine).
+On a native Mac, run `npm --prefix electron run build:ffmpeg -- --release`
+or extract the matching `ffmpeg-darwin-<arch>` artifact into
+`electron/resources/ffmpeg/darwin-<arch>/`. The manual workflow handles this
+step automatically. Only files for the requested architecture are packaged.
+
 Install Git, Node.js 22.12+ with npm, Python 3.9+ and Go 1.26+. Node and Python
 must match the architecture being packaged. Python 3.12 and Node 22 are selected
 in the manual CI workflow. The build downloads dependencies and the Reticulum

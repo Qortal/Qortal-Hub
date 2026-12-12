@@ -3,6 +3,30 @@
   "2_overview": "2. Panoramica",
   "3_groups": "3. Gruppi Qortal",
   "4_obtain_qort": "4. Ottenere QORT",
+  "access_requests": {
+    "accepted_your_request": "{{name}} ha accettato la tua richiesta di unirti a {{group}}",
+    "asked_while_away": "{{name}} ha chiesto di unirsi a {{group}} mentre eri via",
+    "asks_to_join": "{{name}} chiede di unirsi a {{group}}",
+    "invite_title": "Invito a un gruppo",
+    "invited_you": "{{name}} ti ha invitato a unirti a {{group}}",
+    "join_request_title": "Richiesta di adesione",
+    "key_request_title": "Richiesta della chiave del gruppo",
+    "key_waiting_name_and_others_one": "{{name}} e {{count}} altro membro aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_name_and_others_other": "{{name}} e altri {{count}} membri aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_one_name": "{{name}} aspetta la chiave del gruppo in {{group}}",
+    "key_waiting_three_names": "{{first}}, {{second}} e {{third}} aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_two_names": "{{first}} e {{second}} aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_two_names_and_others_one": "{{first}}, {{second}} e {{count}} altro membro aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_two_names_and_others_other": "{{first}}, {{second}} e altri {{count}} membri aspettano la chiave del gruppo in {{group}}",
+    "key_waiting_unnamed_one": "{{count}} membro aspetta la chiave del gruppo in {{group}}",
+    "key_waiting_unnamed_other": "{{count}} membri aspettano la chiave del gruppo in {{group}}",
+    "many_ask_to_join_one": "{{count}} persona chiede di unirsi a {{group}}",
+    "many_ask_to_join_other": "{{count}} persone chiedono di unirsi a {{group}}",
+    "many_asked_while_away_one": "{{count}} persona ha chiesto di unirsi a {{group}} mentre eri via",
+    "many_asked_while_away_other": "{{count}} persone hanno chiesto di unirsi a {{group}} mentre eri via",
+    "request_accepted_title": "Richiesta di adesione accettata",
+    "waiting_for_key": "{{name}} aspetta la chiave del gruppo in {{group}}. Puoi creare una nuova chiave nel pannello di amministrazione del gruppo."
+  },
   "action": {
     "add_promotion": "aggiungi promozione",
     "ban": "escludi membro del gruppo",
@@ -31,6 +55,7 @@
     "scroll_bottom": "scorri in fondo",
     "scroll_unread_messages": "scendi ai messaggi non letti",
     "select_group": "seleziona un gruppo",
+    "update_group": "update group",
     "visit_q_mintership": "visita Q-Mintership"
   },
   "activity_dashboard": {
@@ -61,29 +86,47 @@
     "approval_single": "Una",
     "approval_threshold_description": "Percentuale di amministratori necessaria per approvare le decisioni del gruppo.",
     "approval_threshold_label": "Soglia di approvazione",
+    "avatar_hint": "Facoltativo. Viene pubblicato con il tuo nome appena la catena conferma il gruppo.",
+    "avatar_label": "Avatar del gruppo",
+    "avatar_publish_failed": "Il gruppo {{group_name}} è pronto, ma non è stato possibile pubblicare il suo avatar ({{error}}). Puoi impostarlo con «{{menu_item}}»: fai clic sul nome del gruppo, in cima al suo elenco dei canali.",
+    "avatar_publish_failed_no_update_group": "Il gruppo {{group_name}} è pronto, ma non è stato possibile pubblicare il suo avatar ({{error}}).",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "Creare il gruppo {{group_name}} e pubblicarne l'avatar? Il gruppo costa {{group_fee}} QORT e l'avatar {{avatar_fee}} QORT. L'avatar viene pubblicato da solo appena la catena conferma il gruppo.",
+    "created_pending": "{{group_name}} è in fase di creazione. È già nel tuo elenco di gruppi e sarà pronto quando la catena lo conferma, di solito entro un paio di minuti.",
     "creating": "Creazione in corso...",
     "description_create": "Scegli un nome, descrivi il tuo gruppo e inizia.",
     "description_invites": "Controlla gli inviti che hai ricevuto.",
     "description_placeholder": "Di cosa si occupa questo gruppo?",
     "description_too_long": "La descrizione non può superare i {{max}} caratteri",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "Il gruppo {{group_name}} potrebbe non essere stato creato: la rete ha scartato la sua transazione. Se invece è stato creato, apparirà nel tuo elenco.",
+    "failed_tooltip": "{{group_name}} non è stato creato: la rete ha scartato la sua transazione.",
     "max_delay_label": "Ritardo massimo di approvazione",
     "min_delay_label": "Ritardo minimo di approvazione",
     "modes_aria": "Modalità di gestione del gruppo",
     "name_hint": "Usa un nome chiaro e riconoscibile.",
-    "name_placeholder": "es. sviluppatori Qortal"
+    "name_placeholder": "es. sviluppatori Qortal",
+    "pending_status": "creazione… in attesa della catena",
+    "pending_tooltip": "{{group_name}}: creazione… Sarà pronto quando la catena lo conferma, di solito entro un paio di minuti.",
+    "ready_message": "Il gruppo {{group_name}} è pronto.",
+    "remove_failed": "rimuovi dall'elenco",
+    "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Chiave segreta degli amministratori (ASK)",
-    "create_ask": "Crea chiave segreta degli amministratori",
-    "create_gsk": "Crea chiave segreta del gruppo",
-    "create_gsk_confirm": "Creare e pubblicare la prima chiave segreta del gruppo? La chiave verrà crittografata per i membri del gruppo. Si applica una commissione di pubblicazione QDN.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Chiave segreta del gruppo (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
-    "published": "Chiave segreta pubblicata. Potrebbero volerci alcuni minuti prima che compaia."
+    "ask_description": "Questa chiave cifra ciò che solo gli amministratori possono leggere, come i canali riservati agli amministratori.",
+    "ask_title": "Chiave degli amministratori",
+    "create_ask": "Crea la chiave degli amministratori",
+    "create_gsk": "Crea la chiave del gruppo",
+    "create_gsk_confirm": "Creare e pubblicare la prima chiave del gruppo? Viene cifrata per i membri del gruppo. Si applica una commissione di pubblicazione QDN.",
+    "gsk_description": "Questa chiave cifra ciò che tutti i membri del gruppo possono leggere, come la chat del gruppo e i dati condivisi.",
+    "gsk_description_compact": "Questa chiave cifra ciò che tutti i membri del gruppo possono leggere.",
+    "gsk_title": "Chiave del gruppo",
+    "public_group_note": "Questo gruppo è pubblico, quindi i suoi messaggi non sono cifrati e Q-Chat non ha bisogno né della chiave segreta del gruppo né della chiave segreta degli amministratori. Le Q-App possono comunque usarle per i propri dati.",
+    "publish_ask": "Pubblica la chiave degli amministratori",
+    "publish_gsk": "Pubblica la chiave del gruppo",
+    "publish_gsk_confirm": "Pubblicare una nuova chiave del gruppo per i membri attuali? Le chiavi precedenti restano nel file, quindi i messaggi precedenti restano leggibili. Si applica una commissione di pubblicazione QDN.",
+    "published": "Chiave segreta pubblicata. Potrebbero volerci alcuni minuti prima che compaia.",
+    "qapp_keys_toggle": "Chiavi per le Q-App"
   },
   "advanced_options": "opzioni avanzate",
   "announcement_placeholder": "Write an announcement...",
@@ -91,9 +134,73 @@
     "dashboard": "1. Dashboard delle app",
     "navigation": "2. Navigazione delle app"
   },
+  "avatar_admin": {
+    "check_failed": "non è stato possibile verificare gli amministratori del gruppo, quindi non è stato pubblicato nulla. Riprova.",
+    "not_allowed": "solo gli amministratori di un gruppo senza proprietario possono cambiarne l'avatar.",
+    "note": "Questo gruppo non ha un proprietario, quindi sono i suoi amministratori a impostarne l'avatar. Hub mostra l'avatar più recente pubblicato da un amministratore attuale."
+  },
   "block_delay": {
     "maximum": "ritardo massimo del blocco",
     "minimum": "ritardo del blocco minimo"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Un canale che solo gli amministratori possono leggere richiede prima la chiave degli amministratori.",
+    "admins_only_off": "Invia questo messaggio solo agli amministratori del gruppo",
+    "admins_only_on": "Solo amministratori: solo gli amministratori del gruppo vedranno questo messaggio. Fai clic per inviarlo a tutti.",
+    "admins_only_toggle": "Solo amministratori",
+    "channel_unavailable": "Questo canale non è più disponibile, quindi non è stato inviato nulla.",
+    "composer_admins_only": "Messaggio agli amministratori (solo gli amministratori lo vedranno)",
+    "seal_failed": "Non è stato possibile cifrarlo, quindi non è stato inviato.",
+    "send_wait": {
+      "awaiting_admin_key": "La nuova chiave degli amministratori non è arrivata in tempo, quindi non è stato inviato nulla.",
+      "awaiting_key": "La nuova chiave del gruppo non è arrivata in tempo, quindi non è stato inviato nulla.",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi non è stato inviato nulla.",
+      "checking": "Hub sta ancora ottenendo la chiave del gruppo, quindi non è stato inviato nulla. Riprova tra un momento.",
+      "locked": "Hub è bloccato. Sbloccalo per inviare questo.",
+      "newest_key_not_current": "La chiave più recente non è più pubblicata da un amministratore attuale, quindi non è stato inviato nulla. Un amministratore attuale deve creare una nuova chiave nel pannello di amministrazione del gruppo.",
+      "no_admin_key": "Non hai ancora la chiave degli amministratori, quindi non è stato inviato nulla.",
+      "no_file": "La chiave del gruppo non è stata trovata, quindi non è stato inviato nulla.",
+      "not_covered": "Potrai inviare qui quando un amministratore ti avrà aggiunto alla chiave del gruppo. Non è stato inviato nulla.",
+      "privacy_unknown": "Hub sta ancora verificando se questo gruppo è privato, quindi non è stato inviato nulla."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "solo amministratori",
+    "admins_only_tooltip": "Solo gli amministratori del gruppo possono leggerlo",
+    "find_groups_encrypted": "Gruppo privato, crittografia end-to-end",
+    "header": {
+      "encrypted": "Crittografia end-to-end",
+      "encrypted_tooltip": "I messaggi di questo gruppo vengono crittografati sul tuo dispositivo. Solo i suoi membri possono leggerli. Foto e file non vengono ancora crittografati.",
+      "no_file": "Ancora nessuna chiave del gruppo",
+      "no_file_tooltip": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono inviare messaggi finché un amministratore non la crea.",
+      "not_covered": "In attesa della chiave del gruppo",
+      "not_covered_tooltip": "La chiave del gruppo più recente non ti include ancora, quindi qui non puoi inviare messaggi finché un amministratore non ti aggiunge.",
+      "not_encrypted_yet": "Non ancora crittografato",
+      "not_encrypted_yet_tooltip": "I messaggi di questo gruppo non sono ancora crittografati. Un amministratore può attivare la crittografia."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Questo messaggio è stato inviato senza crittografia."
+    },
+    "not_covered": "Potrai leggere e scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
+    "notice": {
+      "awaiting_admin_key": "Recupero della nuova chiave degli amministratori…",
+      "awaiting_key": "Recupero della nuova chiave del gruppo…",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi qui non si possono ancora inviare messaggi.",
+      "checking": "Verifica della chiave del gruppo…",
+      "locked": "Hub è bloccato. Sbloccalo per inviare messaggi qui.",
+      "newest_key_not_current_admin": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave del gruppo per inviare messaggi qui.",
+      "newest_key_not_current_admin_key": "La chiave degli amministratori più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave degli amministratori per inviare messaggi solo per amministratori.",
+      "newest_key_not_current_member": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale, quindi qui non si possono inviare messaggi finché un amministratore attuale non crea una nuova chiave nel pannello di amministrazione del gruppo.",
+      "no_admin_key_ask": "I messaggi solo per amministratori richiedono la chiave degli amministratori. Un altro amministratore può aggiungerti.",
+      "no_admin_key_create": "I messaggi solo per amministratori richiedono una chiave degli amministratori, e questo gruppo non ne ha ancora una.",
+      "no_admin_key_member": "Solo gli amministratori del gruppo possono inviare messaggi solo per amministratori.",
+      "no_file": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Puoi creare la chiave del gruppo o cercarla di nuovo.",
+      "no_file_member": "La chiave di questo gruppo non è stata trovata, quindi qui non si possono ancora inviare messaggi. Un amministratore deve crearla.",
+      "not_covered": "Potrai scrivere qui non appena un amministratore ti aggiungerà alla chiave del gruppo.",
+      "not_encrypted_admins_only": "Questo gruppo non è crittografato, quindi qui non si possono inviare messaggi solo per amministratori.",
+      "not_encrypted_target": "Questo gruppo ora non è crittografato, quindi qui non si può inviare una risposta a un messaggio crittografato né una sua modifica.",
+      "privacy_unknown": "Verifica se questo gruppo è privato…"
+    }
   },
   "chat_group": {
     "admins_area_only": "Quest'area è disponibile per gli amministratori del gruppo.",
@@ -173,6 +280,7 @@
     "leave_call": "Esci dalla chiamata",
     "load_channels_failed": "Impossibile completare il caricamento dei canali della chat Reticulum",
     "message_placeholder": "Messaggio al canale...",
+    "no_longer_member": "Non sei più membro di questo gruppo, quindi non puoi inviare messaggi qui.",
     "no_results": "Nessun risultato",
     "no_users_hidden": "Nessun utente nascosto",
     "not_specified": "Non specificato",
@@ -203,19 +311,33 @@
     "unread_reply": "Risposta non letta",
     "write_not_allowed": "Non puoi scrivere in questo canale"
   },
+  "chat_keys": {
+    "check_failed": "impossibile verificare la chiave del gruppo.",
+    "getting_new_admin_key": "recupero della nuova chiave degli amministratori…",
+    "getting_new_key": "recupero della nuova chiave del gruppo…"
+  },
   "context_menu": {
     "about_group": "Informazioni sul gruppo",
     "change_group_avatar": "Cambia l'avatar del gruppo",
     "create_category": "Crea categoria",
     "create_channel": "Crea canale",
     "hidden_users": "Utenti nascosti",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "Link d'invito copiato",
     "invite_link_copy_failed": "Impossibile copiare il link d'invito",
     "leave_group": "Esci dal gruppo",
+    "mark_all_groups_read": "mark all groups as read",
     "mark_all_read": "Segna tutto come letto",
     "mark_as_read": "Segna come letto",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "Disattiva notifiche push",
-    "unmute_push_notifications": "Riattiva notifiche push"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "notification settings",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "Riattiva notifiche push",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "Panoramica account",
@@ -225,8 +347,11 @@
     "account_status_invisible": "Invisibile",
     "account_status_offline": "Offline",
     "account_status_online": "Online",
+    "add_widget_window_desc": "Un widget di una Q-App in una finestra tutta sua, da spostare e ridimensionare come le altre.",
     "addresses": "Indirizzi",
     "apply": "Applica",
+    "arrange_home": "Disponi la Home",
+    "arrange_home_desc": "Sposta e ridimensiona le finestre della Home direttamente nella Home.",
     "attention_needed": "Richiede attenzione",
     "block_list": "Lista bloccati",
     "block_list_desc": "Esamina nomi e indirizzi bloccati, poi sblocca gli account quando sei pronto.",
@@ -253,10 +378,18 @@
     "disable_startup_sound": "Disattiva suono di avvio",
     "disable_startup_sound_desc": "Attiva per disattivare l'audio introduttivo quando Hub si avvia.",
     "download_qr": "Scarica QR",
+    "duplicate_window": "Duplica {{window}}",
+    "edit_home": "Modifica la Home",
+    "edit_home_hint": "Trascina una finestra per spostarla, e i suoi bordi per ridimensionarla.",
+    "edit_home_wider": "Allarga la finestra di Hub per modificare la Home.",
+    "edit_window": "{{window}}: trascinala per spostarla. Le frecce la spostano, Maiusc e le frecce la ridimensionano, Canc la nasconde.",
+    "edit_window_no_hide": "{{window}}: trascinala per spostarla. Le frecce la spostano, Maiusc e le frecce la ridimensionano.",
+    "edit_window_removable": "{{window}}: trascinala per spostarla. Le frecce la spostano, Maiusc e le frecce la ridimensionano, Canc la rimuove.",
     "enable_dev_mode": "Abilita modalità sviluppatore",
     "enable_dev_mode_desc": "Sblocca superfici di sviluppo locali, diagnostica e strumenti di test in Hub.",
     "explore_all_q_apps": "Esplora tutte le Q-App",
     "featured_q_apps": "Q-App in evidenza",
+    "featured_q_apps_module_desc": "Mostra le Q-App in evidenza nella Home.",
     "featured_q_apps_subtitle": "Avvia app di comunità affidabili direttamente dalla dashboard.",
     "featured_q_chat_eyebrow": "NATIVE",
     "featured_q_chat_keyword_connect": "connettiti.",
@@ -264,9 +397,9 @@
     "featured_q_chat_keyword_talk": "parla.",
     "featured_q_chat_subtitle": "Le tue conversazioni, i tuoi gruppi, la tua rete.\nBasato su Reticulum\nValidato sulla blockchain di Qortal",
     "featured_q_tube_eyebrow": "Sempre attivo",
-    "featured_q_tube_keyword_cat_videos": "video di gatti.",
     "featured_q_tube_keyword_decentralized": "decentralizzato.",
     "featured_q_tube_keyword_platform": "piattaforma.",
+    "featured_q_tube_keyword_video_sharing": "condivisione video.",
     "featured_q_tube_subtitle": "Video ospitati sulla rete, clip insolite e viaggi senza fine tra i contenuti dei creator.",
     "fully_operational": "Completamente operativo",
     "group_activity_module": "Attività del gruppo",
@@ -274,6 +407,8 @@
     "help": "Aiuto",
     "help_settings": "Aiuto",
     "help_settings_description": "Riavvia l'introduzione guidata a Hub e Q-Chat.",
+    "hide_window": "Nascondi {{window}}",
+    "home_layout_saved_per_account": "Salvato per questo account.",
     "hub": "Hub",
     "hub_tutorial": "Tutorial di Hub",
     "hub_tutorial_description": "Ripeti la visita guidata di Hub, Q-Chat, gruppi, messaggi diretti e Q-Apps.",
@@ -291,7 +426,7 @@
     "minter_pin_save_progress_default": "Salva la barra livello come vista predefinita",
     "modules": "Moduli",
     "modules_settings": "Impostazioni moduli",
-    "modules_settings_description": "Scegli quali moduli della dashboard mostrare nella Home.",
+    "modules_settings_description": "Scegli cosa mostrare nella Home. Con Modifica la Home sposti e ridimensioni le sue finestre.",
     "name_availability_available": "Il nome è disponibile.",
     "name_availability_checking": "Verifica disponibilità del nome...",
     "name_availability_same_as_current": "Scegli un nome diverso da quello che usi già.",
@@ -319,6 +454,7 @@
     "node_menu_local": "Nodo locale",
     "node_menu_public": "Nodo pubblico",
     "node_status": "Stato nodo",
+    "node_status_module_desc": "Mostra lo stato del nodo nella Home.",
     "node_switch_error": "Impossibile cambiare nodo adesso.",
     "node_type": "Tipo di nodo",
     "node_unavailable": "Nodo non disponibile",
@@ -348,11 +484,12 @@
     "qort_balance": "Saldo QORT",
     "qortal_address_or_name": "Indirizzo Qortal o nome registrato",
     "qortal_name_address": "NOME E INDIRIZZO QORTAL",
+    "qortino_module": "Qortino",
+    "qortino_module_desc": "Mostra Qortino nella Home e, per un nuovo account, i primi passi.",
     "qortino_runtime_body": "Il resto della dashboard è al sicuro. Aggiorna Hub e se si ripete segnalalo al team.",
     "qortino_runtime_title": "Il contenitore della card QORTINO ha riscontrato un errore di runtime.",
-    "quitter_feed": "Feed Quitter",
-    "quitter_feed_module": "Feed Quitter",
-    "quitter_feed_module_desc": "Mostra il modulo Feed Quitter nella Home. Disattivalo per non renderizzarlo.",
+    "quick_tools_module": "Strumenti rapidi",
+    "quick_tools_module_desc": "Mostra le scorciatoie per ricerca utenti, wallet, minting, Q-Chat, Q-App e altro.",
     "quitter_show_less": "Mostra meno",
     "quitter_show_more": "Mostra altro",
     "quitter_video_attachment": "Allegato video",
@@ -368,7 +505,12 @@
     "reduce_ui_animations": "Riduci animazioni UI",
     "reduce_ui_animations_desc": "Attiva per ridurre il movimento nell’Hub. Lascia spento per l’interfaccia animata normale.",
     "reload": "Ricarica",
+    "remove_window": "Rimuovi {{window}}",
+    "reset_home_layout": "Ripristina predefiniti",
+    "reset_layout": "Ripristina disposizione",
     "reset_reticulum_default": "Ripristina predefinito Hub",
+    "resize_window": "Ridimensiona {{window}}",
+    "resize_window_width": "Cambia la larghezza di {{window}}. L'altezza segue il contenuto.",
     "restart_hub_tutorial": "Riavvia tutorial",
     "reticulum": "Reticulum",
     "reticulum_chat_update_error": "Non è stato possibile aggiornare la chat di gruppo Reticulum in questo momento.",
@@ -406,6 +548,7 @@
     "send_qort_subtitle": "Trasferisci QORT a qualsiasi nome registrato o indirizzo.",
     "sent_to": "inviato a ",
     "show_receive_qr": "Mostra QR ricezione",
+    "show_window": "Mostra una finestra",
     "startup_sound_update_error": "Non è stato possibile aggiornare il suono di avvio ora.",
     "sync_percent": "{{percent}}% sincronizzato",
     "synchronizing": "Sincronizzazione",
@@ -413,10 +556,16 @@
     "system_settings": "Impostazioni di sistema",
     "system_settings_description": "Controlla notifiche, movimento, app appuntate e account bloccati.",
     "toggle_privacy_mode": "Alterna modalità privacy",
+    "torq_feed": "Feed Torq",
+    "torq_feed_module_desc": "Mostra il modulo Feed Torq nella Home. Disattivalo per non renderizzarlo.",
     "unavailable": "Non disponibile",
     "unblock": "Sblocca",
     "using_node": "Nodo in uso",
+    "video_publisher_module": "Pubblicazione video",
+    "video_publisher_module_desc": "Converti i video in MP4 che si riproducono in ogni Q-App e pubblicali in un colpo solo su Q-Tube, Subscreen, Torq o Q-Share, oppure salvali.",
+    "video_publisher_module_subtitle": "Converti i video per ogni Q-App e pubblicali in un colpo solo.",
     "wallet_activity": "Attività wallet",
+    "wallet_activity_module_desc": "Mostra i pagamenti recenti dell'account nella Home.",
     "wallet_activity_relative_days_ago_one": "{{count}} giorno fa",
     "wallet_activity_relative_days_ago_other": "{{count}} giorni fa",
     "wallet_activity_relative_hours_ago_one": "{{count}} ora fa",
@@ -429,10 +578,24 @@
     "wallet_address": "Indirizzo wallet",
     "wallet_decrypt_error": "Impossibile decifrare il wallet con quella password.",
     "wallet_decrypt_error_with_message": "Impossibile decifrare il wallet: {{message}}",
+    "wallet_history": "Cronologia transazioni",
+    "wallet_history_empty": "Ancora nessun pagamento.",
+    "wallet_history_error": "Impossibile caricare la cronologia.",
+    "wallet_history_load_more": "Mostra altro",
+    "wallet_history_loading": "Caricamento cronologia…",
+    "wallet_history_received": "Ricevuto",
+    "wallet_history_retry": "Riprova",
+    "wallet_history_sent": "Inviato",
+    "wallet_history_show": "Cronologia",
     "wallet_password": "Password del wallet",
     "wallet_password_placeholder": "Inserisci la password del wallet",
     "wallet_password_required": "Inserisci la password del wallet per decifrare la chiave privata.",
-    "wallet_unavailable_error": "I dati del wallet non sono disponibili al momento."
+    "wallet_unavailable_error": "I dati del wallet non sono disponibili al momento.",
+    "widgets_module": "Widget",
+    "widgets_module_desc": "Mostra i tuoi widget nella Home: piccole Q-App come un orologio o il meteo. Disattivalo per non eseguirli più.",
+    "workspace_module": "Area di lavoro",
+    "workspace_module_desc": "Le scorciatoie alle tue app o il lettore musicale. Modifica la Home la duplica per averne di più.",
+    "workspace_numbered": "Area di lavoro {{n}}"
   },
   "dm": {
     "add_friend_before_calling": "Aggiungi questo utente agli amici prima di chiamare",
@@ -480,7 +643,6 @@
     "close_preview": "Chiudi l'anteprima del gruppo",
     "copied": "Copiato",
     "copy_owner_address": "Copia l'indirizzo del proprietario",
-    "encrypted_group": "Gruppo cifrato con Reticulum",
     "filter_open": "Aperto",
     "filter_private": "Privato",
     "join_error": "Impossibile unirsi a questo gruppo. Riprova.",
@@ -527,7 +689,6 @@
     "member": "membro",
     "member_number": "numero di membri",
     "member_other": "membri",
-    "messaging": "chat",
     "name": "nome del gruppo",
     "no_groups_found": "nessun gruppo trovato",
     "open": "aperto (pubblico)",
@@ -666,12 +827,41 @@
     "persistent_guide_get_qorts": "Iniziamo con 2 QORT. Scegli un’opzione sopra.",
     "persistent_guide_load_avatar": "Infine carica il tuo avatar.",
     "persistent_guide_register_name": "Poi registra il tuo nome.",
-    "post_onboarding_workspace_ready": "Tutto pronto. Puoi iniziare a costruire lo workspace sopra.",
+    "post_onboarding_workspace_ready": "Tutto pronto. Ora puoi iniziare a costruire la tua area di lavoro.",
     "qorts_acquired": "QORT ottenuti",
     "qorts_acquired_hint": "La parte più difficile è finita. Premi Avanti quando sei pronto a registrare il tuo nome.",
     "register_name": "Registra il tuo nome",
     "register_name_pending_hint": "Salvataggio nome on-chain: può richiedere qualche momento.",
     "register_name_workspace_hint": "Un nome registrato rende questo account un’identità riconoscibile."
+  },
+  "home_widgets": {
+    "add": "aggiungi",
+    "add_widget": "aggiungi widget",
+    "added": "aggiunto",
+    "arrange": "disponi",
+    "arrange_hint": "Trascina un widget per spostarlo, o il suo angolo per ridimensionarlo.",
+    "arrange_widget": "{{title}}: le frecce lo spostano, Maiusc e le frecce lo ridimensionano, Canc lo rimuove.",
+    "by": "di {{name}}",
+    "done": "fatto",
+    "empty": "Metti piccole Q-App nella Home: un orologio, il meteo, gli ultimi post delle tue app preferite.",
+    "error": {
+      "not_allowed": "I widget non possono farlo. Apri l’app per questo (OPEN_NEW_TAB).",
+      "not_on_screen": "La Home non è visibile, quindi i widget non possono chiederlo."
+    },
+    "limit": "Puoi avere fino a {{max}} widget nella Home.",
+    "load_failed": "{{title}} non si è caricato.",
+    "loading": "Caricamento di {{title}}",
+    "open_app": "apri {{name}}",
+    "picker_developers": "Sviluppatori di Q-App: pubblicate un widget come APP con il tag go-widget, meglio con un identificatore che inizia con go-widget.",
+    "picker_empty": "Nessun widget ancora pubblicato.",
+    "picker_error": "Impossibile caricare i widget. Controlla la connessione al nodo.",
+    "picker_none_found": "Nessun widget corrisponde.",
+    "picker_note": "I widget sono piccole Q-App nella Home. Possono mostrare informazioni e aprire app, ma non possono pagare, pubblicare o firmare nulla.",
+    "picker_search": "Cerca widget",
+    "picker_title": "Aggiungi un widget",
+    "reload": "ricarica widget",
+    "remove": "rimuovi widget",
+    "title": "Widget"
   },
   "important_info": "informazioni importanti",
   "initial": {
@@ -682,10 +872,64 @@
   "invitees_list": "elenco degli inviti",
   "join_link": "link per entrare nel gruppo",
   "join_requests": "richieste di adesione",
+  "key_prompt": {
+    "admin_removed_admin": "un amministratore è stato rimosso: crea una nuova chiave degli amministratori.",
+    "admin_removed_group": "un amministratore è stato rimosso: crea una nuova chiave del gruppo.",
+    "admins_waiting": "nuovi amministratori sono in attesa della chiave degli amministratori.",
+    "ask_admin_with_name": "ti serve un nome registrato per creare una nuova chiave. Chiedi a un amministratore che ne abbia uno.",
+    "ask_another_admin_admin_key": "non sei ancora nella chiave degli amministratori più recente. Chiedi a un altro amministratore di crearne una nuova.",
+    "ask_another_admin_group_key": "non sei ancora nella chiave del gruppo più recente. Chiedi a un altro amministratore di crearne una nuova.",
+    "members_waiting": "nuovi membri sono in attesa della chiave del gruppo.",
+    "newest_key_not_current_admin": "la chiave degli amministratori più recente non è più pubblicata da un amministratore attuale: crea una nuova chiave degli amministratori.",
+    "newest_key_not_current_group": "la chiave del gruppo più recente non è più pubblicata da un amministratore attuale: crea una nuova chiave del gruppo.",
+    "no_key_yet": "questo gruppo è impostato sulla crittografia, ma non ha ancora una chiave del gruppo: crea la chiave del gruppo.",
+    "someone_left": "qualcuno ha lasciato il gruppo: crea una nuova chiave del gruppo.",
+    "title": "crittografia del gruppo",
+    "waiting_members": "membri in attesa della chiave del gruppo",
+    "waiting_more": "e ancora {{count}}"
+  },
+  "key_publish": {
+    "admin_key_failed": "la crittografia è attiva, ma non è stato possibile creare la chiave degli amministratori. Riprova con «Crea la chiave degli amministratori».",
+    "create_admin_key": "crea la chiave degli amministratori",
+    "create_admin_key_fee": "crea la chiave degli amministratori ({{fee}} QORT)",
+    "turn_on": "attiva la crittografia",
+    "turn_on_fee": "attiva la crittografia ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "attiva la crittografia ({{groupFee}} QORT + {{adminFee}} QORT)",
+    "turn_on_with_admin_key_hint": "questo crea la chiave del gruppo e la chiave degli amministratori: una commissione per ciascuna.",
+    "update_admin_key": "aggiorna la chiave degli amministratori",
+    "update_admin_key_fee": "aggiorna la chiave degli amministratori ({{fee}} QORT)",
+    "update_group_key": "aggiorna la chiave del gruppo",
+    "update_group_key_fee": "aggiorna la chiave del gruppo ({{fee}} QORT)"
+  },
+  "key_update": {
+    "added_admins": "nuovi amministratori",
+    "added_members": "aggiunti",
+    "key_number": "chiave {{number}}",
+    "reason": {
+      "admins_added": "I nuovi amministratori ora possono leggere i messaggi solo per amministratori.",
+      "admins_removed": "Gli ex amministratori non possono leggere i nuovi messaggi solo per amministratori.",
+      "first_key_admin": "Ora si possono inviare messaggi solo per amministratori.",
+      "first_key_group": "I messaggi di questo gruppo ora sono crittografati end-to-end.",
+      "members_joined": "I nuovi membri ora possono leggere la chat.",
+      "members_left": "Chi non fa più parte del gruppo non può leggere i nuovi messaggi.",
+      "not_current": "La chiave più recente è stata creata da qualcuno che non è più amministratore.",
+      "refresh": "Una nuova chiave per i nuovi messaggi."
+    },
+    "removed_admins": "non più nella chiave degli amministratori",
+    "removed_members": "rimossi",
+    "title_first_admin": "{{name}} ha creato la chiave degli amministratori",
+    "title_first_group": "{{name}} ha creato la chiave del gruppo",
+    "title_updated_admin": "{{name}} ha aggiornato la chiave degli amministratori",
+    "title_updated_group": "{{name}} ha aggiornato la chiave del gruppo",
+    "why": {
+      "banned": "bannato",
+      "demoted": "non è più amministratore",
+      "kicked": "rimosso da un amministratore",
+      "left": "ha lasciato il gruppo"
+    }
+  },
   "last_message": "ultimo messaggio",
   "last_message_date": "ultimo messaggio: {{ date }}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Tu",
   "latest_mails": "ultimi Q-Mail",
   "member_category": {
     "admins": "amministratori",
@@ -696,6 +940,15 @@
     "offline": "offline",
     "park": "parco"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
+  "members_panel": {
+    "hide": "Nascondi membri",
+    "show": "Membri",
+    "with_join_requests_one": "Membri, {{count}} richiesta di adesione in attesa",
+    "with_join_requests_other": "Membri, {{count}} richieste di adesione in attesa"
+  },
   "message": {
     "error": {
       "access_name": "impossibile inviare un messaggio senza accesso al tuo nome",
@@ -705,8 +958,12 @@
       "group_join": "impossibile aderire al gruppo",
       "group_promotion": "errore di pubblicazione della promozione. Per favore riprovare",
       "group_secret_key": "impossibile ottenere la chiave segreta del gruppo",
+      "key_not_covered": "non sei ancora nella chiave più recente. Chiedi a un altro amministratore di crearne una nuova.",
+      "key_number_limit": "non è possibile aggiungere una nuova chiave: le chiavi di questo gruppo hanno raggiunto il numero di chiave più alto.",
+      "key_publish_busy": "questa chiave è già in aggiornamento. Attendi che finisca.",
       "name_required": "si prega di fornire un nome",
-      "notify_admins": "prova a notificare un amministratore dall'elenco degli amministratori seguente:",
+      "no_admin_names": "nessun amministratore di questo gruppo ha un nome registrato, quindi il gruppo non ha un file di chiavi",
+      "not_group_admin": "solo un amministratore di questo gruppo può farlo.",
       "qortals_required": "occorrono almeno {{ quantity }} QORT per inviare un messaggio",
       "thread_id": "impossibile individuare il thread ID",
       "timeout_reward": "timeout in attesa di conferma della condivisione della ricompensa",
@@ -715,8 +972,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Accetta questa richiesta per aggiungerli al gruppo.",
-      "add_new_key_option": "Aggiungi una nuova chiave",
-      "add_new_key_sparingly": "Aggiungere una nuova chiave va fatto con parsimonia per evitare di aumentare la dimensione delle chiavi di gruppo.",
       "admin_only": "verranno mostrati solo i gruppi in cui sei un amministratore",
       "already_in_group": "sei già in questo gruppo!",
       "avatar_publish_fee": "la pubblicazione di un Avatar richiede {{ fee }}",
@@ -733,7 +988,6 @@
       "group_key_created": "creata la prima chiave di gruppo.",
       "group_member_list_changed": "l'elenco dei membri del gruppo è cambiato. Si prega di recriptare nuovamente la chiave segreta.",
       "group_no_secret_key": "non esiste una chiave segreta di gruppo. Potresti essere il primo amministratore a pubblicarne una!",
-      "group_secret_key_no_owner": "l'ultima chiave segreta del gruppo è stata pubblicata da un non proprietario. Per sicurezza, come proprietario del gruppo, si prega di recriptare la chiave.",
       "invalid_content": "contenuto non valido, mittente o timestamp nei dati di reazione",
       "invalid_data": "errore di caricamento del contenuto: dati non validi",
       "invited_you": "ti ha invitato",
@@ -765,7 +1019,6 @@
     },
     "success": {
       "group_ban": "membro escluso con successo dal gruppo. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
-      "group_creation": "gruppo creato correttamente. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
       "group_creation_label": "creato il gruppo {{group_name}}: successo!",
       "group_creation_name": "creato il gruppo {{group_name}}: attendere la conferma",
       "group_invite": "invitato con successo {{invitee}}. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
@@ -781,6 +1034,9 @@
       "group_member_admin": "il membro è ora amministratore. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
       "group_promotion": "promozione pubblicata con successo. Potrebbero essere necessari un paio di minuti per la promozione",
       "group_remove_member": "rimosso con successo il membro come amministratore. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "invito annullato con successo. Potrebbero essere necessari un paio di minuti per propagare le modifiche.",
       "invitation_request": "richiesta di adesione accettata: in attesa di conferma",
       "loading_threads": "caricamento dei thread ... Attendi.",
@@ -803,6 +1059,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Spazio su disco insufficiente per salvare questo allegato",
+    "cannot_open": "Questo messaggio non può essere aperto",
     "delete_shortcut": "Elimina (Maiusc+Canc)",
     "download_failed": "Download non riuscito",
     "file_attachment": "Allegato file",
@@ -818,11 +1075,47 @@
     "open_failed": "Il sistema operativo non è riuscito ad aprire questo file.",
     "open_file": "Apri file",
     "quick_reactions": "Reazioni rapide",
+    "reactors": {
+      "more": "e altri {{number}}",
+      "you": "Tu"
+    },
     "replied_to_deleted": "Ha risposto a un messaggio eliminato",
     "replying_to_you": "Ti sta rispondendo",
     "try_again": "Riprova",
     "unencrypted": "Non cifrato",
-    "verification_failed": "Verifica non riuscita"
+    "verification_failed": "Verifica non riuscita",
+    "waiting_for_key": "In attesa della chiave per mostrare questo messaggio"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "all messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "none",
+    "notify_on_access_requests": "Notifica le richieste di adesione e della chiave del gruppo",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "notify on replies",
+    "notify_on_welcome_posts": "notify on welcome posts",
+    "only_mentions": "only @mentions",
+    "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "Avvisa gli amministratori",
+    "cooldown": "Hai avvisato gli amministratori pochi minuti fa. Potrai farlo di nuovo un po' più tardi.",
+    "failed": "Impossibile avvisare gli amministratori. Riprova.",
+    "join_waiting": "La tua richiesta di adesione attende un amministratore.",
+    "key_hint": "Gli amministratori possono aggiungerti alla chiave del gruppo.",
+    "offline": "Nessun amministratore è online ora. Vedranno la tua richiesta quando apriranno Hub.",
+    "sent_one": "Inviato a {{count}} amministratore",
+    "sent_other": "Inviato a {{count}} amministratori"
   },
   "onboarding": {
     "action": {
@@ -927,6 +1220,26 @@
       "title": "Benvenuto in Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Questo messaggio non è stato crittografato, quindi non è stato inviato.",
+      "send_failed": "Impossibile inviare questo messaggio. Riprova.",
+      "too_large": "Questo messaggio è troppo lungo."
+    },
+    "waiting": {
+      "awaiting_key": "Recupero della nuova chiave del gruppo…",
+      "check_failed": "Impossibile verificare la chiave del gruppo, quindi non si può ancora inviare nulla.",
+      "checking": "Recupero della chiave del gruppo…",
+      "locked": "Hub è bloccato. Sbloccalo per inviare messaggi.",
+      "newest_key_not_current": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale, quindi non si può inviare nulla finché un amministratore attuale non crea una nuova chiave nel pannello di amministrazione del gruppo.",
+      "newest_key_not_current_admin": "La chiave del gruppo più recente non è più pubblicata da un amministratore attuale. Crea una nuova chiave del gruppo per inviare qui.",
+      "no_admin_key": "La chiave degli amministratori non è ancora disponibile, quindi non si può inviare nulla.",
+      "no_file": "La chiave del gruppo non è stata trovata, quindi non si può ancora inviare nulla. Puoi creare la chiave del gruppo.",
+      "no_file_member": "La chiave del gruppo non è stata trovata, quindi non si può ancora inviare nulla. Un amministratore deve crearla.",
+      "not_covered": "Potrai chattare qui quando un amministratore ti aggiungerà alla chiave del gruppo.",
+      "privacy_unknown": "Verifica in corso che questo gruppo sia privato…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} azione",
     "actions_badge_other": "{{count}} azioni",
@@ -1012,7 +1325,7 @@
   "thread_posts": "nuovi post di thread",
   "whats_new": {
     "close": "Chiudi le novità",
-    "closing_note": "Questo è solo l'inizio del nuovo Q-Chat. Altre esperienze sociali, strumenti per la community e perfezionamenti sono già in arrivo.",
+    "closing_note": "Altre esperienze sociali, strumenti per la community e perfezionamenti sono già in arrivo.",
     "comparison": {
       "aria_label": "Confronto tra il Q-Chat precedente e Reticulum Q-Chat",
       "body": "Il Q-Chat precedente ha stabilito la comunicazione sociale decentralizzata all'interno di Qortal. L'edizione Reticulum costruisce su quel risultato con una rete e un'interfaccia progettate per conversazioni quotidiane più rapide e interattive.",
@@ -1021,17 +1334,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Scoperta delle community",
-        "legacy": "Numero di membri e informazioni consolidate del gruppo",
-        "reticulum": "Ricerca, filtri pratici, anteprime e Group Score"
+        "legacy": "Ricerca per nome, con numero di membri e dettagli del gruppo",
+        "reticulum": "Ricerca per nome e descrizione, filtro Aperto/Privato, ordinamento e Group Score"
       },
       "live": {
         "area": "Comunicazione dal vivo",
-        "legacy": "Incentrato su una chat testuale duratura",
-        "reticulum": "Testo, menzioni, chat diretta, chiamate e voce di prossimità"
+        "legacy": "Chat testuale con risposte, reazioni e immagini",
+        "reticulum": "Testo, menzioni @here e @everyone, chiamate e voce di prossimità in QortalLand"
       },
       "organization": {
         "area": "Organizzazione",
-        "legacy": "Un gruppo generalmente incentrato su una sola conversazione",
+        "legacy": "Una chat per gruppo, più annunci e discussioni del forum",
         "reticulum": "Canali e categorie all'interno dello stesso gruppo"
       },
       "title": "Dal Q-Chat precedente a Reticulum Q-Chat",
@@ -1041,18 +1354,9 @@
         "reticulum": "Conversazioni Reticulum rapide e in tempo reale"
       }
     },
-    "gallery": {
-      "legacy_caption": "Q-Chat precedente (2022)",
-      "legacy_heart_aria": "Celebrazione del Q-Chat precedente",
-      "legacy_placeholder_aria": "Segnaposto per l'immagine del Q-Chat precedente",
-      "legacy_placeholder_text": "Immagine dell'interfaccia precedente in arrivo",
-      "reticulum_alt": "Interfaccia di Reticulum Q-Chat nel 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Celebrazione di Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Avvia chiamate individuali e di gruppo senza uscire da Q-Chat. Le chiamate di gruppo supportano fino a sette persone e iniziano in una vista compatta che puoi ingrandire quando vuoi.",
+        "description": "Avvia chiamate individuali e di gruppo senza uscire da Q-Chat. Le chiamate di gruppo accolgono fino a 15 persone e iniziano in una vista compatta che puoi ingrandire quando vuoi.",
         "title": "Chiamate che non disturbano"
       },
       "channels": {
@@ -1060,25 +1364,33 @@
         "title": "Una community, tante conversazioni"
       },
       "discovery": {
-        "description": "Il nuovo Group Score riunisce partecipazioni, attività, cronologia e dimensione della community in un unico punteggio chiaro da 0 a 100, aiutando i gruppi pubblici attivi a distinguersi nella ricerca dei gruppi e negli inviti.",
+        "description": "Il Group Score riunisce partecipazioni QORT dei membri, attività, cronologia e dimensione della community in un unico punteggio da 0 a 100, così vedi a colpo d'occhio quanti QORT detengono i membri di un gruppo e quali gruppi sono attivi, consolidati e grandi. Compare in Trova gruppi, nei link d'invito ai gruppi in chat e in Informazioni sul gruppo.",
         "title": "Scopri le community con il giusto contesto"
       },
+      "encryption": {
+        "description": "I messaggi diretti e i gruppi privati ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un messaggio diretto passa alla crittografia quando l'Hub dell'altra persona può leggere i messaggi crittografati, e un gruppo privato quando un amministratore attiva la crittografia. Foto e file non sono ancora crittografati.",
+        "description_dm_always": "I messaggi diretti ora vengono inviati crittografati end-to-end, e anche i gruppi privati possono esserlo: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un gruppo privato passa alla crittografia quando un amministratore la attiva. Foto e file non sono ancora crittografati.",
+        "description_dm_always_only": "I messaggi diretti ora vengono inviati crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Foto e file non sono ancora crittografati.",
+        "description_dm_only": "I messaggi diretti ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un messaggio diretto passa alla crittografia quando l'Hub dell'altra persona può leggere i messaggi crittografati. Foto e file non sono ancora crittografati.",
+        "description_group_only": "I gruppi privati ora possono essere crittografati end-to-end: i messaggi vengono crittografati sul tuo dispositivo e solo le persone nella conversazione possono leggerli. Un gruppo privato passa alla crittografia quando un amministratore la attiva. Foto e file non sono ancora crittografati.",
+        "title": "Conversazioni private, crittografate"
+      },
       "expiry": {
-        "description": "Scegli per quanto tempo conservare i messaggi, da 24 ore a una settimana, oppure mantienili senza scadenza. Risposte, menzioni, allegati, modifica e strumenti di messaggio più ricchi rendono più semplice la chat di ogni giorno.",
+        "description": "Scegli per quanto tempo conservare i messaggi, da un giorno a un mese, oppure mantienili senza scadenza. Risposte, menzioni, allegati, modifica e strumenti di messaggio più ricchi rendono più semplice la chat di ogni giorno.",
         "title": "Messaggi alle tue condizioni"
       },
       "network": {
-        "description": "Q-Chat ora usa Reticulum per le conversazioni in tempo reale mantenendo al centro le identità Qortal e l'appartenenza ai gruppi. I messaggi risultano immediati, affidabili e perfettamente integrati nell'Hub.",
+        "description": "Q-Chat ora usa Reticulum per le conversazioni in tempo reale mantenendo al centro le identità Qortal e l'appartenenza ai gruppi. I messaggi sono firmati e salvati prima sul tuo dispositivo, e quelli che ti sei perso arrivano da altri membri online quando ti ricolleghi.",
         "title": "Una rete di chat più veloce"
       },
       "qortalland": {
-        "description": "Entra in un nuovo spazio sociale condiviso dove puoi incontrare altri membri, usare gli stati d'animo e la voce di prossimità e sfidare le persone a Scacchi, Dama o Qonnect Four, tutto dall'interno della tua community.",
-        "title": "Ti presentiamo QortalLand"
+        "description": "Entra in uno spazio sociale condiviso dove puoi incontrare altri membri, usare gli stati d'animo e la voce di prossimità e sfidare le persone a Scacchi, Dama o Qonnect Four, tutto dall'interno della tua community.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "In evidenza",
-    "intro_body": "Questa versione unisce l'identità della community di Qortal alla velocità di Reticulum. È un'evoluzione sostanziale di Q-Chat: più rapido da usare, più facile da organizzare e pensato per modi più ricchi di passare il tempo insieme.",
-    "intro_title": "Una nuova base per le conversazioni Qortal",
+    "intro_body": "Q-Chat unisce l'identità della community di Qortal alla rete peer-to-peer di Reticulum: i messaggi passano da Hub a Hub, senza proof-of-work né transazione sulla blockchain per ciascuno. È più rapido da usare, più facile da organizzare e pensato per modi più ricchi di passare il tempo insieme.",
+    "intro_title": "Una base per le conversazioni Qortal",
     "title": "Novità di Q-Chat",
     "version": "Versione {{version}}"
   }

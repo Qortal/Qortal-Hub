@@ -1,5 +1,6 @@
 import { getBaseApiReact } from '../../App';
 import { executeEvent } from '../../utils/events';
+import { mainHoldsGroupMembership } from './reticulumMainMemberships';
 
 export const RETICULUM_JOIN_UNREAD_BASELINE_PREFIX =
   'qchat-reticulum-join-unread-baseline-v1';
@@ -207,9 +208,12 @@ export const applyReticulumJoinUnreadBaseline = async ({
 
   const storageKey = baselineStorageKey(groupId, normalizedAddress, joinedAt);
   const completedChannels = readStoredChannels(storageKey);
-  let changed = false;
+  const newlyBaselinedChannelIds: string[] = [];
   for (const channelId of channelIds) {
     if (completedChannels.has(channelId)) continue;
+    // Main refuses a read mark for a group it doesn't hold the account in
+    // (joined a moment ago, or removed): a later membership refresh retries.
+    if (!mainHoldsGroupMembership(groupId, normalizedAddress)) break;
     try {
       const result = await window.reticulumChat.markRead(
         groupId,
@@ -219,12 +223,28 @@ export const applyReticulumJoinUnreadBaseline = async ({
       );
       if (result?.success !== true) continue;
       completedChannels.add(channelId);
-      changed = true;
+      newlyBaselinedChannelIds.push(channelId);
     } catch {
       // A later membership/channel refresh will retry this channel.
     }
   }
-  if (changed) {
+  if (newlyBaselinedChannelIds.length > 0) {
+    // Do NOT dismiss OS notifications here.
+    //
+    // Baselining is about the read watermark: messages that predate the join
+    // must not count as unread. Dismissal is a different concern — it means
+    // "the reader has seen this channel", and only entering or reading a
+    // channel may cause it.
+    //
+    // Dismissing per channel was still wrong: this runs on the first load of
+    // every group, and it dismissed every channel it could baseline, so a
+    // notification in General was cleared while the reader was in another
+    // channel. Because the persisted baseline makes this a one-shot per
+    // membership period, the effect was invisible on later loads but reliable
+    // on the first one — including the automated welcome message.
+    //
+    // Pre-join history cannot notify anyway: notifications are generated from
+    // live events, not from backfilled messages.
     writeStoredChannels(storageKey, completedChannels);
     cleanupReticulumJoinUnreadBaselines({
       address: normalizedAddress,

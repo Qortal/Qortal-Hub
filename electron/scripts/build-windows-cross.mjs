@@ -5,7 +5,12 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { builderConfig, buildEnvironment } from '../../build-test-release.mjs';
+import {
+  builderConfig,
+  buildEnvironment,
+  releaseMediaFiles,
+  validateReleaseMedia,
+} from '../../build-test-release.mjs';
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -43,6 +48,24 @@ async function hash(file) {
   return digest.digest('hex');
 }
 
+const mediaFiles = releaseMediaFiles('win-x64');
+
+export function stageWindowsMedia(source, destination) {
+  const recipe = validateReleaseMedia(source, 'win-x64');
+  if (fs.realpathSync(source) !== path.resolve(source))
+    throw new Error('FFmpeg staging requires a real directory.');
+  for (const name of ['ffmpeg.exe', 'ffprobe.exe'])
+    assertWindowsX64(path.join(source, name));
+  fs.mkdirSync(destination, { recursive: true });
+  for (const name of mediaFiles)
+    fs.copyFileSync(
+      path.join(source, name),
+      path.join(destination, name),
+      fs.constants.COPYFILE_EXCL
+    );
+  return recipe;
+}
+
 export async function buildWindowsCross() {
   if (process.platform !== 'linux' || process.arch !== 'x64')
     throw new Error('Windows cross-builder requires Linux x64.');
@@ -74,6 +97,11 @@ export async function buildWindowsCross() {
     throw new Error(
       'Ambient electron-builder.env is unsupported; use explicit signing variables.'
     );
+  const media = path.join(electron, 'resources/ffmpeg/win-x64');
+  const ffmpegRecipe = stageWindowsMedia(
+    '/source/electron/resources/ffmpeg/win-x64',
+    media
+  );
   const run = (cmd, args, cwd = root, capture = false, extra = {}) => {
     const result = spawnSync(cmd, args, {
       cwd,
@@ -250,6 +278,18 @@ export async function buildWindowsCross() {
     'private-transport/windows-x64/qortal-private-transport.exe',
   ])
     assertWindowsX64(path.join(resources, file));
+  const mediaHashes = {};
+  for (const name of mediaFiles) {
+    const file = path.join(resources, 'ffmpeg/win-x64', name);
+    if (name.endsWith('.exe')) assertWindowsX64(file);
+    mediaHashes[name] = await hash(file);
+    // Authenticode signing may change the executable bytes.
+    if (
+      (options.signing === 'unsigned' || !name.endsWith('.exe')) &&
+      mediaHashes[name] !== (await hash(path.join(media, name)))
+    )
+      throw new Error(`Packaged FFmpeg file differs from release: ${name}`);
+  }
   const native = smoke(
     path.join(unpacked, 'Qortal Hub.exe'),
     path.join(resources, 'app.asar/package.json'),
@@ -295,6 +335,7 @@ export async function buildWindowsCross() {
     python: py,
     reticulumCommit,
     nativeSmoke: native,
+    ffmpeg: { recipe: ffmpegRecipe, sha256: mediaHashes },
     artifacts,
   };
   fs.writeFileSync(

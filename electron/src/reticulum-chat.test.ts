@@ -1,3 +1,4 @@
+import { assertAllowedReticulumSigningPayload } from '../../src/background/reticulum-signing-policy';
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -10,6 +11,8 @@ import {
   buildReticulumChatAuthorTreeSnapshot,
   createReticulumPublicGroupActivityState,
   buildReticulumChatSignedFields,
+  buildReticulumChatReadSyncSignedFields,
+  buildReticulumChatReadSyncCoverageSignedFields,
   buildReticulumChatEventRequestSignedFields,
   buildReticulumChatLinkedAuthorRangeRequestSignedFields,
   buildReticulumChatLinkedEventRequestSignedFields,
@@ -49,12 +52,15 @@ import {
   verifyReticulumChatEvent,
   verifyReticulumChatEventRequest,
   verifyReticulumChatLinkedEventRequest,
+  verifyReticulumChatAuthorManifestRequest,
   verifyReticulumChatResourceReceipt,
   verifyReticulumDmEvent,
   verifyReticulumDmNotify,
   verifyReticulumDmProbe,
   verifyReticulumDmRequest,
   verifyReticulumDmResourceReceipt,
+  compactReticulumDmResourceReceipt,
+  reticulumDmResourceReceiptFromWire,
   verifyReticulumMetadataSnapshotRequest,
   verifyReticulumChatReadSyncWire,
   verifyReticulumDirectCallHistoryWire,
@@ -107,6 +113,11 @@ import {
   RETICULUM_RESOURCE_TRANSFER_OVERLAY_THROTTLE_RETRY_MS,
   RETICULUM_RESOURCE_TRANSFER_PULL_THROTTLE_MS,
 } from './reticulum-resource-transfer';
+
+// CI runners are shared and can be far slower than a dev machine. The default
+// `vi.waitFor` poll budget (1000ms) is too tight there for worker-thread hops
+// and filesystem work, which caused intermittent failures. Allow real headroom.
+const WAIT_TIMEOUT = { timeout: 15_000 } as const;
 
 const relayCacheIt = isDisabledRelayCache ? it.skip : it;
 const relayCacheDisabledIt = isDisabledRelayCache ? it : it.skip;
@@ -1633,6 +1644,577 @@ describe('reticulum chat protocol', () => {
     }
   });
 
+  it('per-author coverage does not mark another author later message read', async () => {
+    // Checks the two things that pull in opposite directions across the real send
+    // path — the covered author clears, a different author's later message does
+    // not. The sending device holds the event, so it emits coverage; that coverage
+    // travels on its own `read_cov` wires, because a receipt carrying it cannot
+    // fit the 383-byte Reticulum budget (287 for a bare receipt, 84 per entry).
+    const owner = createDmIdentity();
+    const deviceAHash = 'a4'.padEnd(32, '0');
+    const deviceBHash = 'b5'.padEnd(32, '0');
+    const groupId = 1157;
+    let captured: Extract<ReticulumChatWire, { k: 'read_sync' }> | null = null;
+    const capturedCoverage: Array<
+      Extract<ReticulumChatWire, { k: 'read_cov' }>
+    > = [];
+    const commonMembership = {
+      groupId,
+      isPrivate: false,
+      localAddress: owner.address,
+    };
+    const happyBridge = {
+      on: () => undefined,
+      off: () => undefined,
+    };
+    const deviceA = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      signLocalFields: createDmSigner(owner),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceBHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        ...happyBridge,
+        getLocalDestinationHash: () => deviceAHash,
+        sendReticulumChatDetailed: async (
+          _target: string,
+          wire: ReticulumChatWire
+        ) => {
+          if (wire.k === 'read_sync') captured = wire;
+          if (wire.k === 'read_cov') capturedCoverage.push(wire);
+          return { ok: true as const };
+        },
+      } as any,
+    });
+    const deviceB = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceAHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        ...happyBridge,
+        getLocalDestinationHash: () => deviceBHash,
+      } as any,
+    });
+    try {
+      deviceA.setLocalGroupMemberships([commonMembership]);
+      deviceB.setLocalGroupMemberships([commonMembership]);
+      const now = Date.now();
+
+      // A's clock runs 30 s fast, and A mentions the owner so the mention badge
+      // is exercised too: a V2 receipt sets no `read_at` on the stored mention
+      // row, so the mention count depends entirely on the per-author check and
+      // would regress silently if that check were skipped.
+      const fromA = signedEvent({
+        eventId: 'v2-read-sync-from-a',
+        groupId,
+        channelId: 'general',
+        authorSeq: 1,
+        timestamp: now + 30_000,
+        mentionAddressHashes: [hashReticulumChatMentionAddress(owner.address)],
+      });
+      // B is correctly clocked and sends one second from now, i.e. below A's
+      // future timestamp but never read by anyone.
+      const fromB = signedEvent({
+        eventId: 'v2-read-sync-from-b',
+        groupId,
+        channelId: 'general',
+        authorStreamId: 'c'.repeat(32),
+        authorSeq: 1,
+        timestamp: now + 1_000,
+      });
+      expect(fromB.authorAddress).not.toBe(fromA.authorAddress);
+
+      // The reading device must hold the event to be able to describe it.
+      expect((deviceA as any).acceptValidatedEvent(fromA, false)).toBe(true);
+      // The other device holds both.
+      expect((deviceB as any).acceptValidatedEvent(fromA, false)).toBe(true);
+      expect((deviceB as any).acceptValidatedEvent(fromB, false)).toBe(true);
+      expect(deviceB.getChatSummaries(owner.address)[0]?.unreadCount).toBe(2);
+      expect(deviceB.getChatSummaries(owner.address)[0]?.mentionCount).toBe(1);
+      expect(
+        deviceB.getChatSummaries(owner.address)[0]?.mentionOrReplyCount
+      ).toBe(1);
+
+      deviceA.markRead(groupId, 'general', fromA.timestamp, owner.address);
+      await flushQueuedWork();
+      expect(captured).not.toBeNull();
+
+      // The receipt itself must still sign exactly the frozen V1 field set.
+      // Every released Hub rebuilds this object to check the signature, so an
+      // extra field here would make the receipt unusable on any device that has
+      // not upgraded — the read would silently stop propagating to them. This is
+      // the regression the review caught in the first V2 attempt.
+      const receiptFields = buildReticulumChatReadSyncSignedFields({
+        scopeType: 'group',
+        ownerAddress: owner.address,
+        groupId,
+        channelId: 'general',
+        upToTimestamp: captured!.w.u,
+        signedAt: captured!.w.n,
+      });
+      expect(receiptFields.type).toBe('RCHAT_READ_SYNC_V1');
+      expect(Object.keys(receiptFields).sort()).toEqual(
+        [
+          'channelId',
+          'groupId',
+          'ownerAddress',
+          'scopeType',
+          'signedAt',
+          'type',
+          'upToTimestamp',
+        ].sort()
+      );
+      expect(captured!.w).not.toHaveProperty('cov');
+      expect(captured!.w).not.toHaveProperty('cvs');
+      // And it must fit: a receipt carrying coverage never did, and the size
+      // check silently dropped the whole read instead of degrading.
+      expect(wireFitsReticulumChat(captured!)).toBe(true);
+
+      // Coverage rides its own wire, one entry each, and fits that way. The entry
+      // is a compact `address:stream:seq` string rather than an array, and there
+      // is no `upToTimestamp`: together those are what keep a created channel's
+      // 39-character id inside the 383-byte budget.
+      expect(capturedCoverage).toHaveLength(1);
+      expect(capturedCoverage[0].w.v).toEqual([
+        `${fromA.authorAddress}:${fromA.authorStreamId}:1`,
+      ]);
+      expect(capturedCoverage[0].w).not.toHaveProperty('u');
+      expect(wireFitsReticulumChat(capturedCoverage[0])).toBe(true);
+      expect(
+        buildReticulumChatReadSyncCoverageSignedFields({
+          ownerAddress: owner.address,
+          groupId,
+          channelId: 'general',
+          signedAt: captured!.w.n,
+          coverage: [
+            {
+              authorAddress: fromA.authorAddress,
+              authorStreamId: fromA.authorStreamId,
+              coveredSeq: 1,
+            },
+          ],
+        }).type
+      ).toBe('RCHAT_READ_SYNC_COVERAGE_V1');
+
+      // Coverage is delivered first, which is the order the sender uses and the
+      // order that makes the receiver treat per-author rows as authoritative
+      // instead of also applying the channel-wide watermark.
+      for (const coverageWire of capturedCoverage) {
+        deviceB.handleWire(coverageWire as any, deviceAHash);
+      }
+      deviceB.handleWire(captured as any, deviceAHash);
+
+      // A is read, B is not. Under the old channel-wide sender-time boundary the
+      // receipt's future timestamp covered B's message too and this read 0.
+      expect(deviceB.getChatSummaries(owner.address)[0]?.unreadCount).toBe(1);
+      // And the channel-wide watermark must be left untouched: advancing it to
+      // A's future timestamp is what re-created the over-coverage.
+      expect(
+        (deviceB as any).db.getReadWatermark(groupId, 'general', owner.address)
+      ).toBe(0);
+      // The mention in A's message is cleared, and only because the per-author
+      // check ran: a V2 receipt leaves the stored mention row's `read_at` at 0.
+      expect(deviceB.getChatSummaries(owner.address)[0]?.mentionCount).toBe(0);
+      // Nothing left for the owner: the badge number goes too.
+      expect(
+        deviceB.getChatSummaries(owner.address)[0]?.mentionOrReplyCount
+      ).toBe(0);
+
+      // A's own message still renders as read on the receiving device, which is
+      // the #4 case the read receipt exists for.
+      expect(
+        (deviceB as any).db.isEventCoveredByReadState(
+          groupId,
+          'general',
+          owner.address,
+          fromA
+        )
+      ).toBe(true);
+      expect(
+        (deviceB as any).db.isEventCoveredByReadState(
+          groupId,
+          'general',
+          owner.address,
+          fromB
+        )
+      ).toBe(false);
+    } finally {
+      deviceA.close();
+      deviceB.close();
+    }
+  });
+
+  it('replays coverage before the receipt, to one device, and only what moved', async () => {
+    // Two defects shared this path. The coverage was sent with `void` and not
+    // awaited, so a receipt could overtake it — and the receiver decides whether
+    // to apply the receipt's watermark from whether its coverage has arrived. And
+    // it was sent to every device once per device, so with two other devices each
+    // received the same coverage twice. On top of that, every author who had ever
+    // posted was re-sent on every read.
+    const owner = createDmIdentity();
+    const deviceAHash = 'a9'.padEnd(32, '0');
+    const deviceBHash = 'b9'.padEnd(32, '0');
+    const deviceCHash = 'c9'.padEnd(32, '0');
+    const groupId = 1_159;
+    const sent: Array<{ target: string; kind: string }> = [];
+    const deviceA = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      signLocalFields: createDmSigner(owner),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceBHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+        {
+          destinationHash: deviceCHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        on: () => undefined,
+        off: () => undefined,
+        getLocalDestinationHash: () => deviceAHash,
+        sendReticulumChatDetailed: async (
+          target: string,
+          wire: ReticulumChatWire
+        ) => {
+          sent.push({ target, kind: wire.k });
+          return { ok: true as const };
+        },
+      } as any,
+    });
+    try {
+      deviceA.setLocalGroupMemberships([
+        { groupId, isPrivate: false, localAddress: owner.address },
+      ]);
+      const first = signedEvent({
+        eventId: 'replay-coverage-one',
+        groupId,
+        authorSeq: 1,
+        timestamp: Date.now() - 2_000,
+      });
+      const second = signedEvent({
+        eventId: 'replay-coverage-two',
+        groupId,
+        authorStreamId: 'e'.repeat(32),
+        authorSeq: 1,
+        timestamp: Date.now() - 1_500,
+      });
+      expect((deviceA as any).acceptValidatedEvent(first, false)).toBe(true);
+      expect((deviceA as any).acceptValidatedEvent(second, false)).toBe(true);
+
+      const coverageTo = (target: string) =>
+        sent.filter(
+          (item) => item.target === target && item.kind === 'read_cov'
+        );
+
+      deviceA.markRead(groupId, 'general', second.timestamp, owner.address);
+      await flushQueuedWork();
+      // One wire per author, per device: a fresh read has to reach every device.
+      expect(coverageTo(deviceBHash)).toHaveLength(2);
+      expect(coverageTo(deviceCHash)).toHaveLength(2);
+      // And each device's coverage precedes its receipt, so the receiver's
+      // "coverage already here?" test cannot lose the race that re-creates C.
+      for (const target of [deviceBHash, deviceCHash]) {
+        const toTarget = sent.filter((item) => item.target === target);
+        const lastCoverage = toTarget
+          .map((item, index) => (item.kind === 'read_cov' ? index : -1))
+          .reduce((max, index) => Math.max(max, index), -1);
+        const firstReceipt = toTarget.findIndex(
+          (item) => item.kind === 'read_sync'
+        );
+        expect(lastCoverage).toBeGreaterThanOrEqual(0);
+        expect(firstReceipt).toBeGreaterThan(lastCoverage);
+      }
+      sent.length = 0;
+
+      await (deviceA as any).replayReadStatesToOwnDevices();
+      // Nothing moved, so a replay sends no coverage. That is the 25-author case
+      // that used to spend 25 signatures per read and the same again after any
+      // new message.
+      expect(sent.filter((item) => item.kind === 'read_cov')).toHaveLength(0);
+
+      // A new message from the first author moves that one entry only.
+      const third = signedEvent({
+        eventId: 'replay-coverage-three',
+        groupId,
+        authorAddress: first.authorAddress,
+        authorPublicKey: first.authorPublicKey,
+        authorStreamId: first.authorStreamId,
+        authorSeq: 2,
+        timestamp: Date.now() - 500,
+      });
+      expect((deviceA as any).acceptValidatedEvent(third, false)).toBe(true);
+      deviceA.markRead(groupId, 'general', third.timestamp, owner.address);
+      await flushQueuedWork();
+      // Only the author whose seq moved, still once per device.
+      expect(coverageTo(deviceBHash)).toHaveLength(1);
+      expect(coverageTo(deviceCHash)).toHaveLength(1);
+    } finally {
+      deviceA.close();
+    }
+  });
+
+  it('coverage fits the wire budget in a generated 39-character channel', async () => {
+    // ChatGroup names every new channel `ch-` plus a UUID. That is 39 characters
+    // against `general`'s 7, and with the receipt timestamp still on the wire the
+    // single-entry coverage came to 396 bytes — over the 383-byte budget, so
+    // `wireFitsReticulumChat` dropped it and the read silently stopped
+    // propagating outside "general". Every entry is checked here, because this is
+    // the case the whole per-author mechanism has to survive.
+    const owner = createDmIdentity();
+    const deviceAHash = 'a1'.padEnd(32, '0');
+    const deviceBHash = 'b2'.padEnd(32, '0');
+    const groupId = 1_158;
+    const channelId = `ch-${'01234567-89ab-cdef-0123-456789abcdef'}`;
+    expect(channelId).toHaveLength(39);
+    const capturedCoverage: Array<
+      Extract<ReticulumChatWire, { k: 'read_cov' }>
+    > = [];
+    const deviceA = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      signLocalFields: createDmSigner(owner),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceBHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        on: () => undefined,
+        off: () => undefined,
+        getLocalDestinationHash: () => deviceAHash,
+        sendReticulumChatDetailed: async (
+          _target: string,
+          wire: ReticulumChatWire
+        ) => {
+          if (wire.k === 'read_cov') capturedCoverage.push(wire);
+          return { ok: true as const };
+        },
+      } as any,
+    });
+    try {
+      deviceA.setLocalGroupMemberships([
+        {
+          groupId,
+          isPrivate: false,
+          localAddress: owner.address,
+        },
+      ]);
+      const event = signedEvent({
+        eventId: 'created-channel-coverage',
+        groupId,
+        channelId,
+        authorSeq: 1,
+        timestamp: Date.now() - 1_000,
+      });
+      expect((deviceA as any).acceptValidatedEvent(event, false)).toBe(true);
+
+      deviceA.markRead(groupId, channelId, event.timestamp, owner.address);
+      await flushQueuedWork();
+
+      expect(capturedCoverage).toHaveLength(1);
+      expect(wireFitsReticulumChat(capturedCoverage[0])).toBe(true);
+      expect(capturedCoverage[0].w.c).toBe(channelId);
+      expect(capturedCoverage[0].w.v).toEqual([
+        `${event.authorAddress}:${event.authorStreamId}:1`,
+      ]);
+    } finally {
+      deviceA.close();
+    }
+  });
+
+  it('a re-read with unchanged coverage still binds its receipt to coverage', async () => {
+    // Review follow-up. The sender skipped the coverage wires whenever no
+    // author's `author_seq` had moved since the last read, but the receipt still
+    // carried a NEW `signedAt`. The receiving device decides whether to honour
+    // the per-author rows by asking whether THIS receipt's coverage has landed,
+    // so with nothing sent the new receipt looked exactly like a V1 receipt and
+    // the receiver fell back to the channel-wide sender timestamp. A
+    // fast-clocked author's read then covered a correct-clock author's later
+    // message that nobody had read — the unread badge vanished on the other
+    // device, and came back only after the next new message.
+    //
+    // The sequence is the reported one: read on the laptop, then read the same
+    // channel again on the laptop while the desktop still holds a message the
+    // laptop has never seen.
+    const owner = createDmIdentity();
+    const deviceAHash = 'd1'.padEnd(32, '0');
+    const deviceBHash = 'e2'.padEnd(32, '0');
+    const groupId = 1_161;
+    const sent: ReticulumChatWire[] = [];
+    const commonMembership = {
+      groupId,
+      isPrivate: false,
+      localAddress: owner.address,
+    };
+    const happyBridge = {
+      on: () => undefined,
+      off: () => undefined,
+    };
+    const deviceA = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      signLocalFields: createDmSigner(owner),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceBHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        ...happyBridge,
+        getLocalDestinationHash: () => deviceAHash,
+        sendReticulumChatDetailed: async (
+          _target: string,
+          wire: ReticulumChatWire
+        ) => {
+          sent.push(wire);
+          return { ok: true as const };
+        },
+      } as any,
+    });
+    const deviceB = new ReticulumChatManager({
+      dbPath: tempDbPath(),
+      hasGoodOverlayHealth: () => false,
+      getVerifiedReticulumPeers: () => [
+        {
+          destinationHash: deviceAHash,
+          address: owner.address,
+          lastSeen: Date.now(),
+        },
+      ],
+      bridge: {
+        ...happyBridge,
+        getLocalDestinationHash: () => deviceBHash,
+      } as any,
+    });
+    try {
+      deviceA.setLocalGroupMemberships([commonMembership]);
+      deviceB.setLocalGroupMemberships([commonMembership]);
+      const now = Date.now();
+      const unread = () =>
+        deviceB.getChatSummaries(owner.address)[0]?.unreadCount;
+      const watermark = () =>
+        (deviceB as any).db.getReadWatermark(groupId, 'general', owner.address);
+      const takeSent = () => sent.splice(0, sent.length);
+      const deliver = () => {
+        for (const wire of sent) deviceB.handleWire(wire as any, deviceAHash);
+      };
+
+      // A's clock runs 30 s fast; B is correct and nobody has read its message.
+      const fromA = signedEvent({
+        eventId: 'reread-coverage-from-a',
+        groupId,
+        channelId: 'general',
+        authorSeq: 1,
+        timestamp: now + 30_000,
+      });
+      const fromB = signedEvent({
+        eventId: 'reread-coverage-from-b',
+        groupId,
+        channelId: 'general',
+        authorStreamId: 'c'.repeat(32),
+        authorSeq: 1,
+        timestamp: now + 1_000,
+      });
+      expect(fromB.authorAddress).not.toBe(fromA.authorAddress);
+
+      // The laptop holds only A's message. The desktop holds both.
+      expect((deviceA as any).acceptValidatedEvent(fromA, false)).toBe(true);
+      expect((deviceB as any).acceptValidatedEvent(fromA, false)).toBe(true);
+      expect((deviceB as any).acceptValidatedEvent(fromB, false)).toBe(true);
+      expect(unread()).toBe(2);
+
+      // First read: A's message is covered, B's is not touched.
+      deviceA.markRead(groupId, 'general', fromA.timestamp, owner.address);
+      await flushQueuedWork();
+      expect(sent.filter((wire) => wire.k === 'read_cov')).toHaveLength(1);
+      const firstReceipt = sent.find(
+        (wire) => wire.k === 'read_sync'
+      ) as Extract<ReticulumChatWire, { k: 'read_sync' }>;
+      expect(firstReceipt).toBeTruthy();
+      deliver();
+      takeSent();
+      expect(unread()).toBe(1);
+      expect(watermark()).toBe(0);
+
+      // Second read of the same channel. No author's seq moved, so this is
+      // exactly the case the sender used to skip.
+      deviceA.markRead(groupId, 'general', fromA.timestamp, owner.address);
+      await flushQueuedWork();
+      const secondBatch = takeSent();
+      const secondReceipt = secondBatch.find(
+        (wire) => wire.k === 'read_sync'
+      ) as Extract<ReticulumChatWire, { k: 'read_sync' }>;
+      expect(secondReceipt).toBeTruthy();
+      expect(secondReceipt.w.n).toBeGreaterThan(firstReceipt.w.n);
+      for (const wire of secondBatch) {
+        deviceB.handleWire(wire as any, deviceAHash);
+      }
+
+      // The reported symptom, asserted first so a regression fails on the badge
+      // itself rather than on a wire-shape detail. The read still covers only A;
+      // B's message stays unread, and the channel-wide watermark is never
+      // advanced to A's future timestamp.
+      expect(unread()).toBe(1);
+      expect(watermark()).toBe(0);
+      // Why it works: the receipt is still bound to per-author coverage, and
+      // that coverage preceded the receipt so the per-receipt check cannot lose
+      // a race against it.
+      expect(
+        (deviceB as any).db.hasAuthorCoverageFromReceipt(
+          groupId,
+          'general',
+          owner.address,
+          secondReceipt.w.n
+        )
+      ).toBe(true);
+      expect(
+        secondBatch.filter((wire) => wire.k === 'read_cov').length
+      ).toBeGreaterThan(0);
+      expect(
+        secondBatch.findIndex((wire) => wire.k === 'read_cov')
+      ).toBeLessThan(secondBatch.findIndex((wire) => wire.k === 'read_sync'));
+      expect(
+        (deviceB as any).db.isEventCoveredByReadState(
+          groupId,
+          'general',
+          owner.address,
+          fromA
+        )
+      ).toBe(true);
+      expect(
+        (deviceB as any).db.isEventCoveredByReadState(
+          groupId,
+          'general',
+          owner.address,
+          fromB
+        )
+      ).toBe(false);
+    } finally {
+      deviceA.close();
+      deviceB.close();
+    }
+  });
+
   it('accepts signed own-device call history and rejects tampered outcomes', () => {
     const ownerKeys = nacl.sign.keyPair();
     const peerKeys = nacl.sign.keyPair();
@@ -2156,6 +2738,26 @@ describe('reticulum chat protocol', () => {
     const event = signedEvent();
     expect(validateReticulumChatEventShape(event)).toBe(true);
     expect(verifyReticulumChatEvent(event)).toBe(true);
+  });
+
+  it('allows historical timestamps only in history validation and still checks payloads and future skew', () => {
+    const now = Date.now();
+    const old = signedEvent({ timestamp: now - 90 * 24 * 60 * 60_000 });
+    expect(validateReticulumChatEventShape(old, now)).toBe(false);
+    expect(validateReticulumChatEventShape(old, now, 'history')).toBe(true);
+    expect(verifyReticulumChatEvent(old)).toBe(true);
+    for (const timestamp of [-1, 0, NaN, now + 6 * 60_000]) {
+      expect(
+        validateReticulumChatEventShape({ ...old, timestamp }, now, 'history')
+      ).toBe(false);
+    }
+    expect(
+      validateReticulumChatEventShape(
+        { ...old, encryptedPayload: 'tampered' },
+        now,
+        'history'
+      )
+    ).toBe(false);
   });
 
   it('rejects payload hash mismatches before signature verification', () => {
@@ -2941,6 +3543,59 @@ describe('reticulum chat database', () => {
         expired.authorSeq
       )
     ).toBeNull();
+  });
+
+  it('keeps a refused range discoverable across a reopen instead of excluding it', () => {
+    const dbPath = tempDbPath();
+    const db = new ReticulumChatDatabase(dbPath);
+    dbs.push(db);
+    const groupId = 880;
+    const first = signedEvent({
+      eventId: 'event-refused-range-first',
+      groupId,
+      authorSeq: 1,
+      timestamp: Date.now() - 1_000,
+    });
+    db.insertEvent(first, true);
+    const third = signedEvent({
+      eventId: 'event-refused-range-third',
+      groupId,
+      authorAddress: first.authorAddress,
+      authorStreamId: first.authorStreamId,
+      authorSeq: 3,
+      timestamp: Date.now(),
+    });
+    db.insertEvent(third, true);
+
+    // An explicit provider refusal ("you may not read this") is not evidence
+    // that the sequence was deleted, so the gap must stay eligible for repair
+    // rather than being promoted to a permanent exclusion. A later membership
+    // or admin grant has to be able to recover it.
+    expect(db.getAuthorSequenceGaps(groupId, 10)).toEqual([
+      expect.objectContaining({ fromSeq: 2, toSeq: 2 }),
+    ]);
+
+    db.close();
+    const reopened = new ReticulumChatDatabase(dbPath);
+    dbs.push(reopened);
+
+    // The exclusion was persisted, so the check has to survive a reopen: a
+    // fresh process must still see the gap and still be able to repair it.
+    expect(reopened.getAuthorSequenceGaps(groupId, 10)).toEqual([
+      expect.objectContaining({ fromSeq: 2, toSeq: 2 }),
+    ]);
+
+    // Filling the gap closes it through normal import.
+    const second = signedEvent({
+      eventId: 'event-refused-range-second',
+      groupId,
+      authorAddress: first.authorAddress,
+      authorStreamId: first.authorStreamId,
+      authorSeq: 2,
+      timestamp: Date.now(),
+    });
+    expect(reopened.insertEvent(second, true)).toBe(true);
+    expect(reopened.getAuthorSequenceGaps(groupId, 10)).toEqual([]);
   });
 
   it('expires peer-unavailable observations before retrying a missing range', () => {
@@ -4225,6 +4880,71 @@ describe('reticulum chat database', () => {
     expect(db.getEventExpiresAt(event.eventId)).toBe(timestamp + 1_000);
   });
 
+  it('treats expiryDurationMs 0 as explicit no-expiry overriding channel expiry', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const timestamp = Date.now();
+    db.upsertChannel({
+      groupId: 22,
+      channelId: 'no-expiry-override',
+      name: 'no-expiry-override',
+      position: 2,
+      archived: false,
+      writeMode: 'members' as const,
+      readMode: 'members' as const,
+      expiryDurationMs: 60_000,
+      createdBy: 'Qadmin',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const event = signedEvent({
+      eventId: 'no-expiry-override-root',
+      groupId: 22,
+      channelId: 'no-expiry-override',
+      authorSeq: 18,
+      timestamp,
+      encryptedPayload: JSON.stringify({
+        messageText: 'never expires',
+        expiryDurationMs: 0,
+      }),
+    });
+
+    expect(db.insertEvent(event, false)).toBe(true);
+    expect(db.getEventExpiresAt(event.eventId)).toBeNull();
+  });
+
+  it('inherits channel expiry when expiryDurationMs is absent from payload', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const timestamp = Date.now();
+    db.upsertChannel({
+      groupId: 23,
+      channelId: 'inherit-channel-expiry',
+      name: 'inherit-channel-expiry',
+      position: 2,
+      archived: false,
+      writeMode: 'members' as const,
+      readMode: 'members' as const,
+      expiryDurationMs: 60_000,
+      createdBy: 'Qadmin',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const event = signedEvent({
+      eventId: 'inherit-channel-expiry-root',
+      groupId: 23,
+      channelId: 'inherit-channel-expiry',
+      authorSeq: 19,
+      timestamp,
+      encryptedPayload: JSON.stringify({
+        messageText: 'inherits channel',
+      }),
+    });
+
+    expect(db.insertEvent(event, false)).toBe(true);
+    expect(db.getEventExpiresAt(event.eventId)).toBe(timestamp + 60_000);
+  });
+
   it('persists and resumes bounded channel expiry reconciliation', () => {
     const dbPath = tempDbPath();
     const writer = new ReticulumChatDatabase(dbPath);
@@ -4419,6 +5139,9 @@ describe('reticulum chat database', () => {
       updatedAt: now + 1,
     });
     db.reconcileChannelMessageExpiries(channel.groupId, channel.channelId);
+    expect(db.getEvent(event.eventId)).toBeNull();
+    // A peer may still retain the original after this channel disables expiry.
+    expect(db.insertEvent(event, false)).toBe(false);
     expect(db.getEvent(event.eventId)).toBeNull();
   });
 
@@ -5189,6 +5912,130 @@ describe('reticulum chat database', () => {
     expect(db.searchEvents('deleted', { groupIds: [263] })).toEqual([]);
   });
 
+  it('keeps search index upsert/delete round trips working with rowid-keyed statements', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const event = signedEvent({
+      eventId: 'event-fts-rowid',
+      groupId: 63,
+      encryptedPayload: JSON.stringify({
+        messageText: 'fts rowid keyed phrase',
+      }),
+    });
+    db.insertEvent(event, true);
+
+    // Replacing search text goes through the mirror upsert (rowid preserved).
+    expect(db.indexSearchText(event.eventId, 'replacement rowid phrase')).toBe(
+      true
+    );
+    expect(db.searchEvents('original', { groupIds: [63] })).toEqual([]);
+    expect(
+      db.searchEvents('replacement', { groupIds: [63] })[0]?.event.eventId
+    ).toBe(event.eventId);
+
+    // Deleting by keyed rowid removes exactly this event's search entry.
+    expect(db.deleteSearchText(event.eventId)).toBe(true);
+    expect(db.searchEvents('replacement', { groupIds: [63] })).toEqual([]);
+  });
+
+  it('search index survives a reopen (one-time FTS rebuild is idempotent)', () => {
+    const dbPath = tempDbPath();
+    const first = new ReticulumChatDatabase(dbPath);
+    dbs.push(first);
+    const event = signedEvent({
+      eventId: 'event-fts-legacy-rebuild',
+      groupId: 64,
+      encryptedPayload: JSON.stringify({ messageText: 'legacy fts phrase' }),
+    });
+    first.insertEvent(event, true);
+    // The migration guard makes the rebuild idempotent across opens; it must
+    // not throw or lose the stored event on reopen (real SQLite rebuilds the
+    // FTS rows from the mirror; the test mock lacks FTS so we assert storage).
+    first.close();
+
+    const reopened = new ReticulumChatDatabase(dbPath);
+    dbs.push(reopened);
+    expect(reopened.hasEvent(event.eventId)).toBe(true);
+    expect(reopened.getEvent(event.eventId)?.eventId).toBe(event.eventId);
+    reopened.close();
+
+    const reopened2 = new ReticulumChatDatabase(dbPath);
+    dbs.push(reopened2);
+    expect(reopened2.hasEvent(event.eventId)).toBe(true);
+    expect(reopened2.getEvent(event.eventId)?.eventId).toBe(event.eventId);
+  });
+
+  it('indexes brand-new messages without relying on a pre-existing search row', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const event = signedEvent({
+      eventId: 'event-fts-new-message',
+      groupId: 65,
+      encryptedPayload: JSON.stringify({ messageText: 'brand new fts phrase' }),
+    });
+    // A brand-new event has no mirror row before insert, so this exercises the
+    // new-message path skipping the FTS delete (no full-table scan).
+    expect(db.insertEvent(event, true)).toBe(true);
+    expect(db.searchEvents('brand', { groupIds: [65] })[0]?.event.eventId).toBe(
+      event.eventId
+    );
+    const event2 = signedEvent({
+      eventId: 'event-fts-new-message-2',
+      groupId: 65,
+      encryptedPayload: JSON.stringify({ messageText: 'second brand new' }),
+    });
+    expect(db.insertEvent(event2, true)).toBe(true);
+    expect(
+      db.searchEvents('second', { groupIds: [65] })[0]?.event.eventId
+    ).toBe(event2.eventId);
+  });
+
+  it('prunes expired messages and their search rows in one batch per pass', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const now = Date.now();
+    const events = [1, 2, 3].map((seq) =>
+      signedEvent({
+        eventId: `event-fts-expire-${seq}`,
+        groupId: 66,
+        authorSeq: seq,
+        timestamp: now - 5_000,
+        encryptedPayload: JSON.stringify({
+          messageText: `expiring phrase ${seq}`,
+          expiryDurationMs: 60_000,
+        }),
+      })
+    );
+    for (const event of events) {
+      expect(db.insertEvent(event, true)).toBe(true);
+    }
+    expect(db.searchEvents('expiring', { groupIds: [66] })).toHaveLength(3);
+
+    // After expiry, one prune pass removes all expired events and their search
+    // rows (the batch delete path runs once per pass, not once per event).
+    // 5s after insert, expires_at (insert + 60s) is now exceeded.
+    const pruned = db.pruneExpiredMessages(now + 56_000);
+    expect(pruned).toBe(3);
+    expect(db.searchEvents('expiring', { groupIds: [66] })).toEqual([]);
+  });
+
+  it('serves committed events from SQL after in-memory eviction (bounded cache)', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const event = signedEvent({
+      eventId: 'event-cache-evict',
+      groupId: 67,
+      encryptedPayload: JSON.stringify({ messageText: 'cache evict phrase' }),
+    });
+    db.insertEvent(event, true);
+    // Simulate eviction of the in-memory supplement; SQL remains authoritative.
+    (
+      db as unknown as { memoryEvents: Map<string, unknown> }
+    ).memoryEvents.clear();
+    expect(db.getEvent(event.eventId)?.eventId).toBe(event.eventId);
+    expect(db.hasEvent(event.eventId)).toBe(true);
+  });
+
   it('tracks unread mentions by mentioned address', () => {
     const db = new ReticulumChatDatabase(tempDbPath());
     dbs.push(db);
@@ -5262,6 +6109,383 @@ describe('reticulum chat database', () => {
 
     expect(db.getChatSummaries(accountB)[0]?.unreadCount).toBe(0);
     expect(db.getChatSummaries(accountA)[0]?.unreadCount).toBe(1);
+  });
+
+  it('honours another device read that arrives before the history it covers', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 66;
+    const readUpTo = Date.now() - 1_000;
+
+    // The other device read up to `readUpTo` while this one had no history at
+    // all. Marking read locally here would be dropped: the clamp has no stored
+    // event to anchor to and the channel is empty.
+    expect(
+      db.applyRemoteReadCoverage(groupId, 'general', readUpTo, readerAddress)
+    ).toBe(true);
+
+    // The covered messages arrive afterwards, sender-stamped below the remote
+    // read. They are already read on the account's other device.
+    const late = signedEvent({
+      eventId: 'remote-coverage-late',
+      groupId,
+      authorSeq: 1,
+      timestamp: readUpTo - 5_000,
+    });
+    expect(db.insertEvent(late, true)).toBe(true);
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(0);
+
+    // A message outside the coverage is still unread.
+    const newer = signedEvent({
+      eventId: 'remote-coverage-newer',
+      groupId,
+      authorAddress: late.authorAddress,
+      authorStreamId: late.authorStreamId,
+      authorSeq: 2,
+      timestamp: readUpTo + 5_000,
+    });
+    expect(db.insertEvent(newer, true)).toBe(true);
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(1);
+  });
+
+  it('a remote read does not cover a later message from another author', () => {
+    // Item C. Sender A's clock runs ahead, so their read receipt carries a
+    // timestamp in the future. Sender B is correctly clocked and sends after the
+    // read. Comparing B's timestamp against A's receipt marked B's message read.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9401;
+    const now = Date.now();
+
+    // A sent one message, timestamped 30 s ahead of the reader's clock.
+    const fromA = signedEvent({
+      eventId: 'item-c-from-a',
+      groupId,
+      authorSeq: 1,
+      timestamp: now + 30_000,
+    });
+    expect(db.insertEvent(fromA, true)).toBe(true);
+
+    // The reader read A's message on another device. The receipt carries
+    // per-author coverage: A's stream covered up to seq 1.
+    db.applyRemoteAuthorReadCoverage(
+      groupId,
+      'general',
+      [
+        {
+          authorAddress: fromA.authorAddress,
+          authorStreamId: fromA.authorStreamId,
+          coveredSeq: 1,
+        },
+      ],
+      readerAddress
+    );
+
+    // A's message is read.
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(0);
+
+    // B, on a correct clock, sends now. Nobody has read it. Under the old
+    // channel-wide sender-time boundary it fell below A's future timestamp and
+    // counted as read.
+    const fromB = signedEvent({
+      eventId: 'item-c-from-b',
+      groupId,
+      authorStreamId: 'b'.repeat(32),
+      authorSeq: 1,
+      timestamp: now + 1_000,
+    });
+    expect(fromB.authorAddress).not.toBe(fromA.authorAddress);
+    expect(db.insertEvent(fromB, true)).toBe(true);
+
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(1);
+  });
+
+  it('per-author coverage clears only the authors it covers', () => {
+    // The #4 case must keep working: the messages actually read on the other
+    // device stay read, including a fast sender's.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9402;
+    const now = Date.now();
+
+    const first = signedEvent({
+      eventId: 'item-c-two-from-a',
+      groupId,
+      authorSeq: 1,
+      timestamp: now + 30_000,
+    });
+    expect(db.insertEvent(first, true)).toBe(true);
+
+    db.applyRemoteAuthorReadCoverage(
+      groupId,
+      'general',
+      [
+        {
+          authorAddress: first.authorAddress,
+          authorStreamId: first.authorStreamId,
+          coveredSeq: 1,
+        },
+      ],
+      readerAddress
+    );
+
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(0);
+
+    // A later message from the SAME author, beyond the covered seq, is unread.
+    const later = signedEvent({
+      eventId: 'item-c-two-from-a-2',
+      groupId,
+      authorAddress: first.authorAddress,
+      authorPublicKey: first.authorPublicKey,
+      authorStreamId: first.authorStreamId,
+      authorSeq: 2,
+      timestamp: now + 31_000,
+    });
+    expect(db.insertEvent(later, true)).toBe(true);
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(1);
+  });
+
+  it('does not treat an unrelated receipt coverage as this receipt own', () => {
+    // `handleReadSync` used to skip a receipt whenever the channel already held
+    // ANY coverage rows. That is a per-channel test, so one device sending
+    // coverage once made every later receipt for the channel a no-op — including
+    // a read from an older Hub that sends no coverage, which no other device would
+    // ever apply. The decision has to name the receipt.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9404;
+    const first = signedEvent({ eventId: 'receipt-scope-a', groupId });
+    expect(db.insertEvent(first, true)).toBe(true);
+
+    expect(
+      db.hasAuthorCoverageFromReceipt(groupId, 'general', readerAddress, 500)
+    ).toBe(false);
+    db.applyRemoteAuthorReadCoverage(
+      groupId,
+      'general',
+      [
+        {
+          authorAddress: first.authorAddress,
+          authorStreamId: first.authorStreamId,
+          coveredSeq: 1,
+        },
+      ],
+      readerAddress,
+      1_000
+    );
+    // The receipt that produced the rows is recognised…
+    expect(
+      db.hasAuthorCoverageFromReceipt(groupId, 'general', readerAddress, 1_000)
+    ).toBe(true);
+    // …and an older one it covers is too, since coverage is monotonic…
+    expect(
+      db.hasAuthorCoverageFromReceipt(groupId, 'general', readerAddress, 500)
+    ).toBe(true);
+    // …but a newer receipt has no coverage of its own here yet.
+    expect(
+      db.hasAuthorCoverageFromReceipt(groupId, 'general', readerAddress, 2_000)
+    ).toBe(false);
+  });
+
+  it('a receipt from another device does not move this device read moment', () => {
+    // `markChannelsRead` records the local arrival position of the read. For a
+    // receipt that describes another device's read, recording it here claims
+    // this device looked now, so the next coverage resend describes messages that
+    // arrived afterwards as read — and peers show a message nobody read as read.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9405;
+    const event = signedEvent({
+      eventId: 'remote-read-moment',
+      groupId,
+      timestamp: Date.now() - 1_000,
+    });
+    expect(db.insertEvent(event, true)).toBe(true);
+
+    db.markRead(groupId, 'general', event.timestamp, readerAddress, {
+      recordReadMoment: false,
+    });
+    expect(
+      db.getReadWatermarkLocalReadAt(groupId, 'general', readerAddress)
+    ).toBe(0);
+
+    // A read this device actually performed still records it.
+    db.markRead(groupId, 'general', event.timestamp, readerAddress);
+    expect(
+      db.getReadWatermarkLocalReadAt(groupId, 'general', readerAddress)
+    ).toBeGreaterThan(0);
+  });
+
+  it('a V1 receipt without per-author coverage still over-covers, by design', () => {
+    // Characterisation of the unupgraded path, not a defect being reintroduced.
+    // A peer that has not upgraded sends RCHAT_READ_SYNC_V1, which carries only
+    // a sender timestamp. There is no per-author data to compare against, so the
+    // channel-wide comparison stays, and a fast sender's timestamp still covers
+    // a correctly-clocked author's later message. V2 is what removes it.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const readerAddress = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9403;
+    const now = Date.now();
+
+    const fromA = signedEvent({
+      eventId: 'item-c-v1-from-a',
+      groupId,
+      authorSeq: 1,
+      timestamp: now + 30_000,
+    });
+    expect(db.insertEvent(fromA, true)).toBe(true);
+
+    // Exactly what the receiver does for a V1 receipt: the scalar and nothing
+    // else.
+    db.applyRemoteReadCoverage(
+      groupId,
+      'general',
+      fromA.timestamp,
+      readerAddress
+    );
+
+    const fromB = signedEvent({
+      eventId: 'item-c-v1-from-b',
+      groupId,
+      authorStreamId: 'c'.repeat(32),
+      authorSeq: 1,
+      timestamp: now + 1_000,
+    });
+    expect(fromB.authorAddress).not.toBe(fromA.authorAddress);
+    expect(db.insertEvent(fromB, true)).toBe(true);
+
+    // Known residual on the unupgraded path. Asserting 0 keeps the distinction
+    // explicit: the V2 test above is the fix, this one is its blast radius. A
+    // future change that starts honouring V1 receipts per author would flip
+    // this to 1 and should do so deliberately, because ignoring the peer's read
+    // would silently resurrect messages they have already seen.
+    expect(db.getChatSummaries(readerAddress)[0]?.unreadCount).toBe(0);
+  });
+
+  it('a reply and a mention from a correct clock still badge after a fast sender was read', () => {
+    // The unread count already fell back to arrival order when the watermark sat
+    // ahead of this device's clock. The reply and mention counters did not: they
+    // compared sender timestamps against that same watermark, so a
+    // correctly-clocked member's reply or mention stamped below a fast sender's
+    // message counted as unread but produced no badge.
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const reader = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9501;
+    const now = Date.now();
+
+    // The reader's own message is what the reply hangs off; a reply only counts
+    // against a parent the reader wrote.
+    const mine = signedEvent({
+      eventId: 'badge-mine',
+      groupId,
+      authorAddress: reader,
+      authorSeq: 1,
+      timestamp: now - 60_000,
+    });
+    expect(db.insertEvent(mine, true)).toBe(true);
+
+    // A's clock runs 30 s fast and the reader has read up to it, which leaves the
+    // watermark ahead of this device's own clock — the condition under test.
+    const fast = signedEvent({
+      eventId: 'badge-fast',
+      groupId,
+      authorSeq: 1,
+      timestamp: now + 30_000,
+    });
+    expect(db.insertEvent(fast, true)).toBe(true);
+    db.markRead(groupId, 'general', fast.timestamp, reader);
+
+    // B is correctly clocked and both of its timestamps sit below the watermark.
+    const reply = signedEvent({
+      eventId: 'badge-reply',
+      groupId,
+      authorStreamId: 'b'.repeat(32),
+      authorSeq: 1,
+      timestamp: now + 1_000,
+      replyToEventId: mine.eventId,
+      mentionAddressHashes: [hashReticulumChatMentionAddress(reader)],
+    });
+    expect(reply.authorAddress).not.toBe(fast.authorAddress);
+    expect(db.insertEvent(reply, true)).toBe(true);
+
+    const summary = db.getChatSummaries(reader)[0];
+    // The message is unread, so the badges describing it must match.
+    expect(summary?.unreadCount).toBe(1);
+    expect(summary?.replyCount).toBe(1);
+    expect(summary?.mentionCount).toBe(1);
+    // One message, counted once among those meant for the reader.
+    expect(summary?.mentionOrReplyCount).toBe(1);
+    expect(summary?.channels[0]?.mentionOrReplyCount).toBe(1);
+  });
+
+  it('counts a mention and a separate reply as two messages for the reader, and others as none', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const reader = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const groupId = 9502;
+    const now = Date.now();
+    const mine = signedEvent({
+      eventId: 'attention-mine',
+      groupId,
+      authorAddress: reader,
+      authorSeq: 1,
+      timestamp: now - 60_000,
+    });
+    expect(db.insertEvent(mine, true)).toBe(true);
+    const [mention, reply, plain] = signedAuthorEvents([
+      {
+        eventId: 'attention-mention',
+        groupId,
+        authorSeq: 1,
+        timestamp: now - 3_000,
+        mentionAddressHashes: [hashReticulumChatMentionAddress(reader)],
+      },
+      {
+        eventId: 'attention-reply',
+        groupId,
+        authorSeq: 2,
+        timestamp: now - 2_000,
+        replyToEventId: mine.eventId,
+      },
+      {
+        eventId: 'attention-plain',
+        groupId,
+        authorSeq: 3,
+        timestamp: now - 1_000,
+      },
+    ]);
+    for (const event of [mention, reply, plain]) {
+      expect(db.insertEvent(event, true)).toBe(true);
+    }
+
+    const summary = db.getChatSummaries(reader)[0];
+    expect(summary?.unreadCount).toBe(3);
+    expect(summary?.mentionCount).toBe(1);
+    expect(summary?.replyCount).toBe(1);
+    expect(summary?.mentionOrReplyCount).toBe(2);
   });
 
   it('reuses unchanged channel summaries and recalculates only the changed channel', () => {
@@ -6676,6 +7900,73 @@ describe('reticulum chat manager', () => {
     }
   }
 
+  it("counts what the group badges count for the app's badge: mentions and replies, each message once", () => {
+    const manager = new ReticulumChatManager({ dbPath: tempDbPath() });
+    try {
+      const reader = deriveAddressFromPublicKey(
+        base58Encode(nacl.sign.keyPair().publicKey)
+      );
+      const groupId = 9503;
+      manager.setLocalGroupMemberships([
+        { groupId, isPrivate: false, localAddress: reader },
+      ]);
+      const db = (manager as any).db as ReticulumChatDatabase;
+      const now = Date.now();
+      const mine = signedEvent({
+        eventId: 'app-badge-mine',
+        groupId,
+        authorAddress: reader,
+        authorSeq: 1,
+        timestamp: now - 60_000,
+      });
+      expect(db.insertEvent(mine, true)).toBe(true);
+      const readerHash = hashReticulumChatMentionAddress(reader);
+      const others = signedAuthorEvents([
+        {
+          eventId: 'app-badge-mention',
+          groupId,
+          authorSeq: 1,
+          timestamp: now - 4_000,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-reply',
+          groupId,
+          authorSeq: 2,
+          timestamp: now - 3_000,
+          replyToEventId: mine.eventId,
+        },
+        {
+          eventId: 'app-badge-reply-and-mention',
+          groupId,
+          authorSeq: 3,
+          timestamp: now - 2_000,
+          replyToEventId: mine.eventId,
+          mentionAddressHashes: [readerHash],
+        },
+        {
+          eventId: 'app-badge-plain',
+          groupId,
+          authorSeq: 4,
+          timestamp: now - 1_000,
+        },
+      ]);
+      for (const event of others) {
+        expect(db.insertEvent(event, true)).toBe(true);
+      }
+
+      expect(manager.getChatSummaries(reader)[0]).toMatchObject({
+        unreadCount: 4,
+        mentionCount: 2,
+        replyCount: 2,
+        mentionOrReplyCount: 3,
+      });
+      expect(manager.getTotalUnreadMentionOrReplyCount()).toBe(3);
+    } finally {
+      manager.close();
+    }
+  });
+
   it('reuses an unchanged prepared group digest beyond the old two-second window', async () => {
     let now = 100_000;
     const manager = new ReticulumChatManager({
@@ -6698,6 +7989,81 @@ describe('reticulum chat manager', () => {
 
     expect(first).not.toBeNull();
     expect(second).toBe(first);
+    manager.close();
+  });
+
+  it('delivers an own published event to the UI exactly once and marks its notify file seen', async () => {
+    const bridge = {
+      on: () => undefined,
+      off: () => undefined,
+      fanoutReticulumChatDetailed: async () => ({ ok: true as const }),
+    };
+    const dbPath = tempDbPath();
+    const event = signedEvent({ groupId: 9 });
+    const manager = new ReticulumChatManager({
+      dbPath,
+      bridge: bridge as any,
+      validateGroupMember: async (_groupId, address) =>
+        // Core validates the own author, matching the existing publish test.
+        address === event.authorAddress,
+    });
+    const emitted: any[] = [];
+    manager.on('event', (payload: any) => emitted.push(payload));
+    // Own publish reaches the UI directly (no notify-file round trip needed).
+    const result = await manager.publishEvent(event);
+    expect(result.ok).toBe(true);
+    expect(emitted.length).toBe(1);
+    expect(emitted[0]?.event?.eventId).toBe(event.eventId);
+    // The notify file was written for other managers, but the writer marked it
+    // seen so the 2-second scan (started by subscribing) will not re-emit it.
+    manager.setLocalGroupMemberships([{ groupId: 9 }]);
+    manager.subscribeGroup(9);
+    const notifyDir = path.join(path.dirname(dbPath), 'reticulum-chat-notify');
+    const files = fs.readdirSync(notifyDir).filter((f) => f.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+    // Wait past the scan interval; no duplicate event is emitted.
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    expect(emitted.length).toBe(1);
+    manager.close();
+  });
+
+  it('still reads notify files written by other managers sharing the database', async () => {
+    const bridge = {
+      on: () => undefined,
+      off: () => undefined,
+      getLocalDestinationHash: () => 'a'.repeat(32),
+      fanoutReticulumChatDetailed: async () => ({ ok: true as const }),
+    };
+    const dbPath = tempDbPath();
+    const manager = new ReticulumChatManager({
+      dbPath,
+      bridge: bridge as any,
+      signLocalFields: createReticulumChatTestSigner(),
+      validateGroupMember: async () => true,
+    });
+    manager.setLocalGroupMemberships([{ groupId: 9 }]);
+    manager.subscribeGroup(9);
+    const emitted: any[] = [];
+    manager.on('event', (payload: any) => emitted.push(payload));
+    const event = signedEvent({ groupId: 9, timestamp: 100_000 });
+    // Store the event so the notify-file handler can find it, as a second
+    // manager instance sharing the DB would have done.
+    (manager as any).storeValidatedEvent(event, false, {}, 0);
+    const notifyDir = path.join(path.dirname(dbPath), 'reticulum-chat-notify');
+    fs.mkdirSync(notifyDir, { recursive: true });
+    const fileName = `${event.groupId}-${event.timestamp}-external.json`;
+    fs.writeFileSync(
+      path.join(notifyDir, fileName),
+      JSON.stringify({
+        eventId: event.eventId,
+        groupId: 9,
+        timestamp: event.timestamp,
+      }),
+      'utf8'
+    );
+    const countBefore = emitted.length;
+    await waitForEvent(manager);
+    expect(emitted.length).toBeGreaterThan(countBefore);
     manager.close();
   });
 
@@ -6813,14 +8179,12 @@ describe('reticulum chat manager', () => {
     manager.close();
   });
 
-  it('exchanges bounded public activity directly and excludes admin-only channels', async () => {
+  it('exchanges bounded discovery activity for open and private groups', async () => {
     const providerPeer = 'a'.repeat(32);
     const requesterPeer = 'b'.repeat(32);
     const sent: Array<{ from: string; to: string; wire: ReticulumChatWire }> =
       [];
-    let provider!: ReticulumChatManager;
-    let requester!: ReticulumChatManager;
-    provider = new ReticulumChatManager({
+    const provider = new ReticulumChatManager({
       dbPath: tempDbPath(),
       bridge: {
         on: () => undefined,
@@ -6835,7 +8199,7 @@ describe('reticulum chat manager', () => {
         },
       } as any,
     });
-    requester = new ReticulumChatManager({
+    const requester = new ReticulumChatManager({
       dbPath: tempDbPath(),
       getVerifiedReticulumPeers: () => [
         {
@@ -6857,7 +8221,10 @@ describe('reticulum chat manager', () => {
         },
       } as any,
     });
-    provider.setLocalGroupMemberships([{ groupId: 716, isOpen: true }]);
+    provider.setLocalGroupMemberships([
+      { groupId: 716, isOpen: true },
+      { groupId: 718, isPrivate: true },
+    ]);
     upsertTestChannel(provider, {
       groupId: 716,
       channelId: 'staff',
@@ -6875,6 +8242,14 @@ describe('reticulum chat manager', () => {
       signedEvent({ groupId: 716, channelId: 'staff', timestamp: Date.now() }),
       false
     );
+    (provider as any).acceptValidatedEvent(
+      signedEvent({
+        groupId: 718,
+        channelId: 'general',
+        timestamp: Date.now(),
+      }),
+      false
+    );
     (provider as any).db.upsertPublicGroupActivityCache(
       [
         {
@@ -6889,7 +8264,7 @@ describe('reticulum chat manager', () => {
       200,
       Date.now()
     );
-    requester.setPublicGroupDirectory([716, 717]);
+    requester.setPublicGroupDirectory([716, 717, 718]);
     const scheduled = (requester as any).publicGroupActivityRefreshTimer;
     if (scheduled) clearTimeout(scheduled);
     (requester as any).publicGroupActivityRefreshTimer = null;
@@ -6908,11 +8283,23 @@ describe('reticulum chat manager', () => {
         messages7d: 1,
         activeAuthors7d: 1,
       },
+      {
+        groupId: 718,
+        messages24h: 1,
+        messages7d: 1,
+        activeAuthors7d: 1,
+      },
     ]);
     const response = sent.find(
       (item) => item.wire.k === 'public_activity_top_v1'
     )?.wire as Extract<ReticulumChatWire, { k: 'public_activity_top_v1' }>;
-    expect(response.e.map(([groupId]) => groupId)).toEqual([716]);
+    expect(response.e.map(([groupId]) => groupId)).toEqual([716, 718]);
+    provider.setLocalGroupMemberships([{ groupId: 716, isOpen: true }]);
+    expect(
+      provider
+        .getPublicGroupActivitySummaries()
+        .some((summary) => summary.groupId === 718)
+    ).toBe(false);
     requester.close();
     provider.close();
   });
@@ -6946,7 +8333,9 @@ describe('reticulum chat manager', () => {
       manager.setLocalGroupMemberships(memberships);
       expect((manager as any).membershipInitializationQueue).toHaveLength(54);
 
-      await vi.runAllTimersAsync();
+      for (let index = 0; index < memberships.length; index += 1) {
+        await vi.advanceTimersToNextTimerAsync();
+      }
 
       expect(repair).toHaveBeenCalledTimes(54);
       expect(recentEvents).toHaveBeenCalledTimes(54);
@@ -7763,6 +9152,214 @@ describe('reticulum chat manager', () => {
     legacyReceiver.close();
     streamReceiver.close();
   });
+
+  it.each(['group', 'dm'] as const)(
+    'sends a verified %s resource receipt through the wallet signing policy',
+    async (scope) => {
+      const owner = createDmIdentity();
+      const recipient = createDmIdentity();
+      const conversationId = reticulumDmConversationId(
+        owner.address,
+        recipient.address
+      );
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'reticulum-receipt-policy-')
+      );
+      const sourcePath = path.join(root, 'source.bin');
+      fs.writeFileSync(sourcePath, Buffer.from('receipt test file'));
+      const resourceStore = new ReticulumResourceStore({
+        dbPath: path.join(root, 'resources.db'),
+        rootDir: path.join(root, 'resources'),
+      });
+      const manifest = resourceStore.importLocalFile({
+        sourcePath,
+        namespace:
+          scope === 'group' ? 'reticulum-chat-file' : 'reticulum-dm-resource',
+        ownerId: owner.address,
+        fileName: 'source.bin',
+        mimeType: 'application/octet-stream',
+        encrypted: false,
+      });
+      const eventId = 'receipt-policy-event';
+      if (scope === 'group') {
+        resourceStore.recordGroupReference({
+          fileHash: manifest.fileHash,
+          groupId: 716,
+          eventId,
+          ownerId: owner.address,
+        });
+      } else {
+        resourceStore.recordDirectReference({
+          manifest,
+          conversationId,
+          eventId,
+          ownerId: owner.address,
+        });
+      }
+      const providerPeerHash = 'a'.repeat(32);
+      const sourcePeer = 'b'.repeat(32);
+      const sent: Array<{ peer: string; wire: ReticulumChatWire }> = [];
+      const retained = vi.spyOn(resourceStore, 'markReplicaRetention');
+      const manager = new ReticulumChatManager({
+        dbPath: tempDbPath(),
+        resourceStore,
+        validateGroupMember: async () => true,
+        signLocalFields: async (fields) => {
+          assertAllowedReticulumSigningPayload(fields);
+          const signedFields = {
+            ...fields,
+            authorAddress: owner.address,
+            authorPublicKey: owner.publicKey,
+          };
+          return {
+            authorAddress: owner.address,
+            authorPublicKey: owner.publicKey,
+            signature: base58Encode(
+              nacl.sign.detached(
+                new Uint8Array(canonicalizeForSigning(signedFields)),
+                owner.secretKey
+              )
+            ),
+          };
+        },
+        bridge: {
+          on: () => undefined,
+          off: () => undefined,
+          getLocalDestinationHash: () => providerPeerHash,
+          sendReticulumChatDetailed: async (
+            peer: string,
+            wire: ReticulumChatWire
+          ) => {
+            sent.push({ peer, wire });
+            return { ok: true as const };
+          },
+        } as any,
+      });
+      const sendWire = vi.spyOn(manager as any, 'sendToPeer');
+      try {
+        const progress = {
+          contextId: 716,
+          eventId,
+          fileHash: manifest.fileHash,
+          sourcePeerHashes: [sourcePeer, sourcePeer],
+          complete: true,
+          featureData: {
+            conversationId,
+            peerAddress: recipient.address,
+            requesterAddress: owner.address,
+          },
+        };
+        const send = () =>
+          scope === 'group'
+            ? (manager as any).sendGroupResourceReceipts(progress)
+            : (manager as any).sendDirectResourceReceipts(progress);
+        await send();
+        expect(sendWire).toHaveBeenCalledTimes(1);
+        await expect(sendWire.mock.results[0].value).resolves.toEqual({
+          ok: true,
+        });
+        expect(sent).toHaveLength(1);
+        expect(sent[0].peer).toBe(sourcePeer);
+        expect(wireFitsReticulumChat(sent[0].wire)).toBe(true);
+        const receivedWire = (sent[0].wire as any).w;
+        const receipt =
+          scope === 'dm'
+            ? reticulumDmResourceReceiptFromWire(receivedWire)
+            : receivedWire;
+        expect(receipt).toMatchObject({
+          f: manifest.fileHash,
+          s: manifest.sizeBytes,
+        });
+        if (scope === 'group') {
+          expect(sent[0].wire.k).toBe('resource_receipt');
+          expect(verifyReticulumChatResourceReceipt(716, receipt)).toBe(true);
+          expect(verifyReticulumChatResourceReceipt(717, receipt)).toBe(false);
+          expect(
+            verifyReticulumChatResourceReceipt(716, {
+              ...receipt,
+              s: receipt.s + 1,
+            })
+          ).toBe(false);
+        } else {
+          expect(sent[0].wire.k).toBe('dm_resource_receipt');
+          expect(verifyReticulumDmResourceReceipt(receipt)).toBe(true);
+          const receiver = new ReticulumChatManager({
+            dbPath: tempDbPath(),
+            resourceStore,
+          });
+          const record = vi.spyOn(resourceStore, 'recordProviderReceipt');
+          try {
+            receiver.setLocalDmAddresses([recipient.address]);
+            await (receiver as any).handleDirectResourceReceipt(
+              receivedWire,
+              providerPeerHash
+            );
+            expect(record).toHaveBeenCalledWith(
+              expect.objectContaining({
+                fileHash: manifest.fileHash,
+                providerId: providerPeerHash,
+                scopeType: 'dm',
+                scopeId: conversationId,
+              })
+            );
+            // Legacy object receipts remain accepted; both representations
+            // pass through the same signature, scope and sender checks.
+            await (receiver as any).handleDirectResourceReceipt(
+              receipt,
+              providerPeerHash
+            );
+            expect(record).toHaveBeenCalledTimes(2);
+            await (receiver as any).handleDirectResourceReceipt(
+              receivedWire,
+              sourcePeer
+            );
+            const tampered = [...receivedWire];
+            tampered[2] += 1;
+            await (receiver as any).handleDirectResourceReceipt(
+              tampered,
+              providerPeerHash
+            );
+            await (receiver as any).handleDirectResourceReceipt(
+              receivedWire.slice(1),
+              providerPeerHash
+            );
+            expect(record).toHaveBeenCalledTimes(2);
+          } finally {
+            receiver.close();
+          }
+          expect(
+            wireFitsReticulumChat({
+              t: 'RCHAT',
+              k: 'dm_resource_receipt',
+              w: compactReticulumDmResourceReceipt({
+                ...receipt,
+                s: Number.MAX_SAFE_INTEGER,
+                l: Number.MAX_SAFE_INTEGER,
+                n: Number.MAX_SAFE_INTEGER,
+              }),
+            })
+          ).toBe(true);
+          expect(
+            verifyReticulumDmResourceReceipt({
+              ...receipt,
+              b: createDmIdentity().address,
+            })
+          ).toBe(false);
+          expect(
+            verifyReticulumDmResourceReceipt({ ...receipt, s: receipt.s + 1 })
+          ).toBe(false);
+        }
+        expect(retained).toHaveBeenCalledWith(manifest.fileHash, receipt.l);
+        await send();
+        expect(sent).toHaveLength(1);
+        expect(retained).toHaveBeenCalledTimes(1);
+      } finally {
+        manager.close();
+        resourceStore.close();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('records outgoing DM attachment references from the nested message payload', async () => {
     const sender = createDmIdentity();
@@ -9487,9 +11084,11 @@ describe('reticulum chat manager', () => {
       },
       inboundPeerHash
     );
-    await flushAsyncWork();
-
-    expect(fanoutReticulumChatDetailed).toHaveBeenCalledTimes(1);
+    // flushAsyncWork only yields microtasks, but the relay fans out via
+    // setImmediate/timer work. Poll instead of asserting on a fixed tick count.
+    await vi.waitFor(() => {
+      expect(fanoutReticulumChatDetailed).toHaveBeenCalledTimes(1);
+    }, WAIT_TIMEOUT);
     expect((relay as any).controlRetryQueue.size).toBe(0);
     relay.close();
   });
@@ -9717,9 +11316,10 @@ describe('reticulum chat manager', () => {
       },
       inboundPeerHash
     );
-    await flushAsyncWork();
-
-    expect(fanoutReticulumChatDetailed).toHaveBeenCalledTimes(1);
+    // Same as above: fanout is queued work, not microtask work.
+    await vi.waitFor(() => {
+      expect(fanoutReticulumChatDetailed).toHaveBeenCalledTimes(1);
+    }, WAIT_TIMEOUT);
     expect((relay as any).controlRetryQueue.size).toBe(0);
     relay.close();
   });
@@ -12473,7 +14073,7 @@ describe('reticulum chat manager', () => {
       false,
       'provider-a'
     );
-    await vi.waitFor(() => expect(accepts).toHaveLength(1));
+    await vi.waitFor(() => expect(accepts).toHaveLength(1), WAIT_TIMEOUT);
     await (manager as any).requestLinkedHistoryPage(
       providerB,
       69,
@@ -12487,7 +14087,7 @@ describe('reticulum chat manager', () => {
 
     releaseFirst();
     await firstRequest;
-    await vi.waitFor(() => expect(accepts).toHaveLength(2));
+    await vi.waitFor(() => expect(accepts).toHaveLength(2), WAIT_TIMEOUT);
     expect(accepts.map((payload) => payload.peerPresenceHash)).toEqual([
       providerA,
       providerB,
@@ -12545,7 +14145,7 @@ describe('reticulum chat manager', () => {
       accepts[0].transferId,
       'resource_request_timeout'
     );
-    await vi.waitFor(() => expect(accepts).toHaveLength(2));
+    await vi.waitFor(() => expect(accepts).toHaveLength(2), WAIT_TIMEOUT);
     expect(accepts.map((payload) => payload.peerPresenceHash)).toEqual([
       providerA,
       providerB,
@@ -14849,10 +16449,12 @@ describe('reticulum chat manager', () => {
     });
 
     intermediate.handleWire(wire, inboundPeer);
-    await vi.waitFor(() =>
-      expect(direct.map(({ peer }) => peer).sort()).toEqual(
-        [sharedNextHop, otherNextHop].sort()
-      )
+    await vi.waitFor(
+      () =>
+        expect(direct.map(({ peer }) => peer).sort()).toEqual(
+          [sharedNextHop, otherNextHop].sort()
+        ),
+      WAIT_TIMEOUT
     );
     expect(direct.every(({ wire: sent }) => sent === wire)).toBe(true);
     expect((intermediate as any).pendingEventPulls.size).toBe(0);
@@ -14929,13 +16531,13 @@ describe('reticulum chat manager', () => {
 
     installRoute();
     intermediate.handleWire(wire, sourcePeer);
-    await vi.waitFor(() => expect(attempts).toBe(1));
+    await vi.waitFor(() => expect(attempts).toBe(1), WAIT_TIMEOUT);
 
     // The failed edge is pruned. Once route discovery restores it, another
     // signed copy can retry forwarding despite local notice deduplication.
     installRoute();
     intermediate.handleWire(wire, '9'.repeat(32));
-    await vi.waitFor(() => expect(attempts).toBe(2));
+    await vi.waitFor(() => expect(attempts).toBe(2), WAIT_TIMEOUT);
 
     intermediate.close();
     source.close();
@@ -15001,8 +16603,9 @@ describe('reticulum chat manager', () => {
     });
 
     intermediate.handleWire(wire, sourcePeer);
-    await vi.waitFor(() =>
-      expect(direct).toContainEqual({ peer: downstreamPeer, wire })
+    await vi.waitFor(
+      () => expect(direct).toContainEqual({ peer: downstreamPeer, wire }),
+      WAIT_TIMEOUT
     );
     expect(direct.some(({ wire: sent }) => sent.k === 'event_req')).toBe(false);
     expect((intermediate as any).pendingEventPulls.size).toBe(1);
@@ -15052,12 +16655,14 @@ describe('reticulum chat manager', () => {
     recipient.subscribeGroup(73);
 
     recipient.handleWire(wire, relayPeer);
-    await vi.waitFor(() =>
-      expect(
-        (recipient as any).pendingEventPulls.has(
-          '73:event-multihop-reverse-request'
-        )
-      ).toBe(true)
+    await vi.waitFor(
+      () =>
+        expect(
+          (recipient as any).pendingEventPulls.has(
+            '73:event-multihop-reverse-request'
+          )
+        ).toBe(true),
+      WAIT_TIMEOUT
     );
     const pending = (recipient as any).pendingEventPulls.get(
       '73:event-multihop-reverse-request'
@@ -15118,7 +16723,7 @@ describe('reticulum chat manager', () => {
 
     intermediate.handleWire(wire, sourcePeer);
     intermediate.handleWire(wire, sourcePeer);
-    await vi.waitFor(() => expect(sends).toEqual([nextHop]));
+    await vi.waitFor(() => expect(sends).toEqual([nextHop]), WAIT_TIMEOUT);
     expect((intermediate as any).controlRetryQueue.size).toBe(1);
     expect([...(intermediate as any).controlRetryQueue.values()][0]).toEqual(
       expect.objectContaining({
@@ -16306,14 +17911,14 @@ describe('reticulum chat manager', () => {
       }),
       'peer-source'
     );
-    await vi.waitFor(() => expect(emitted).toHaveLength(1));
+    await vi.waitFor(() => expect(emitted).toHaveLength(1), WAIT_TIMEOUT);
     expect(emitted[0]).not.toHaveProperty('destinationHash');
 
     manager.handleWire(
       signer.landRouteWire(73, 'late-route', destinationHash, 100_000),
       'peer-source'
     );
-    await vi.waitFor(() => expect(emitted).toHaveLength(2));
+    await vi.waitFor(() => expect(emitted).toHaveLength(2), WAIT_TIMEOUT);
     expect(emitted[1]).toMatchObject({
       sequence: 1,
       destinationHash,
@@ -16378,7 +17983,7 @@ describe('reticulum chat manager', () => {
       true,
       4
     );
-    await vi.waitFor(() => expect(emitted).toHaveLength(1));
+    await vi.waitFor(() => expect(emitted).toHaveLength(1), WAIT_TIMEOUT);
 
     expect(direct.some(({ wire }) => wire.k === 'land_state')).toBe(false);
     manager.close();
@@ -16438,10 +18043,12 @@ describe('reticulum chat manager', () => {
       4
     );
 
-    await vi.waitFor(() =>
-      expect(direct.filter(({ wire }) => wire.k === 'land_state')).toHaveLength(
-        1
-      )
+    await vi.waitFor(
+      () =>
+        expect(
+          direct.filter(({ wire }) => wire.k === 'land_state')
+        ).toHaveLength(1),
+      WAIT_TIMEOUT
     );
     expect(direct.find(({ wire }) => wire.k === 'land_state')?.peer).toBe(
       'peer-b'
@@ -16473,10 +18080,12 @@ describe('reticulum chat manager', () => {
       true,
       4
     );
-    await vi.waitFor(() =>
-      expect(direct.filter(({ wire }) => wire.k === 'land_state')).toHaveLength(
-        1
-      )
+    await vi.waitFor(
+      () =>
+        expect(
+          direct.filter(({ wire }) => wire.k === 'land_state')
+        ).toHaveLength(1),
+      WAIT_TIMEOUT
     );
     expect(direct.find(({ wire }) => wire.k === 'land_state')?.peer).toBe(
       'peer-a'
@@ -16511,7 +18120,9 @@ describe('reticulum chat manager', () => {
     now += 7 * 60_000 + 30_001;
     (manager as any).noteGroupInterestRoute(73, 'peer-c', 'peer-a', 1);
     expect((manager as any).landStateForwardingRevision).toBe(initialRevision);
-    expect((manager as any).landStateForwardingLeaseRefreshTimer).not.toBeNull();
+    expect(
+      (manager as any).landStateForwardingLeaseRefreshTimer
+    ).not.toBeNull();
     manager.close();
   });
 
@@ -16762,8 +18373,9 @@ describe('reticulum chat manager', () => {
     const auth = signer.landAuthWire(73, 'session-relayed', 100_000);
 
     manager.handleWire({ ...auth, o: 'origin-peer', h: 0 }, 'peer-a');
-    await vi.waitFor(() =>
-      expect(validateGroupMember).toHaveBeenCalledTimes(1)
+    await vi.waitFor(
+      () => expect(validateGroupMember).toHaveBeenCalledTimes(1),
+      WAIT_TIMEOUT
     );
     await flushQueuedWork();
     const initialRevision = (manager as any).landStateForwardingRevision;
@@ -16904,7 +18516,7 @@ describe('reticulum chat manager', () => {
 
     await vi.waitFor(() => {
       expect(direct.some(({ wire }) => wire.k === 'land_state')).toBe(true);
-    });
+    }, WAIT_TIMEOUT);
 
     direct.length = 0;
     (manager as any).landStateForwardingSnapshotDirty = true;
@@ -16925,7 +18537,7 @@ describe('reticulum chat manager', () => {
 
     await vi.waitFor(() => {
       expect(direct.some(({ wire }) => wire.k === 'land_state')).toBe(true);
-    });
+    }, WAIT_TIMEOUT);
     manager.close();
   });
 
@@ -16966,7 +18578,10 @@ describe('reticulum chat manager', () => {
     clearTimeout((manager as any).landStateForwardingSyncTimer);
     (manager as any).landStateForwardingSyncTimer = null;
     const oldApply = (manager as any).applyLandStateForwardingSnapshot();
-    await vi.waitFor(() => expect(oldConfigure).toHaveBeenCalledTimes(1));
+    await vi.waitFor(
+      () => expect(oldConfigure).toHaveBeenCalledTimes(1),
+      WAIT_TIMEOUT
+    );
 
     manager.setBridge(newBridge);
     await new Promise((resolve) => setImmediate(resolve));
@@ -16975,7 +18590,10 @@ describe('reticulum chat manager', () => {
     expect(resolveOldSnapshot).not.toBeNull();
     resolveOldSnapshot?.({ ok: true });
     await oldApply;
-    await vi.waitFor(() => expect(newConfigure).toHaveBeenCalledTimes(1));
+    await vi.waitFor(
+      () => expect(newConfigure).toHaveBeenCalledTimes(1),
+      WAIT_TIMEOUT
+    );
 
     manager.close();
   });
@@ -21603,6 +23221,18 @@ describe('reticulum chat manager', () => {
       validateGroupMember: async () => true,
     });
     manager.setLocalGroupMemberships([999]);
+    // A file asked for with no event ID is served only through a message
+    // this Hub holds and the requester may read.
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-linked-resource',
+          groupId: 81,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
 
     const range: [number, number] = [0, RETICULUM_RESOURCE_RANGE_SIZE];
     const request = signedResourceRequestWire({
@@ -21636,7 +23266,10 @@ describe('reticulum chat manager', () => {
       peerPresenceHash: requesterPeerHash,
       auth: authRequest,
     });
-    await vi.waitFor(() => expect(authorizations).toHaveLength(2));
+    await vi.waitFor(
+      () => expect(authorizations).toHaveLength(2),
+      WAIT_TIMEOUT
+    );
 
     const expectedPayloadHash = nodeCrypto
       .createHash('sha256')
@@ -21792,10 +23425,12 @@ describe('reticulum chat manager', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(offeredResources).toEqual([]);
+    // Refused as a file this Hub doesn't hold: a refusal that said "not
+    // allowed" would tell a member that admins hold it.
     expect(rejections).toContainEqual(
       expect.objectContaining({
         transferId: 'linked-transfer-admin-private-deny',
-        reason: 'request_not_allowed',
+        reason: 'manifest_not_found',
       })
     );
     manager.close();
@@ -21897,7 +23532,10 @@ describe('reticulum chat manager', () => {
         requesterPeerHash,
       },
     });
-    await vi.waitFor(() => expect(offeredResources).toHaveLength(1));
+    await vi.waitFor(
+      () => expect(offeredResources).toHaveLength(1),
+      WAIT_TIMEOUT
+    );
 
     expect(rejections).toEqual([]);
     expect(offeredResources).toHaveLength(1);
@@ -22070,6 +23708,17 @@ describe('reticulum chat manager', () => {
       validateGroupMember: async () => true,
     });
     manager.setLocalGroupMemberships([81]);
+    // Served with no event ID through a message this Hub holds.
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-file-group-81',
+          groupId: 81,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
 
     const range: [number, number] = [0, RETICULUM_RESOURCE_RANGE_SIZE];
     const request = signedResourceRequestWire({
@@ -22095,7 +23744,10 @@ describe('reticulum chat manager', () => {
         requesterPeerHash: 'a'.repeat(32),
       },
     });
-    await vi.waitFor(() => expect(offeredResources).toHaveLength(1));
+    await vi.waitFor(
+      () => expect(offeredResources).toHaveLength(1),
+      WAIT_TIMEOUT
+    );
 
     expect(
       resourceStore.getManifest(manifest.fileHash)?.metadata?.groupId
@@ -22866,8 +24518,9 @@ describe('reticulum chat manager', () => {
     });
 
     manager.handleWire(findWire, '2'.repeat(32));
-    await vi.waitFor(() =>
-      expect(validateGroupMember).toHaveBeenCalledTimes(1)
+    await vi.waitFor(
+      () => expect(validateGroupMember).toHaveBeenCalledTimes(1),
+      WAIT_TIMEOUT
     );
 
     expect(direct.some((item) => item.wire.k === 'resource_have')).toBe(false);
@@ -22904,6 +24557,12 @@ describe('reticulum chat manager', () => {
       metadata: { groupId: 78 },
     });
     resourceStore.storeByteRange(fileHash, 0, contents.length, contents);
+    // "I have it" is said only for a file a message here holds.
+    resourceStore.recordGroupReference({
+      fileHash,
+      groupId: 78,
+      eventId: 'event-cached-image',
+    });
 
     const direct: Array<{ peer: string; wire: ReticulumChatWire }> = [];
     const validateGroupMember = vi.fn(
@@ -22929,6 +24588,16 @@ describe('reticulum chat manager', () => {
       now: () => 100_000,
       validateGroupMember,
     });
+    expect(
+      (manager as any).db.insertEvent(
+        signedEvent({
+          eventId: 'event-cached-image',
+          groupId: 78,
+          timestamp: 100_000,
+        }),
+        true
+      )
+    ).toBe(true);
     const findWire = signedResourceFindWire({
       groupId: 78,
       requestId: 'f'.repeat(16),
@@ -22941,8 +24610,9 @@ describe('reticulum chat manager', () => {
     });
 
     manager.handleWire(findWire, '2'.repeat(32));
-    await vi.waitFor(() =>
-      expect(validateGroupMember).toHaveBeenCalledTimes(1)
+    await vi.waitFor(
+      () => expect(validateGroupMember).toHaveBeenCalledTimes(1),
+      WAIT_TIMEOUT
     );
 
     expect(
@@ -26870,6 +28540,121 @@ describe('reticulum chat manager', () => {
     manager.close();
   });
 
+  it.each(['known', 'missing', 'session-failed'] as const)(
+    'handles author manifest identity resolution correctly (%s)',
+    async (mode) => {
+      const peer = 'b'.repeat(32);
+      const localPeer = 'c'.repeat(32);
+      const ensurePeerIdentityKnown = vi.fn(async () => mode !== 'missing');
+      const ensureSession = vi.fn(async () =>
+        mode === 'session-failed'
+          ? { ok: false as const, reason: 'resource_link_timeout' }
+          : { ok: true as const }
+      );
+      const acceptResource = vi.fn(async () => ({ ok: true as const }));
+      const sign = createReticulumChatTestSigner();
+      const manager = new ReticulumChatManager({
+        dbPath: tempDbPath(),
+        // Match the wallet boundary: policy validation happens before signing.
+        signLocalFields: async (fields) => {
+          assertAllowedReticulumSigningPayload(fields);
+          return sign(fields);
+        },
+        validateGroupMember: async () => true,
+        bridge: {
+          on: () => undefined,
+          off: () => undefined,
+          getLocalDestinationHash: () => localPeer,
+          ensurePeerIdentityKnown,
+          ensureReticulumResourceSessionDetailed: ensureSession,
+          acceptReticulumChatResourceDetailed: acceptResource,
+        } as any,
+      });
+      try {
+        manager.setLocalGroupMemberships([56]);
+        manager.subscribeGroup(56);
+        // Exercise the real resolver's bridge-known identity path. Only the
+        // fallback network discovery is stubbed, to model an unreachable peer.
+        const discover = vi
+          .spyOn(manager as any, 'requestReticulumPeerIdentity')
+          .mockResolvedValue(null);
+        const fail = vi.spyOn(manager as any, 'failAuthorManifestSync');
+        const local = await (manager as any).ensureAuthorTreeSnapshot(56);
+        const remote = buildReticulumChatAuthorTreeSnapshot(56, [
+          {
+            authorAddress: 'QremoteManifestAuthor',
+            authorStreamId: TEST_AUTHOR_STREAM_ID,
+            maxSeq: 25,
+          },
+        ]);
+        const key = `56:${remote.root}`;
+        const session = {
+          key,
+          groupId: 56,
+          remoteRoot: remote.root,
+          baseRoot: local.root,
+          baseHeads: [],
+          candidates: [peer],
+          attemptedPeers: new Set<string>(),
+          status: 'active',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 120_000,
+          retryAt: 0,
+          rounds: 0,
+        };
+        (manager as any).authorManifestSyncs.set(key, session);
+        (manager as any).activeAuthorManifestSyncByGroup.set(56, key);
+        await (manager as any).runAuthorManifestSync(session);
+
+        expect(ensurePeerIdentityKnown).toHaveBeenCalledWith(peer);
+        if (mode === 'missing') {
+          expect(discover).toHaveBeenCalledWith(
+            peer,
+            'author-manifest-resource'
+          );
+          expect(ensureSession).not.toHaveBeenCalled();
+          expect(acceptResource).not.toHaveBeenCalled();
+          expect(fail).toHaveBeenCalledWith(key, 'identity_unavailable');
+          expect(session.status).toBe('backoff');
+        } else {
+          expect(discover).not.toHaveBeenCalled();
+          expect(ensureSession).toHaveBeenCalledWith({
+            peerPresenceHash: peer,
+            reticulumIdentityPublicKeyBase64: '',
+            resourceType: 'reticulum_chat_event',
+            logicalResourceType: 'reticulum_chat_author_manifest',
+          });
+          if (mode === 'session-failed') {
+            expect(acceptResource).not.toHaveBeenCalled();
+            expect(fail).toHaveBeenCalledWith(key, 'resource_link_timeout');
+            expect(session.status).toBe('backoff');
+          } else {
+            expect(fail).not.toHaveBeenCalled();
+            expect(acceptResource).toHaveBeenCalledTimes(1);
+            const request = (acceptResource.mock.calls[0] as any[])[0];
+            expect(request.reticulumIdentityPublicKeyBase64).toBe('');
+            expect(
+              verifyReticulumChatAuthorManifestRequest(request.authMessage)
+            ).toBe(true);
+            expect(request.authMessage).toMatchObject({
+              groupId: 56,
+              root: remote.root,
+              baseRoot: local.root,
+              requesterPeerHash: localPeer,
+              providerPeerHash: peer,
+            });
+            expect(
+              (manager as any).authorManifestTransfers.has(request.transferId)
+            ).toBe(true);
+            expect(session.status).toBe('active');
+          }
+        }
+      } finally {
+        manager.close();
+      }
+    }
+  );
+
   it('verifies an author manifest root before recording dedicated range repairs', async () => {
     const manager = new ReticulumChatManager({
       dbPath: tempDbPath(),
@@ -29540,6 +31325,241 @@ describe('reticulum chat manager', () => {
     manager.close();
   });
 
+  describe('historical event resources', () => {
+    const groupId = 57;
+    const channelId = 'permanent-history';
+    const peer = 'a'.repeat(32);
+    const oldTimestamp = () => Date.now() - 90 * 24 * 60 * 60_000;
+
+    const makeManager = (options: ReticulumChatManagerOptions = {}) => {
+      const manager = new ReticulumChatManager({
+        dbPath: tempDbPath(),
+        validateGroupMember: async () => true,
+        ...options,
+      });
+      manager.setLocalGroupMemberships([groupId]);
+      manager.subscribeGroup(groupId);
+      (manager as any).db.upsertChannel({
+        groupId,
+        channelId,
+        name: channelId,
+        position: 1,
+        archived: false,
+        writeMode: 'members',
+        readMode: 'members',
+        createdBy: 'admin',
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      return manager;
+    };
+
+    const importPage = async (
+      manager: ReticulumChatManager,
+      events: ReticulumChatEvent[]
+    ) => {
+      const page = {
+        v: 1,
+        g: groupId,
+        c: channelId,
+        d: 'before',
+        more: false,
+        start: { id: events[0].eventId, ts: events[0].timestamp },
+        end: {
+          id: events[events.length - 1].eventId,
+          ts: events[events.length - 1].timestamp,
+        },
+        wh: (manager as any).db.computeWindowHash(events),
+        events,
+      };
+      const blob = JSON.stringify(page);
+      const transferId = nodeCrypto.randomUUID();
+      const filePath = path.join(
+        path.dirname(tempDbPath()),
+        `${transferId}.json`
+      );
+      fs.writeFileSync(filePath, blob);
+      (manager as any).eventPageOffers.set(transferId, {
+        transferId,
+        groupId,
+        channelId,
+        direction: 'before',
+        pageHash: nodeCrypto.createHash('sha256').update(blob).digest('hex'),
+        sizeBytes: Buffer.byteLength(blob),
+        eventCount: events.length,
+        sourcePeerHash: peer,
+        hasMore: false,
+      });
+      await (manager as any).importReceivedEventPageResource({
+        status: 'received',
+        path: filePath,
+        transferId,
+        peerPresenceHash: peer,
+      });
+    };
+
+    it('imports a page past three old messages without penalizing the provider', async () => {
+      const manager = makeManager();
+      try {
+        const events = signedAuthorEvents(
+          Array.from({ length: 4 }, (_, i) => ({
+            groupId,
+            channelId,
+            authorSeq: i + 1,
+            timestamp: i < 3 ? oldTimestamp() + i : Date.now(),
+          }))
+        );
+        const emitted = vi.fn();
+        manager.on('event', emitted);
+        await importPage(manager, events);
+        expect(
+          manager
+            .getMessageHistory(groupId, channelId, 100, {
+              repairNetwork: false,
+            })
+            .map((event) => event.eventId)
+        ).toEqual(events.map((event) => event.eventId));
+        expect(emitted).toHaveBeenCalledTimes(4);
+        expect((manager as any).peerProtocolViolations.size).toBe(0);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it('honors message and channel expiry and existing deletions while importing old history', async () => {
+      const manager = makeManager();
+      try {
+        const db = (manager as any).db;
+        db.upsertChannel({
+          ...db.getChannel(groupId, channelId),
+          expiryDurationMs: 120 * 24 * 60 * 60_000,
+          updatedAt: Date.now(),
+        });
+        const events = signedAuthorEvents([
+          {
+            eventId: 'old-channel-expired',
+            groupId,
+            channelId,
+            authorSeq: 1,
+            timestamp: Date.now() - 150 * 24 * 60 * 60_000,
+          },
+          {
+            eventId: 'old-message-expired',
+            groupId,
+            channelId,
+            authorSeq: 2,
+            timestamp: oldTimestamp(),
+            encryptedPayload: JSON.stringify({
+              messageText: 'expired',
+              expiryDurationMs: 1_000,
+            }),
+          },
+          {
+            eventId: 'old-deleted-root',
+            groupId,
+            channelId,
+            authorSeq: 3,
+            timestamp: oldTimestamp() + 1,
+          },
+          {
+            eventId: 'old-delete',
+            groupId,
+            channelId,
+            authorSeq: 4,
+            timestamp: oldTimestamp() + 2,
+            eventType: 'delete',
+            targetEventId: 'old-deleted-root',
+          },
+          {
+            eventId: 'old-still-visible',
+            groupId,
+            channelId,
+            authorSeq: 5,
+            timestamp: oldTimestamp() + 3,
+          },
+        ]);
+        db.insertEvent(events[2], false);
+        db.insertEvent(events[3], false);
+        expect(db.isEventPayloadScrubbed(events[2].eventId)).toBe(true);
+        const emitted = vi.fn();
+        manager.on('event', emitted);
+        await importPage(manager, events);
+        expect(db.hasExpiredEventMarker(events[0].eventId)).toBe(true);
+        expect(db.hasExpiredEventMarker(events[1].eventId)).toBe(true);
+        expect(db.hasEvent(events[0].eventId)).toBe(false);
+        expect(db.hasEvent(events[1].eventId)).toBe(false);
+        expect(db.isEventPayloadScrubbed(events[2].eventId)).toBe(true);
+        expect(db.getEvent(events[4].eventId)).not.toBeNull();
+        expect(emitted).toHaveBeenCalledTimes(1);
+        expect(emitted).toHaveBeenCalledWith({
+          event: expect.objectContaining({ eventId: events[4].eventId }),
+        });
+        expect((manager as any).peerProtocolViolations.size).toBe(0);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it.each([
+      'signature',
+      'payload',
+      'future',
+      'non-member',
+      'membership-unavailable',
+      'private',
+      'write-policy',
+      'wrong-channel',
+      'wrong-group',
+    ])('still rejects historical events with %s failures', async (failure) => {
+      const manager = makeManager({
+        validateGroupMember: async () =>
+          failure === 'membership-unavailable'
+            ? null
+            : failure !== 'non-member',
+        validateGroupAdmin: async () => false,
+      });
+      try {
+        const db = (manager as any).db;
+        if (failure === 'private' || failure === 'write-policy') {
+          db.upsertChannel({
+            ...db.getChannel(groupId, channelId),
+            readMode: failure === 'private' ? 'admins' : 'members',
+            writeMode: 'admins',
+            writeModeUpdatedAt: 1,
+            updatedAt: 2,
+          });
+        }
+        const event = signedEvent({
+          groupId,
+          channelId,
+          timestamp: oldTimestamp(),
+          ...(failure === 'future'
+            ? { timestamp: Date.now() + 6 * 60_000 }
+            : {}),
+          ...(failure === 'wrong-channel'
+            ? { channelId: 'another-channel' }
+            : {}),
+          ...(failure === 'wrong-group' ? { groupId: 58 } : {}),
+        });
+        if (failure === 'signature')
+          event.signature = base58Encode(new Uint8Array(64));
+        if (failure === 'payload') event.encryptedPayload = 'tampered';
+        await importPage(manager, [event]);
+        expect(db.hasEvent(event.eventId)).toBe(false);
+        if (failure === 'membership-unavailable') {
+          expect(
+            (manager as any).pendingEventPulls.has(
+              `${groupId}:${event.eventId}`
+            )
+          ).toBe(true);
+          expect((manager as any).peerProtocolViolations.size).toBe(0);
+        }
+      } finally {
+        manager.close();
+      }
+    });
+  });
+
   it('stops processing an event page after a bounded protocol rejection burst', async () => {
     const dbPath = tempDbPath();
     const manager = new ReticulumChatManager({
@@ -30639,7 +32659,9 @@ describe('reticulum chat manager', () => {
     expect(rejections).toContainEqual(
       expect.objectContaining({
         transferId: 'admin-private-history-transfer',
-        reason: 'channel_read_forbidden',
+        // As for a channel the provider holds nothing of: never "forbidden",
+        // which would say the channel is for admins.
+        reason: 'no_history_events',
       })
     );
     manager.close();
@@ -30710,7 +32732,7 @@ describe('reticulum chat manager', () => {
         requesterPeerHash,
       },
     });
-    await vi.waitFor(() => expect(sentResources).toHaveLength(1));
+    await vi.waitFor(() => expect(sentResources).toHaveLength(1), WAIT_TIMEOUT);
 
     expect(rejections).toEqual([]);
     const page = JSON.parse(
@@ -30870,9 +32892,9 @@ describe('reticulum chat manager', () => {
         requesterPeerHash,
       },
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(sentResources).toHaveLength(1);
+    // The page goes out once the request is checked and read: wait for it
+    // rather than a fixed 20 ms, which a busy CI machine can miss.
+    await vi.waitFor(() => expect(sentResources).toHaveLength(1));
     const page = JSON.parse(
       fs.readFileSync(String(sentResources[0].filePath), 'utf8')
     ) as {
@@ -33716,7 +35738,10 @@ describe('reticulum chat manager', () => {
     );
     expect(
       (adminReceiver as any).db.getLatestMetadataSnapshot(74, 'public')
-    ).toBeNull();
+    ).not.toBeNull();
+    expect(
+      adminReceiver.getChannels(74).map((channel) => channel.channelId)
+    ).toContain('testing');
     await vi.waitUntil(
       () => adminRequests.some((wire) => wire.k === 'metadata_snapshot_req_v3'),
       {
@@ -33742,6 +35767,502 @@ describe('reticulum chat manager', () => {
     receiver.close();
     adminReceiver.close();
   });
+
+  it.each(['inline', 'resource'] as const)(
+    'recovers admin channel additions and updates through a public-only peer (%s)',
+    async (transport) => {
+      const groupId = 758;
+      const signer = createReticulumChatTestSigner();
+      const identity = await signer({});
+      const memberSigner = createReticulumChatTestSigner();
+      const memberIdentity = await memberSigner({});
+      const managers: ReticulumChatManager[] = [];
+      const dbPaths = new Map<ReticulumChatManager, string>();
+      const wires: ReticulumChatWire[] = [];
+      const files = new Map<string, string>();
+      const makeManager = (isAdmin: boolean, dbPath = tempDbPath()) => {
+        const manager = new ReticulumChatManager({
+          dbPath,
+          now: () => 100_000,
+          signLocalFields: isAdmin ? signer : memberSigner,
+          validateGroupMember: async () => true,
+          validateGroupAdmin: async (_groupId, address) =>
+            address === identity.authorAddress,
+          bridge: {
+            on: () => undefined,
+            off: () => undefined,
+            sendReticulumChatDetailed: async (
+              _peer: string,
+              wire: ReticulumChatWire
+            ) => {
+              wires.push(wire);
+              return { ok: true as const };
+            },
+            sendReticulumChatResourceDetailed: async (payload: any) => {
+              files.set(payload.transferId, payload.filePath);
+              return { ok: true as const };
+            },
+            acceptReticulumChatResourceDetailed: async () => ({ ok: true }),
+          } as any,
+        });
+        managers.push(manager);
+        dbPaths.set(manager, dbPath);
+        manager.setLocalGroupMemberships([
+          {
+            groupId,
+            isAdmin,
+            adminStatusAuthoritative: true,
+            localAddress: isAdmin
+              ? identity.authorAddress
+              : memberIdentity.authorAddress,
+          },
+        ]);
+        manager.subscribeGroup(groupId);
+        return manager;
+      };
+      const source = makeManager(true);
+      const relay = makeManager(false);
+      let admin = makeManager(true);
+      const prepareOffer = async (
+        provider: ReticulumChatManager,
+        snapshot: any,
+        fullHash = ''
+      ) => {
+        expect(
+          await (provider as any).sendMetadataSnapshotResourceToPeer(
+            'peer-recipient',
+            groupId,
+            snapshot,
+            'test',
+            fullHash
+          )
+        ).toBe(true);
+        const offer = [...wires]
+          .reverse()
+          .find((wire) => wire.k === 'metadata_snapshot_offer_v3') as Extract<
+          ReticulumChatWire,
+          { k: 'metadata_snapshot_offer_v3' }
+        >;
+        const file = files.get(offer.w!.x)!;
+        return { offer, file };
+      };
+      const deliver = async (
+        provider: ReticulumChatManager,
+        recipient: ReticulumChatManager,
+        snapshot: any,
+        fullHash = '',
+        sourcePeer = provider === relay ? 'peer-relay' : 'peer-source',
+        beforeImport?: () => Promise<void>
+      ) => {
+        const { offer, file } = await prepareOffer(
+          provider,
+          snapshot,
+          fullHash
+        );
+        if (transport === 'inline') {
+          await (recipient as any).handleMetadataSnapshotOffer(
+            groupId,
+            { s: JSON.parse(fs.readFileSync(file, 'utf8')), fh: offer.fh },
+            sourcePeer
+          );
+        } else {
+          await (recipient as any).handleMetadataSnapshotOffer(
+            groupId,
+            offer,
+            sourcePeer
+          );
+          await beforeImport?.();
+          const receivedPath = `${tempDbPath()}.snapshot`;
+          fs.copyFileSync(file, receivedPath);
+          await (recipient as any).importReceivedMetadataSnapshotResource({
+            transferId: offer.w!.x,
+            path: receivedPath,
+          });
+          expect(fs.existsSync(receivedPath)).toBe(false);
+        }
+      };
+      const makeSnapshot = async (version: number) => {
+        const channels: ReticulumGroupChannel[] = [
+          {
+            groupId,
+            channelId: 'updates',
+            categoryId: 'cat-work',
+            name: version === 1 ? 'Updates' : 'Renamed updates',
+            position: 1,
+            archived: false,
+            writeMode: 'members',
+            readMode: 'members',
+            writeModeUpdatedAt: 100,
+            createdBy: identity.authorAddress,
+            createdAt: 100,
+            updatedAt: version * 100,
+          },
+          {
+            groupId,
+            channelId: 'private',
+            name: 'Private',
+            position: 2,
+            archived: false,
+            writeMode: 'admins',
+            readMode: 'admins',
+            writeModeUpdatedAt: 100,
+            createdBy: identity.authorAddress,
+            createdAt: 100,
+            updatedAt: 100,
+          },
+        ];
+        if (version > 1) {
+          channels.push({ ...channels[0], channelId: 'added', name: 'Added' });
+          channels.push({
+            ...channels[1],
+            channelId: 'new-private',
+            name: 'New private',
+            updatedAt: 200,
+          });
+        }
+        const category = {
+          groupId,
+          categoryId: 'cat-work',
+          name: `Work ${version}`,
+          position: 1,
+          createdBy: identity.authorAddress,
+          createdAt: 100,
+          updatedAt: version * 100,
+        };
+        const revisions = channels.map((channel) => ({
+          entityType: 'channel',
+          entityId: channel.channelId,
+          eventId: `${channel.channelId}-${channel.updatedAt}`,
+          eventType: 'channel_update',
+          timestamp: channel.updatedAt,
+          deleted: false,
+          stateHash: hashReticulumChatMetadataEntityState(
+            'channel',
+            channel.channelId,
+            channel
+          ),
+        }));
+        revisions.push({
+          entityType: 'category',
+          entityId: category.categoryId,
+          eventId: `category-${version}`,
+          eventType: 'category_update',
+          timestamp: category.updatedAt,
+          deleted: false,
+          stateHash: hashReticulumChatMetadataEntityState(
+            'category',
+            category.categoryId,
+            category
+          ),
+        });
+        const snapshot = await (source as any).signMetadataSnapshotRecord({
+          groupId,
+          scope: 'full',
+          parentSnapshotHash: '',
+          version,
+          createdAt: version * 1_000,
+          latestEventId: `category-${version}`,
+          latestFeedTimestamp: version * 100,
+          channels,
+          categories: [category],
+          revisions,
+        });
+        expect(snapshot).toBeTruthy();
+        return snapshot;
+      };
+      try {
+        const full = await makeSnapshot(1);
+        const publicSnapshot = await (
+          source as any
+        ).buildPublicMetadataSnapshotFromFull(full);
+        await deliver(source, relay, publicSnapshot);
+        const relayed = await (relay as any).getBestMetadataSnapshotForSend(
+          groupId
+        );
+        expect(relayed.scope).toBe('public');
+        expect(
+          (relay as any).db.getLatestMetadataSnapshot(groupId, 'full')
+        ).toBeNull();
+
+        await deliver(relay, admin, relayed);
+        expect(
+          admin.getChannels(groupId).find((c) => c.channelId === 'updates')
+            ?.name
+        ).toBe('Updates');
+        expect(admin.getCategories(groupId).map((c) => c.name)).toContain(
+          'Work 1'
+        );
+        expect(admin.getChannelMetadataBundle(groupId).ready).toBe(true);
+        expect(admin.getChannelMetadataHistory(groupId)).toEqual([]);
+        expect(
+          (admin as any).db.getLatestMetadataSnapshot(groupId, 'full')
+        ).toBeNull();
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(0);
+        expect(
+          wires.filter((wire) => wire.k === 'metadata_snapshot_req_v3')
+        ).toEqual([]);
+        // A public projection must never be re-signed as complete admin state.
+        expect(
+          await (admin as any).ensureLocalMetadataSnapshot(groupId)
+        ).toBeNull();
+
+        const adminDbPath = dbPaths.get(admin)!;
+        admin.close();
+        admin = makeManager(true, adminDbPath);
+        expect(admin.getChannelMetadataBundle(groupId).ready).toBe(true);
+        expect(
+          admin.getChannels(groupId).find((c) => c.channelId === 'updates')
+            ?.name
+        ).toBe('Updates');
+        expect(
+          (admin as any).db.getLatestMetadataSnapshot(groupId, 'full')
+        ).toBeNull();
+
+        await deliver(source, admin, full);
+        expect(admin.getChannels(groupId).map((c) => c.channelId)).toContain(
+          'private'
+        );
+        const updatedFull = await makeSnapshot(2);
+        const updatedPublic = await (
+          source as any
+        ).buildPublicMetadataSnapshotFromFull(updatedFull);
+        await deliver(source, relay, updatedPublic);
+        await deliver(
+          relay,
+          admin,
+          await (relay as any).getBestMetadataSnapshotForSend(groupId)
+        );
+        expect(
+          admin.getChannels(groupId).find((c) => c.channelId === 'updates')
+            ?.name
+        ).toBe('Renamed updates');
+        expect(admin.getChannels(groupId).map((c) => c.channelId)).toEqual(
+          expect.arrayContaining(['added', 'private'])
+        );
+        expect(admin.getCategories(groupId).map((c) => c.name)).toContain(
+          'Work 2'
+        );
+
+        await deliver(source, admin, updatedPublic, updatedFull.snapshotHash);
+        await vi.waitUntil(() =>
+          wires.some(
+            (wire) =>
+              wire.k === 'metadata_snapshot_req_v3' &&
+              wire.q.h === updatedFull.snapshotHash
+          )
+        );
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(1);
+        // A repeated public offer must not lose the outstanding full hash.
+        await deliver(source, admin, updatedPublic);
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(1);
+        const pendingValidationSnapshot = await (
+          source as any
+        ).buildPublicMetadataSnapshotFromFull(await makeSnapshot(3));
+        const adminValidation = vi
+          .spyOn(admin as any, 'getValidatedGroupAdminStatus')
+          .mockResolvedValueOnce('unknown');
+        try {
+          // The advertised full hash is not signed. It cannot prove that
+          // this newer public snapshot is covered by that full snapshot.
+          await deliver(
+            source,
+            admin,
+            pendingValidationSnapshot,
+            updatedFull.snapshotHash,
+            'peer-pending-validation'
+          );
+        } finally {
+          adminValidation.mockRestore();
+        }
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(2);
+        await deliver(source, admin, updatedFull, '', 'peer-alternate');
+        expect(admin.getChannels(groupId).map((c) => c.channelId)).toContain(
+          'new-private'
+        );
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(1);
+        expect((admin as any).metadataSnapshotRetryTimers.size).toBe(1);
+        expect(admin.getCategories(groupId).map((c) => c.name)).toContain(
+          'Work 2'
+        );
+        await deliver(
+          source,
+          admin,
+          pendingValidationSnapshot,
+          '',
+          'peer-pending-validation'
+        );
+        expect((admin as any).deferredMetadataSnapshots.size).toBe(0);
+        expect((admin as any).metadataSnapshotRetryTimers.size).toBe(0);
+        expect(admin.getCategories(groupId).map((c) => c.name)).toContain(
+          'Work 3'
+        );
+        await deliver(relay, admin, publicSnapshot);
+        expect(
+          admin.getChannels(groupId).find((c) => c.channelId === 'updates')
+            ?.name
+        ).toBe('Renamed updates');
+        expect(admin.getChannels(groupId).map((c) => c.channelId)).toContain(
+          'new-private'
+        );
+        // A non-admin still cannot import the full private layout.
+        await deliver(source, relay, updatedFull);
+        expect(
+          relay.getChannels(groupId).map((c) => c.channelId)
+        ).not.toContain('private');
+        expect(
+          (relay as any).db.getLatestMetadataSnapshot(groupId, 'full')
+        ).toBeNull();
+
+        if (transport === 'resource') {
+          for (const validation of [
+            'ready',
+            'local-unknown',
+            'signer-unknown',
+            'inline-recovery',
+            'inline-active',
+            'inline-local-unknown',
+            'inline-signer-unknown',
+          ]) {
+            const concurrentAdmin = makeManager(true);
+            let validationSpy: ReturnType<typeof vi.spyOn> | undefined;
+            try {
+              await deliver(
+                validation === 'inline-active' ? source : relay,
+                concurrentAdmin,
+                publicSnapshot,
+                validation === 'inline-active' ? full.snapshotHash : '',
+                validation === 'inline-active'
+                  ? 'peer-full-provider'
+                  : 'peer-relay',
+                async () => {
+                  const { offer, file } = await prepareOffer(
+                    source,
+                    publicSnapshot,
+                    validation === 'inline-active' ? '' : full.snapshotHash
+                  );
+                  await (concurrentAdmin as any).handleMetadataSnapshotOffer(
+                    groupId,
+                    offer,
+                    validation === 'inline-active'
+                      ? 'peer-relay'
+                      : 'peer-full-provider'
+                  );
+                  const download = (
+                    concurrentAdmin as any
+                  ).metadataSnapshotDownloadItems.get(
+                    `${groupId}:${publicSnapshot.snapshotHash}`
+                  );
+                  expect(download.candidates.size).toBe(1);
+                  if (validation.startsWith('inline-')) {
+                    if (validation === 'inline-local-unknown') {
+                      validationSpy = vi
+                        .spyOn(
+                          concurrentAdmin as any,
+                          'expectedMetadataSnapshotScope'
+                        )
+                        .mockResolvedValueOnce(null);
+                    } else if (validation === 'inline-signer-unknown') {
+                      validationSpy = vi
+                        .spyOn(
+                          concurrentAdmin as any,
+                          'getValidatedGroupAdminStatus'
+                        )
+                        .mockResolvedValueOnce('unknown');
+                    }
+                    await (concurrentAdmin as any).handleMetadataSnapshotOffer(
+                      groupId,
+                      { s: JSON.parse(fs.readFileSync(file, 'utf8')) },
+                      'peer-inline'
+                    );
+                    // Even if both byte transfers fail, the authenticated
+                    // inline copy is enough to retain the full-state provider.
+                    concurrentAdmin.handleResourceEvent({
+                      status: 'failed',
+                      transferId: download.activeTransferId,
+                      reason: 'test-link-failed',
+                    });
+                    concurrentAdmin.handleResourceEvent({
+                      status: 'failed',
+                      transferId: offer.w!.x,
+                      reason: 'test-link-failed',
+                    });
+                    if (validationSpy) {
+                      expect(
+                        concurrentAdmin.getChannelMetadataBundle(groupId).ready
+                      ).toBe(false);
+                      expect(
+                        (concurrentAdmin as any).deferredMetadataSnapshots.size
+                      ).toBe(2);
+                      validationSpy.mockRestore();
+                      await (
+                        concurrentAdmin as any
+                      ).handleMetadataSnapshotOffer(
+                        groupId,
+                        { s: JSON.parse(fs.readFileSync(file, 'utf8')) },
+                        'peer-inline'
+                      );
+                    }
+                  }
+                  if (validation === 'local-unknown') {
+                    validationSpy = vi
+                      .spyOn(
+                        concurrentAdmin as any,
+                        'expectedMetadataSnapshotScope'
+                      )
+                      .mockResolvedValueOnce(null);
+                  } else if (validation === 'signer-unknown') {
+                    validationSpy = vi
+                      .spyOn(
+                        concurrentAdmin as any,
+                        'getValidatedGroupAdminStatus'
+                      )
+                      .mockResolvedValueOnce('unknown');
+                  }
+                }
+              );
+            } finally {
+              validationSpy?.mockRestore();
+            }
+            if (
+              validation === 'local-unknown' ||
+              validation === 'signer-unknown'
+            ) {
+              expect(
+                (concurrentAdmin as any).deferredMetadataSnapshots.size
+              ).toBe(2);
+              expect(
+                concurrentAdmin.getChannelMetadataBundle(groupId).ready
+              ).toBe(false);
+              await deliver(relay, concurrentAdmin, publicSnapshot);
+            }
+            expect(
+              concurrentAdmin.getChannelMetadataBundle(groupId).ready
+            ).toBe(true);
+            expect([
+              ...(concurrentAdmin as any).deferredMetadataSnapshots.values(),
+            ]).toEqual([
+              expect.objectContaining({
+                peerHash: 'peer-full-provider',
+                fullSnapshotHash: full.snapshotHash,
+              }),
+            ]);
+            expect(
+              (concurrentAdmin as any).metadataSnapshotRetryTimers.size
+            ).toBe(1);
+            await deliver(source, concurrentAdmin, full);
+            expect(
+              concurrentAdmin.getChannels(groupId).map((c) => c.channelId)
+            ).toContain('private');
+            expect(
+              (concurrentAdmin as any).deferredMetadataSnapshots.size
+            ).toBe(0);
+          }
+        }
+      } finally {
+        managers.forEach((manager) => manager.close());
+      }
+    }
+  );
 
   it('bounds concurrent metadata snapshot downloads', async () => {
     const accepted: Array<Record<string, unknown>> = [];
@@ -34263,10 +36784,16 @@ describe('reticulum chat manager', () => {
       RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID,
     ]);
 
-    // An administrator must not treat a public-only snapshot as complete,
-    // because it intentionally omits admin-private channels.
+    // Public metadata is ready to display for admins too, while the full
+    // private layout remains absent and eligible for separate recovery.
     manager.setLocalGroupMemberships([{ groupId, isAdmin: true }]);
-    expect(manager.getChannelMetadataBundle(groupId).ready).toBe(false);
+    expect(manager.getChannelMetadataBundle(groupId)).toMatchObject({
+      ready: true,
+      snapshotVersion: 7,
+    });
+    expect(
+      (manager as any).db.getLatestMetadataSnapshot(groupId, 'full')
+    ).toBeNull();
     expect(
       (manager as any).db.applyMetadataSnapshot({
         groupId,
@@ -35375,8 +37902,9 @@ describe('reticulum chat manager', () => {
     manager.handleWire(badWire, 'peer-notice');
     expect((manager as any).pendingEventPulls.size).toBe(0);
     manager.handleWire(wire, 'peer-notice');
-    await vi.waitFor(() =>
-      expect((manager as any).pendingEventPulls.size).toBe(1)
+    await vi.waitFor(
+      () => expect((manager as any).pendingEventPulls.size).toBe(1),
+      WAIT_TIMEOUT
     );
     manager.close();
   });
@@ -36050,6 +38578,284 @@ describe('reticulum chat manager', () => {
     finishSigning?.();
     await flushQueuedWork();
     manager.close();
+  });
+
+  describe('missing reply recovery', () => {
+    const provider = 'b'.repeat(32);
+    const alternate = 'c'.repeat(32);
+    const makeManager = (options: ReticulumChatManagerOptions = {}) => {
+      const manager = new ReticulumChatManager({
+        dbPath: tempDbPath(),
+        signLocalFields: createReticulumChatTestSigner(),
+        validateGroupMember: async () => true,
+        ...options,
+      });
+      manager.setLocalGroupMemberships([743]);
+      manager.subscribeGroup(743);
+      vi.spyOn(manager as any, 'getInterestedPeers').mockReturnValue([
+        provider,
+        alternate,
+      ]);
+      vi.spyOn(manager as any, 'requestStateHeadsFromPeer').mockImplementation(
+        () => {}
+      );
+      vi.spyOn(manager as any, 'requestLinkedHistoryPage').mockResolvedValue(
+        undefined
+      );
+      vi.spyOn(manager as any, 'scheduleEventPullQueue').mockImplementation(
+        () => {}
+      );
+      return manager;
+    };
+    const addReply = (manager: ReticulumChatManager, target: string) => {
+      const reply = signedEvent({ groupId: 743, replyToEventId: target });
+      expect((manager as any).db.insertEvent(reply, false)).toBe(true);
+      return reply;
+    };
+
+    it.each([false, true])(
+      'fetches a 90-day-old missing original over a signed link without reviving expired content (expired=%s)',
+      async (expired) => {
+        const receives: any[] = [];
+        const manager = makeManager({
+          bridge: {
+            on: () => undefined,
+            off: () => undefined,
+            getLocalDestinationHash: () => 'a'.repeat(32),
+            ensurePeerIdentityKnown: async () => true,
+            ensureReticulumResourceSessionDetailed: async () => ({ ok: true }),
+            acceptReticulumChatResourceDetailed: async (payload: any) => {
+              receives.push(payload);
+              return { ok: true };
+            },
+          } as any,
+        });
+        try {
+          const original = signedEvent({
+            eventId: 'missing-reply-original',
+            groupId: 743,
+            channelId: 'permanent-history',
+            timestamp: Date.now() - 90 * 24 * 60 * 60_000,
+            ...(expired
+              ? {
+                  encryptedPayload: JSON.stringify({
+                    messageText: 'expired original',
+                    expiryDurationMs: 1_000,
+                  }),
+                }
+              : {}),
+          });
+          const reply = addReply(manager, original.eventId);
+          const page = manager.getMessageHistoryPage(743, 'general', 10);
+          expect(page.events.map((event) => event.eventId)).toEqual([
+            reply.eventId,
+          ]);
+          expect(page.oldestCursor?.eventId).toBe(reply.eventId);
+          const item = (manager as any).pendingEventPulls.get(
+            `743:${original.eventId}`
+          );
+          expect([...item.peerHashes]).toEqual([provider, alternate]);
+          await (manager as any).requestEventPull(provider, item);
+          expect(
+            verifyReticulumChatLinkedEventRequest(receives[0].authMessage)
+          ).toBe(true);
+          expect(receives[0].authMessage.eventId).toBe(original.eventId);
+          expect(
+            verifyReticulumChatLinkedEventRequest(
+              receives[0].authMessage,
+              receives[0].authMessage.timestamp + 3 * 60_000
+            )
+          ).toBe(false);
+          // The first provider returns an invalid signature. Recovery must use
+          // another provider, never relax the verification requirement.
+          fs.writeFileSync(
+            receives[0].savePath,
+            JSON.stringify({
+              ...original,
+              signature: base58Encode(new Uint8Array(64)),
+            })
+          );
+          await (manager as any).importReceivedEventResource({
+            transferId: receives[0].transferId,
+            path: receives[0].savePath,
+            peerPresenceHash: provider,
+          });
+          expect((manager as any).db.hasEvent(original.eventId)).toBe(false);
+          expect([...item.peerHashes]).toEqual([alternate]);
+          await (manager as any).requestEventPull(alternate, item);
+          const onEvent = vi.fn();
+          manager.on('event', onEvent);
+          fs.writeFileSync(receives[1].savePath, JSON.stringify(original));
+          await (manager as any).importReceivedEventResource({
+            transferId: receives[1].transferId,
+            path: receives[1].savePath,
+            peerPresenceHash: alternate,
+          });
+          expect((manager as any).db.hasEvent(original.eventId)).toBe(!expired);
+          expect(
+            (manager as any).db.hasExpiredEventMarker(original.eventId)
+          ).toBe(expired);
+          if (expired) {
+            expect(onEvent).not.toHaveBeenCalled();
+          } else {
+            expect(onEvent).toHaveBeenCalledWith({
+              event: expect.objectContaining({ eventId: original.eventId }),
+            });
+            expect(
+              manager
+                .getMessageHistory(743, 'permanent-history')
+                .map((event) => event.eventId)
+            ).toContain(original.eventId);
+          }
+          expect(
+            (manager as any).pendingEventPulls.has(`743:${original.eventId}`)
+          ).toBe(false);
+        } finally {
+          manager.close();
+        }
+      }
+    );
+
+    it('deduplicates targets and cools down exhausted attempts across repeated reads', () => {
+      let now = Date.now();
+      const manager = makeManager({ now: () => now });
+      try {
+        addReply(manager, 'shared-missing-target');
+        addReply(manager, 'shared-missing-target');
+        manager.getMessageHistory(743, 'general');
+        expect((manager as any).pendingEventPulls.size).toBe(1);
+        (manager as any).pendingEventPulls.clear();
+        manager.getMessageHistory(743, 'general');
+        expect((manager as any).pendingEventPulls.size).toBe(0);
+        now += 5 * 60_000;
+        manager.getMessageHistory(743, 'general');
+        expect((manager as any).pendingEventPulls.size).toBe(1);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it('skips known and expired originals and honors local-only reads', () => {
+      const manager = makeManager();
+      try {
+        const known = signedEvent({ groupId: 743 });
+        const expired = signedEvent({ groupId: 743 });
+        (manager as any).db.insertEvent(known, false);
+        (manager as any).db.recordExpiredEventMarker(expired);
+        addReply(manager, known.eventId);
+        addReply(manager, expired.eventId);
+        addReply(manager, 'still-missing-original');
+        manager.getMessageHistory(743, 'general', 100, {
+          repairNetwork: false,
+        });
+        expect((manager as any).pendingEventPulls.size).toBe(0);
+        expect((manager as any).db.hasEvent(known.eventId)).toBe(true);
+        expect((manager as any).db.hasExpiredEventMarker(expired.eventId)).toBe(
+          true
+        );
+        manager.getMessageHistory(743, 'general');
+        expect([...(manager as any).pendingEventPulls.keys()]).toEqual([
+          '743:still-missing-original',
+        ]);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it('bounds recovery work and also repairs an anchored history window', async () => {
+      const manager = makeManager();
+      try {
+        Array.from({ length: 20 }, (_, index) =>
+          addReply(manager, `missing-original-${index}`)
+        );
+        manager.getMessageHistory(743, 'general', 100);
+        expect((manager as any).pendingEventPulls.size).toBe(16);
+        manager.getMessageHistory(743, 'general', 100);
+        expect((manager as any).pendingEventPulls.size).toBe(20);
+        const anchored = addReply(manager, 'missing-anchored-original');
+        const window = await manager.getMessageWindowAroundEvent(
+          743,
+          'general',
+          anchored.eventId,
+          { beforeLimit: 0, afterLimit: 0 }
+        );
+        expect(window.map((event) => event.eventId)).toContain(
+          anchored.eventId
+        );
+        expect(
+          (manager as any).pendingEventPulls.has(
+            '743:missing-anchored-original'
+          )
+        ).toBe(true);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it('does not recover references from inaccessible channels', () => {
+      const manager = makeManager();
+      try {
+        (manager as any).db.upsertChannel({
+          groupId: 743,
+          channelId: 'private',
+          name: 'Private',
+          position: 1,
+          archived: false,
+          writeMode: 'admins',
+          readMode: 'admins',
+          writeModeUpdatedAt: 1,
+          createdBy: 'admin',
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        (manager as any).db.insertEvent(
+          signedEvent({
+            groupId: 743,
+            channelId: 'private',
+            replyToEventId: 'private-missing-original',
+          }),
+          false
+        );
+        expect(manager.getMessageHistory(743, 'private')).toEqual([]);
+        manager.getMessageHistory(743, 100);
+        expect((manager as any).pendingEventPulls.size).toBe(0);
+      } finally {
+        manager.close();
+      }
+    });
+
+    it('logs the validation failure and event ID without exposing message content', async () => {
+      const manager = makeManager();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const invalid = signedEvent({
+          groupId: 743,
+          timestamp: Date.now() + 6 * 60_000,
+          encryptedPayload: 'private message contents',
+        });
+        expect(
+          await (manager as any).acceptableInboundEventResource(
+            invalid,
+            provider
+          )
+        ).toBeNull();
+        expect(warn).toHaveBeenCalledWith(
+          '[ReticulumChat] event_resource_rejected',
+          {
+            eventId: invalid.eventId,
+            groupId: 743,
+            peer: provider.slice(0, 16),
+            reason: 'timestamp_in_future',
+          }
+        );
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(
+          invalid.encryptedPayload
+        );
+      } finally {
+        warn.mockRestore();
+        manager.close();
+      }
+    });
   });
 
   it('repairs forward from the newest local message on a normal history read', () => {
@@ -36813,7 +39619,7 @@ describe('reticulum chat manager', () => {
     expect(rejected).toContainEqual(
       expect.objectContaining({
         transferId: 'live-admin-private-transfer-non-admin',
-        reason: 'channel_read_forbidden',
+        reason: 'unknown_event',
       })
     );
     manager.close();
@@ -36881,7 +39687,7 @@ describe('reticulum chat manager', () => {
     expect(rejected).toContainEqual(
       expect.objectContaining({
         transferId: 'live-admin-private-transfer-compact-non-admin',
-        reason: 'channel_read_forbidden',
+        reason: 'unknown_event',
       })
     );
     manager.close();

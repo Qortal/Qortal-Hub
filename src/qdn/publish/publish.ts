@@ -10,7 +10,19 @@ import { executeEvent } from '../../utils/events';
 import { fileToBase64 } from '../../utils/fileReading';
 import aesjs from 'aes-js';
 import { checkPublishStorage, requirePublishFile } from './upload-validation';
+import { isNodeBuildable } from './nodeBuildable';
+import {
+  isRetryableStatus,
+  isWorthRetrying,
+  needsApiKey,
+  nodeAnswerError,
+  nodeAnswerErrorFromStatus,
+  isAlreadyOnNode,
+} from './nodeAnswer';
 import { isQAppFileReference } from '../../qortal/qapp-file-reference';
+import { noteSentTransaction } from '../../transactions/sentTransactions';
+import publicKeyToAddress from '../../utils/generateWallet/publicKeyToAddress';
+import { QAppFileUploadError } from '../../../electron/src/qapp-file-protocol';
 
 async function encryptAesCtrChunkWithFallback(
   keyBytes,
@@ -82,6 +94,16 @@ export async function reusableGet(endpoint) {
   return data;
 }
 
+/** The node's own copy of a transaction it holds, or null if not read. */
+async function transactionOnNode(signature) {
+  try {
+    const tx = await reusableGet(`/transactions/signature/${signature}`);
+    return tx?.signature === signature ? tx : null;
+  } catch {
+    return null;
+  }
+}
+
 async function reusablePost(endpoint, _body) {
   // const validApi = await findUsableApi();
   const url = await createEndpoint(endpoint);
@@ -93,8 +115,7 @@ async function reusablePost(endpoint, _body) {
     body: _body,
   });
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(errorText);
+    throw await nodeAnswerError(response);
   }
   let data;
   try {
@@ -135,11 +156,16 @@ async function uploadChunkWithRetry(
       }
       const response = await reusablePostStream(endpoint, formData);
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText);
+        throw await nodeAnswerError(response);
       }
       return; // Success
-    } catch (err) {
+    } catch (error) {
+      const err =
+        error instanceof QAppFileUploadError
+          ? nodeAnswerErrorFromStatus(error.status)
+          : error;
+      // A refusal (401/403/4xx) won't change on a retry.
+      if (!isWorthRetrying(err)) throw err;
       attempt++;
       console.warn(
         `Chunk ${index} failed (attempt ${attempt}): ${err.message}`
@@ -167,13 +193,14 @@ async function resuablePostRetry(
 
       return response;
     } catch (err) {
+      // A refusal (401/403/4xx) won't change on a retry.
+      if (!isWorthRetrying(err)) throw err;
       attempt++;
       if (attempt >= maxRetries) {
-        throw new Error(
-          err instanceof Error
-            ? err?.message || `Failed to make request`
-            : `Failed to make request`
-        );
+        // The error as it is, with the same message: a caller can still
+        // tell a node that couldn't be reached from one that refused.
+        if (err instanceof Error && err.message) throw err;
+        throw new Error(`Failed to make request`);
       }
       if (appInfo?.tabId && resourceInfo) {
         executeEvent('receiveChunks', {
@@ -202,6 +229,7 @@ async function getKeyPair() {
 }
 
 export const publishData = async ({
+  beforeSigning,
   category,
   data,
   description,
@@ -220,9 +248,29 @@ export const publishData = async ({
   withFee,
   appInfo,
   encryption,
+  onProgress,
+  signal,
 }: any) => {
+  // A cancel takes effect between chunks and, above all, before the
+  // transaction is signed: nothing is paid for after it.
+  const throwIfAborted = () => {
+    if ((signal as AbortSignal | undefined)?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+  };
+
+  // A busy node (5xx, 408, 429) is an error worth another try, not an
+  // answer: anything else is read as before (an unknown name, its error).
+  const getUnlessBusy = async (endpoint: string) => {
+    const response = await fetch((await getBaseApi()) + endpoint);
+    if (isRetryableStatus(response.status)) {
+      throw await nodeAnswerError(response);
+    }
+    return await response.json();
+  };
+
   const validateName = async (receiverName: string) => {
-    return await reusableGet(`/names/${receiverName}`);
+    return await getUnlessBusy(`/names/${receiverName}`);
   };
 
   const convertBytesForSigning = async (transactionBytesBase58: string) => {
@@ -238,7 +286,7 @@ export const publishData = async ({
   const getArbitraryFee = async () => {
     const timestamp = Date.now();
 
-    const fee = await reusableGet(
+    const fee = await getUnlessBusy(
       `/transactions/unitfee?txType=ARBITRARY&timestamp=${timestamp}`
     );
 
@@ -288,14 +336,56 @@ export const publishData = async ({
     return utils.appendBuffer(arbitraryBytesBuffer, signature);
   };
 
-  const processTransactionVersion2 = async (bytes) => {
-    return await resuablePostRetry(
-      '/transactions/process?apiVersion=2',
-      Base58.encode(bytes),
-      3,
-      appInfo,
-      { identifier, name: registeredName, service }
-    );
+  const processTransactionVersion2 = async (bytes, publicKey) => {
+    const sentAt = Date.now();
+    let answer;
+    try {
+      answer = await resuablePostRetry(
+        '/transactions/process?apiVersion=2',
+        Base58.encode(bytes),
+        3,
+        appInfo,
+        { identifier, name: registeredName, service }
+      );
+    } catch (error) {
+      // The node may have taken it although its answer was lost: a retry
+      // then hears that it already exists, or no answer comes at all. The
+      // signature (the last 64 bytes signed) says whether it did; the node's
+      // own copy then takes the answer's place.
+      const signature = Base58.encode(bytes.slice(-64));
+      const known = await transactionOnNode(signature);
+      if (known) {
+        answer = known;
+      } else if (isAlreadyOnNode(error)) {
+        // An earlier try reached the node and its answer was lost: the
+        // transaction is there all the same, so the publish is done, as it
+        // would be with that answer. The node's copy can't be read, so what
+        // was signed stands in: the account whose key signed it (so it goes
+        // only on that account's list in the window) and when it was first
+        // sent.
+        answer = {
+          type: 'ARBITRARY',
+          signature,
+          creatorAddress: publicKeyToAddress(publicKey),
+          timestamp: sentAt,
+          name: registeredName,
+          service,
+          identifier,
+        };
+      } else {
+        // Not known yet, but the node may still take it (it goes on with a
+        // request that timed out or was cut off): not a failure a caller
+        // should try again by itself (a second transaction pays a second
+        // fee).
+        if (isWorthRetrying(error)) {
+          throw new Error(error?.message || 'Failed to make request');
+        }
+        throw error;
+      }
+    }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(answer);
+    return answer;
   };
 
   const signAndProcessWithFee = async (transactionBytesBase58: string) => {
@@ -307,8 +397,12 @@ export const publishData = async ({
       throw new Error('Error when signing');
     }
 
+    throwIfAborted();
     const resKeyPair = await getKeyPair();
     const parsedData = resKeyPair;
+    // The caller's check of the key that signs (an app budget's: its own
+    // account's); throwing stops the publish before it is signed.
+    beforeSigning?.(parsedData.publicKey);
     const uint8PrivateKey = Base58.decode(parsedData.privateKey);
     const uint8PublicKey = Base58.decode(parsedData.publicKey);
     const keyPair = {
@@ -321,7 +415,10 @@ export const publishData = async ({
       convertedBytesBase58,
       keyPair
     );
-    const response = await processTransactionVersion2(signedArbitraryBytes);
+    const response = await processTransactionVersion2(
+      signedArbitraryBytes,
+      keyPair.publicKey
+    );
 
     let myResponse = { error: '' };
 
@@ -355,6 +452,7 @@ export const publishData = async ({
     }
 
     const transactionBytes = await uploadData(registeredName, data, fee);
+    throwIfAborted();
     if (!transactionBytes || transactionBytes.error) {
       throw new Error(transactionBytes?.message || 'Error when uploading');
     } else if (transactionBytes.includes('Error 500 Internal Server Error')) {
@@ -468,11 +566,15 @@ export const publishData = async ({
           filename: filename || title || `${service}-${identifier || ''}`,
         });
       }
-      return await resuablePostRetry(uploadDataUrl, postBody, 3, appInfo, {
-        identifier,
-        name: registeredName,
-        service,
-      });
+      const uploaded = await resuablePostRetry(
+        uploadDataUrl,
+        postBody,
+        3,
+        appInfo,
+        { identifier, name: registeredName, service }
+      );
+      onProgress?.(1, 1);
+      return uploaded;
     }
 
     const file = data;
@@ -497,13 +599,34 @@ export const publishData = async ({
           filename: filename || title || `${service}-${identifier || ''}`,
         });
       }
-      return await resuablePostRetry(uploadDataUrl, postBody, 3, appInfo, {
-        identifier,
-        name: registeredName,
-        service,
-      });
+      const uploaded = await resuablePostRetry(
+        uploadDataUrl,
+        postBody,
+        3,
+        appInfo,
+        { identifier, name: registeredName, service }
+      );
+      onProgress?.(1, 1);
+      return uploaded;
     }
     await checkPublishStorage(file.size, createEndpoint);
+
+    // A file a node on this PC can read itself: it builds the transaction
+    // from the file. No upload, and none of the node's own copies (it joins
+    // an upload's chunks in the system's temporary folder, which some Linux
+    // systems keep in memory). Null: it can't, so the file is uploaded.
+    if (encryption == null && isNodeBuildable(file)) {
+      throwIfAborted();
+      onProgress?.(0, 1);
+      const built = await file.buildOnNode(
+        await createEndpoint(uploadDataUrl + paramQueries),
+        filename
+      );
+      if (built) {
+        onProgress?.(1, 1);
+        return built;
+      }
+    }
 
     const chunkUrl = uploadDataUrl + `/chunk`;
     const chunkSize = 5 * 1024 * 1024; // 5MB
@@ -524,12 +647,14 @@ export const publishData = async ({
           file?.name || filename || title || `${service}-${identifier || ''}`,
       });
     }
+    onProgress?.(0, totalChunks);
     const keyBytes = encryption?.key || null;
     const ivBytes = encryption?.iv || null;
 
     let bytesProcessed = 0;
 
     for (let index = 0; index < totalChunks; index++) {
+      throwIfAborted();
       const start = index * chunkSize;
       const end = Math.min(start + chunkSize, file.size);
 
@@ -586,7 +711,9 @@ export const publishData = async ({
           totalChunks,
         });
       }
+      onProgress?.(index + 1, totalChunks);
     }
+    throwIfAborted();
     const finalizeUrl = uploadDataUrl + `/finalize` + paramQueries;
 
     const finalizeEndpoint = await createEndpoint(finalizeUrl);
@@ -597,6 +724,9 @@ export const publishData = async ({
     });
 
     if (!response?.ok) {
+      if (needsApiKey(response.status)) {
+        throw await nodeAnswerError(response);
+      }
       const errorText = await response.text();
       throw new Error(`Finalize failed: ${errorText}`);
     }
@@ -608,6 +738,11 @@ export const publishData = async ({
   try {
     return await validate();
   } catch (error: any) {
-    throw new Error(error?.message);
+    // Keep the error's type (NodeAnswerError's status, a fetch TypeError) so
+    // callers can tell a refusal from a network failure.
+    // A cancel stays an AbortError (a DOMException).
+    throw error instanceof Error || error?.name === 'AbortError'
+      ? error
+      : new Error(error?.message);
   }
 };

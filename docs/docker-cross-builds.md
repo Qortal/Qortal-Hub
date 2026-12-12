@@ -29,6 +29,17 @@ insufficient: Python's `CopyFile2` call aborts while building the Reticulum
 package. The image uses signed WineHQ APT metadata and the standard Python
 implementation.
 
+Before running the Windows build, extract the complete `ffmpeg-win-x64`
+artifact from [ffmpeg for releases](https://github.com/Qortal/Qortal-Hub/actions/workflows/ffmpeg.yml)
+into a fresh `electron/resources/ffmpeg/win-x64/` directory. For Hub 3.1.0,
+[run 48145963355](https://github.com/Qortal/Qortal-Hub/actions/runs/48145963355)
+has the matching ZIP (SHA-256
+`0e528f54d2b17999b167a6f88ceee4a2e49435da486313583bdff3ef85584dae`).
+Keep both EXEs, BUILD_INFO.json and the seven notice and license files
+directly in this directory. Keep the extracted files out of Git.
+When the FFmpeg recipe changes, obtain a new artifact from the same revision.
+The manual desktop workflow builds its own matching release.
+
 Fresh builds run with Docker's init wrapper, disable unused Mono/Gecko installer
 dialogs, and use a UTF-8 locale. These settings avoid headless startup stalls and
 allow Windows Python to extract Unicode filenames from the Reticulum archive.
@@ -55,7 +66,10 @@ You can inspect the target without contacting Docker:
 The image builds with an empty context, keeping host dependencies and runtime
 state out of its layers. The container reads the source checkout and copies
 tracked working-tree files into temporary container storage; it excludes `.git`,
-untracked files, ignored hosted leftovers and host `node_modules`. A developer
+untracked files, ignored hosted leftovers and host `node_modules`. The builder
+separately validates and copies only the ten Windows FFmpeg release files.
+It checks the packaged files against their inputs, allowing for executable
+signing, and records their SHA-256 hashes in the receipt. A developer
 testing new source files must stage them first. Use a clean committed checkout
 for a build intended for testers; dirty state is recorded in the receipt.
 

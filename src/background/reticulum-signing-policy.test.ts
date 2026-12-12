@@ -388,6 +388,157 @@ describe('Reticulum wallet signing policy', () => {
     });
   });
 
+  it('allows only the exact author manifest request fields', () => {
+    const request = {
+      type: 'RCHAT_AUTHOR_MANIFEST_REQUEST',
+      transferId: 'a'.repeat(16),
+      groupId: 709,
+      root: 'b'.repeat(64),
+      baseRoot: 'c'.repeat(64),
+      requesterPeerHash: 'd'.repeat(32),
+      providerPeerHash: 'e'.repeat(32),
+      timestamp: Date.now(),
+    };
+    expectAllowed(assertAllowedReticulumSigningPayload, request);
+    for (const key of Object.keys(request)) {
+      const missing: Record<string, unknown> = { ...request };
+      delete missing[key];
+      expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+      expect(() =>
+        assertAllowedReticulumSigningPayload({
+          ...request,
+          [key]: undefined,
+        })
+      ).toThrow();
+    }
+    for (const key of [
+      'authorAddress',
+      'authorPublicKey',
+      'signature',
+      'payload',
+      'transaction',
+    ]) {
+      expect(() =>
+        assertAllowedReticulumSigningPayload({
+          ...request,
+          [key]: 'injected',
+        })
+      ).toThrow();
+    }
+    expect(() =>
+      assertAllowedReticulumSigningPayload({
+        ...request,
+        type: 'RCHAT_AUTHOR_MANIFEST_UNKNOWN',
+      })
+    ).toThrow();
+    expect(() => assertAllowedPresenceSigningPayload(request)).toThrow();
+  });
+
+  it('allows only the exact group access note fields and values', () => {
+    const note = {
+      type: 'RCHAT_GROUP_ACCESS_PING_V1',
+      groupId: 709,
+      reason: 'j',
+      timestamp: Date.now(),
+    };
+    expectAllowed(assertAllowedReticulumSigningPayload, note);
+    expectAllowed(assertAllowedReticulumSigningPayload, {
+      ...note,
+      reason: 'r',
+    });
+    for (const key of Object.keys(note)) {
+      const missing: Record<string, unknown> = { ...note };
+      delete missing[key];
+      expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+    }
+    for (const key of [
+      'authorAddress',
+      'authorPublicKey',
+      'signature',
+      'targetAddress',
+    ]) {
+      expect(() =>
+        assertAllowedReticulumSigningPayload({ ...note, [key]: 'injected' })
+      ).toThrow();
+    }
+    for (const invalid of [
+      { ...note, groupId: 0 },
+      { ...note, groupId: -3 },
+      { ...note, groupId: 1.5 },
+      { ...note, groupId: '709' },
+      { ...note, reason: 'x' },
+      { ...note, reason: 'join' },
+      { ...note, timestamp: Date.now() - 5 * 60_000 },
+      { ...note, timestamp: Date.now() + 5 * 60_000 },
+      { ...note, timestamp: String(Date.now()) },
+    ]) {
+      expect(() => assertAllowedReticulumSigningPayload(invalid)).toThrow();
+    }
+    expect(() => assertAllowedPresenceSigningPayload(note)).toThrow();
+  });
+
+  it.each(['group', 'dm'] as const)(
+    'allows only the exact %s resource receipt fields',
+    (scope) => {
+      const request: Record<string, unknown> = {
+        ...(scope === 'group'
+          ? { type: 'RCHAT_RESOURCE_RECEIPT', groupId: 716 }
+          : {
+              type: 'RCHAT_DM_RESOURCE_RECEIPT',
+              conversationId: 'conversation',
+              peerAddress: 'peer',
+            }),
+        fileHash: 'a'.repeat(64),
+        sizeBytes: 1024,
+        providerPeerHash: 'b'.repeat(32),
+        retentionUntil: Date.now() + 60_000,
+        timestamp: Date.now(),
+      };
+      expectAllowed(assertAllowedReticulumSigningPayload, request);
+      for (const key of Object.keys(request)) {
+        const missing = { ...request };
+        delete missing[key];
+        expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+        expect(() =>
+          assertAllowedReticulumSigningPayload({ ...request, [key]: undefined })
+        ).toThrow();
+      }
+      for (const key of [
+        'authorAddress',
+        'authorPublicKey',
+        'signature',
+        'payload',
+        'transaction',
+        ...(scope === 'group'
+          ? ['conversationId', 'peerAddress']
+          : ['groupId']),
+      ]) {
+        expect(() =>
+          assertAllowedReticulumSigningPayload({
+            ...request,
+            [key]: 'injected',
+          })
+        ).toThrow();
+      }
+      expect(() =>
+        assertAllowedReticulumSigningPayload({
+          ...request,
+          type:
+            scope === 'group'
+              ? 'RCHAT_DM_RESOURCE_RECEIPT'
+              : 'RCHAT_RESOURCE_RECEIPT',
+        })
+      ).toThrow();
+      expect(() =>
+        assertAllowedReticulumSigningPayload({
+          ...request,
+          type: 'RCHAT_UNKNOWN_RECEIPT',
+        })
+      ).toThrow();
+      expect(() => assertAllowedPresenceSigningPayload(request)).toThrow();
+    }
+  );
+
   it('allows every current typed RCHAT control schema', () => {
     const payloads: Record<string, unknown>[] = [
       {
@@ -774,5 +925,64 @@ describe('Reticulum wallet signing policy', () => {
         signalType: 'arbitrary',
       })
     ).toThrow('WebRTC signal signing envelope is invalid');
+  });
+
+  it('allows only the exact group key notice fields and values', () => {
+    const notice = {
+      type: 'RCHAT_GROUP_KEY_NOTICE_V1',
+      groupId: 1225,
+      scope: 'g',
+      keyNumber: 4,
+      fingerprint: '0123456789abcdef',
+      memberCount: 12,
+      kind: 'n',
+      timestamp: Date.now(),
+    };
+    expectAllowed(assertAllowedReticulumSigningPayload, notice);
+    expectAllowed(assertAllowedReticulumSigningPayload, {
+      ...notice,
+      scope: 'a',
+      kind: 'f',
+      memberCount: 0,
+      keyNumber: 999_999_999,
+    });
+    for (const key of Object.keys(notice)) {
+      const missing: Record<string, unknown> = { ...notice };
+      delete missing[key];
+      expect(() => assertAllowedReticulumSigningPayload(missing)).toThrow();
+    }
+    for (const key of [
+      'authorAddress',
+      'authorPublicKey',
+      'signature',
+      'publisher',
+      'nonce',
+    ]) {
+      expect(() =>
+        assertAllowedReticulumSigningPayload({ ...notice, [key]: 'injected' })
+      ).toThrow();
+    }
+    for (const invalid of [
+      { ...notice, groupId: 0 },
+      { ...notice, groupId: 1.5 },
+      { ...notice, groupId: '1225' },
+      { ...notice, scope: 'd' },
+      { ...notice, keyNumber: 0 },
+      { ...notice, keyNumber: 1_000_000_000 },
+      { ...notice, keyNumber: '4' },
+      { ...notice, keyNumber: 4.5 },
+      { ...notice, fingerprint: '0123456789ABCDEF' },
+      { ...notice, fingerprint: '0123456789abcde' },
+      { ...notice, memberCount: -1 },
+      { ...notice, memberCount: 10_000_001 },
+      { ...notice, memberCount: 1.5 },
+      { ...notice, kind: 'r' },
+      { ...notice, timestamp: Date.now() - 5 * 60_000 },
+      { ...notice, timestamp: Date.now() + 5 * 60_000 },
+      { ...notice, timestamp: String(Date.now()) },
+    ]) {
+      expect(() => assertAllowedReticulumSigningPayload(invalid)).toThrow();
+    }
+    expect(() => assertAllowedPresenceSigningPayload(notice)).toThrow();
   });
 });

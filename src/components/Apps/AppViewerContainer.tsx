@@ -2,6 +2,8 @@ import { forwardRef } from 'react';
 import { AppViewer } from './AppViewer';
 import { Box } from '@mui/material';
 import { appChromeOffsetPx } from '../Desktop/CustomTitleBar';
+import { useAppOutsideStrip } from '../../hooks/useAppsOutsideStrip';
+import { executeEvent } from '../../utils/events';
 
 type AppViewerContainerProps = {
   app: any;
@@ -9,12 +11,17 @@ type AppViewerContainerProps = {
   hide: boolean;
   isDevMode: boolean;
   customHeight?: string;
+  /** Shown outside the tab strip, where the account panel can't see it. */
+  outsideStrip?: boolean;
 };
 
 const AppViewerContainer = forwardRef<
   HTMLIFrameElement,
   AppViewerContainerProps
->(({ app, isSelected, hide, isDevMode, customHeight }, ref) => {
+>(({ app, isSelected, hide, isDevMode, customHeight, outsideStrip }, ref) => {
+  useAppOutsideStrip(outsideStrip ? app?.tabId : null, () =>
+    executeEvent('refreshApp', { tabId: app?.tabId })
+  );
   const isHidden = !isSelected || hide;
   const style = {
     border: 'none',

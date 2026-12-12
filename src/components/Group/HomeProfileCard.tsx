@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   Avatar,
@@ -16,6 +17,7 @@ import {
   ButtonBase,
   Dialog,
   GlobalStyles,
+  IconButton,
   Menu,
   MenuItem,
   Portal,
@@ -40,6 +42,7 @@ import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import SettingsSuggestRoundedIcon from '@mui/icons-material/SettingsSuggestRounded';
 import PersonIcon from '@mui/icons-material/Person';
 import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
@@ -95,12 +98,10 @@ import TiltedCard from '../common/TiltedCard';
 import { GROUP_ACTIVITY_BLUE } from './groupActivityColorSystem';
 import { Save } from '../Save/Save';
 import { useBlockedAddresses } from '../../hooks/useBlockUsers';
-import {
-  HOME_DASHBOARD_MODULE_VISIBILITY_CHANGE_EVENT,
-  HOME_GROUP_ACTIVITY_VISIBLE_STORAGE_KEY,
-  HOME_QUITTER_FEED_VISIBLE_STORAGE_KEY,
-  HOME_WIDE_DASHBOARD_MIN_WIDTH_PX,
-} from './HomeDesktop/homeDesktopConstants';
+import { HOME_WIDE_DASHBOARD_MIN_WIDTH_PX } from './HomeDesktop/homeDesktopConstants';
+import { HomeLayoutSettings } from './HomeDesktop/HomeLayoutSettings';
+import { homeWindowWiderThan } from './HomeDesktop/homeWindows';
+import { REDUCED_UI_ANIMATIONS_CSS } from './reducedUiAnimations';
 import {
   AUTO_LOCK_TIMEOUT_OPTIONS,
   DEFAULT_AUTO_LOCK_TIMEOUT_MINUTES,
@@ -112,11 +113,18 @@ import { requestHubOnboardingRestart } from '../Onboarding/hubOnboarding';
 
 type HomeProfileCardProps = {
   onOpenReceive?: (anchorEl: HTMLElement) => void;
+  /**
+   * Shows only the account settings window, open from the start, so the
+   * account panel in the top bar can open it anywhere, also while Home is
+   * not on screen. `onClose` runs once the window closes.
+   */
+  settingsOnly?: { onClose: () => void };
 };
 
 type NameAvailability = 'available' | 'loading' | 'not-available' | 'null';
 type CloseAction = 'ask' | 'minimizeToTray' | 'quit';
 type AccountSettingsTab =
+  | 'behavior'
   | 'blocked'
   | 'developer'
   | 'help'
@@ -177,6 +185,56 @@ const readStoredBoolean = (key: string, fallback: boolean) => {
   }
 };
 
+// Privacy mode and the animations switch are Hub's, not one card's: Home's
+// card and the settings window the account panel opens (settingsOnly) both
+// read them from storage, so neither holds an old copy to write back.
+const STORED_BOOLEAN_CHANGE_EVENT = 'hub-stored-boolean-change';
+
+// A switch storage refused to keep (it is full) still works, in both cards,
+// until Hub closes or storage takes a later change.
+const unstoredBooleans = new Map<string, boolean>();
+
+const subscribeStoredBooleans = (onChange: () => void) => {
+  window.addEventListener(STORED_BOOLEAN_CHANGE_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(STORED_BOOLEAN_CHANGE_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+};
+
+const useStoredBoolean = (
+  key: string,
+  fallback: boolean
+): [boolean, (next: boolean | ((current: boolean) => boolean)) => void] => {
+  const read = useCallback(() => {
+    const unstored = unstoredBooleans.get(key);
+    if (unstored !== undefined) return unstored;
+    const stored = readStoredBoolean(key, fallback);
+    return typeof stored === 'boolean' ? stored : fallback;
+  }, [key, fallback]);
+  const value = useSyncExternalStore(
+    subscribeStoredBooleans,
+    read,
+    () => fallback
+  );
+  const write = useCallback(
+    (next: boolean | ((current: boolean) => boolean)) => {
+      const resolved = typeof next === 'function' ? next(read()) : next;
+      try {
+        window.localStorage.setItem(key, JSON.stringify(resolved));
+        unstoredBooleans.delete(key);
+      } catch (error) {
+        console.warn(`Unable to store ${key}.`, error);
+        unstoredBooleans.set(key, resolved);
+      }
+      window.dispatchEvent(new Event(STORED_BOOLEAN_CHANGE_EVENT));
+    },
+    [key, read]
+  );
+  return [value, write];
+};
+
 type ReticulumDetailsPeer = {
   linkId: string;
   peerPresenceHash: string;
@@ -208,7 +266,13 @@ const formatReticulumConnectedDuration = (
   return `${seconds}s`;
 };
 
-export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
+/** From this window width on, the avatar sits beside the account details. */
+const PROFILE_CARD_SIDE_BY_SIDE_PX = 480;
+
+export const HomeProfileCard = ({
+  onOpenReceive,
+  settingsOnly,
+}: HomeProfileCardProps) => {
   const { t } = useTranslation(['core', 'group']);
   const theme = useTheme();
   const hubTutorialAvailable = useMediaQuery(
@@ -260,8 +324,9 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   const [changeNamePassword, setChangeNamePassword] = useState('');
   const [isChangeNamePasswordEditable, setIsChangeNamePasswordEditable] =
     useState(false);
-  const [isPrivacyModeActive, setIsPrivacyModeActive] = useState(() =>
-    readStoredBoolean(ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY, false)
+  const [isPrivacyModeActive, setIsPrivacyModeActive] = useStoredBoolean(
+    ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY,
+    false
   );
   const [areAppNotificationsEnabled, setAreAppNotificationsEnabled] =
     useState(true);
@@ -280,15 +345,9 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   });
   const [autoLockTimeoutMinutes, setAutoLockTimeoutMinutes] =
     useState<AutoLockTimeoutMinutes>(DEFAULT_AUTO_LOCK_TIMEOUT_MINUTES);
-  const [areUiAnimationsEnabled, setAreUiAnimationsEnabled] = useState(() =>
-    readStoredBoolean(ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY, true)
-  );
-  const [isGroupActivityModuleVisible, setIsGroupActivityModuleVisible] =
-    useState(() =>
-      readStoredBoolean(HOME_GROUP_ACTIVITY_VISIBLE_STORAGE_KEY, true)
-    );
-  const [isQuitterFeedModuleVisible, setIsQuitterFeedModuleVisible] = useState(
-    () => readStoredBoolean(HOME_QUITTER_FEED_VISIBLE_STORAGE_KEY, true)
+  const [areUiAnimationsEnabled, setAreUiAnimationsEnabled] = useStoredBoolean(
+    ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY,
+    true
   );
   const [closeAction, setCloseAction] = useState<CloseAction>('ask');
   const [reticulumManagedConfigEnabled, setReticulumManagedConfigEnabled] =
@@ -466,12 +525,22 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
       {
         description: td(
           'system_settings_description',
-          'Control notifications, motion, and pinned Q-App backup preferences.'
+          'Control notifications, window behavior, and pinned Q-App backup preferences.'
         ),
         icon: TuneRoundedIcon,
         key: 'system' as const,
         label: td('system', 'System'),
         title: td('system_settings', 'System Settings'),
+      },
+      {
+        description: td(
+          'behavior_settings_description',
+          'Enable or Disable optional features'
+        ),
+        icon: SettingsSuggestRoundedIcon,
+        key: 'behavior' as const,
+        label: td('behavior', 'Behavior'),
+        title: td('behavior_settings', 'Behavior Settings'),
       },
       {
         description: td(
@@ -532,6 +601,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   }, [avatarFile]);
 
   useEffect(() => {
+    // The avatar upload opens from the card itself, which settingsOnly hides.
+    if (settingsOnly) return;
     const openFromEvent = () => {
       if (avatarAnchorRef.current) {
         openAvatarPanel(avatarAnchorRef.current);
@@ -539,7 +610,7 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
     };
     subscribeToEvent('openAvatarUpload', openFromEvent);
     return () => unsubscribeFromEvent('openAvatarUpload', openFromEvent);
-  }, [openAvatarPanel]);
+  }, [openAvatarPanel, settingsOnly]);
 
   useEffect(() => {
     if (!avatarAnchorEl) return;
@@ -622,32 +693,6 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   }, [setIsEnabledDevMode]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    try {
-      window.localStorage.setItem(
-        ACCOUNT_SETTINGS_PRIVACY_STORAGE_KEY,
-        JSON.stringify(isPrivacyModeActive)
-      );
-    } catch (error) {
-      console.warn('Unable to persist privacy mode preference.', error);
-    }
-  }, [isPrivacyModeActive]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    try {
-      window.localStorage.setItem(
-        ACCOUNT_SETTINGS_UI_ANIMATIONS_STORAGE_KEY,
-        JSON.stringify(areUiAnimationsEnabled)
-      );
-    } catch (error) {
-      console.warn('Unable to persist UI animations preference.', error);
-    }
-  }, [areUiAnimationsEnabled]);
-
-  useEffect(() => {
     if (typeof document === 'undefined') return;
 
     document.documentElement.dataset.hubUiAnimations = areUiAnimationsEnabled
@@ -671,53 +716,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
 
     styleElement.textContent = areUiAnimationsEnabled
       ? ''
-      : `
-        html[data-hub-ui-animations="off"] *,
-        html[data-hub-ui-animations="off"] *::before,
-        html[data-hub-ui-animations="off"] *::after {
-          animation: none !important;
-          scroll-behavior: auto !important;
-          transition: none !important;
-        }
-      `;
+      : REDUCED_UI_ANIMATIONS_CSS;
   }, [areUiAnimationsEnabled]);
-
-  const persistDashboardModuleVisibility = useCallback(
-    (storageKey: string, visible: boolean) => {
-      if (typeof window === 'undefined') return;
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(visible));
-        window.dispatchEvent(
-          new CustomEvent(HOME_DASHBOARD_MODULE_VISIBILITY_CHANGE_EVENT)
-        );
-      } catch (error) {
-        console.warn('Unable to persist dashboard module preference.', error);
-      }
-    },
-    []
-  );
-
-  const handleToggleGroupActivityModule = useCallback(
-    (_event: ChangeEvent<HTMLInputElement>, checked: boolean) => {
-      setIsGroupActivityModuleVisible(checked);
-      persistDashboardModuleVisibility(
-        HOME_GROUP_ACTIVITY_VISIBLE_STORAGE_KEY,
-        checked
-      );
-    },
-    [persistDashboardModuleVisibility]
-  );
-
-  const handleToggleQuitterFeedModule = useCallback(
-    (_event: ChangeEvent<HTMLInputElement>, checked: boolean) => {
-      setIsQuitterFeedModuleVisible(checked);
-      persistDashboardModuleVisibility(
-        HOME_QUITTER_FEED_VISIBLE_STORAGE_KEY,
-        checked
-      );
-    },
-    [persistDashboardModuleVisibility]
-  );
 
   const loadAppNotificationsPreference = useCallback(async () => {
     try {
@@ -910,8 +910,8 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
   }, [closeAccountSettingsModal, hubTutorialAvailable]);
 
   const openAccountSettingsModal = useCallback(
-    (event: MouseEvent<HTMLElement>) => {
-      event.stopPropagation();
+    (event?: MouseEvent<HTMLElement>) => {
+      event?.stopPropagation();
       setIsAccountSettingsOpen(true);
       setActiveSettingsTab('profile');
       setChangeNameValue('');
@@ -927,6 +927,26 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
     },
     [loadAppNotificationsPreference, loadGeneralAppSettings]
   );
+
+  // settingsOnly: the window opens with the card and, once it has been open,
+  // closing it ends the card's part.
+  const settingsOnlyRef = useRef(settingsOnly);
+  settingsOnlyRef.current = settingsOnly;
+  const settingsOnlyWasOpenRef = useRef(false);
+  const opensSettingsOnly = Boolean(settingsOnly);
+  useEffect(() => {
+    // Only when the card mounts: a new openAccountSettingsModal (the
+    // preferences' loaders change) must not open the window again.
+    if (opensSettingsOnly) openAccountSettingsModal();
+  }, [opensSettingsOnly]);
+  useEffect(() => {
+    if (!settingsOnlyRef.current) return;
+    if (isAccountSettingsOpen) {
+      settingsOnlyWasOpenRef.current = true;
+      return;
+    }
+    if (settingsOnlyWasOpenRef.current) settingsOnlyRef.current.onClose();
+  }, [isAccountSettingsOpen]);
 
   useEffect(() => {
     if (!isAccountSettingsOpen || activeSettingsTab !== 'blocked') return;
@@ -2180,17 +2200,19 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
         alignItems: 'center',
         borderRadius: '14px',
         display: 'grid',
-        gap: {
-          xs: '18px',
-          lg: '16px',
-        },
-        gridTemplateColumns: {
-          xs: '1fr',
-          lg: '104px minmax(0, 1fr)',
-        },
+        // Home's window decides: the avatar beside the details when it's
+        // wide enough, above them when it isn't.
+        gap: '18px',
+        gridTemplateColumns: '1fr',
         minHeight: '164px',
         padding: '22px 24px',
         width: '100%',
+        [homeWindowWiderThan(PROFILE_CARD_SIDE_BY_SIDE_PX)]: {
+          gap: '16px',
+          gridTemplateColumns: '104px minmax(0, 1fr)',
+        },
+        // Only its windows show: they open over the page, outside the card.
+        ...(settingsOnly ? { display: 'none' } : {}),
       }}
       onMouseMove={handleDashboardPanelPointerMove}
       onMouseLeave={handleDashboardPanelPointerLeave}
@@ -2212,11 +2234,11 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
           flexDirection: 'column',
           gap: '4px',
           justifyContent: 'center',
-          justifySelf: {
-            xs: 'center',
-            lg: 'stretch',
-          },
+          justifySelf: 'center',
           width: '104px',
+          [homeWindowWiderThan(PROFILE_CARD_SIDE_BY_SIDE_PX)]: {
+            justifySelf: 'stretch',
+          },
         }}
       >
         <TiltedCard scaleOnHover={1.1} rotateAmplitude={18}>
@@ -2394,11 +2416,10 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
           justifyContent: 'center',
           gap: '8px',
           minWidth: 0,
-          pl: {
-            xs: 0,
-            lg: '12px',
-          },
           width: '100%',
+          [homeWindowWiderThan(PROFILE_CARD_SIDE_BY_SIDE_PX)]: {
+            pl: '12px',
+          },
         }}
       >
         <Box
@@ -3794,58 +3815,6 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
                       <>
                         <Box
                           sx={{
-                            alignItems: 'center',
-                            display: 'flex',
-                            gap: 1.2,
-                            justifyContent: 'space-between',
-                            px: 1.35,
-                            py: 1.2,
-                          }}
-                        >
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              sx={{
-                                color: theme.palette.text.primary,
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                letterSpacing: '0.01em',
-                              }}
-                            >
-                              {td(
-                                'reticulum_group_chat',
-                                'Reticulum group chat'
-                              )}
-                            </Typography>
-                            <Typography
-                              sx={{
-                                color: theme.palette.text.secondary,
-                                fontSize: '0.75rem',
-                                lineHeight: 1.45,
-                                mt: 0.4,
-                              }}
-                            >
-                              {td(
-                                'reticulum_group_chat_desc',
-                                'Use the experimental Reticulum transport for group chat messages when available.'
-                              )}
-                            </Typography>
-                          </Box>
-                          <Switch
-                            checked={reticulumChatEnabled}
-                            onChange={handleToggleReticulumChat}
-                            sx={settingsSwitchSx}
-                          />
-                        </Box>
-
-                        <Box
-                          sx={{
-                            borderTop: `1px solid ${avatarSectionDivider}`,
-                            mx: 1.35,
-                          }}
-                        />
-
-                        <Box
-                          sx={{
                             alignItems: { sm: 'center' },
                             display: 'flex',
                             flexDirection: { xs: 'column', sm: 'row' },
@@ -4044,86 +4013,6 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
                             letterSpacing: '0.01em',
                           }}
                         >
-                          {td('idle_auto_lock', 'Auto-Lock When Idle')}
-                        </Typography>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '0.75rem',
-                            lineHeight: 1.45,
-                            mt: 0.4,
-                          }}
-                        >
-                          {td(
-                            'idle_auto_lock_desc',
-                            'Choose how long the Hub waits before locking while you are inactive.'
-                          )}
-                        </Typography>
-                      </Box>
-                      <Select
-                        size="small"
-                        value={autoLockTimeoutMinutes}
-                        onChange={(event) =>
-                          void handleAutoLockTimeoutChange(
-                            normalizeAutoLockTimeoutMinutes(event.target.value)
-                          )
-                        }
-                        sx={{
-                          borderRadius: '10px',
-                          flexShrink: 0,
-                          fontSize: '0.82rem',
-                          minWidth: 122,
-                          '& .MuiSelect-select': { py: 0.85 },
-                        }}
-                      >
-                        {AUTO_LOCK_TIMEOUT_OPTIONS.map((minutes) => (
-                          <MenuItem key={minutes} value={minutes}>
-                            {minutes === 0
-                              ? td('idle_auto_lock_disabled', 'Disabled')
-                              : minutes < 60
-                                ? td(
-                                    'idle_auto_lock_minutes',
-                                    '{{count}} min',
-                                    {
-                                      count: minutes,
-                                    }
-                                  )
-                                : td(
-                                    'idle_auto_lock_hours',
-                                    minutes === 60 ? '1 hour' : '3 hours',
-                                    { count: minutes / 60 }
-                                  )}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </Box>
-
-                    <Box
-                      sx={{
-                        borderTop: `1px solid ${avatarSectionDivider}`,
-                        mx: 1.35,
-                      }}
-                    />
-
-                    <Box
-                      sx={{
-                        alignItems: 'center',
-                        display: 'flex',
-                        gap: 1.2,
-                        justifyContent: 'space-between',
-                        px: 1.35,
-                        py: 1.2,
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.primary,
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.01em',
-                          }}
-                        >
                           {td(
                             'reduce_app_notifications',
                             'Reduce App Notifications'
@@ -4246,6 +4135,166 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
                             letterSpacing: '0.01em',
                           }}
                         >
+                          {td('pinned_qapp_backup', 'Pinned Q-App backup')}
+                        </Typography>
+                        <Typography
+                          sx={{
+                            color: theme.palette.text.secondary,
+                            fontSize: '0.75rem',
+                            lineHeight: 1.45,
+                            mt: 0.4,
+                          }}
+                        >
+                          {td(
+                            'pinned_qapp_backup_desc',
+                            'Save your pinned Q-Apps to encrypted QDN settings so the same layout can follow you across devices.'
+                          )}
+                        </Typography>
+                      </Box>
+                      <Tooltip title={td('manage_backup', 'Manage backup')}>
+                        <Box component="span" sx={{ flexShrink: 0 }}>
+                          <Save
+                            isDesktop
+                            disableWidth={false}
+                            myName={userInfo?.name}
+                            toolbarModule
+                            buttonSx={{
+                              alignItems: 'center',
+                              backgroundColor: avatarModalSurfaceSoft,
+                              border: `1px solid ${avatarFieldBorder}`,
+                              borderRadius: '10px',
+                              display: 'inline-flex',
+                              height: 38,
+                              justifyContent: 'center',
+                              width: 42,
+                              '&:hover': {
+                                backgroundColor: alpha(
+                                  theme.palette.primary.main,
+                                  isDarkMode ? 0.12 : 0.08
+                                ),
+                                borderColor: alpha(
+                                  theme.palette.primary.main,
+                                  0.32
+                                ),
+                              },
+                            }}
+                          />
+                        </Box>
+                      </Tooltip>
+                    </Box>
+                  </Box>
+                </Box>
+              ) : null}
+
+              {activeSettingsTab === 'behavior' ? (
+                <Box sx={{ display: 'grid', gap: 1.4 }}>
+                  <Box
+                    sx={{
+                      background: avatarModalSurfaceSoft,
+                      border: `1px solid ${avatarFieldBorder}`,
+                      borderRadius: '12px',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        alignItems: 'center',
+                        display: 'flex',
+                        gap: 1.2,
+                        justifyContent: 'space-between',
+                        px: 1.35,
+                        py: 1.2,
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography
+                          sx={{
+                            color: theme.palette.text.primary,
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.01em',
+                          }}
+                        >
+                          {td('idle_auto_lock', 'Auto-Lock When Idle')}
+                        </Typography>
+                        <Typography
+                          sx={{
+                            color: theme.palette.text.secondary,
+                            fontSize: '0.75rem',
+                            lineHeight: 1.45,
+                            mt: 0.4,
+                          }}
+                        >
+                          {td(
+                            'idle_auto_lock_desc',
+                            'Choose how long the Hub waits before locking while you are inactive.'
+                          )}
+                        </Typography>
+                      </Box>
+                      <Select
+                        size="small"
+                        value={autoLockTimeoutMinutes}
+                        onChange={(event) =>
+                          void handleAutoLockTimeoutChange(
+                            normalizeAutoLockTimeoutMinutes(event.target.value)
+                          )
+                        }
+                        sx={{
+                          borderRadius: '10px',
+                          flexShrink: 0,
+                          fontSize: '0.82rem',
+                          minWidth: 122,
+                          '& .MuiSelect-select': { py: 0.85 },
+                        }}
+                      >
+                        {AUTO_LOCK_TIMEOUT_OPTIONS.map((minutes) => (
+                          <MenuItem key={minutes} value={minutes}>
+                            {minutes === 0
+                              ? td('idle_auto_lock_disabled', 'Disabled')
+                              : minutes < 60
+                                ? td(
+                                    'idle_auto_lock_minutes',
+                                    '{{count}} min',
+                                    {
+                                      count: minutes,
+                                    }
+                                  )
+                                : td(
+                                    'idle_auto_lock_hours',
+                                    minutes === 60 ? '1 hour' : '3 hours',
+                                    { count: minutes / 60 }
+                                  )}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </Box>
+
+                    <Box
+                      sx={{
+                        borderTop: `1px solid ${avatarSectionDivider}`,
+                        mx: 1.35,
+                      }}
+                    />
+
+                    <Box
+                      sx={{
+                        alignItems: 'center',
+                        display: 'flex',
+                        gap: 1.2,
+                        justifyContent: 'space-between',
+                        px: 1.35,
+                        py: 1.2,
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography
+                          sx={{
+                            color: theme.palette.text.primary,
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.01em',
+                          }}
+                        >
                           {td('disable_startup_sound', 'Disable Startup Sound')}
                         </Typography>
                         <Typography
@@ -4317,186 +4366,18 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
                         sx={settingsSwitchSx}
                       />
                     </Box>
-
-                    <Box
-                      sx={{
-                        borderTop: `1px solid ${avatarSectionDivider}`,
-                        mx: 1.35,
-                      }}
-                    />
-
-                    <Box
-                      sx={{
-                        alignItems: 'center',
-                        display: 'flex',
-                        gap: 1.2,
-                        justifyContent: 'space-between',
-                        px: 1.35,
-                        py: 1.2,
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.primary,
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.01em',
-                          }}
-                        >
-                          {td('pinned_qapp_backup', 'Pinned Q-App backup')}
-                        </Typography>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '0.75rem',
-                            lineHeight: 1.45,
-                            mt: 0.4,
-                          }}
-                        >
-                          {td(
-                            'pinned_qapp_backup_desc',
-                            'Save your pinned Q-Apps to encrypted QDN settings so the same layout can follow you across devices.'
-                          )}
-                        </Typography>
-                      </Box>
-                      <Tooltip title={td('manage_backup', 'Manage backup')}>
-                        <Box component="span" sx={{ flexShrink: 0 }}>
-                          <Save
-                            isDesktop
-                            disableWidth={false}
-                            myName={userInfo?.name}
-                            toolbarModule
-                            buttonSx={{
-                              alignItems: 'center',
-                              backgroundColor: avatarModalSurfaceSoft,
-                              border: `1px solid ${avatarFieldBorder}`,
-                              borderRadius: '10px',
-                              display: 'inline-flex',
-                              height: 38,
-                              justifyContent: 'center',
-                              width: 42,
-                              '&:hover': {
-                                backgroundColor: alpha(
-                                  theme.palette.primary.main,
-                                  isDarkMode ? 0.12 : 0.08
-                                ),
-                                borderColor: alpha(
-                                  theme.palette.primary.main,
-                                  0.32
-                                ),
-                              },
-                            }}
-                          />
-                        </Box>
-                      </Tooltip>
-                    </Box>
                   </Box>
                 </Box>
               ) : null}
 
               {activeSettingsTab === 'modules' ? (
-                <Box sx={{ display: 'grid', gap: 1.4 }}>
-                  <Box
-                    sx={{
-                      background: avatarModalSurfaceSoft,
-                      border: `1px solid ${avatarFieldBorder}`,
-                      borderRadius: '12px',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        alignItems: 'center',
-                        display: 'flex',
-                        gap: 1.2,
-                        justifyContent: 'space-between',
-                        px: 1.35,
-                        py: 1.2,
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.primary,
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.01em',
-                          }}
-                        >
-                          {td('group_activity_module', 'Group Activity')}
-                        </Typography>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '0.75rem',
-                            lineHeight: 1.45,
-                            mt: 0.4,
-                          }}
-                        >
-                          {td(
-                            'group_activity_module_desc',
-                            'Show the Group Activity module on Home. Turn off to stop rendering it.'
-                          )}
-                        </Typography>
-                      </Box>
-                      <Switch
-                        checked={isGroupActivityModuleVisible}
-                        onChange={handleToggleGroupActivityModule}
-                        sx={settingsSwitchSx}
-                      />
-                    </Box>
-
-                    <Box
-                      sx={{
-                        borderTop: `1px solid ${avatarSectionDivider}`,
-                        mx: 1.35,
-                      }}
-                    />
-
-                    <Box
-                      sx={{
-                        alignItems: 'center',
-                        display: 'flex',
-                        gap: 1.2,
-                        justifyContent: 'space-between',
-                        px: 1.35,
-                        py: 1.2,
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.primary,
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.01em',
-                          }}
-                        >
-                          {td('quitter_feed_module', 'Quitter Feed')}
-                        </Typography>
-                        <Typography
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '0.75rem',
-                            lineHeight: 1.45,
-                            mt: 0.4,
-                          }}
-                        >
-                          {td(
-                            'quitter_feed_module_desc',
-                            'Show the Quitter Feed module on Home. Turn off to stop rendering it.'
-                          )}
-                        </Typography>
-                      </Box>
-                      <Switch
-                        checked={isQuitterFeedModuleVisible}
-                        onChange={handleToggleQuitterFeedModule}
-                        sx={settingsSwitchSx}
-                      />
-                    </Box>
-                  </Box>
-                </Box>
+                <HomeLayoutSettings
+                  border={avatarFieldBorder}
+                  divider={avatarSectionDivider}
+                  onCloseSettings={closeAccountSettingsModal}
+                  surface={avatarModalSurfaceSoft}
+                  switchSx={settingsSwitchSx}
+                />
               ) : null}
 
               {activeSettingsTab === 'help' ? (
@@ -4646,6 +4527,60 @@ export const HomeProfileCard = ({ onOpenReceive }: HomeProfileCardProps) => {
 
                   {reticulumEnabled ? (
                     <>
+                      <Box
+                        sx={{
+                          background: avatarModalSurfaceSoft,
+                          border: `1px solid ${avatarFieldBorder}`,
+                          borderRadius: '12px',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            alignItems: 'center',
+                            display: 'flex',
+                            gap: 1.2,
+                            justifyContent: 'space-between',
+                            px: 1.35,
+                            py: 1.2,
+                          }}
+                        >
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography
+                              sx={{
+                                color: theme.palette.text.primary,
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                letterSpacing: '0.01em',
+                              }}
+                            >
+                              {td(
+                                'reticulum_group_chat',
+                                'Reticulum group chat'
+                              )}
+                            </Typography>
+                            <Typography
+                              sx={{
+                                color: theme.palette.text.secondary,
+                                fontSize: '0.75rem',
+                                lineHeight: 1.45,
+                                mt: 0.4,
+                              }}
+                            >
+                              {td(
+                                'reticulum_group_chat_desc',
+                                'Use the experimental Reticulum transport for group chat messages when available.'
+                              )}
+                            </Typography>
+                          </Box>
+                          <Switch
+                            checked={reticulumChatEnabled}
+                            onChange={handleToggleReticulumChat}
+                            sx={settingsSwitchSx}
+                          />
+                        </Box>
+                      </Box>
+
                       <Box
                         sx={{
                           background: avatarModalSurfaceSoft,

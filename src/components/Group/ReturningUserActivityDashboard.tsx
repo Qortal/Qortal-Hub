@@ -3,7 +3,6 @@ import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import {
-  Avatar,
   Box,
   Button,
   ButtonBase,
@@ -11,18 +10,30 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { GroupPictureAvatar } from './GroupPictureAvatar';
+import { groupAvatarUrl } from './groupAvatarName';
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { useGroupAvatarNames } from './useGroupAvatarNames';
 import { getBaseApiReact } from '../../App';
-import { groupsOwnerNamesAtom } from '../../atoms/global';
+import {
+  groupsPropertiesAtom,
+  groupsOwnerNamesAtom,
+  muteExpiryTickAtom,
+  notificationSettingsCacheAtom,
+} from '../../atoms/global';
 import {
   orderReticulumGroups,
   readReticulumGroupOrder,
   subscribeToReticulumGroupOrder,
 } from './reticulumGroupRail';
 import { QChatWhatsNewDialog } from './QChatWhatsNewDialog';
+import {
+  getGroupMentionCountConsideringMute,
+  getGroupUnreadCountConsideringMute,
+} from '../../utils/qChatNotificationSettings';
 
 const RETICULUM_NOTIFICATION_RED = '#f23f42';
 const RETICULUM_UNREAD_BLUE = '#168bff';
@@ -32,6 +43,7 @@ type ActivityGroup = {
   groupId: string | number;
   groupName?: string;
   name?: string;
+  owner?: string;
   reticulumChatSummary?: {
     unreadCount?: number;
     mentionCount?: number;
@@ -147,9 +159,9 @@ function GroupActivityCard({
           width: 10,
         }}
       />
-      <Avatar
+      <GroupPictureAvatar
         alt=""
-        src={item.avatarUrl}
+        url={item.avatarUrl}
         sx={{
           backgroundColor: 'transparent',
           color: 'common.white',
@@ -162,7 +174,7 @@ function GroupActivityCard({
         }}
       >
         {initial}
-      </Avatar>
+      </GroupPictureAvatar>
       <Box sx={{ minWidth: 0, pr: 2.5 }}>
         <Typography
           sx={{
@@ -236,6 +248,10 @@ export function ReturningUserActivityDashboard({
     string,
     string | undefined
   >;
+  const muteCache = useAtomValue(notificationSettingsCacheAtom);
+  // A timed mute runs out by the clock: the counts below are worked out again
+  // at each tick, as the rail's are.
+  const muteExpiryTick = useAtomValue(muteExpiryTickAtom);
   const [manualGroupOrder, setManualGroupOrder] = useState(
     readReticulumGroupOrder
   );
@@ -245,24 +261,45 @@ export function ReturningUserActivityDashboard({
 
   useEffect(() => subscribeToReticulumGroupOrder(setManualGroupOrder), []);
 
+  const groupsProperties = useAtomValue(groupsPropertiesAtom) as Record<
+    string,
+    { owner?: string } | undefined
+  >;
+  const groupAvatarSubjects = useMemo(
+    () =>
+      (groups || []).map((group) => ({
+        groupId: group?.groupId,
+        owner: groupsProperties[String(group?.groupId)]?.owner ?? group?.owner,
+        ownerName: ownerNames[String(group?.groupId)] ?? null,
+      })),
+    [groups, groupsProperties, ownerNames]
+  );
+  const avatarNames = useGroupAvatarNames(groupAvatarSubjects);
+
   const activityGroups = useMemo(() => {
     return orderReticulumGroups(groups || [], manualGroupOrder)
       .map((group): NormalizedActivityGroup | null => {
         const groupId = String(group?.groupId ?? '');
         if (!groupId || groupId === '0') return null;
         const summary = group?.reticulumChatSummary;
-        const newMessageCount = Math.max(0, Number(summary?.unreadCount) || 0);
-        const mentionCount = Math.max(0, Number(summary?.mentionCount) || 0);
+        const groupSettings = muteCache[groupId];
+        const newMessageCount = Math.max(
+          0,
+          getGroupUnreadCountConsideringMute(groupSettings, summary)
+        );
+        // Muted channels' mentions are left out, as the rail's @ leaves them.
+        const mentionCount = getGroupMentionCountConsideringMute(
+          groupSettings,
+          summary
+        );
         if (newMessageCount === 0 && mentionCount === 0) return null;
         const name =
           group?.groupName ||
           group?.name ||
           t('group:activity_dashboard.group_fallback_name', { groupId });
-        const ownerName = ownerNames[groupId];
+        const avatarName = avatarNames[groupId];
         return {
-          avatarUrl: ownerName
-            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${ownerName}/qortal_group_avatar_${groupId}?async=true`
-            : undefined,
+          avatarUrl: groupAvatarUrl(getBaseApiReact(), avatarName, groupId),
           group,
           groupId,
           mentionCount,
@@ -271,7 +308,7 @@ export function ReturningUserActivityDashboard({
         };
       })
       .filter((group): group is NormalizedActivityGroup => Boolean(group));
-  }, [groups, manualGroupOrder, ownerNames, t]);
+  }, [avatarNames, groups, manualGroupOrder, muteCache, muteExpiryTick, t]);
 
   const hasMore = activityGroups.length > initialVisibleCount;
   const visibleGroups = expanded

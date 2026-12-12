@@ -3,6 +3,30 @@
   "2_overview": "2. 总览",
   "3_groups": "3. Qortal 群组",
   "4_obtain_qort": "4. 获取 QORT",
+  "access_requests": {
+    "accepted_your_request": "{{name}}已接受你加入{{group}}的申请",
+    "asked_while_away": "你不在时，{{name}}申请加入{{group}}",
+    "asks_to_join": "{{name}}申请加入{{group}}",
+    "invite_title": "群组邀请",
+    "invited_you": "{{name}}邀请你加入{{group}}",
+    "join_request_title": "加入申请",
+    "key_request_title": "群组密钥请求",
+    "key_waiting_name_and_others_one": "{{name}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_name_and_others_other": "{{name}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_one_name": "{{name}}正在等待{{group}}的群组密钥",
+    "key_waiting_three_names": "{{first}}、{{second}}和{{third}}正在等待{{group}}的群组密钥",
+    "key_waiting_two_names": "{{first}}和{{second}}正在等待{{group}}的群组密钥",
+    "key_waiting_two_names_and_others_one": "{{first}}、{{second}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_two_names_and_others_other": "{{first}}、{{second}}和其他{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_unnamed_one": "{{count}}名成员正在等待{{group}}的群组密钥",
+    "key_waiting_unnamed_other": "{{count}}名成员正在等待{{group}}的群组密钥",
+    "many_ask_to_join_one": "{{count}}人申请加入{{group}}",
+    "many_ask_to_join_other": "{{count}}人申请加入{{group}}",
+    "many_asked_while_away_one": "你不在时，{{count}}人申请加入{{group}}",
+    "many_asked_while_away_other": "你不在时，{{count}}人申请加入{{group}}",
+    "request_accepted_title": "加入申请已通过",
+    "waiting_for_key": "{{name}}正在等待{{group}}的群组密钥。你可以在群组的管理面板中创建新的密钥。"
+  },
   "action": {
     "add_promotion": "添加推广",
     "ban": "将成员移出群组",
@@ -31,6 +55,7 @@
     "scroll_bottom": "滚动到底部",
     "scroll_unread_messages": "滚动到未读消息",
     "select_group": "选择群组",
+    "update_group": "update group",
     "visit_q_mintership": "访问 Q-Mintership"
   },
   "activity_dashboard": {
@@ -61,29 +86,47 @@
     "approval_single": "一位",
     "approval_threshold_description": "批准群组决定所需的管理员比例。",
     "approval_threshold_label": "批准阈值",
+    "avatar_hint": "可选。链上确认群组后，会立即以你的名称发布。",
+    "avatar_label": "群组头像",
+    "avatar_publish_failed": "群组 {{group_name}} 已就绪，但其头像未能发布（{{error}}）。点击其频道列表顶部的群组名称，即可通过“{{menu_item}}”设置。",
+    "avatar_publish_failed_no_update_group": "群组 {{group_name}} 已就绪，但其头像未能发布（{{error}}）。",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "创建群组 {{group_name}} 并发布其头像？群组费用 {{group_fee}} QORT，头像费用 {{avatar_fee}} QORT。链上确认群组后，头像会自动发布。",
+    "created_pending": "正在创建 {{group_name}}。它已显示在你的群组列表中，链上确认后即可使用，通常在一两分钟内。",
     "creating": "正在创建...",
     "description_create": "取个名字，描述你的群组，然后开始吧。",
     "description_invites": "查看你收到的邀请。",
     "description_placeholder": "这个群组是关于什么的？",
     "description_too_long": "描述不能超过 {{max}} 个字符",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "群组 {{group_name}} 可能未创建：网络丢弃了它的交易。如果它最终已创建，会出现在您的列表中。",
+    "failed_tooltip": "{{group_name}} 未创建：网络丢弃了它的交易。",
     "max_delay_label": "最长批准延迟",
     "min_delay_label": "最短批准延迟",
     "modes_aria": "群组管理模式",
     "name_hint": "使用清晰、易于识别的名称。",
-    "name_placeholder": "例如：Qortal 开发者"
+    "name_placeholder": "例如：Qortal 开发者",
+    "pending_status": "创建中…等待链上确认",
+    "pending_tooltip": "{{group_name}}：创建中…链上确认后即可使用，通常在一两分钟内。",
+    "ready_message": "群组 {{group_name}} 已就绪。",
+    "remove_failed": "从列表中移除",
+    "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "管理员密钥 (ASK)",
+    "ask_description": "此密钥加密只有管理员能读取的内容，例如仅限管理员的频道。",
+    "ask_title": "管理员密钥",
     "create_ask": "创建管理员密钥",
     "create_gsk": "创建群组密钥",
-    "create_gsk_confirm": "创建并发布群组的第一个密钥？密钥将为群组成员加密。需要支付 QDN 发布费用。",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "群组密钥 (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
-    "published": "密钥已发布，可能需要几分钟才能显示。"
+    "create_gsk_confirm": "创建并发布第一个群组密钥？它将为群组成员加密。需支付 QDN 发布费用。",
+    "gsk_description": "此密钥加密所有群组成员都能读取的内容，例如群聊和共享数据。",
+    "gsk_description_compact": "此密钥加密所有群组成员都能读取的内容。",
+    "gsk_title": "群组密钥",
+    "public_group_note": "这是公共群组，其消息不会加密，Q-Chat 不需要群组密钥或管理员密钥。Q-App 仍可将它们用于自己的数据。",
+    "publish_ask": "发布管理员密钥",
+    "publish_gsk": "发布群组密钥",
+    "publish_gsk_confirm": "为当前成员发布新的群组密钥？之前的密钥会保留在文件中，因此之前的消息仍可读取。需支付 QDN 发布费用。",
+    "published": "密钥已发布，可能需要几分钟才能显示。",
+    "qapp_keys_toggle": "Q-App 密钥"
   },
   "advanced_options": "高级选项",
   "announcement_placeholder": "Write an announcement...",
@@ -91,9 +134,73 @@
     "dashboard": "1. 应用仪表盘",
     "navigation": "2. 应用导航"
   },
+  "avatar_admin": {
+    "check_failed": "无法核实群组管理员，因此没有发布任何内容。请重试。",
+    "not_allowed": "只有无所有者群组的管理员才能更改其头像。",
+    "note": "此群组没有所有者，因此由管理员设置头像。Hub 显示现任管理员发布的最新头像。"
+  },
   "block_delay": {
     "maximum": "最大区块延迟",
     "minimum": "最小区块延迟"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "只有管理员能阅读的频道需要先有管理员密钥。",
+    "admins_only_off": "仅将此消息发送给群组管理员",
+    "admins_only_on": "仅管理员：只有群组管理员能看到此消息。点击可发送给所有人。",
+    "admins_only_toggle": "仅管理员",
+    "channel_unavailable": "此频道已不可用，因此未发送任何内容。",
+    "composer_admins_only": "发给管理员的消息（只有管理员能看到）",
+    "seal_failed": "无法加密，因此未发送。",
+    "send_wait": {
+      "awaiting_admin_key": "新的管理员密钥未及时到达，因此未发送任何内容。",
+      "awaiting_key": "新的群组密钥未及时到达，因此未发送任何内容。",
+      "check_failed": "无法检查群组密钥，因此未发送任何内容。",
+      "checking": "Hub 仍在获取群组密钥，因此未发送任何内容。请稍后再试。",
+      "locked": "Hub 已锁定。请解锁后再发送。",
+      "newest_key_not_current": "最新的密钥已不再由现任管理员发布，因此未发送任何内容。需要由现任管理员在群组的管理面板中创建新的密钥。",
+      "no_admin_key": "你还没有管理员密钥，因此未发送任何内容。",
+      "no_file": "未找到群组密钥，因此未发送任何内容。",
+      "not_covered": "管理员将你加入群组密钥后，你就可以在这里发送。未发送任何内容。",
+      "privacy_unknown": "Hub 仍在检查此群组是否为私密群组，因此未发送任何内容。"
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "仅管理员",
+    "admins_only_tooltip": "只有群组管理员可以阅读",
+    "find_groups_encrypted": "私人群组，端到端加密",
+    "header": {
+      "encrypted": "端到端加密",
+      "encrypted_tooltip": "此群组中的消息在你的设备上加密。只有群组成员才能阅读。照片和文件尚未加密。",
+      "no_file": "尚无群组密钥",
+      "no_file_tooltip": "未找到此群组的密钥，因此在管理员创建之前无法在这里发送消息。",
+      "not_covered": "正在等待群组密钥",
+      "not_covered_tooltip": "最新的群组密钥尚未包含你，因此在管理员把你加入之前，你无法在这里发送消息。",
+      "not_encrypted_yet": "尚未加密",
+      "not_encrypted_yet_tooltip": "此群组中的消息尚未加密。管理员可以开启加密。"
+    },
+    "message": {
+      "not_encrypted_tooltip": "此消息未加密发送。"
+    },
+    "not_covered": "管理员把你加入群组密钥后，你就可以在这里阅读和发送消息。",
+    "notice": {
+      "awaiting_admin_key": "正在获取新的管理员密钥…",
+      "awaiting_key": "正在获取新的群组密钥…",
+      "check_failed": "无法检查群组密钥，因此暂时无法在这里发送消息。",
+      "checking": "正在检查群组密钥…",
+      "locked": "Hub 已锁定。请解锁后在这里发送消息。",
+      "newest_key_not_current_admin": "最新的群组密钥已不再由现任管理员发布。请创建新的群组密钥，以便在这里发送消息。",
+      "newest_key_not_current_admin_key": "最新的管理员密钥已不再由现任管理员发布。请创建新的管理员密钥，以便发送仅管理员可见的消息。",
+      "newest_key_not_current_member": "最新的群组密钥已不再由现任管理员发布，因此在现任管理员于群组的管理面板中创建新的密钥之前，无法在这里发送消息。",
+      "no_admin_key_ask": "仅管理员可见的消息需要管理员密钥。其他管理员可以把你加入。",
+      "no_admin_key_create": "仅管理员可见的消息需要管理员密钥，而此群组还没有。",
+      "no_admin_key_member": "只有群组管理员可以发送仅管理员可见的消息。",
+      "no_file": "未找到此群组的密钥，因此暂时无法在这里发送消息。你可以创建群组密钥，或重新查找。",
+      "no_file_member": "未找到此群组的密钥，因此暂时无法在这里发送消息。需要由管理员创建。",
+      "not_covered": "管理员把你加入群组密钥后，你就可以在这里发送消息。",
+      "not_encrypted_admins_only": "此群组未加密，因此无法在这里发送仅管理员可见的消息。",
+      "not_encrypted_target": "此群组目前未加密，因此无法在这里发送对加密消息的回复或编辑。",
+      "privacy_unknown": "正在检查此群组是否为私人群组…"
+    }
   },
   "chat_group": {
     "admins_area_only": "此区域供群组管理员使用。",
@@ -173,6 +280,7 @@
     "leave_call": "离开通话",
     "load_channels_failed": "无法完成加载 Reticulum 聊天频道",
     "message_placeholder": "向频道发送消息...",
+    "no_longer_member": "你已不再是该群组的成员，因此无法在这里发送消息。",
     "no_results": "没有结果",
     "no_users_hidden": "没有隐藏的用户",
     "not_specified": "未指定",
@@ -203,19 +311,33 @@
     "unread_reply": "未读回复",
     "write_not_allowed": "你无法在此频道发言"
   },
+  "chat_keys": {
+    "check_failed": "无法检查群组密钥。",
+    "getting_new_admin_key": "正在获取新的管理员密钥…",
+    "getting_new_key": "正在获取新的群组密钥…"
+  },
   "context_menu": {
     "about_group": "关于群组",
     "change_group_avatar": "更改群组头像",
     "create_category": "创建分类",
     "create_channel": "创建频道",
     "hidden_users": "已隐藏的用户",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "已复制邀请链接",
     "invite_link_copy_failed": "无法复制邀请链接",
     "leave_group": "退出群组",
+    "mark_all_groups_read": "mark all groups as read",
     "mark_all_read": "全部标为已读",
     "mark_as_read": "标记为已读",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "静音推送通知",
-    "unmute_push_notifications": "取消静音推送通知"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "notification settings",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "取消静音推送通知",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "账户概览",
@@ -225,8 +347,11 @@
     "account_status_invisible": "隐身",
     "account_status_offline": "离线",
     "account_status_online": "在线",
+    "add_widget_window_desc": "将 Q-App 小组件放在单独的窗口中，可以像其他窗口一样移动和调整大小。",
     "addresses": "地址",
     "apply": "应用",
+    "arrange_home": "排列首页",
+    "arrange_home_desc": "直接在首页上移动首页的窗口并调整其大小。",
     "attention_needed": "需要注意",
     "block_list": "屏蔽列表",
     "block_list_desc": "查看已屏蔽的名称与地址，准备好后可解除屏蔽。",
@@ -253,10 +378,18 @@
     "disable_startup_sound": "禁用启动声音",
     "disable_startup_sound_desc": "开启后在 Hub 启动时静音介绍音频。",
     "download_qr": "下载二维码",
+    "duplicate_window": "复制{{window}}",
+    "edit_home": "编辑首页",
+    "edit_home_hint": "拖动窗口可移动它，拖动它的边缘可调整大小。",
+    "edit_home_wider": "请把 Hub 窗口调宽，以编辑首页。",
+    "edit_window": "{{window}}：拖动可移动。方向键移动，Shift 加方向键调整大小，Delete 键隐藏。",
+    "edit_window_no_hide": "{{window}}：拖动可移动。方向键移动，Shift 加方向键调整大小。",
+    "edit_window_removable": "{{window}}：拖动可移动。方向键移动，Shift 加方向键调整大小，Delete 键移除。",
     "enable_dev_mode": "启用开发者模式",
     "enable_dev_mode_desc": "在 Hub 中解锁本地开发界面、诊断与测试工具。",
     "explore_all_q_apps": "浏览全部 Q-Apps",
     "featured_q_apps": "精选 Q-Apps",
+    "featured_q_apps_module_desc": "在首页显示精选 Q-Apps。",
     "featured_q_apps_subtitle": "从仪表盘直接启动可信的社区应用。",
     "featured_q_chat_eyebrow": "NATIVE",
     "featured_q_chat_keyword_connect": "连接。",
@@ -264,9 +397,9 @@
     "featured_q_chat_keyword_talk": "畅谈。",
     "featured_q_chat_subtitle": "你的对话、你的群组、你的网络。\n由Reticulum驱动\n经Qortal区块链验证",
     "featured_q_tube_eyebrow": "随时在线",
-    "featured_q_tube_keyword_cat_videos": "猫咪视频。",
     "featured_q_tube_keyword_decentralized": "去中心化。",
     "featured_q_tube_keyword_platform": "平台。",
+    "featured_q_tube_keyword_video_sharing": "视频分享。",
     "featured_q_tube_subtitle": "网络托管的视频、奇趣片段，以及探索创作者内容的无尽旅程。",
     "fully_operational": "完全运行",
     "group_activity_module": "群组活动",
@@ -274,6 +407,8 @@
     "help": "帮助",
     "help_settings": "帮助",
     "help_settings_description": "重新开始Hub和Q-Chat引导介绍。",
+    "hide_window": "隐藏{{window}}",
+    "home_layout_saved_per_account": "为此账户保存。",
     "hub": "Hub",
     "hub_tutorial": "Hub教程",
     "hub_tutorial_description": "再次查看Hub、Q-Chat、群组、私信和Q-Apps引导教程。",
@@ -291,7 +426,7 @@
     "minter_pin_save_progress_default": "将进度条设为默认视图",
     "modules": "模块",
     "modules_settings": "模块设置",
-    "modules_settings_description": "选择首页显示哪些仪表板模块。",
+    "modules_settings_description": "选择首页显示的内容。“编辑首页”可移动其窗口并调整大小。",
     "name_availability_available": "该名称可用。",
     "name_availability_checking": "正在检查名称是否可用…",
     "name_availability_same_as_current": "请选择与您正在使用的名称不同的名称。",
@@ -319,6 +454,7 @@
     "node_menu_local": "本地节点",
     "node_menu_public": "公共节点",
     "node_status": "节点状态",
+    "node_status_module_desc": "在首页显示节点状态。",
     "node_switch_error": "暂时无法切换节点。",
     "node_type": "节点类型",
     "node_unavailable": "节点不可用",
@@ -348,11 +484,12 @@
     "qort_balance": "QORT 余额",
     "qortal_address_or_name": "Qortal 地址或已注册名称",
     "qortal_name_address": "QORTAL 名称与地址",
+    "qortino_module": "Qortino",
+    "qortino_module_desc": "在首页显示 Qortino，新账户还会显示入门指南。",
     "qortino_runtime_body": "仪表盘其余部分仍安全。请刷新 Hub；若重复出现请告知团队。",
     "qortino_runtime_title": "QORTINO 卡片外壳遇到运行时错误。",
-    "quitter_feed": "Quitter 动态",
-    "quitter_feed_module": "Quitter 动态",
-    "quitter_feed_module_desc": "在首页显示 Quitter 动态模块。关闭后将不再渲染。",
+    "quick_tools_module": "快捷工具",
+    "quick_tools_module_desc": "显示用户搜索、钱包、铸造、Q-Chat、Q-Apps 等的快捷方式。",
     "quitter_show_less": "收起",
     "quitter_show_more": "显示更多",
     "quitter_video_attachment": "视频附件",
@@ -368,7 +505,12 @@
     "reduce_ui_animations": "减少界面动画",
     "reduce_ui_animations_desc": "开启以减少 Hub 中的动效。关闭则使用默认动画界面。",
     "reload": "重新加载",
+    "remove_window": "移除{{window}}",
+    "reset_home_layout": "恢复默认",
+    "reset_layout": "重置布局",
     "reset_reticulum_default": "重置为 Hub 默认值",
+    "resize_window": "调整{{window}}的大小",
+    "resize_window_width": "调整{{window}}的宽度。高度随内容变化。",
     "restart_hub_tutorial": "重新开始教程",
     "reticulum": "Reticulum",
     "reticulum_chat_update_error": "目前无法更新 Reticulum 群组聊天。",
@@ -406,6 +548,7 @@
     "send_qort_subtitle": "向任意已注册名称或地址转账 QORT。",
     "sent_to": "发送至 ",
     "show_receive_qr": "显示收款二维码",
+    "show_window": "显示窗口",
     "startup_sound_update_error": "现在无法更新启动声音。",
     "sync_percent": "{{percent}}% 已同步",
     "synchronizing": "同步中",
@@ -413,10 +556,16 @@
     "system_settings": "系统设置",
     "system_settings_description": "控制通知、动效、固定应用与已屏蔽账户。",
     "toggle_privacy_mode": "切换隐私模式",
+    "torq_feed": "Torq 动态",
+    "torq_feed_module_desc": "在首页显示 Torq 动态模块。关闭后将不再渲染。",
     "unavailable": "不可用",
     "unblock": "解除屏蔽",
     "using_node": "当前节点",
+    "video_publisher_module": "视频发布器",
+    "video_publisher_module_desc": "将视频转换为任何 Q-App 都能播放的 MP4，并一次性发布到 Q-Tube、Subscreen、Torq 或 Q-Share，或保存下来。",
+    "video_publisher_module_subtitle": "转换视频以在任何 Q-App 中播放，并一次性发布。",
     "wallet_activity": "钱包动态",
+    "wallet_activity_module_desc": "在首页显示此账户最近的付款。",
     "wallet_activity_relative_days_ago_one": "{{count}} 天前",
     "wallet_activity_relative_days_ago_other": "{{count}} 天前",
     "wallet_activity_relative_hours_ago_one": "{{count}} 小时前",
@@ -429,10 +578,24 @@
     "wallet_address": "钱包地址",
     "wallet_decrypt_error": "无法使用该密码解密钱包。",
     "wallet_decrypt_error_with_message": "无法解密钱包：{{message}}",
+    "wallet_history": "交易记录",
+    "wallet_history_empty": "暂无付款。",
+    "wallet_history_error": "无法加载记录。",
+    "wallet_history_load_more": "显示更多",
+    "wallet_history_loading": "正在加载记录…",
+    "wallet_history_received": "已收到",
+    "wallet_history_retry": "重试",
+    "wallet_history_sent": "已发送",
+    "wallet_history_show": "记录",
     "wallet_password": "钱包密码",
     "wallet_password_placeholder": "输入钱包密码",
     "wallet_password_required": "输入钱包密码以解密私钥。",
-    "wallet_unavailable_error": "钱包数据暂时不可用。"
+    "wallet_unavailable_error": "钱包数据暂时不可用。",
+    "widgets_module": "小组件",
+    "widgets_module_desc": "在首页显示你的小组件：时钟、天气等小型 Q-App。关闭后它们将停止运行。",
+    "workspace_module": "工作区",
+    "workspace_module_desc": "你的应用快捷键或音乐播放器。可在“编辑首页”中复制更多。",
+    "workspace_numbered": "工作区 {{n}}"
   },
   "dm": {
     "add_friend_before_calling": "通话前请先将此用户加为好友",
@@ -480,7 +643,6 @@
     "close_preview": "关闭群组预览",
     "copied": "已复制",
     "copy_owner_address": "复制所有者地址",
-    "encrypted_group": "Reticulum 加密群组",
     "filter_open": "开放",
     "filter_private": "私密",
     "join_error": "无法加入此群组。请重试。",
@@ -527,7 +689,6 @@
     "member": "成员",
     "member_number": "成员数量",
     "member_other": "成员",
-    "messaging": "消息",
     "name": "群组名称",
     "no_groups_found": "未找到群组",
     "open": "开放（公共）",
@@ -666,12 +827,41 @@
     "persistent_guide_get_qorts": "先从2个QORT开始。任选上方的一种方式。",
     "persistent_guide_load_avatar": "最后上传你的头像。",
     "persistent_guide_register_name": "接下来注册你的名字。",
-    "post_onboarding_workspace_ready": "全部就绪。你可以开始在上方搭建工作区。",
+    "post_onboarding_workspace_ready": "全部就绪。现在可以开始搭建你的工作区。",
     "qorts_acquired": "已获得 QORT",
     "qorts_acquired_hint": "最难的部分已经结束。准备好注册名称后请按“下一步”。",
     "register_name": "注册您的名称",
     "register_name_pending_hint": "正在链上保存姓名，这可能需要一点时间。",
     "register_name_workspace_hint": "注册姓名后，此账户会变成可识别的身份。"
+  },
+  "home_widgets": {
+    "add": "添加",
+    "add_widget": "添加小组件",
+    "added": "已添加",
+    "arrange": "排列",
+    "arrange_hint": "拖动小组件可移动它，拖动它的角可调整大小。",
+    "arrange_widget": "{{title}}：方向键移动，Shift 加方向键调整大小，Delete 键移除。",
+    "by": "来自 {{name}}",
+    "done": "完成",
+    "empty": "把小型 Q-App 放到首页：时钟、天气、你喜爱的应用的最新动态。",
+    "error": {
+      "not_allowed": "小组件无法执行此操作。请打开应用来完成 (OPEN_NEW_TAB)。",
+      "not_on_screen": "首页未显示，因此小组件无法请求此操作。"
+    },
+    "limit": "首页最多可放置 {{max}} 个小组件。",
+    "load_failed": "{{title}} 未能加载。",
+    "loading": "正在加载 {{title}}",
+    "open_app": "打开 {{name}}",
+    "picker_developers": "Q-App 开发者：将小组件以 APP 形式发布并添加标签 go-widget，最好使用以 go-widget 开头的标识符。",
+    "picker_empty": "尚未发布任何小组件。",
+    "picker_error": "无法加载小组件。请检查节点连接。",
+    "picker_none_found": "没有匹配的小组件。",
+    "picker_note": "小组件是首页上的小型 Q-App。它们可以显示内容和打开应用，但不能付款、发布或签名任何内容。",
+    "picker_search": "搜索小组件",
+    "picker_title": "添加小组件",
+    "reload": "重新加载小组件",
+    "remove": "移除小组件",
+    "title": "小组件"
   },
   "important_info": "重要信息",
   "initial": {
@@ -682,10 +872,64 @@
   "invitees_list": "被邀请者列表",
   "join_link": "加入群组链接",
   "join_requests": "加入请求",
+  "key_prompt": {
+    "admin_removed_admin": "有管理员被移除：请创建新的管理员密钥。",
+    "admin_removed_group": "有管理员被移除：请创建新的群组密钥。",
+    "admins_waiting": "新管理员正在等待管理员密钥。",
+    "ask_admin_with_name": "创建新密钥需要已注册的名称。请让有名称的管理员来创建。",
+    "ask_another_admin_admin_key": "你还不在最新的管理员密钥中。请让其他管理员创建一个新的。",
+    "ask_another_admin_group_key": "你还不在最新的群组密钥中。请让其他管理员创建一个新的。",
+    "members_waiting": "新成员正在等待群组密钥。",
+    "newest_key_not_current_admin": "最新的管理员密钥已不再由现任管理员发布：请创建新的管理员密钥。",
+    "newest_key_not_current_group": "最新的群组密钥已不再由现任管理员发布：请创建新的群组密钥。",
+    "no_key_yet": "此群组已设置为加密，但还没有群组密钥：请创建群组密钥。",
+    "someone_left": "有人离开了群组：请创建新的群组密钥。",
+    "title": "群组加密",
+    "waiting_members": "正在等待群组密钥的成员",
+    "waiting_more": "还有{{count}}人"
+  },
+  "key_publish": {
+    "admin_key_failed": "加密已开启，但无法创建管理员密钥。请通过“创建管理员密钥”重试。",
+    "create_admin_key": "创建管理员密钥",
+    "create_admin_key_fee": "创建管理员密钥（{{fee}} QORT）",
+    "turn_on": "开启加密",
+    "turn_on_fee": "开启加密（{{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "开启加密（{{groupFee}} QORT + {{adminFee}} QORT）",
+    "turn_on_with_admin_key_hint": "这会创建群组密钥和管理员密钥：各收一笔费用。",
+    "update_admin_key": "更新管理员密钥",
+    "update_admin_key_fee": "更新管理员密钥（{{fee}} QORT）",
+    "update_group_key": "更新群组密钥",
+    "update_group_key_fee": "更新群组密钥（{{fee}} QORT）"
+  },
+  "key_update": {
+    "added_admins": "新管理员",
+    "added_members": "已添加",
+    "key_number": "密钥 {{number}}",
+    "reason": {
+      "admins_added": "新管理员现在可以阅读仅限管理员的消息。",
+      "admins_removed": "前管理员无法阅读新的仅限管理员消息。",
+      "first_key_admin": "现在可以发送仅限管理员的消息。",
+      "first_key_group": "此群组中的消息现已端到端加密。",
+      "members_joined": "新成员现在可以阅读聊天。",
+      "members_left": "已离开的人无法阅读新消息。",
+      "not_current": "最新的密钥由一位已不再是管理员的人创建。",
+      "refresh": "为新消息准备的新密钥。"
+    },
+    "removed_admins": "不再在管理员密钥中",
+    "removed_members": "已移除",
+    "title_first_admin": "{{name}}创建了管理员密钥",
+    "title_first_group": "{{name}}创建了群组密钥",
+    "title_updated_admin": "{{name}}更新了管理员密钥",
+    "title_updated_group": "{{name}}更新了群组密钥",
+    "why": {
+      "banned": "已封禁",
+      "demoted": "不再是管理员",
+      "kicked": "被管理员移除",
+      "left": "已离开群组"
+    }
+  },
   "last_message": "最后一条消息",
   "last_message_date": "最后一条消息：{{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "你",
   "latest_mails": "最新 Q 邮件",
   "member_category": {
     "admins": "管理员",
@@ -696,6 +940,15 @@
     "offline": "离线",
     "park": "公园"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
+  "members_panel": {
+    "hide": "隐藏成员",
+    "show": "成员",
+    "with_join_requests_one": "成员，{{count}}个待处理的加入申请",
+    "with_join_requests_other": "成员，{{count}}个待处理的加入申请"
+  },
   "message": {
     "error": {
       "access_name": "无法发送消息：缺少姓名访问权限",
@@ -705,8 +958,12 @@
       "group_join": "加入群组失败",
       "group_promotion": "发布推广失败，请重试",
       "group_secret_key": "无法获取群组密钥",
+      "key_not_covered": "你还不在最新的密钥中。请让其他管理员创建一个新的。",
+      "key_number_limit": "无法添加新密钥：此群组的密钥已达到最大密钥编号。",
+      "key_publish_busy": "此密钥正在更新中。请等待其完成。",
       "name_required": "请提供名称",
-      "notify_admins": "请尝试联系以下管理员：",
+      "no_admin_names": "该群组的管理员均没有注册名称，因此群组没有密钥文件",
+      "not_group_admin": "只有此群组的管理员才能执行此操作。",
       "qortals_required": "发送消息至少需 {{ quantity }} QORT",
       "thread_id": "找不到主题 ID",
       "timeout_reward": "奖励分享确认超时",
@@ -715,8 +972,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "接受此请求以将其加入群组。",
-      "add_new_key_option": "添加新密钥",
-      "add_new_key_sparingly": "请谨慎添加新密钥，以免增大群组密钥规模。",
       "admin_only": "仅显示你为管理员的群组",
       "already_in_group": "你已经在这个群组中！",
       "avatar_publish_fee": "发布头像需支付 {{ fee }}",
@@ -733,7 +988,6 @@
       "group_key_created": "群组初始密钥已创建",
       "group_member_list_changed": "成员列表已变更，请重新加密密钥",
       "group_no_secret_key": "尚无群组密钥，你可以作为管理员发布第一个！",
-      "group_secret_key_no_owner": "最新密钥由非拥有者发布，请作为拥有者重新加密",
       "invalid_content": "反应数据中的内容、发送者或时间戳无效",
       "invalid_data": "加载内容出错：数据无效",
       "invited_you": "邀请了你",
@@ -765,7 +1019,6 @@
     },
     "success": {
       "group_ban": "成员已成功封禁。更改可能需几分钟生效",
-      "group_creation": "群组已成功创建。更改可能需几分钟生效",
       "group_creation_label": "成功创建群组 {{group_name}}！",
       "group_creation_name": "已创建群组 {{group_name}}，等待确认",
       "group_invite": "已成功邀请 {{invitee}}。更改可能需几分钟生效",
@@ -781,6 +1034,9 @@
       "group_member_admin": "已成功设为管理员。更改可能需几分钟生效",
       "group_promotion": "推广发布成功。可能需要几分钟显示",
       "group_remove_member": "已取消管理员身份。更改可能需几分钟生效",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "邀请已成功取消。更改可能需几分钟生效",
       "invitation_request": "已接受加入请求：等待确认",
       "loading_threads": "正在加载主题，请稍候...",
@@ -803,6 +1059,7 @@
   },
   "message_item": {
     "attachment_disk_full": "磁盘空间不足，无法保存此附件",
+    "cannot_open": "无法打开此消息",
     "delete_shortcut": "删除 (Shift+Del)",
     "download_failed": "下载失败",
     "file_attachment": "文件附件",
@@ -818,11 +1075,47 @@
     "open_failed": "操作系统无法打开此文件。",
     "open_file": "打开文件",
     "quick_reactions": "快捷回应",
+    "reactors": {
+      "more": "还有 {{number}} 人",
+      "you": "你"
+    },
     "replied_to_deleted": "回复了一条已删除的消息",
     "replying_to_you": "正在回复你",
     "try_again": "重试",
     "unencrypted": "未加密",
-    "verification_failed": "验证失败"
+    "verification_failed": "验证失败",
+    "waiting_for_key": "正在等待密钥以显示此消息"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "all messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "none",
+    "notify_on_access_requests": "通知加入申请和群组密钥请求",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "notify on replies",
+    "notify_on_welcome_posts": "notify on welcome posts",
+    "only_mentions": "only @mentions",
+    "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "通知管理员",
+    "cooldown": "你几分钟前已通知过管理员，请稍后再试。",
+    "failed": "无法通知管理员，请重试。",
+    "join_waiting": "你的加入申请正在等待管理员处理。",
+    "key_hint": "管理员可以把你加入群组密钥。",
+    "offline": "目前没有管理员在线。他们打开Hub时会看到你的请求。",
+    "sent_one": "已发送给{{count}}位管理员",
+    "sent_other": "已发送给{{count}}位管理员"
   },
   "onboarding": {
     "action": {
@@ -927,6 +1220,26 @@
       "title": "欢迎使用Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "无法加密此消息，因此未发送。",
+      "send_failed": "无法发送此消息。请重试。",
+      "too_large": "此消息太长。"
+    },
+    "waiting": {
+      "awaiting_key": "正在获取新的群组密钥…",
+      "check_failed": "无法检查群组密钥，因此暂时无法发送任何内容。",
+      "checking": "正在获取群组密钥…",
+      "locked": "Hub已锁定。请解锁后再发送消息。",
+      "newest_key_not_current": "最新的群组密钥已不再由现任管理员发布，因此在现任管理员于群组的管理面板中创建新的密钥之前无法发送任何内容。",
+      "newest_key_not_current_admin": "最新的群组密钥已不再由现任管理员发布。请创建新的群组密钥，以便在这里发送。",
+      "no_admin_key": "管理员密钥尚不可用，因此无法发送任何内容。",
+      "no_file": "未找到群组密钥，因此暂时无法发送任何内容。你可以创建群组密钥。",
+      "no_file_member": "未找到群组密钥，因此暂时无法发送任何内容。需要由管理员创建。",
+      "not_covered": "管理员将你加入群组密钥后，你就可以在这里聊天了。",
+      "privacy_unknown": "正在检查此群组是否为私密群组…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} 项操作",
     "actions_badge_other": "{{count}} 项操作",
@@ -1012,7 +1325,7 @@
   "thread_posts": "新主题消息",
   "whats_new": {
     "close": "关闭新功能介绍",
-    "closing_note": "这只是新 Q-Chat 的开始。更多社交体验、社区工具和优化已经在路上。",
+    "closing_note": "更多社交体验、社区工具和优化已经在路上。",
     "comparison": {
       "aria_label": "旧版 Q-Chat 与 Reticulum Q-Chat 的对比",
       "body": "旧版 Q-Chat 在 Qortal 内部确立了去中心化的社交沟通。Reticulum 版本在此成就之上，构建了为更快速、更具互动性的日常交流而设计的网络与界面。",
@@ -1021,17 +1334,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "社区发现",
-        "legacy": "成员数量和既有的群组信息",
-        "reticulum": "搜索、实用筛选、预览和 Group Score"
+        "legacy": "按名称搜索，并显示成员数量和群组详情",
+        "reticulum": "按名称和描述搜索、开放/私密筛选、排序和 Group Score"
       },
       "live": {
         "area": "实时沟通",
-        "legacy": "以持久的文字聊天为主",
-        "reticulum": "文字、提及、私聊、通话和近距离语音"
+        "legacy": "支持回复、表情回应和图片的文字聊天",
+        "reticulum": "文字、@here 和 @everyone 提及、通话，以及 QortalLand 中的近距离语音"
       },
       "organization": {
         "area": "组织方式",
-        "legacy": "一个群组通常围绕一段对话",
+        "legacy": "每个群组一个聊天，另有公告和论坛帖子",
         "reticulum": "同一群组内的频道和分类"
       },
       "title": "从旧版 Q-Chat 到 Reticulum Q-Chat",
@@ -1041,18 +1354,9 @@
         "reticulum": "快速、实时的 Reticulum 对话"
       }
     },
-    "gallery": {
-      "legacy_caption": "旧版 Q-Chat（2022 年）",
-      "legacy_heart_aria": "致敬旧版 Q-Chat",
-      "legacy_placeholder_aria": "旧版 Q-Chat 图片占位符",
-      "legacy_placeholder_text": "旧界面图片即将推出",
-      "reticulum_alt": "2026 年的 Reticulum Q-Chat 界面",
-      "reticulum_caption": "Reticulum Q-Chat（2026 年）",
-      "reticulum_star_aria": "致敬 Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "无需离开 Q-Chat 即可发起一对一通话和群组通话。群组通话最多支持七人，并以紧凑视图开始，随时可以展开。",
+        "description": "无需离开 Q-Chat 即可发起一对一通话和群组通话。群组通话最多可容纳 15 人，并以紧凑视图开始，随时可以展开。",
         "title": "不打扰的通话"
       },
       "channels": {
@@ -1060,25 +1364,33 @@
         "title": "一个社区，多种对话"
       },
       "discovery": {
-        "description": "全新的 Group Score 把持有量、活跃度、历史和社区规模汇总为一个清晰的 0–100 分数，帮助活跃的公开群组在群组查找和邀请中脱颖而出。",
-        "title": "带着背景发现社区"
+        "description": "Group Score 把成员的 QORT 持有量、活跃度、历史和社区规模汇总为一个 0–100 的分数，让你一眼看出群组成员持有多少 QORT，以及哪些群组活跃、历史悠久且规模较大。你可以在“查找群组”、聊天中的群组邀请链接和“关于群组”里看到它。",
+        "title": "了解背景，发现社区"
+      },
+      "encryption": {
+        "description": "私信和私密群组现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当对方的 Hub 能够读取加密消息时，私信会切换为加密；当管理员开启加密后，私密群组也会切换。照片和文件尚未加密。",
+        "description_dm_always": "私信现在以端到端加密方式发送，私密群组也可以加密：消息在你的设备上加密，只有对话中的人才能阅读。当管理员开启加密后，私密群组会切换为加密。照片和文件尚未加密。",
+        "description_dm_always_only": "私信现在以端到端加密方式发送：消息在你的设备上加密，只有对话中的人才能阅读。照片和文件尚未加密。",
+        "description_dm_only": "私信现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当对方的 Hub 能够读取加密消息时，私信会切换为加密。照片和文件尚未加密。",
+        "description_group_only": "私密群组现在可以进行端到端加密：消息在你的设备上加密，只有对话中的人才能阅读。当管理员开启加密后，私密群组会切换为加密。照片和文件尚未加密。",
+        "title": "私密对话，已加密"
       },
       "expiry": {
-        "description": "选择消息保留的时长，从 24 小时到一周，或让它们永不过期。回复、提及、附件、编辑以及更丰富的消息工具让日常聊天更轻松。",
+        "description": "选择消息保留的时长，从一天到一个月，或让它们永不过期。回复、提及、附件、编辑以及更丰富的消息工具让日常聊天更轻松。",
         "title": "由你决定的消息"
       },
       "network": {
-        "description": "Q-Chat 现在使用 Reticulum 进行实时对话，同时把 Qortal 身份和群组成员身份放在核心位置。消息即时、可靠，并与 Hub 融为一体。",
+        "description": "Q-Chat 现在使用 Reticulum 进行实时对话，同时把 Qortal 身份和群组成员身份放在核心位置。消息会被签名并先保存在你的设备上，重新连接后，错过的消息会从其他在线成员那里补齐。",
         "title": "更快的聊天网络"
       },
       "qortalland": {
-        "description": "进入一个全新的共享社交空间，在这里你可以结识其他成员、使用心情和近距离语音，并邀请他人来一局国际象棋、跳棋或 Qonnect Four，一切都在你的社区内完成。",
-        "title": "隆重推出 QortalLand"
+        "description": "进入一个共享社交空间，在这里你可以结识其他成员、使用心情和近距离语音，并邀请他人来一局国际象棋、跳棋或 Qonnect Four，一切都在你的社区内完成。",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "亮点",
-    "intro_body": "此版本将 Qortal 的社区身份与 Reticulum 的速度结合起来。它是 Q-Chat 的一次重大演进：使用更快、组织更方便，并为更丰富的相处方式而打造。",
-    "intro_title": "Qortal 对话的全新基础",
+    "intro_body": "Q-Chat 将 Qortal 的社区身份与 Reticulum 的点对点网络结合起来：消息在 Hub 与 Hub 之间传递，每条消息都无需工作量证明或区块链交易。它使用更快、组织更方便，并为更丰富的相处方式而打造。",
+    "intro_title": "Qortal 对话的基础",
     "title": "Q-Chat 新功能",
     "version": "版本 {{version}}"
   }

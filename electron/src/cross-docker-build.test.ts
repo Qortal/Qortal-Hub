@@ -11,6 +11,7 @@ import {
 } from '../scripts/run-cross-docker.mjs';
 import {
   assertWindowsInstaller,
+  stageWindowsMedia,
   assertWindowsX64,
 } from '../scripts/build-windows-cross.mjs';
 import { validateMacReceipt } from '../scripts/mac-ci-controller.mjs';
@@ -102,6 +103,55 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
       }
     );
   }
+
+  it('stages only the current flat Windows release, including notices', () => {
+    const dir = path.join(temp, 'media');
+    const dest = path.join(temp, 'workspace');
+    const recipe = digest(
+      fs
+        .readFileSync(
+          path.join(sourceRoot, 'electron/scripts/build-ffmpeg.mjs'),
+          'utf8'
+        )
+        .replace(/\r\n/g, '\n')
+    );
+    const info = {
+      target: 'win-x64',
+      recipe,
+      sources: { svtav1: {}, opus: {}, dav1d: {} },
+    };
+    const manifest = path.join(dir, 'BUILD_INFO.json');
+    const exe = Buffer.alloc(128);
+    exe.write('MZ');
+    exe.writeUInt32LE(64, 60);
+    exe.write('PE\0\0', 64);
+    exe.writeUInt16LE(0x8664, 68);
+    for (const name of ['ffmpeg.exe', 'ffprobe.exe'])
+      write(path.join(dir, name), exe);
+    for (const name of [
+      'NOTICE.txt',
+      'dav1d-COPYING',
+      'ffmpeg-COPYING.LGPLv2.1',
+      'ffmpeg-LICENSE.md',
+      'opus-COPYING',
+      'svtav1-LICENSE.md',
+      'svtav1-PATENTS.md',
+      'unrelated.txt',
+    ])
+      write(path.join(dir, name), name);
+    write(manifest, JSON.stringify({ ...info, recipe: 'stale' }));
+    expect(() => stageWindowsMedia(dir, dest)).toThrow('ffmpeg-win-x64');
+    write(manifest, JSON.stringify(info));
+    write(path.join(dir, 'ffprobe.exe'), 'invalid');
+    expect(() => stageWindowsMedia(dir, dest)).toThrow('Windows PE');
+    write(path.join(dir, 'ffprobe.exe'), exe);
+    expect(stageWindowsMedia(dir, dest)).toBe(recipe);
+    expect(fs.readdirSync(dest)).toHaveLength(10);
+    expect(fs.existsSync(path.join(dest, 'unrelated.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(dest, 'NOTICE.txt'), 'utf8')).toBe(
+      'NOTICE.txt'
+    );
+  });
 
   it('accepts explicit Windows signing and separates remote Mac builds', () => {
     expect(parseCrossOptions(['win'])).toMatchObject({

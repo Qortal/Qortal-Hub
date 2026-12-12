@@ -19,9 +19,33 @@ permissions:
   contents: read
 
 jobs:
+  windows-media:
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'all' || startsWith(inputs.target, 'windows-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build the matching Windows FFmpeg release
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake meson ninja-build nasm pkg-config zlib1g-dev mingw-w64 libz-mingw-w64-dev
+          npm --prefix electron run build:ffmpeg -- --target win-x64 --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-media
+          path: electron/resources/ffmpeg/win-x64/
+          if-no-files-found: error
+          retention-days: 1
+
   build:
+    needs: windows-media
     name: ${{ matrix.target }} unsigned
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && !failure() && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +88,18 @@ jobs:
         with:
           go-version-file: electron/native/private-transport/go.mod
           cache: false
+      - uses: actions/download-artifact@v4
+        if: matrix.platform == 'win' && (inputs.target == 'all' || inputs.target == matrix.target)
+        with:
+          name: windows-media
+          path: electron/resources/ffmpeg/win-x64/
+      - name: Build matching macOS FFmpeg
+        if: matrix.platform == 'mac' && (inputs.target == 'all' || inputs.target == matrix.target)
+        run: |
+          python -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/python" -m pip install meson ninja
+          export PATH="$RUNNER_TEMP/meson/bin:$PATH"
+          npm --prefix electron run build:ffmpeg -- --target darwin-${{ matrix.arch }} --release
       - name: Build and verify native unsigned test package
         if: matrix.mode != 'docker' && (inputs.target == 'all' || inputs.target == matrix.target)
         run: node build-test-release.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --signing unsigned

@@ -3,6 +3,40 @@
   "2_overview": "2. Обзор",
   "3_groups": "3. Группы Qortal",
   "4_obtain_qort": "4. Получение QORT",
+  "access_requests": {
+    "accepted_your_request": "{{name}} принял(а) вашу заявку на вступление в {{group}}",
+    "asked_while_away": "{{name}} попросил(а) вступить в {{group}}, пока вас не было",
+    "asks_to_join": "{{name}} просит вступить в {{group}}",
+    "invite_title": "Приглашение в группу",
+    "invited_you": "{{name}} приглашает вас вступить в {{group}}",
+    "join_request_title": "Заявка на вступление",
+    "key_request_title": "Запрос ключа группы",
+    "key_waiting_name_and_others_few": "{{name}} и ещё {{count}} участника ждут ключ группы в {{group}}",
+    "key_waiting_name_and_others_many": "{{name}} и ещё {{count}} участников ждут ключ группы в {{group}}",
+    "key_waiting_name_and_others_one": "{{name}} и ещё {{count}} участник ждут ключ группы в {{group}}",
+    "key_waiting_name_and_others_other": "{{name}} и ещё {{count}} участника ждут ключ группы в {{group}}",
+    "key_waiting_one_name": "{{name}} ждёт ключ группы в {{group}}",
+    "key_waiting_three_names": "{{first}}, {{second}} и {{third}} ждут ключ группы в {{group}}",
+    "key_waiting_two_names": "{{first}} и {{second}} ждут ключ группы в {{group}}",
+    "key_waiting_two_names_and_others_few": "{{first}}, {{second}} и ещё {{count}} участника ждут ключ группы в {{group}}",
+    "key_waiting_two_names_and_others_many": "{{first}}, {{second}} и ещё {{count}} участников ждут ключ группы в {{group}}",
+    "key_waiting_two_names_and_others_one": "{{first}}, {{second}} и ещё {{count}} участник ждут ключ группы в {{group}}",
+    "key_waiting_two_names_and_others_other": "{{first}}, {{second}} и ещё {{count}} участника ждут ключ группы в {{group}}",
+    "key_waiting_unnamed_few": "{{count}} участника ждут ключ группы в {{group}}",
+    "key_waiting_unnamed_many": "{{count}} участников ждут ключ группы в {{group}}",
+    "key_waiting_unnamed_one": "{{count}} участник ждёт ключ группы в {{group}}",
+    "key_waiting_unnamed_other": "{{count}} участника ждут ключ группы в {{group}}",
+    "many_ask_to_join_few": "{{count}} человека просят вступить в {{group}}",
+    "many_ask_to_join_many": "{{count}} человек просят вступить в {{group}}",
+    "many_ask_to_join_one": "{{count}} человек просит вступить в {{group}}",
+    "many_ask_to_join_other": "Заявок на вступление в {{group}}: {{count}}",
+    "many_asked_while_away_few": "Пока вас не было, {{count}} человека попросили вступить в {{group}}",
+    "many_asked_while_away_many": "Пока вас не было, {{count}} человек попросили вступить в {{group}}",
+    "many_asked_while_away_one": "Пока вас не было, {{count}} человек попросил вступить в {{group}}",
+    "many_asked_while_away_other": "Пока вас не было, заявок на вступление в {{group}}: {{count}}",
+    "request_accepted_title": "Заявка на вступление принята",
+    "waiting_for_key": "{{name}} ждёт ключ группы в {{group}}. Вы можете создать новый ключ в панели администратора группы."
+  },
   "action": {
     "add_promotion": "добавить промо",
     "ban": "забанить участника в группе",
@@ -31,6 +65,7 @@
     "scroll_bottom": "прокрутить вниз",
     "scroll_unread_messages": "перейти к непрочитанным сообщениям",
     "select_group": "выбрать группу",
+    "update_group": "update group",
     "visit_q_mintership": "посетить Q-Mintership"
   },
   "activity_dashboard": {
@@ -61,29 +96,47 @@
     "approval_single": "Один",
     "approval_threshold_description": "Процент администраторов, необходимый для одобрения решений группы.",
     "approval_threshold_label": "Порог одобрения",
+    "avatar_hint": "Необязательно. Публикуется под вашим именем, как только цепочка подтвердит группу.",
+    "avatar_label": "Аватар группы",
+    "avatar_publish_failed": "Группа {{group_name}} готова, но её аватар не удалось опубликовать ({{error}}). Его можно установить через «{{menu_item}}»: нажмите на название группы вверху её списка каналов.",
+    "avatar_publish_failed_no_update_group": "Группа {{group_name}} готова, но её аватар не удалось опубликовать ({{error}}).",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "Создать группу {{group_name}} и опубликовать её аватар? Группа стоит {{group_fee}} QORT, аватар — {{avatar_fee}} QORT. Аватар опубликуется автоматически, как только цепочка подтвердит группу.",
+    "created_pending": "Группа {{group_name}} создаётся. Она уже в вашем списке групп и будет готова, как только цепочка её подтвердит, обычно в течение одной-двух минут.",
     "creating": "Создание...",
     "description_create": "Выберите название, опишите свою группу и начните.",
     "description_invites": "Просмотрите полученные приглашения.",
     "description_placeholder": "О чём эта группа?",
     "description_too_long": "Описание не должно превышать {{max}} символов",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "Группа {{group_name}}, возможно, не создана: сеть отбросила её транзакцию. Если она всё же создана, она появится в вашем списке.",
+    "failed_tooltip": "Группа {{group_name}} не создана: сеть отбросила её транзакцию.",
     "max_delay_label": "Максимальная задержка одобрения",
     "min_delay_label": "Минимальная задержка одобрения",
     "modes_aria": "Режимы управления группой",
     "name_hint": "Используйте понятное, узнаваемое название.",
-    "name_placeholder": "напр. разработчики Qortal"
+    "name_placeholder": "напр. разработчики Qortal",
+    "pending_status": "создаётся… ожидание цепочки",
+    "pending_tooltip": "{{group_name}}: создаётся… Будет готова, как только цепочка её подтвердит, обычно в течение одной-двух минут.",
+    "ready_message": "Группа {{group_name}} готова.",
+    "remove_failed": "убрать из списка",
+    "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "ask_title": "Секретный ключ администраторов (ASK)",
-    "create_ask": "Создать секретный ключ администраторов",
-    "create_gsk": "Создать секретный ключ группы",
-    "create_gsk_confirm": "Создать и опубликовать первый секретный ключ группы? Ключ будет зашифрован для участников группы. Взимается комиссия за публикацию в QDN.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "gsk_title": "Секретный ключ группы (GSK)",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK",
-    "published": "Секретный ключ опубликован. Он может появиться через несколько минут."
+    "ask_description": "Этот ключ шифрует то, что могут читать только администраторы, например каналы только для администраторов.",
+    "ask_title": "Ключ администраторов",
+    "create_ask": "Создать ключ администраторов",
+    "create_gsk": "Создать ключ группы",
+    "create_gsk_confirm": "Создать и опубликовать первый ключ группы? Он шифруется для участников группы. Взимается комиссия за публикацию в QDN.",
+    "gsk_description": "Этот ключ шифрует то, что могут читать все участники группы, например чат группы и общие данные.",
+    "gsk_description_compact": "Этот ключ шифрует то, что могут читать все участники группы.",
+    "gsk_title": "Ключ группы",
+    "public_group_note": "Эта группа публичная, поэтому её сообщения не шифруются, и Q-Chat не нужен ни секретный ключ группы, ни секретный ключ администраторов. Q-App по-прежнему могут использовать их для своих данных.",
+    "publish_ask": "Опубликовать ключ администраторов",
+    "publish_gsk": "Опубликовать ключ группы",
+    "publish_gsk_confirm": "Опубликовать новый ключ группы для текущих участников? Прежние ключи остаются в файле, поэтому прежние сообщения остаются читаемыми. Взимается комиссия за публикацию в QDN.",
+    "published": "Секретный ключ опубликован. Он может появиться через несколько минут.",
+    "qapp_keys_toggle": "Ключи для Q-App"
   },
   "advanced_options": "расширенные настройки",
   "announcement_placeholder": "Write an announcement...",
@@ -91,9 +144,73 @@
     "dashboard": "1. Панель приложений",
     "navigation": "2. Навигация по приложениям"
   },
+  "avatar_admin": {
+    "check_failed": "не удалось проверить администраторов группы, поэтому ничего не опубликовано. Попробуйте ещё раз.",
+    "not_allowed": "изменить аватар группы без владельца могут только её администраторы.",
+    "note": "У этой группы нет владельца, поэтому её аватар устанавливают администраторы. Hub показывает самый новый аватар, опубликованный действующим администратором."
+  },
   "block_delay": {
     "maximum": "максимальная задержка блока",
     "minimum": "минимальная задержка блока"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "Для канала, который могут читать только админы, сначала нужен ключ админов.",
+    "admins_only_off": "Отправить это сообщение только админам группы",
+    "admins_only_on": "Только админы: это сообщение увидят только админы группы. Нажмите, чтобы отправить его всем.",
+    "admins_only_toggle": "Только админы",
+    "channel_unavailable": "Этот канал больше недоступен, поэтому ничего не отправлено.",
+    "composer_admins_only": "Сообщение админам (его увидят только админы)",
+    "seal_failed": "Не удалось зашифровать, поэтому ничего не отправлено.",
+    "send_wait": {
+      "awaiting_admin_key": "Новый ключ админов не пришёл вовремя, поэтому ничего не отправлено.",
+      "awaiting_key": "Новый ключ группы не пришёл вовремя, поэтому ничего не отправлено.",
+      "check_failed": "Не удалось проверить ключ группы, поэтому ничего не отправлено.",
+      "checking": "Hub ещё получает ключ группы, поэтому ничего не отправлено. Попробуйте ещё раз чуть позже.",
+      "locked": "Hub заблокирован. Разблокируйте его, чтобы отправить это.",
+      "newest_key_not_current": "Самый новый ключ больше не публикуется ни одним текущим админом, поэтому ничего не отправлено. Текущий админ должен создать новый ключ в панели администратора группы.",
+      "no_admin_key": "У вас ещё нет ключа админов, поэтому ничего не отправлено.",
+      "no_file": "Ключ группы не найден, поэтому ничего не отправлено.",
+      "not_covered": "Вы сможете отправлять здесь, когда админ добавит вас в ключ группы. Ничего не отправлено.",
+      "privacy_unknown": "Hub ещё проверяет, является ли эта группа закрытой, поэтому ничего не отправлено."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "только админы",
+    "admins_only_tooltip": "Это могут читать только админы группы",
+    "find_groups_encrypted": "Закрытая группа, сквозное шифрование",
+    "header": {
+      "encrypted": "Сквозное шифрование",
+      "encrypted_tooltip": "Сообщения в этой группе шифруются на вашем устройстве. Прочитать их могут только её участники. Фото и файлы пока не шифруются.",
+      "no_file": "Ключа группы пока нет",
+      "no_file_tooltip": "Ключ этой группы не найден, поэтому отправлять сообщения здесь нельзя, пока админ его не создаст.",
+      "not_covered": "Ожидание ключа группы",
+      "not_covered_tooltip": "Самый новый ключ группы пока не включает вас, поэтому вы не можете отправлять сообщения здесь, пока админ вас не добавит.",
+      "not_encrypted_yet": "Пока не зашифровано",
+      "not_encrypted_yet_tooltip": "Сообщения в этой группе пока не шифруются. Админ может включить шифрование."
+    },
+    "message": {
+      "not_encrypted_tooltip": "Это сообщение отправлено без шифрования."
+    },
+    "not_covered": "Вы сможете читать и писать здесь, как только админ добавит вас в ключ группы.",
+    "notice": {
+      "awaiting_admin_key": "Получение нового ключа админов…",
+      "awaiting_key": "Получение нового ключа группы…",
+      "check_failed": "Не удалось проверить ключ группы, поэтому отправлять сообщения здесь пока нельзя.",
+      "checking": "Проверка ключа группы…",
+      "locked": "Hub заблокирован. Разблокируйте его, чтобы отправлять здесь сообщения.",
+      "newest_key_not_current_admin": "Самый новый ключ группы больше не публикуется ни одним текущим админом. Создайте новый ключ группы, чтобы отправлять здесь сообщения.",
+      "newest_key_not_current_admin_key": "Самый новый ключ админов больше не публикуется ни одним текущим админом. Создайте новый ключ админов, чтобы отправлять сообщения только для админов.",
+      "newest_key_not_current_member": "Самый новый ключ группы больше не публикуется ни одним текущим админом, поэтому отправлять сообщения здесь нельзя, пока текущий админ не создаст новый ключ в панели администратора группы.",
+      "no_admin_key_ask": "Для сообщений только для админов нужен ключ админов. Другой админ может добавить вас в него.",
+      "no_admin_key_create": "Для сообщений только для админов нужен ключ админов, а у этой группы его пока нет.",
+      "no_admin_key_member": "Отправлять сообщения только для админов могут только админы группы.",
+      "no_file": "Ключ этой группы не найден, поэтому отправлять сообщения здесь пока нельзя. Вы можете создать ключ группы или поискать его снова.",
+      "no_file_member": "Ключ этой группы не найден, поэтому отправлять сообщения здесь пока нельзя. Админ должен его создать.",
+      "not_covered": "Вы сможете писать здесь, как только админ добавит вас в ключ группы.",
+      "not_encrypted_admins_only": "Эта группа не зашифрована, поэтому сообщения только для админов здесь отправить нельзя.",
+      "not_encrypted_target": "Эта группа сейчас не зашифрована, поэтому ответ на зашифрованное сообщение или его правку здесь отправить нельзя.",
+      "privacy_unknown": "Проверка, закрытая ли это группа…"
+    }
   },
   "chat_group": {
     "admins_area_only": "Этот раздел доступен администраторам группы.",
@@ -173,6 +290,7 @@
     "leave_call": "Покинуть вызов",
     "load_channels_failed": "Не удалось полностью загрузить каналы чата Reticulum",
     "message_placeholder": "Сообщение в канал...",
+    "no_longer_member": "Вы больше не участник этой группы, поэтому не можете отправлять сюда сообщения.",
     "no_results": "Нет результатов",
     "no_users_hidden": "Нет скрытых пользователей",
     "not_specified": "Не указано",
@@ -203,19 +321,33 @@
     "unread_reply": "Непрочитанный ответ",
     "write_not_allowed": "Вы не можете писать в этом канале"
   },
+  "chat_keys": {
+    "check_failed": "не удалось проверить ключ группы.",
+    "getting_new_admin_key": "получение нового ключа админов…",
+    "getting_new_key": "получение нового ключа группы…"
+  },
   "context_menu": {
     "about_group": "О группе",
     "change_group_avatar": "Изменить аватар группы",
     "create_category": "Создать категорию",
     "create_channel": "Создать канал",
     "hidden_users": "Скрытые пользователи",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "Ссылка-приглашение скопирована",
     "invite_link_copy_failed": "Не удалось скопировать ссылку-приглашение",
     "leave_group": "Покинуть группу",
+    "mark_all_groups_read": "mark all groups as read",
     "mark_all_read": "Отметить все как прочитанные",
     "mark_as_read": "Отметить как прочитанное",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "Отключить push-уведомления",
-    "unmute_push_notifications": "Включить push-уведомления"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "notification settings",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "Включить push-уведомления",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "Обзор аккаунта",
@@ -225,8 +357,11 @@
     "account_status_invisible": "Невидимый",
     "account_status_offline": "Не в сети",
     "account_status_online": "В сети",
+    "add_widget_window_desc": "Виджет Q-App в отдельном окне, которое можно перемещать и менять в размере, как остальные.",
     "addresses": "Адреса",
     "apply": "Применить",
+    "arrange_home": "Упорядочить главную",
+    "arrange_home_desc": "Перемещайте окна главной страницы и меняйте их размер прямо на ней.",
     "attention_needed": "Требуется внимание",
     "block_list": "Список блокировок",
     "block_list_desc": "Просмотрите заблокированные имена и адреса, затем разблокируйте аккаунты, когда будете готовы.",
@@ -253,10 +388,18 @@
     "disable_startup_sound": "Отключить звук запуска",
     "disable_startup_sound_desc": "Включите, чтобы отключить вступительный звук при запуске Hub.",
     "download_qr": "Скачать QR",
+    "duplicate_window": "Дублировать «{{window}}»",
+    "edit_home": "Изменить главную",
+    "edit_home_hint": "Перетащите окно, чтобы переместить его, или его края, чтобы изменить размер.",
+    "edit_home_wider": "Сделайте окно Hub шире, чтобы изменить главную.",
+    "edit_window": "{{window}}: перетащите, чтобы переместить. Стрелки перемещают, Shift и стрелки меняют размер, Delete скрывает.",
+    "edit_window_no_hide": "{{window}}: перетащите, чтобы переместить. Стрелки перемещают, Shift и стрелки меняют размер.",
+    "edit_window_removable": "{{window}}: перетащите, чтобы переместить. Стрелки перемещают, Shift и стрелки меняют размер, Delete удаляет.",
     "enable_dev_mode": "Включить режим разработчика",
     "enable_dev_mode_desc": "Откройте локальные поверхности разработки, диагностику и тестовые инструменты в Hub.",
     "explore_all_q_apps": "Все Q-Apps",
     "featured_q_apps": "Рекомендуемые Q-Apps",
+    "featured_q_apps_module_desc": "Показывать рекомендуемые Q-Apps на главной странице.",
     "featured_q_apps_subtitle": "Запускайте проверенные приложения сообщества прямо с панели.",
     "featured_q_chat_eyebrow": "NATIVE",
     "featured_q_chat_keyword_connect": "общайся.",
@@ -264,9 +407,9 @@
     "featured_q_chat_keyword_talk": "говори.",
     "featured_q_chat_subtitle": "Ваши разговоры, ваши группы, ваша сеть.\nРаботает на Reticulum\nПодтверждено в блокчейне Qortal",
     "featured_q_tube_eyebrow": "Всегда доступно",
-    "featured_q_tube_keyword_cat_videos": "видео с котиками.",
     "featured_q_tube_keyword_decentralized": "децентрализованно.",
     "featured_q_tube_keyword_platform": "платформа.",
+    "featured_q_tube_keyword_video_sharing": "обмен видео.",
     "featured_q_tube_subtitle": "Видео в сети, необычные клипы и бесконечные путешествия по контенту авторов.",
     "fully_operational": "Полностью работоспособен",
     "group_activity_module": "Активность группы",
@@ -274,6 +417,8 @@
     "help": "Помощь",
     "help_settings": "Помощь",
     "help_settings_description": "Перезапустите пошаговое знакомство с Hub и Q-Chat.",
+    "hide_window": "Скрыть «{{window}}»",
+    "home_layout_saved_per_account": "Сохраняется для этого аккаунта.",
     "hub": "Hub",
     "hub_tutorial": "Обучение Hub",
     "hub_tutorial_description": "Повторите экскурсию по Hub, Q-Chat, группам, личным сообщениям и Q-Apps.",
@@ -291,7 +436,7 @@
     "minter_pin_save_progress_default": "Сделать шкалу уровня представлением по умолчанию",
     "modules": "Модули",
     "modules_settings": "Настройки модулей",
-    "modules_settings_description": "Выберите, какие модули панели показывать на главной странице.",
+    "modules_settings_description": "Выберите, что показывать на главной странице. «Изменить главную» перемещает её окна и меняет их размер.",
     "name_availability_available": "Имя свободно.",
     "name_availability_checking": "Проверка доступности имени...",
     "name_availability_same_as_current": "Выберите имя, отличное от уже используемого.",
@@ -319,6 +464,7 @@
     "node_menu_local": "Локальный узел",
     "node_menu_public": "Публичный узел",
     "node_status": "Статус узла",
+    "node_status_module_desc": "Показывать статус узла на главной странице.",
     "node_switch_error": "Сейчас не удалось переключить узел.",
     "node_type": "Тип узла",
     "node_unavailable": "Узел недоступен",
@@ -348,11 +494,12 @@
     "qort_balance": "Баланс QORT",
     "qortal_address_or_name": "Адрес Qortal или зарегистрированное имя",
     "qortal_name_address": "ИМЯ И АДРЕС QORTAL",
+    "qortino_module": "Qortino",
+    "qortino_module_desc": "Показывать Qortino на главной странице, а для новой учётной записи — шаги начала работы.",
     "qortino_runtime_body": "Остальная панель в безопасности. Обновите Hub; если повторится — сообщите команде.",
     "qortino_runtime_title": "Оболочка карточки QORTINO столкнулась с ошибкой выполнения.",
-    "quitter_feed": "Лента Quitter",
-    "quitter_feed_module": "Лента Quitter",
-    "quitter_feed_module_desc": "Показывать модуль ленты Quitter на главной странице. Отключите, чтобы он не отрисовывался.",
+    "quick_tools_module": "Быстрые инструменты",
+    "quick_tools_module_desc": "Показывать ярлыки для поиска пользователей, кошельков, минтинга, Q-Chat, Q-Apps и другого.",
     "quitter_show_less": "Свернуть",
     "quitter_show_more": "Показать больше",
     "quitter_video_attachment": "Видеовложение",
@@ -368,7 +515,12 @@
     "reduce_ui_animations": "Меньше анимаций интерфейса",
     "reduce_ui_animations_desc": "Включите, чтобы уменьшить движение в Hub. Оставьте выключенным для обычного анимированного интерфейса.",
     "reload": "Обновить",
+    "remove_window": "Удалить «{{window}}»",
+    "reset_home_layout": "Сбросить к стандартным",
+    "reset_layout": "Сбросить расположение",
     "reset_reticulum_default": "Сбросить к значению Hub по умолчанию",
+    "resize_window": "Изменить размер «{{window}}»",
+    "resize_window_width": "Изменить ширину «{{window}}». Высота подстраивается под содержимое.",
     "restart_hub_tutorial": "Перезапустить обучение",
     "reticulum": "Reticulum",
     "reticulum_chat_update_error": "Сейчас не удалось обновить групповой чат Reticulum.",
@@ -406,6 +558,7 @@
     "send_qort_subtitle": "Отправьте QORT на любое зарегистрированное имя или адрес.",
     "sent_to": "отправлено ",
     "show_receive_qr": "Показать QR для получения",
+    "show_window": "Показать окно",
     "startup_sound_update_error": "Не удалось обновить звук запуска прямо сейчас.",
     "sync_percent": "{{percent}}% синхронизировано",
     "synchronizing": "Синхронизация",
@@ -413,10 +566,16 @@
     "system_settings": "Системные настройки",
     "system_settings_description": "Управляйте уведомлениями, анимацией, закреплёнными приложениями и заблокированными аккаунтами.",
     "toggle_privacy_mode": "Переключить режим конфиденциальности",
+    "torq_feed": "Лента Torq",
+    "torq_feed_module_desc": "Показывать модуль ленты Torq на главной странице. Отключите, чтобы он не отрисовывался.",
     "unavailable": "Недоступно",
     "unblock": "Разблокировать",
     "using_node": "Используемый узел",
+    "video_publisher_module": "Публикация видео",
+    "video_publisher_module_desc": "Конвертируйте видео в MP4, которые воспроизводятся в любом Q-App, и публикуйте их за один раз в Q-Tube, Subscreen, Torq или Q-Share — или сохраняйте.",
+    "video_publisher_module_subtitle": "Конвертируйте видео для любого Q-App и публикуйте за один раз.",
     "wallet_activity": "Активность кошелька",
+    "wallet_activity_module_desc": "Показывать последние платежи аккаунта на главной странице.",
     "wallet_activity_relative_days_ago_one": "{{count}} день назад",
     "wallet_activity_relative_days_ago_other": "{{count}} дн. назад",
     "wallet_activity_relative_hours_ago_one": "{{count}} час назад",
@@ -429,10 +588,24 @@
     "wallet_address": "Адрес кошелька",
     "wallet_decrypt_error": "Не удалось расшифровать кошелёк этим паролем.",
     "wallet_decrypt_error_with_message": "Не удалось расшифровать кошелёк: {{message}}",
+    "wallet_history": "История транзакций",
+    "wallet_history_empty": "Платежей пока нет.",
+    "wallet_history_error": "Не удалось загрузить историю.",
+    "wallet_history_load_more": "Показать ещё",
+    "wallet_history_loading": "Загрузка истории…",
+    "wallet_history_received": "Получено",
+    "wallet_history_retry": "Повторить",
+    "wallet_history_sent": "Отправлено",
+    "wallet_history_show": "История",
     "wallet_password": "Пароль кошелька",
     "wallet_password_placeholder": "Введите пароль кошелька",
     "wallet_password_required": "Введите пароль кошелька, чтобы расшифровать закрытый ключ.",
-    "wallet_unavailable_error": "Данные кошелька сейчас недоступны."
+    "wallet_unavailable_error": "Данные кошелька сейчас недоступны.",
+    "widgets_module": "Виджеты",
+    "widgets_module_desc": "Показывать ваши виджеты на главной странице: небольшие Q-App, например часы или погоду. Отключите, чтобы они больше не работали.",
+    "workspace_module": "Рабочая область",
+    "workspace_module_desc": "Горячие клавиши для приложений или музыкальный плеер. В режиме «Изменить главную» её можно дублировать.",
+    "workspace_numbered": "Рабочая область {{n}}"
   },
   "dm": {
     "add_friend_before_calling": "Добавьте этого пользователя в друзья перед звонком",
@@ -480,7 +653,6 @@
     "close_preview": "Закрыть предпросмотр группы",
     "copied": "Скопировано",
     "copy_owner_address": "Скопировать адрес владельца",
-    "encrypted_group": "Группа с шифрованием Reticulum",
     "filter_open": "Открытые",
     "filter_private": "Приватные",
     "join_error": "Не удалось вступить в эту группу. Попробуйте ещё раз.",
@@ -527,7 +699,6 @@
     "member": "член",
     "member_number": "количество участников",
     "member_other": "члены",
-    "messaging": "сообщения",
     "name": "название группы",
     "no_groups_found": "группы не найдены",
     "open": "открытая (публичная)",
@@ -666,12 +837,41 @@
     "persistent_guide_get_qorts": "Начинаем с 2 QORT. Выберите любой способ выше.",
     "persistent_guide_load_avatar": "Наконец добавь аватар.",
     "persistent_guide_register_name": "Далее зарегистрируй своё имя.",
-    "post_onboarding_workspace_ready": "Готово. Выше можно настраивать рабочую область.",
+    "post_onboarding_workspace_ready": "Готово. Теперь можно настраивать рабочую область.",
     "qorts_acquired": "QORT получены",
     "qorts_acquired_hint": "Самое сложное позади. Нажмите «Далее», когда будете готовы зарегистрировать имя.",
     "register_name": "Зарегистрируйте имя",
     "register_name_pending_hint": "Имя сохраняется в блокчейне; это может занять время.",
     "register_name_workspace_hint": "Зарегистрированное имя превращает этот аккаунт в узнаваемую личность."
+  },
+  "home_widgets": {
+    "add": "добавить",
+    "add_widget": "добавить виджет",
+    "added": "добавлен",
+    "arrange": "упорядочить",
+    "arrange_hint": "Перетащите виджет, чтобы переместить его, или его угол, чтобы изменить размер.",
+    "arrange_widget": "{{title}}: стрелки перемещают, Shift и стрелки меняют размер, Delete удаляет.",
+    "by": "от {{name}}",
+    "done": "готово",
+    "empty": "Разместите небольшие Q-App на главной странице: часы, погоду, последние публикации любимых приложений.",
+    "error": {
+      "not_allowed": "Виджеты не могут этого сделать. Откройте для этого приложение (OPEN_NEW_TAB).",
+      "not_on_screen": "Главная страница не открыта, поэтому виджеты не могут это запрашивать."
+    },
+    "limit": "На главной странице может быть до {{max}} виджетов.",
+    "load_failed": "{{title}} не загрузился.",
+    "loading": "Загрузка {{title}}",
+    "open_app": "открыть {{name}}",
+    "picker_developers": "Разработчикам Q-App: публикуйте виджет как APP с тегом go-widget, лучше с идентификатором, начинающимся с go-widget.",
+    "picker_empty": "Опубликованных виджетов пока нет.",
+    "picker_error": "Не удалось загрузить виджеты. Проверьте подключение к узлу.",
+    "picker_none_found": "Нет подходящих виджетов.",
+    "picker_note": "Виджеты — это небольшие Q-App на главной странице. Они могут показывать информацию и открывать приложения, но не могут ничего оплачивать, публиковать или подписывать.",
+    "picker_search": "Поиск виджетов",
+    "picker_title": "Добавить виджет",
+    "reload": "перезагрузить виджет",
+    "remove": "удалить виджет",
+    "title": "Виджеты"
   },
   "important_info": "важная информация",
   "initial": {
@@ -682,10 +882,64 @@
   "invitees_list": "список приглашённых",
   "join_link": "ссылка для вступления в группу",
   "join_requests": "запросы на вступление",
+  "key_prompt": {
+    "admin_removed_admin": "администратор был удалён: создайте новый ключ администраторов.",
+    "admin_removed_group": "администратор был удалён: создайте новый ключ группы.",
+    "admins_waiting": "новые администраторы ждут ключ администраторов.",
+    "ask_admin_with_name": "чтобы создать новый ключ, нужно зарегистрированное имя. Попросите администратора, у которого оно есть.",
+    "ask_another_admin_admin_key": "вас ещё нет в новейшем ключе администраторов. Попросите другого администратора создать новый.",
+    "ask_another_admin_group_key": "вас ещё нет в новейшем ключе группы. Попросите другого администратора создать новый.",
+    "members_waiting": "новые участники ждут ключ группы.",
+    "newest_key_not_current_admin": "новейший ключ администраторов больше не публикуется ни одним текущим администратором: создайте новый ключ администраторов.",
+    "newest_key_not_current_group": "новейший ключ группы больше не публикуется ни одним текущим администратором: создайте новый ключ группы.",
+    "no_key_yet": "эта группа настроена на шифрование, но у неё ещё нет ключа группы: создайте ключ группы.",
+    "someone_left": "кто-то покинул группу: создайте новый ключ группы.",
+    "title": "шифрование группы",
+    "waiting_members": "участники, ожидающие ключ группы",
+    "waiting_more": "и ещё {{count}}"
+  },
+  "key_publish": {
+    "admin_key_failed": "шифрование включено, но ключ администраторов создать не удалось. Попробуйте ещё раз через «Создать ключ администраторов».",
+    "create_admin_key": "создать ключ администраторов",
+    "create_admin_key_fee": "создать ключ администраторов ({{fee}} QORT)",
+    "turn_on": "включить шифрование",
+    "turn_on_fee": "включить шифрование ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "включить шифрование ({{groupFee}} QORT + {{adminFee}} QORT)",
+    "turn_on_with_admin_key_hint": "создаёт ключ группы и ключ администраторов: по одной комиссии за каждый.",
+    "update_admin_key": "обновить ключ администраторов",
+    "update_admin_key_fee": "обновить ключ администраторов ({{fee}} QORT)",
+    "update_group_key": "обновить ключ группы",
+    "update_group_key_fee": "обновить ключ группы ({{fee}} QORT)"
+  },
+  "key_update": {
+    "added_admins": "новые администраторы",
+    "added_members": "добавлены",
+    "key_number": "ключ {{number}}",
+    "reason": {
+      "admins_added": "Новые администраторы теперь могут читать сообщения только для администраторов.",
+      "admins_removed": "Бывшие администраторы не могут читать новые сообщения только для администраторов.",
+      "first_key_admin": "Теперь можно отправлять сообщения только для администраторов.",
+      "first_key_group": "Сообщения в этой группе теперь защищены сквозным шифрованием.",
+      "members_joined": "Новые участники теперь могут читать чат.",
+      "members_left": "Те, кто вышел, не могут читать новые сообщения.",
+      "not_current": "Самый новый ключ создал тот, кто больше не администратор.",
+      "refresh": "Новый ключ для новых сообщений."
+    },
+    "removed_admins": "больше не в ключе администраторов",
+    "removed_members": "удалены",
+    "title_first_admin": "{{name}} создал(а) ключ администраторов",
+    "title_first_group": "{{name}} создал(а) ключ группы",
+    "title_updated_admin": "{{name}} обновил(а) ключ администраторов",
+    "title_updated_group": "{{name}} обновил(а) ключ группы",
+    "why": {
+      "banned": "заблокирован(а)",
+      "demoted": "больше не администратор",
+      "kicked": "удалён(а) администратором",
+      "left": "покинул(а) группу"
+    }
+  },
   "last_message": "последнее сообщение",
   "last_message_date": "последнее сообщение: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "Вы",
   "latest_mails": "последние Q-сообщения",
   "member_category": {
     "admins": "администраторы",
@@ -696,6 +950,17 @@
     "offline": "не в сети",
     "park": "парк"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
+  "members_panel": {
+    "hide": "Скрыть участников",
+    "show": "Участники",
+    "with_join_requests_few": "Участники, {{count}} заявки на вступление",
+    "with_join_requests_many": "Участники, {{count}} заявок на вступление",
+    "with_join_requests_one": "Участники, {{count}} заявка на вступление",
+    "with_join_requests_other": "Участники, заявок на вступление: {{count}}"
+  },
   "message": {
     "error": {
       "access_name": "нельзя отправить сообщение без доступа к вашему имени",
@@ -705,8 +970,12 @@
       "group_join": "не удалось вступить в группу",
       "group_promotion": "ошибка публикации промо. Попробуйте снова",
       "group_secret_key": "не удалось получить секретный ключ группы",
+      "key_not_covered": "вас ещё нет в новейшем ключе. Попросите другого администратора создать новый.",
+      "key_number_limit": "нельзя добавить новый ключ: ключи этой группы достигли наибольшего номера ключа.",
+      "key_publish_busy": "этот ключ уже обновляется. Дождитесь окончания.",
       "name_required": "укажите имя",
-      "notify_admins": "попробуйте уведомить администратора из списка ниже:",
+      "no_admin_names": "ни у одного администратора этой группы нет зарегистрированного имени, поэтому у группы нет файла ключей",
+      "not_group_admin": "это может сделать только администратор этой группы.",
       "qortals_required": "требуется минимум {{ quantity }} QORT для отправки сообщения",
       "thread_id": "не удалось определить ID темы",
       "timeout_reward": "превышено время ожидания подтверждения распределения награды",
@@ -715,8 +984,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Примите этот запрос, чтобы добавить их в группу.",
-      "add_new_key_option": "Добавить новый ключ",
-      "add_new_key_sparingly": "Новые ключи следует добавлять умеренно, чтобы не увеличивать размер групповых ключей.",
       "admin_only": "будут показаны только группы, где вы админ",
       "already_in_group": "вы уже состоите в этой группе!",
       "avatar_publish_fee": "публикация аватара требует {{ fee }}",
@@ -733,7 +1000,6 @@
       "group_key_created": "первичный ключ группы создан",
       "group_member_list_changed": "список участников изменился. Перешифруйте секретный ключ.",
       "group_no_secret_key": "секретного ключа группы нет. Станьте первым админом, кто его опубликует!",
-      "group_secret_key_no_owner": "последний ключ опубликован не владельцем. Перешифруйте как владелец.",
       "invalid_content": "некорректный контент, отправитель или временная метка",
       "invalid_data": "ошибка загрузки данных: некорректные данные",
       "invited_you": "пригласил(а) вас",
@@ -765,7 +1031,6 @@
     },
     "success": {
       "group_ban": "участник успешно забанен. Обновление может занять несколько минут",
-      "group_creation": "группа успешно создана. Обновление может занять несколько минут",
       "group_creation_label": "группа {{group_name}} создана: успешно!",
       "group_creation_name": "группа {{group_name}} создана: ожидает подтверждения",
       "group_invite": "приглашение для {{invitee}} успешно отправлено. Изменения вступят в силу через несколько минут",
@@ -781,6 +1046,9 @@
       "group_member_admin": "участник назначен администратором. Обновление может занять несколько минут",
       "group_promotion": "промоакция успешно опубликована. Может занять немного времени для отображения",
       "group_remove_member": "администраторские права успешно удалены. Обновление может занять несколько минут",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "приглашение успешно отменено. Обновление может занять несколько минут",
       "invitation_request": "запрос на вступление принят: ожидается подтверждение",
       "loading_threads": "загрузка тем... подождите.",
@@ -803,6 +1071,7 @@
   },
   "message_item": {
     "attachment_disk_full": "Недостаточно места на диске для сохранения этого вложения",
+    "cannot_open": "Это сообщение невозможно открыть",
     "delete_shortcut": "Удалить (Shift+Del)",
     "download_failed": "Ошибка загрузки",
     "file_attachment": "Вложенный файл",
@@ -818,11 +1087,49 @@
     "open_failed": "Операционная система не смогла открыть этот файл.",
     "open_file": "Открыть файл",
     "quick_reactions": "Быстрые реакции",
+    "reactors": {
+      "more": "и ещё {{number}}",
+      "you": "Вы"
+    },
     "replied_to_deleted": "Ответил на удалённое сообщение",
     "replying_to_you": "Отвечает вам",
     "try_again": "Повторить",
     "unencrypted": "Не зашифровано",
-    "verification_failed": "Проверка не пройдена"
+    "verification_failed": "Проверка не пройдена",
+    "waiting_for_key": "Ожидание ключа для показа этого сообщения"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "all messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "none",
+    "notify_on_access_requests": "Уведомлять о заявках на вступление и запросах ключа группы",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "notify on replies",
+    "notify_on_welcome_posts": "notify on welcome posts",
+    "only_mentions": "only @mentions",
+    "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "Уведомить админов",
+    "cooldown": "Вы уведомили админов несколько минут назад. Повторить можно чуть позже.",
+    "failed": "Не удалось уведомить админов. Попробуйте ещё раз.",
+    "join_waiting": "Ваша заявка на вступление ждёт админа.",
+    "key_hint": "Админы могут добавить вас в ключ группы.",
+    "offline": "Сейчас ни один админ не в сети. Они увидят вашу заявку, когда откроют Hub.",
+    "sent_few": "Отправлено {{count}} админам",
+    "sent_many": "Отправлено {{count}} админам",
+    "sent_one": "Отправлено {{count}} админу",
+    "sent_other": "Отправлено админам: {{count}}"
   },
   "onboarding": {
     "action": {
@@ -927,6 +1234,26 @@
       "title": "Добро пожаловать в Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "Не удалось зашифровать это сообщение, поэтому оно не отправлено.",
+      "send_failed": "Не удалось отправить это сообщение. Попробуйте ещё раз.",
+      "too_large": "Это сообщение слишком длинное."
+    },
+    "waiting": {
+      "awaiting_key": "Получаем новый ключ группы…",
+      "check_failed": "Не удалось проверить ключ группы, поэтому пока ничего нельзя отправить.",
+      "checking": "Получаем ключ группы…",
+      "locked": "Hub заблокирован. Разблокируйте его, чтобы отправлять сообщения.",
+      "newest_key_not_current": "Самый новый ключ группы больше не публикуется ни одним текущим администратором, поэтому ничего нельзя отправить, пока текущий администратор не создаст новый ключ в панели администратора группы.",
+      "newest_key_not_current_admin": "Самый новый ключ группы больше не публикуется ни одним текущим администратором. Создайте новый ключ группы, чтобы отправлять здесь.",
+      "no_admin_key": "Ключ администраторов пока недоступен, поэтому ничего нельзя отправить.",
+      "no_file": "Ключ группы не найден, поэтому пока ничего нельзя отправить. Вы можете создать ключ группы.",
+      "no_file_member": "Ключ группы не найден, поэтому пока ничего нельзя отправить. Администратор должен его создать.",
+      "not_covered": "Вы сможете общаться здесь, когда администратор добавит вас в ключ группы.",
+      "privacy_unknown": "Проверяем, закрыта ли эта группа…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} действие",
     "actions_badge_other": "{{count}} действий",
@@ -1012,7 +1339,7 @@
   "thread_posts": "новые сообщения темы",
   "whats_new": {
     "close": "Закрыть новинки",
-    "closing_note": "Это только начало нового Q-Chat. Новые социальные возможности, инструменты сообщества и улучшения уже в пути.",
+    "closing_note": "Больше социальных возможностей, инструментов сообщества и улучшений уже в пути.",
     "comparison": {
       "aria_label": "Сравнение прежнего Q-Chat и Reticulum Q-Chat",
       "body": "Прежний Q-Chat заложил основу децентрализованного социального общения внутри Qortal. Издание Reticulum развивает это достижение с помощью сети и интерфейса, созданных для более быстрого и живого повседневного общения.",
@@ -1021,17 +1348,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Поиск сообществ",
-        "legacy": "Количество участников и основные сведения о группе",
-        "reticulum": "Поиск, удобные фильтры, предпросмотр и Group Score"
+        "legacy": "Поиск по названию, количество участников и сведения о группе",
+        "reticulum": "Поиск по названию и описанию, фильтр «Открытые/Приватные», сортировка и Group Score"
       },
       "live": {
         "area": "Живое общение",
-        "legacy": "Ориентирован на долговременный текстовый чат",
-        "reticulum": "Текст, упоминания, личный чат, звонки и голос по близости"
+        "legacy": "Текстовый чат с ответами, реакциями и изображениями",
+        "reticulum": "Текст, упоминания @here и @everyone, звонки и голос по близости в QortalLand"
       },
       "organization": {
         "area": "Организация",
-        "legacy": "Группа, обычно сосредоточенная на одном разговоре",
+        "legacy": "Один чат на группу, а также объявления и темы форума",
         "reticulum": "Каналы и категории внутри одной группы"
       },
       "title": "От прежнего Q-Chat к Reticulum Q-Chat",
@@ -1041,18 +1368,9 @@
         "reticulum": "Быстрые разговоры Reticulum в реальном времени"
       }
     },
-    "gallery": {
-      "legacy_caption": "Прежний Q-Chat (2022)",
-      "legacy_heart_aria": "Чествуем прежний Q-Chat",
-      "legacy_placeholder_aria": "Заполнитель изображения прежнего Q-Chat",
-      "legacy_placeholder_text": "Изображение прежнего интерфейса скоро появится",
-      "reticulum_alt": "Интерфейс Reticulum Q-Chat в 2026 году",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Чествуем Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Начинайте личные и групповые звонки, не покидая Q-Chat. Групповые звонки поддерживают до семи человек и начинаются в компактном виде, который можно развернуть в любой момент.",
+        "description": "Начинайте личные и групповые звонки, не покидая Q-Chat. В групповых звонках может участвовать до 15 человек; они начинаются в компактном виде, который можно развернуть в любой момент.",
         "title": "Звонки, которые не мешают"
       },
       "channels": {
@@ -1060,25 +1378,33 @@
         "title": "Одно сообщество, множество разговоров"
       },
       "discovery": {
-        "description": "Новый Group Score объединяет активы, активность, историю и размер сообщества в одну понятную оценку от 0 до 100, помогая активным публичным группам выделяться в поиске групп и приглашениях.",
+        "description": "Group Score объединяет запасы QORT участников, активность, историю и размер сообщества в одну оценку от 0 до 100, чтобы вы с первого взгляда видели, сколько QORT у участников группы и какие группы активны, давно существуют и многочисленны. Он отображается в разделе «Поиск групп», в ссылках-приглашениях в группы в чате и в разделе «О группе».",
         "title": "Находите сообщества с контекстом"
       },
+      "encryption": {
+        "description": "Личные сообщения и закрытые группы теперь можно защитить сквозным шифрованием: сообщения шифруются на вашем устройстве, и прочитать их могут только участники разговора. Личные сообщения переходят на шифрование, как только Hub собеседника сможет читать зашифрованные сообщения, а закрытая группа — когда админ включит шифрование. Фото и файлы пока не шифруются.",
+        "description_dm_always": "Личные сообщения теперь отправляются со сквозным шифрованием, и закрытые группы тоже можно так защитить: сообщения шифруются на вашем устройстве, и прочитать их могут только участники разговора. Закрытая группа переходит на шифрование, когда админ включит шифрование. Фото и файлы пока не шифруются.",
+        "description_dm_always_only": "Личные сообщения теперь отправляются со сквозным шифрованием: сообщения шифруются на вашем устройстве, и прочитать их могут только участники разговора. Фото и файлы пока не шифруются.",
+        "description_dm_only": "Личные сообщения теперь можно защитить сквозным шифрованием: сообщения шифруются на вашем устройстве, и прочитать их могут только участники разговора. Личные сообщения переходят на шифрование, как только Hub собеседника сможет читать зашифрованные сообщения. Фото и файлы пока не шифруются.",
+        "description_group_only": "Закрытые группы теперь можно защитить сквозным шифрованием: сообщения шифруются на вашем устройстве, и прочитать их могут только участники разговора. Закрытая группа переходит на шифрование, когда админ включит шифрование. Фото и файлы пока не шифруются.",
+        "title": "Личные разговоры под шифрованием"
+      },
       "expiry": {
-        "description": "Выберите, как долго хранятся сообщения — от 24 часов до недели — или оставьте их без срока хранения. Ответы, упоминания, вложения, редактирование и расширенные инструменты сообщений делают повседневное общение удобнее.",
+        "description": "Выберите, как долго хранятся сообщения — от одного дня до месяца — или оставьте их без срока хранения. Ответы, упоминания, вложения, редактирование и расширенные инструменты сообщений делают повседневное общение удобнее.",
         "title": "Сообщения на ваших условиях"
       },
       "network": {
-        "description": "Q-Chat теперь использует Reticulum для общения в реальном времени, сохраняя в центре идентичности Qortal и членство в группах. Сообщения ощущаются мгновенными, надёжными и естественными внутри Hub.",
+        "description": "Q-Chat теперь использует Reticulum для общения в реальном времени, сохраняя в центре идентичности Qortal и членство в группах. Сообщения подписываются и сначала сохраняются на вашем устройстве, а пропущенные приходят от других участников в сети, когда вы снова подключаетесь.",
         "title": "Более быстрая сеть чата"
       },
       "qortalland": {
-        "description": "Войдите в новое общее социальное пространство, где можно встречать других участников, использовать настроения и голос по близости, а также вызывать людей на партию в шахматы, шашки или Qonnect Four — всё изнутри вашего сообщества.",
-        "title": "Представляем QortalLand"
+        "description": "Войдите в общее социальное пространство, где можно встречать других участников, использовать настроения и голос по близости, а также вызывать людей на партию в шахматы, шашки или Qonnect Four — всё изнутри вашего сообщества.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Главное",
-    "intro_body": "Этот выпуск объединяет общественную идентичность Qortal со скоростью Reticulum. Это существенное развитие Q-Chat: быстрее в работе, проще в организации и создан для более насыщенного совместного времени.",
-    "intro_title": "Новая основа для разговоров в Qortal",
+    "intro_body": "Q-Chat объединяет идентичность сообщества Qortal с одноранговой сетью Reticulum: сообщения передаются от одного Hub к другому без proof-of-work и без транзакции в блокчейне для каждого из них. Он быстрее в работе, проще в организации и создан для более насыщенного совместного времени.",
+    "intro_title": "Основа для разговоров в Qortal",
     "title": "Что нового в Q-Chat",
     "version": "Версия {{version}}"
   }

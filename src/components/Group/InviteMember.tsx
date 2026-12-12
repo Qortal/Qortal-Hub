@@ -23,6 +23,8 @@ import { useTranslation } from 'react-i18next';
 import { useNameSearch } from '../../hooks/useNameSearch';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
 import { validateAddress } from '../../utils/validateAddress';
+import { executeEvent } from '../../utils/events';
+import { GROUP_ROLES_CHANGED_EVENT } from './useOpenGroupRoles';
 
 export const InviteMember = ({ groupId, setInfoSnack, setOpenSnack, show }) => {
   const [value, setValue] = useState('');
@@ -94,6 +96,8 @@ export const InviteMember = ({ groupId, setInfoSnack, setOpenSnack, show }) => {
         return;
       }
 
+      // A member who asked to join is in the group once this is in a block.
+      executeEvent(GROUP_ROLES_CHANGED_EVENT, { groupId });
       setInfoSnack({
         type: 'success',
         message: t('group:message.success.group_invite', {
