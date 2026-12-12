@@ -114,6 +114,12 @@ import {
 } from '../../background/background';
 import { createTransaction } from '../../transactions/transactions';
 import { simulatePermission } from './common';
+import * as storage from '../../utils/chromeStorage';
+
+// This suite starts with an initialized wallet. Setup has its own approval tests.
+vi.mock('../pirate-wallet-initialization', () => ({
+  ensurePirateWalletInitialization: vi.fn(async () => {}),
+}));
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -165,6 +171,35 @@ afterEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('SEND_COIN with ARRR', () => {
+  it('aborts if the signing context changes while approving the payment', async () => {
+    const revision = vi
+      .spyOn(storage, 'getSigningContextRevision')
+      .mockReturnValue(1);
+    const fetchMock = stubNode({
+      '/crosschain/arrr/syncstatus': 'Synchronized',
+      '/crosschain/arrr/walletbalance': 500000000,
+    });
+    const change = () => revision.mockReturnValue(2);
+    window.addEventListener('message', change, { once: true });
+    const permissions = simulatePermission(true);
+    try {
+      await expect(
+        sendCoin(
+          { coin: 'ARRR', amount: '1', recipient: 'arrr-address' },
+          false,
+          OPENED_APP
+        )
+      ).rejects.toThrow('question:arrr_preparation.changed');
+      expect(permissions).toHaveLength(1);
+      expect(requestedUrls(fetchMock)).not.toContain(
+        `${NODE}/crosschain/arrr/send`
+      );
+    } finally {
+      window.removeEventListener('message', change);
+      revision.mockRestore();
+    }
+  });
+
   it('asks for "I have read this request", and sends nothing when declined', async () => {
     const fetchMock = stubNode({
       '/crosschain/arrr/syncstatus': 'Synchronized',

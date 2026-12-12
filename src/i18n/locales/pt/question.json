@@ -7,6 +7,30 @@
   "always_retrieve_wallet": "sempre permitir a recuperação automática da carteira",
   "always_retrieve_wallet_transactions": "sempre permitir a recuperação automática das transações da carteira",
   "amount_qty": "quantidade: {{ quantity }}",
+  "arrr_initialization": {
+    "changed": "A conta ou o nó mudou. Abra novamente a carteira ARRR.",
+    "declined": "A configuração da carteira ARRR foi recusada.",
+    "explanation": "Não existe uma carteira ARRR neste nó. Por predefinição, o histórico será recuperado a partir do bloco {{height}}. Ignorar o histórico pode ocultar fundos existentes.",
+    "new_wallet": "Esta carteira ARRR nunca recebeu fundos. Começar no bloco atual.",
+    "title": "Escolha o início da verificação da carteira ARRR",
+    "unavailable": "A configuração da carteira ARRR está indisponível. Tente novamente quando o nó estiver pronto.",
+    "upgrade": "Atualize o Qortal Core para escolher o início da verificação da carteira ARRR."
+  },
+  "arrr_preparation": {
+    "amount": "{{amount}} ARRR para o seu próprio endereço: {{address}}",
+    "changed": "A conta ou o nó Core mudou. Inicie o pedido novamente.",
+    "declined": "A preparação foi recusada.",
+    "explanation": "Os fundos Ironwood precisam de uma nota Sapling confirmada para esta negociação entre cadeias. Todos os fundos Ironwood atualmente disponíveis serão primeiro transferidos para o seu próprio endereço Sapling. Este pagamento é separado da negociação e permanece na sua carteira se a negociação não prosseguir. A confirmação pode demorar vários minutos.",
+    "fee": "Taxa adicional de preparação: {{fee}} ARRR",
+    "insufficient": "ARRR confirmados e disponíveis insuficientes para a negociação e a taxa de preparação.",
+    "invalid": "Resposta de preparação ARRR inválida. Nenhuma negociação foi iniciada.",
+    "pending": "A preparação ainda está pendente ({{txid}}). Aguarde a sincronização da carteira e tente novamente. O pagamento guardado será reutilizado.",
+    "resume": "Retomar o pagamento de preparação ARRR existente",
+    "single": "Prepare uma negociação ARRR entre cadeias de cada vez.",
+    "title": "Preparar ARRR para uma negociação entre cadeias",
+    "unavailable": "A preparação ARRR não está disponível. Verifique a sincronização da carteira e o registo Core antes de tentar novamente.",
+    "upgrade": "Atualize o Core e a sua biblioteca nativa ARRR para uma versão que suporte a preparação de negociações."
+  },
   "asset_name": "ativo: {{ asset }}",
   "assets_used_pay": "ativo usado nos pagamentos: {{ asset }}",
   "coin": "moeda: {{ coin }}",
@@ -268,5 +292,24 @@
   "total_amount": "valor total: {{ amount }}",
   "total_locking_fee": "taxa de bloqueio total:",
   "total_unlocking_fee": "taxa de desbloqueo total:",
-  "value": "valor: {{ value }}"
+  "value": "valor: {{ value }}",
+  "xmr": {
+    "busy": "Outra operação XMR ou instância do Hub está usando esta carteira.",
+    "changed": "A conta ou rede Core mudou. Reconecte sua carteira XMR.",
+    "daemon": "O daemon stagenet está indisponível. Tente novamente mais tarde.",
+    "declined": "Solicitação XMR recusada.",
+    "desktop": "A análise e os pagamentos XMR exigem Qortal Hub para computador.",
+    "engine": "A carteira XMR local não pôde concluir a solicitação. Reabra a carteira e tente novamente.",
+    "expired": "O pagamento XMR aprovado expirou. Revise novamente.",
+    "initialize": "Abrir esta carteira stagenet local e analisar com o daemon remoto público? Suas chaves ficam neste dispositivo.",
+    "insufficient": "Saldo XMR disponível insuficiente ou taxa de rede acima do limite aprovado.",
+    "invalid": "Endereço XMR, valor, limite de taxa ou altura de restauração inválidos.",
+    "network": "O daemon não está na rede Monero stagenet esperada.",
+    "not_ready": "Abra a carteira XMR e inicie a análise primeiro.",
+    "pending": "Um pagamento aguarda conciliação. Novos pagamentos estão bloqueados; apenas a mesma transação pode ser retransmitida.",
+    "restore_height": "Analisar a partir da altura {{height}}. Pagamentos anteriores serão ignorados. Para recuperar a conta use a altura 0.",
+    "retry": "Retransmitir o mesmo pagamento stagenet pendente? Isso não cria uma nova transação.",
+    "stagenet": "Esta versão de teste analisa e envia apenas na Monero stagenet. Selecione STAGENET nas configurações do Core compatível com XMR.",
+    "syncing": "Aguarde a sincronização da carteira XMR terminar."
+  }
 }

@@ -2,6 +2,7 @@ import {
   TIME_HOURS_1_IN_MILLISECONDS,
   TIME_MINUTES_1_IN_MILLISECONDS,
   TIME_MINUTES_2_IN_MILLISECONDS,
+  TIME_MINUTES_10_IN_MILLISECONDS,
   TIME_MINUTES_30_IN_MILLISECONDS,
   TIME_SECONDS_30_IN_MILLISECONDS,
 } from '../constants/constants';
@@ -78,6 +79,30 @@ export function qappRequestTimeoutMs(
   payload: unknown,
   readOnly: boolean
 ): number {
+  // Shielded proofs and confirmations may outlive an ordinary approval.
+  const wallet = payload as { coin?: unknown; foreignBlockchain?: unknown };
+  if (
+    action === 'CREATE_TRADE_BUY_ORDER' &&
+    wallet?.foreignBlockchain === 'PIRATECHAIN'
+  ) {
+    return TIME_MINUTES_30_IN_MILLISECONDS;
+  }
+  if (
+    action === 'GET_ARRR_SYNC_STATUS' ||
+    ((wallet?.coin === 'XMR' || wallet?.coin === 'ARRR') &&
+      typeof action === 'string' &&
+      [
+        'SEND_COIN',
+        'GET_USER_WALLET',
+        'GET_USER_WALLET_INFO',
+        'GET_WALLET_BALANCE',
+        'GET_USER_WALLET_TRANSACTIONS',
+        'GET_WALLET_TRANSACTIONS',
+        'GET_WALLET_SYNC_STATUS',
+      ].includes(action))
+  ) {
+    return TIME_MINUTES_10_IN_MILLISECONDS;
+  }
   const resources =
     payload && typeof payload === 'object'
       ? (payload as { resources?: unknown }).resources

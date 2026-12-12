@@ -7,6 +7,30 @@
   "always_retrieve_wallet": "始终自动获取钱包",
   "always_retrieve_wallet_transactions": "始终自动获取钱包交易记录",
   "amount_qty": "金额：{{ quantity }}",
+  "arrr_initialization": {
+    "changed": "账户或节点已更改。请重新打开ARRR钱包。",
+    "declined": "已拒绝设置ARRR钱包。",
+    "explanation": "此节点上没有ARRR钱包。默认从区块{{height}}开始恢复历史记录。跳过历史记录可能导致已有资金不显示。",
+    "new_wallet": "此ARRR钱包从未收到过资金。从当前区块开始。",
+    "title": "选择ARRR钱包扫描起点",
+    "unavailable": "暂时无法设置ARRR钱包。请在节点就绪后重试。",
+    "upgrade": "请更新Qortal Core，以选择ARRR钱包扫描起点。"
+  },
+  "arrr_preparation": {
+    "amount": "向您自己的地址转入{{amount}} ARRR：{{address}}",
+    "changed": "账户或Core节点已更改。请重新发起请求。",
+    "declined": "已拒绝准备操作。",
+    "explanation": "此次跨链交易需要一个已确认的Sapling票据才能使用Ironwood资金。将先把当前所有可用的Ironwood资金转到您自己的Sapling地址。这笔转账独立于交易，即使交易未继续，资金也会留在您的钱包中。确认可能需要几分钟。",
+    "fee": "额外准备手续费：{{fee}} ARRR",
+    "insufficient": "已确认且可用的ARRR不足以支付交易金额和准备手续费。",
+    "invalid": "ARRR准备响应无效。未发起任何交易。",
+    "pending": "准备仍在等待中（{{txid}}）。请等待钱包同步后重试。将重复使用已保存的转账。",
+    "resume": "继续现有的ARRR准备转账",
+    "single": "请一次只准备一笔ARRR跨链交易。",
+    "title": "为跨链交易准备ARRR",
+    "unavailable": "ARRR准备功能不可用。重试前请检查钱包同步和Core日志。",
+    "upgrade": "请将Core及其ARRR原生库更新至支持交易准备的版本。"
+  },
   "asset_name": "资产：{{ asset }}",
   "assets_used_pay": "用于支付的资产：{{ asset }}",
   "coin": "币种：{{ coin }}",
@@ -268,5 +292,24 @@
   "total_amount": "总金额：{{ amount }}",
   "total_locking_fee": "总锁仓费用：",
   "total_unlocking_fee": "总解锁费用：",
-  "value": "数值：{{ value }}"
+  "value": "数值：{{ value }}",
+  "xmr": {
+    "busy": "另一项XMR操作或Hub实例正在使用此钱包。",
+    "changed": "账户或Core网络已更改。请重新连接XMR钱包。",
+    "daemon": "stagenet守护进程不可用。请稍后重试。",
+    "declined": "XMR请求已被拒绝。",
+    "desktop": "XMR扫描和付款需要桌面版Qortal Hub。",
+    "engine": "本地XMR钱包无法完成请求。请重新打开钱包后重试。",
+    "expired": "已批准的XMR付款已过期。请重新确认。",
+    "initialize": "打开此本地stagenet钱包并通过公共远程守护进程扫描？您的密钥将保留在此设备上。",
+    "insufficient": "可用XMR余额不足，或网络手续费超过了批准的上限。",
+    "invalid": "XMR地址、金额、手续费上限或恢复高度无效。",
+    "network": "守护进程不在预期的Monero stagenet网络上。",
+    "not_ready": "请先打开XMR钱包并开始扫描。",
+    "pending": "付款正在等待核对。新付款已暂停；只能重新广播同一笔交易。",
+    "restore_height": "从高度{{height}}开始扫描。此前的付款将被跳过。恢复账户时请使用高度0。",
+    "retry": "重新广播同一笔待处理stagenet付款？此操作不会创建新交易。",
+    "stagenet": "此测试版仅在Monero stagenet上扫描和发送。请在支持XMR的Core设置中选择STAGENET。",
+    "syncing": "请等待XMR钱包完成同步。"
+  }
 }

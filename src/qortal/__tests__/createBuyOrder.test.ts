@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../pirate-wallet-initialization', () => ({
+  ensurePirateWalletInitialization: vi.fn(async () => {}),
+}));
 
 // ── Module mocks (hoisted before any import) ────────────────────────────────
 // Factories live in ./common.ts; async dynamic import is used because vi.mock()
@@ -92,6 +95,8 @@ vi.mock('../local-trade-funding', () => ({
 vi.mock('../foreign-coin-send', () => ({
   sendLocalForeignCoin: vi.fn(),
 }));
+vi.mock('../pirate-trade-preparation', () => ({ preparePirateTrade: vi.fn() }));
+import { preparePirateTrade } from '../pirate-trade-preparation';
 import { fundLocalTrades } from '../local-trade-funding';
 import { sendLocalForeignCoin } from '../foreign-coin-send';
 
@@ -311,6 +316,58 @@ describe('createBuyOrder', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it('waits for ARRR preparation before responding to the trade bot', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    vi.stubGlobal('fetch', makeFetch({ atData }));
+    const assertSession = vi.fn(async () => {});
+    vi.mocked(preparePirateTrade).mockResolvedValue(assertSession);
+    simulatePermission(true);
+    await createBuyOrder(
+      makeInput({ foreignBlockchain: 'PIRATECHAIN' }),
+      false
+    );
+    expect(preparePirateTrade).toHaveBeenCalledWith(
+      [atData],
+      expect.any(Function),
+      expect.any(Number)
+    );
+    expect(assertSession).toHaveBeenCalled();
+    expect(createBuyOrderTx).toHaveBeenCalledWith(
+      expect.objectContaining({ assertSession })
+    );
+  });
+
+  it('rejects an offer that loses backing during ARRR preparation', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    vi.stubGlobal('fetch', makeFetch({ atData }));
+    vi.mocked(preparePirateTrade).mockImplementationOnce(async () => {
+      vi.stubGlobal(
+        'fetch',
+        makeFetch({ atData: { ...atData, backingValid: false } })
+      );
+      return vi.fn(async () => {});
+    });
+    simulatePermission(true);
+    await expect(
+      createBuyOrder(makeInput({ foreignBlockchain: 'PIRATECHAIN' }), false)
+    ).rejects.toThrow();
+    expect(preparePirateTrade).toHaveBeenCalled();
+    expect(createBuyOrderTx).not.toHaveBeenCalled();
+  });
+
+  it('does not submit an ARRR trade when preparation is pending or declined', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    for (const reason of ['pending', 'declined']) {
+      vi.stubGlobal('fetch', makeFetch({ atData }));
+      vi.mocked(preparePirateTrade).mockRejectedValue(new Error(reason));
+      simulatePermission(true);
+      await expect(
+        createBuyOrder(makeInput({ foreignBlockchain: 'PIRATECHAIN' }), false)
+      ).rejects.toThrow(reason);
+      expect(createBuyOrderTx).not.toHaveBeenCalled();
+    }
   });
 
   // ── Input validation ────────────────────────────────────────────────────────
