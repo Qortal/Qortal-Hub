@@ -1726,7 +1726,7 @@ const GroupListInner = ({
               },
             }}
           >
-            v3.0.3
+            v3.1.0
           </ButtonBase>
         </Box>
         <ReticulumChatSettingsDialog

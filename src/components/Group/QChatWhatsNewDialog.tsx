@@ -36,7 +36,7 @@ type ReleaseHighlight = {
   id: string;
 };
 
-const QCHAT_RELEASE_VERSION = '3.0.3';
+const QCHAT_RELEASE_VERSION = '3.1.0';
 
 const RELEASE_HIGHLIGHTS: ReleaseHighlight[] = [
   { icon: <HubRoundedIcon />, id: 'network' },
