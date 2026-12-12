@@ -11,6 +11,11 @@ import {
   registerMainWindowFileIpc,
 } from './main-window-files';
 import {
+  keepMainWindowState,
+  mainWindowShower,
+  mainWindowStart,
+} from './main-window-state';
+import {
   PUBLISH_PROFILES_FILE,
   registerPublishProfileIpc,
 } from './publish-profiles';
@@ -1318,7 +1323,13 @@ export class ElectronCapacitorApp {
     // Blocked external links must not disconnect the active QApps.
     this.MainWindow.webContents.on('did-navigate', clearGuestRegistrations);
     this.MainWindow.webContents.on('destroyed', clearGuestRegistrations);
-    this.mainWindowState.manage(this.MainWindow);
+    // Maximized when nothing is saved yet, else as it was left. Test mode
+    // keeps the fixed size: its profile always starts empty.
+    keepMainWindowState(this.MainWindow, this.mainWindowState, app);
+    const showMainWindow = mainWindowShower(
+      this.MainWindow,
+      mainWindowStart(this.mainWindowState, !isTestModeActive())
+    );
     installDisplayMediaPicker(this.MainWindow);
     this.MainWindow.on('maximize', () => {
       this.MainWindow?.webContents.send('window:state-changed', true);
@@ -1508,7 +1519,7 @@ export class ElectronCapacitorApp {
         this.SplashScreen.getSplashWindow().hide();
       }
       if (!this.CapacitorFileConfig.electron?.hideMainWindowOnLaunch) {
-        this.MainWindow.show();
+        showMainWindow();
       }
       setTimeout(() => {
         if (electronIsDev && OPEN_DEVTOOLS_IN_DEVELOPMENT) {
