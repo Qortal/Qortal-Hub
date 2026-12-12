@@ -11,6 +11,7 @@ import {
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import {
+  BeforeBroadcastError,
   decimalAmount,
   ForeignSendError,
   reconcilePendingForeignCoin,
@@ -64,16 +65,27 @@ async function fetchWalletEndpoint(
   body: unknown,
   stillValid: () => Promise<boolean>,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  broadcastBefore?: number
 ) {
-  if (!(await stillValid())) throw new ForeignSendError('changed');
+  let url: string;
+  try {
+    url = await createEndpoint(path);
+    if (
+      !(await stillValid()) ||
+      (broadcastBefore && Date.now() >= broadcastBefore)
+    )
+      throw new BeforeBroadcastError();
+  } catch {
+    throw new BeforeBroadcastError();
+  }
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
   const timeout = setTimeout(abort, timeoutMs);
   try {
     if (signal?.aborted) controller.abort();
-    const response = await fetch(await createEndpoint(path), {
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type':
@@ -273,20 +285,36 @@ export async function sendLocalForeignCoin(
           return pending;
         },
         writePending: async (entry) => {
-          if (window.foreignWalletJournal) {
-            if (entry)
+          if (entry) {
+            if (window.foreignWalletJournal)
               await window.foreignWalletJournal.set(
                 storageKey,
                 JSON.stringify(entry)
               );
-            else
-              await window.foreignWalletJournal.delete(storageKey, pendingTxId);
-          } else if (entry)
-            localStorage.setItem(storageKey, JSON.stringify(entry));
-          else localStorage.removeItem(storageKey);
+            else localStorage.setItem(storageKey, JSON.stringify(entry));
+            pendingTxId = entry.txId;
+            return;
+          }
+          if (!pendingTxId) throw new ForeignSendError('pending');
+          if (window.foreignWalletJournal) {
+            await window.foreignWalletJournal.delete(storageKey, pendingTxId);
+          } else {
+            const current = parsePendingSend(localStorage.getItem(storageKey));
+            if (current?.txId !== pendingTxId)
+              throw new ForeignSendError('pending');
+            localStorage.removeItem(storageKey);
+          }
+          pendingTxId = undefined;
         },
         post: async (path, body) => {
-          return fetchWalletEndpoint(path, body, stillValid, 90_000);
+          return fetchWalletEndpoint(
+            path,
+            body,
+            stillValid,
+            90_000,
+            undefined,
+            path.endsWith('/send/broadcast') ? data.broadcastBefore : undefined
+          );
         },
         approve: async (plan) =>
           (

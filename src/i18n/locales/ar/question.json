@@ -118,6 +118,7 @@
       "transaction_activity_summary": "غلط في ملخص نشاط الترانزاكشن",
       "unknown_admin_action_type": "نوع إجراء أداري مش معروف: {{ type }}",
       "unknown_error": "غلط مش معروف",
+      "unsafe_offer": "تم حظر الشراء. لم تعد الصفقة متاحة أو تعذر على Core التحقق من توفر رصيد كافٍ من QORT في العقد.",
       "update_foreign_fee": "فشل تحديث مصاريف العملة الأجنبية",
       "update_tradebot": "مش عارف أعدل التريد-بوت",
       "upload": "الرفع فشل",

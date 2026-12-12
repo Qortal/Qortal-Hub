@@ -216,3 +216,40 @@ it('uses the separate recovery approval without invoking new-payment approval', 
     })
   );
 });
+
+it('clears the just-written Electron reservation using its transaction ID without a reread', async () => {
+  const txId = 'a'.repeat(64);
+  const remove = vi.fn();
+  window.foreignWalletJournal = {
+    get: vi.fn(),
+    set: vi.fn(),
+    delete: remove,
+  } as any;
+  vi.mocked(sendForeignCoin).mockImplementation(async (_request, deps) => {
+    await deps.writePending({ txId, outpoints: ['b'.repeat(64) + ':0'] });
+    await deps.writePending(null);
+    throw new ForeignSendError('changed');
+  });
+  await expect(sendLocalForeignCoin({ coin: 'LTC' }, vi.fn())).rejects.toThrow(
+    'question:local_send.changed'
+  );
+  expect(remove).toHaveBeenCalledWith(
+    expect.stringContaining('foreign-send-v1:LTC:'),
+    txId
+  );
+});
+
+it('never clears a browser reservation replaced by a different transaction', async () => {
+  const entry = { txId: 'a'.repeat(64), outpoints: ['b'.repeat(64) + ':0'] };
+  const replacement = JSON.stringify({ ...entry, txId: 'c'.repeat(64) });
+  vi.mocked(sendForeignCoin).mockImplementation(async (_request, deps) => {
+    await deps.writePending(entry);
+    localStorage.setItem(localStorage.key(0), replacement);
+    await deps.writePending(null);
+    return entry.txId;
+  });
+  await expect(sendLocalForeignCoin({ coin: 'LTC' }, vi.fn())).rejects.toThrow(
+    'question:local_send.pending'
+  );
+  expect(localStorage.getItem(localStorage.key(0))).toBe(replacement);
+});

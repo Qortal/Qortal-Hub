@@ -118,6 +118,7 @@
       "transaction_activity_summary": "获取交易活动摘要时出错",
       "unknown_admin_action_type": "未知的管理员操作类型：{{ type }}",
       "unknown_error": "未知错误",
+      "unsafe_offer": "已阻止购买。该交易已不可用，或 Core 无法确认合约中有足够的 QORT。",
       "update_foreign_fee": "更新外部费用失败",
       "update_tradebot": "更新交易机器人失败",
       "upload": "上传失败",

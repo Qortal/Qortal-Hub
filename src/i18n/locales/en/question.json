@@ -118,6 +118,7 @@
       "transaction_activity_summary": "error in transaction activity summary",
       "unknown_admin_action_type": "unknown admin action type: {{ type }}",
       "unknown_error": "unknown error",
+      "unsafe_offer": "Purchase blocked. The trade is no longer available or Core could not verify that it holds enough QORT.",
       "update_foreign_fee": "failed to update foreign fee",
       "update_tradebot": "unable to update tradebot",
       "upload": "upload failed",

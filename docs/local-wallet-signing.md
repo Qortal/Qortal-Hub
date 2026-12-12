@@ -354,6 +354,15 @@ to arbitrate concurrent application instances. Browser and Android use local
 storage and Web Locks where available. Overlapping sends for the same wallet and
 coin are rejected rather than queued.
 
+For a trade purchase, Hub requires a current Core response with
+`backingValid: true`, `atFinished: false`, an active offer and sufficient QORT.
+When final validation cancels a newly signed trade before the broadcast
+request starts, Hub removes only that transaction's reservation. A later send
+can proceed, including after restart. If the request may have left the wallet,
+the journal write was ambiguous, cleanup failed, or the process crashed before
+cleanup, Hub keeps the reservation for reconciliation. Never clear a journal
+solely because a transaction is unknown.
+
 Hub keeps a reservation after a successful broadcast acknowledgement. It checks
 the exact transaction on login, when the selected Core changes, when the window
 regains focus, every minute while the wallet is unlocked, and before another
@@ -362,16 +371,22 @@ happens during a new send, that send continues to its normal payment approval.
 An unconfirmed mempool transaction remains reserved and blocks a new payment.
 
 If a Core reports `UNKNOWN`, Hub keeps the reservation because a newly selected
-or out-of-sync Core might simply not have seen the transaction yet. The next
-send can offer to rebroadcast only the exact saved bytes with explicit
-permission. Recovery never builds a replacement transaction and never reports
+or out-of-sync Core might simply not have seen the transaction yet. For ordinary sends, the next send can offer to rebroadcast the exact
+saved bytes with explicit permission. Trade funding entries carry a deadline
+but lack the original AT identities, so Hub never offers to rebroadcast them. Recovery never builds a replacement transaction and never reports
 an older recovered payment as success for a new request. Changing Core aborts
 an in-flight automatic check, and the result is ignored unless the same wallet
 and Core are still selected.
 
-Corrupt journal entries, old entries without saved bytes, expired trade-funding
+Corrupt journal entries, old entries without saved bytes, unresolved trade-funding
 transactions and abandoned desktop lock files fail closed and require manual
 investigation.
+
+Run the trade backing and restart checks from the Hub root.
+
+```sh
+npx vitest run src/lib/foreign-wallet/send.test.ts src/lib/foreign-wallet/trade-plan.test.ts src/qortal/__tests__/createBuyOrder.test.ts src/qortal/foreign-coin-send.test.ts src/qortal/local-trade-funding.test.ts src/qortal/trade-backing.test.ts
+```
 
 ## Security properties and trust boundaries
 

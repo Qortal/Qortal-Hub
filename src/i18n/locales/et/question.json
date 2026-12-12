@@ -118,6 +118,7 @@
       "transaction_activity_summary": "viga tehingu aktiivsuse kokkuvõttes",
       "unknown_admin_action_type": "tundmatu administraatori toimingu tüüp: {{ type }}",
       "unknown_error": "tundmatu viga",
+      "unsafe_offer": "Ost on blokeeritud. Pakkumine pole enam saadaval või Core ei suutnud kinnitada, et lepingus on piisavalt QORT-i.",
       "update_foreign_fee": "välismaise tasu uuendamine ebaõnnestus",
       "update_tradebot": "kauplemisbot'i uuendamine ebaõnnestus",
       "upload": "üleslaadimine ebaõnnestus",

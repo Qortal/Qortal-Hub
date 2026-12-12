@@ -14,6 +14,7 @@ import {
 } from './foreign-wallets';
 import { buildForeignWalletSignedTransaction } from './foreign-wallet-transaction';
 import {
+  BeforeBroadcastError,
   sendForeignCoin,
   reconcilePendingForeignCoin,
   atomicAmount,
@@ -635,7 +636,7 @@ it('recovers only the identical persisted bytes and never reports an old payment
   expect(deps.approve).toHaveBeenCalledOnce();
   expect(deps.approveRecovery).toHaveBeenCalledOnce();
 });
-it('rejects corrupt recovery bytes and respects expired trade funding deadlines', async () => {
+it('rejects corrupt bytes and prevents trade rebroadcast without original ATs', async () => {
   const { xprv, leaf, input } = fixture('LTC');
   const signed = buildForeignWalletSignedTransaction({
     coin: 'LTC',
@@ -653,6 +654,11 @@ it('rejects corrupt recovery bytes and respects expired trade funding deadlines'
       txId: signed.txId,
       rawTransactionHex: signed.rawTransactionHex,
       broadcastBefore: Date.now() - 1000,
+    },
+    {
+      txId: signed.txId,
+      rawTransactionHex: signed.rawTransactionHex,
+      broadcastBefore: Date.now() + 60000,
     },
   ]) {
     await expect(
@@ -841,7 +847,7 @@ it('rejects a busy cross-tab lock without queuing another send', async () => {
   }
 });
 
-it('retains signed bytes but does not broadcast if a trade expires during persistence', async () => {
+it('clears an unsent trade that expires during persistence', async () => {
   const { xprv, leaf, context } = fixture('LTC');
   const now = Date.now();
   const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -869,7 +875,7 @@ it('retains signed bytes but does not broadcast if a trade expires during persis
         }
       )
     ).rejects.toMatchObject({ code: 'changed' });
-    expect(saved.rawTransactionHex).toBeTruthy();
+    expect(saved).toBeNull();
     expect(post.mock.calls).toHaveLength(2);
   } finally {
     clock.mockRestore();
@@ -898,3 +904,62 @@ it('does not sign or broadcast when the normal Hub permission is declined', asyn
   expect(writePending).not.toHaveBeenCalled();
   expect(post).toHaveBeenCalledTimes(1);
 });
+
+it.each(['invalid', 'preflight', 'uncertain'])(
+  'restores the correct reservation after restart for %s funding',
+  async (outcome) => {
+    const { xprv, leaf, context } = fixture('LTC');
+    let journal = 'null';
+    let attempts = 0;
+    const request = {
+      coin: 'LTC' as const,
+      xprv,
+      recipient: leaf.address,
+      amount: '1',
+    };
+    // A fresh dependency object reads only the serialized journal on restart.
+    const session = (restart: boolean) => ({
+      approve: async () => true,
+      approveRecovery: async () => true,
+      readPending: async () => JSON.parse(journal),
+      writePending: async (entry: PendingSend) => {
+        journal = JSON.stringify(entry);
+      },
+      stillValid: async () =>
+        restart || outcome !== 'invalid' || journal === 'null',
+      post: async (path: string, body: any) => {
+        if (path.endsWith('spend-context')) return context;
+        if (path.endsWith('transaction-status'))
+          return transactionStatus('LTC', body.txId, 'UNKNOWN');
+        if (!restart && outcome === 'preflight')
+          throw new BeforeBroadcastError();
+        attempts++;
+        if (!restart) throw new Error('response lost');
+        return JSON.parse(journal).txId;
+      },
+    });
+    await expect(
+      sendForeignCoin(
+        { ...request, broadcastBefore: Date.now() + 60000 },
+        session(false)
+      )
+    ).rejects.toMatchObject({
+      code: outcome === 'uncertain' ? 'unknown' : 'changed',
+    });
+    if (outcome === 'uncertain') {
+      const saved = journal;
+      expect(JSON.parse(saved).rawTransactionHex).toBeTruthy();
+      await expect(
+        sendForeignCoin(request, session(true))
+      ).rejects.toMatchObject({ code: 'pending' });
+      expect(journal).toBe(saved);
+    } else {
+      expect(attempts).toBe(0);
+      expect(journal).toBe('null');
+      await expect(sendForeignCoin(request, session(true))).resolves.toMatch(
+        /^[a-f0-9]{64}$/
+      );
+    }
+    expect(attempts).toBe(1);
+  }
+);

@@ -109,6 +109,10 @@ const DEFAULT_AT_DATA = {
   qortalAtAddress: AT_ADDRESS,
   foreignBlockchain: FOREIGN_BLOCKCHAIN,
   qortAmount: '100',
+  qortBalance: '100.01',
+  mode: 'OFFERING',
+  atFinished: false,
+  backingValid: true,
   expectedForeignAmount: '0.005',
 };
 
@@ -207,7 +211,13 @@ function makeFetch({
 } = {}) {
   return vi.fn(async (url: string) => {
     if (url.includes('/crosschain/trade/')) {
-      return { ok: true, json: async () => atData };
+      return {
+        ok: true,
+        json: async () => ({
+          ...atData,
+          qortalAtAddress: url.split('/').pop(),
+        }),
+      };
     }
     if (url.includes('/feerequired')) {
       return { ok: true, clone: () => ({ json: async () => unlockFee }) };
@@ -289,6 +299,25 @@ describe('createBuyOrder', () => {
       await expect(createBuyOrder(makeInput(), false)).rejects.toThrow(
         'core:message.error.same_foreign_blockchain'
       );
+    });
+
+    it.each([
+      { qortBalance: '0.01000000', qortAmount: '111' },
+      { qortBalance: '100' },
+      { mode: 'TRADING', atFinished: true },
+      { backingValid: false },
+      { backingValid: undefined },
+      { qortBalance: 'NaN' },
+    ])('blocks unsafe offers before approval %o', async (overrides) => {
+      vi.stubGlobal(
+        'fetch',
+        makeFetch({ atData: { ...DEFAULT_AT_DATA, ...overrides } })
+      );
+      await expect(createBuyOrder(makeInput(), false)).rejects.toThrow(
+        'question:message.error.unsafe_offer'
+      );
+      expect(fundLocalTrades).not.toHaveBeenCalled();
+      expect(createBuyOrderTx).not.toHaveBeenCalled();
     });
 
     it('still validates each address in a multi-AT batch', async () => {

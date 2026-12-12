@@ -118,6 +118,7 @@
       "transaction_activity_summary": "virhe tapahtuman toimintayhteenvedossa",
       "unknown_admin_action_type": "tuntematon järjestelmänvalvojan toimintatyyppi: {{ type }}",
       "unknown_error": "tuntematon virhe",
+      "unsafe_offer": "Osto estettiin. Tarjous ei ole enää saatavilla tai Core ei voinut vahvistaa, että sopimuksessa on riittävästi QORTia.",
       "update_foreign_fee": "ulkomaan maksun päivittäminen epäonnistui",
       "update_tradebot": "kauppabotin päivittäminen ei onnistu",
       "upload": "lähetys epäonnistui",
