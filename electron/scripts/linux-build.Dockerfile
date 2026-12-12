@@ -18,7 +18,6 @@ RUN echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-
     git \
     nasm \
     pkg-config \
-    cmake \
     meson \
     ninja-build \
     zlib1g-dev \
@@ -38,5 +37,10 @@ RUN echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
+
+# Bullseye's CMake 3.18 cannot build node-llama-cpp (requires >=3.19).
+# Pin a 3.x wheel for both x64 and arm64 while keeping the glibc 2.31 base.
+RUN python3 -m pip install --no-cache-dir --only-binary=:all: cmake==3.31.10 \
+    && cmake --version
 
 WORKDIR /workspace
