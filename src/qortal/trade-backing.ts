@@ -1,12 +1,7 @@
 import { atomicAmount } from '../lib/foreign-wallet/send';
 import { createEndpoint } from '../background/background';
-import i18n from 'i18next';
-
-export function tradePath(address: string) {
-  if (typeof address !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(address))
-    throw unsafeOffer();
-  return '/crosschain/trade/' + address;
-}
+import { nodePathSegment } from '../utils/nodeEndpointPath';
+import i18n from '../i18n/i18n';
 
 export function unsafeOffer(): Error {
   return new Error(i18n.t('question:message.error.unsafe_offer'));
@@ -36,7 +31,9 @@ export async function recheckOffers(offers: any[]) {
   await Promise.all(
     offers.map(async (offer) => {
       const address = offer.qortalAtAddress;
-      const url = await createEndpoint(tradePath(address));
+      const url = await createEndpoint(
+        '/crosschain/trade/' + nodePathSegment(address)
+      );
       const response = await fetch(url, {
         cache: 'no-store',
         signal: AbortSignal.timeout(15000),

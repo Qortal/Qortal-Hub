@@ -4,7 +4,7 @@ import { checkOffer, recheckOffers } from './trade-backing';
 vi.mock('../background/background', () => ({
   createEndpoint: async (path: string) => 'https://example.test' + path,
 }));
-vi.mock('i18next', () => ({ default: { t: (key: string) => key } }));
+vi.mock('../i18n/i18n', () => ({ default: { t: (key: string) => key } }));
 
 const offer = {
   qortalAtAddress: 'example',
