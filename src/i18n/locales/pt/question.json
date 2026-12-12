@@ -139,6 +139,7 @@
       "unknown_admin_action_type": "tipo de ação administrativa desconhecida: {{ type }}",
       "unknown_error": "erro desconhecido",
       "unsafe_node_path": "caminho de solicitação ao nó inválido",
+      "unsafe_offer": "Compra bloqueada. A oferta já não está disponível ou o Core não conseguiu verificar se o contrato tem QORT suficiente.",
       "update_foreign_fee": "falha ao atualizar a taxa externa",
       "update_tradebot": "não foi possível atualizar o robô de troca",
       "upload": "falha no envio",

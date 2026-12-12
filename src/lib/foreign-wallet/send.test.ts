@@ -635,7 +635,7 @@ it('recovers only the identical persisted bytes and never reports an old payment
   expect(deps.approve).toHaveBeenCalledOnce();
   expect(deps.approveRecovery).toHaveBeenCalledOnce();
 });
-it('rejects corrupt recovery bytes and respects expired trade funding deadlines', async () => {
+it('rejects corrupt bytes and prevents trade rebroadcast without original ATs', async () => {
   const { xprv, leaf, input } = fixture('LTC');
   const signed = buildForeignWalletSignedTransaction({
     coin: 'LTC',
@@ -653,6 +653,11 @@ it('rejects corrupt recovery bytes and respects expired trade funding deadlines'
       txId: signed.txId,
       rawTransactionHex: signed.rawTransactionHex,
       broadcastBefore: Date.now() - 1000,
+    },
+    {
+      txId: signed.txId,
+      rawTransactionHex: signed.rawTransactionHex,
+      broadcastBefore: Date.now() + 60000,
     },
   ]) {
     await expect(

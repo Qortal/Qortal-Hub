@@ -237,7 +237,9 @@ export async function sendForeignCoin(
         if (
           pending.rawTransactionHex &&
           deps.approveRecovery &&
-          (!pending.broadcastBefore || Date.now() < pending.broadcastBefore)
+          // Trade journals carry a deadline but no AT identities. The current
+          // approval cannot establish the original trade's backing.
+          pending.broadcastBefore === undefined
         ) {
           const parsed = inspectSignedTransaction(pending.rawTransactionHex);
           if (
@@ -246,10 +248,7 @@ export async function sendForeignCoin(
           )
             throw new ForeignSendError('pending', pending.txId);
           if (await deps.approveRecovery(structuredClone(pending))) {
-            if (
-              !(await deps.stillValid()) ||
-              (pending.broadcastBefore && Date.now() >= pending.broadcastBefore)
-            )
+            if (!(await deps.stillValid()))
               throw new ForeignSendError('changed');
             try {
               const ack = await deps.post(

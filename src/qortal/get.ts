@@ -3,6 +3,7 @@ import {
   signValidatedForeignFees,
 } from './foreign-fee-signing';
 import { getSigningContextRevision } from '../utils/chromeStorage';
+import { checkOffer, recheckOffers, unsafeOffer } from './trade-backing';
 import { fundLocalTrades, localTradeCoins } from './local-trade-funding';
 import { sendLocalForeignCoin } from './foreign-coin-send';
 import {
@@ -6300,12 +6301,16 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
     (order) => order.qortalAtAddress
   );
 
+  if (!atAddresses?.length || new Set(atAddresses).size !== atAddresses.length)
+    throw unsafeOffer();
+
   const atPromises = atAddresses.map((atAddress) =>
     requestQueueGetAtAddresses.enqueue(async () => {
       const url = await createEndpoint(
         `/crosschain/trade/${nodePathSegment(atAddress)}`
       );
-      const resAddress = await fetch(url);
+      const resAddress = await fetch(url, { cache: 'no-store' });
+      if (!resAddress.ok) throw unsafeOffer();
       const resData = await resAddress.json();
       if (foreignBlockchain !== resData?.foreignBlockchain) {
         throw new Error(
@@ -6319,6 +6324,7 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
   );
 
   const crosschainAtInfo = await Promise.all(atPromises);
+  crosschainAtInfo.forEach((offer, i) => checkOffer(offer, atAddresses[i]));
   if (localTradeCoins[foreignBlockchain]) {
     return fundLocalTrades(
       crosschainAtInfo,
@@ -6389,6 +6395,7 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
     );
     const { accepted } = resPermission;
     if (accepted) {
+      await recheckOffers(crosschainAtInfo);
       const resBuyOrder = await createBuyOrderTx({
         crosschainAtInfo,
         isGateway,

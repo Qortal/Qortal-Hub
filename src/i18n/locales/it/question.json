@@ -139,6 +139,7 @@
       "unknown_admin_action_type": "tipo di azione amministrativa sconosciuto: {{ type }}",
       "unknown_error": "errore sconosciuto",
       "unsafe_node_path": "percorso della richiesta al nodo non valido",
+      "unsafe_offer": "Acquisto bloccato. L’offerta non è più disponibile o Core non ha potuto verificare che il contratto disponga di QORT sufficienti.",
       "update_foreign_fee": "aggiornamento commissione estera fallito",
       "update_tradebot": "impossibile aggiornare tradebot",
       "upload": "caricamento fallito",

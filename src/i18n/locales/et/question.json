@@ -139,6 +139,7 @@
       "unknown_admin_action_type": "tundmatu administraatori toimingu tüüp: {{ type }}",
       "unknown_error": "tundmatu viga",
       "unsafe_node_path": "sobimatu haarde päringu tee",
+      "unsafe_offer": "Ost on blokeeritud. Pakkumine pole enam saadaval või Core ei suutnud kinnitada, et lepingus on piisavalt QORT-i.",
       "update_foreign_fee": "välismaise tasu uuendamine ebaõnnestus",
       "update_tradebot": "kauplemisbot'i uuendamine ebaõnnestus",
       "upload": "üleslaadimine ebaõnnestus",

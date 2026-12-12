@@ -139,6 +139,7 @@
       "unknown_admin_action_type": "Unbekannter Admin-Aktionstyp: {{ type }}",
       "unknown_error": "Unbekannter Fehler",
       "unsafe_node_path": "Ungültiger Anfragepfad für den Knoten",
+      "unsafe_offer": "Kauf blockiert. Das Angebot ist nicht mehr verfügbar oder Core konnte nicht bestätigen, dass der Vertrag genügend QORT enthält.",
       "update_foreign_fee": "Externe Gebühr konnte nicht aktualisiert werden",
       "update_tradebot": "Tradebot konnte nicht aktualisiert werden",
       "upload": "Upload fehlgeschlagen",

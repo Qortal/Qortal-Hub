@@ -139,6 +139,7 @@
       "unknown_admin_action_type": "type d'action d'administration inconnu : {{ type }}",
       "unknown_error": "erreur inconnue",
       "unsafe_node_path": "chemin de requête vers le nœud invalide",
+      "unsafe_offer": "Achat bloqué. L’offre n’est plus disponible ou Core n’a pas pu vérifier que le contrat détient suffisamment de QORT.",
       "update_foreign_fee": "échec de la mise à jour des frais étrangers",
       "update_tradebot": "impossible de mettre à jour le robot de trading",
       "upload": "échec du téléchargement",
