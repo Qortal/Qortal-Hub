@@ -20,6 +20,21 @@ alone do not constitute a working Hub package. See
 [electron-builder platform constraints](https://www.electron.build/v26/docs/features/multi-platform-build/)
 and [PyInstaller platform requirements](https://pyinstaller.org/en/stable/).
 
+## Docker Desktop resources
+
+Linux and Windows packaging containers use up to four virtual CPUs and 75%
+of the engine's reported memory, capped at 8 GiB, with no extra swap allowance.
+The limits apply to each packaging run. Run one build at a time on smaller
+VMs. The initial image build uses the engine's own builder settings.
+
+The Linux [AppImage workflow](development.md#regular-linux-desktop-appimage)
+streams source and output without mounting a shared checkout. If the engine
+stops responding, compare `docker info` in the dev shell and on the host.
+If only the shell fails, check its socket forwarding. If both fail, check
+Docker Desktop diagnostics for VM memory pressure and disk exhaustion at
+the time of the last build message. Keep the last verified receipt and
+installer until a new build finishes.
+
 ## Windows: local Docker/Wine
 
 Use a Linux x64 machine with Git, Node.js 22.12+, and a working Docker engine.

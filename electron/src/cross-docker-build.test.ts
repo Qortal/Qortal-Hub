@@ -40,6 +40,7 @@ describe('Docker desktop cross-build controller', () => {
     for (const name of [
       'build-cross-docker.sh',
       'electron/scripts/run-cross-docker.mjs',
+      'electron/scripts/docker-build-limits.mjs',
     ])
       write(
         path.join(root, name),
@@ -76,6 +77,7 @@ describe('Docker desktop cross-build controller', () => {
       `#!${process.execPath}\nconst fs=require('fs'),path=require('path'),crypto=require('crypto');
 const args=process.argv.slice(2); fs.appendFileSync(process.env.FIXTURE_LOG,JSON.stringify(args)+'\\n');
 if(args[0]==='info' && process.env.FIXTURE_NO_ENGINE) process.exit(69);
+if(args[0]==='info') console.log(JSON.stringify({NCPU: 12, MemTotal: 64 * 1024 ** 3}));
 if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
  const mount=args.find(a=>a.startsWith('type=bind,source=') && a.endsWith(',target=/output')); const output=mount.slice(17,-15);
  const get=k=>args.find(a=>a.startsWith(k+'=')).slice(k.length+1);
@@ -215,6 +217,13 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
       `type=bind,source=${root},target=/source,readonly`
     );
     expect(commands[2]).toContain('--init');
+    expect(commands[2]).toEqual(
+      expect.arrayContaining([
+        '--cpus=4',
+        '--memory=8192m',
+        '--memory-swap=8192m',
+      ])
+    );
     expect(
       commands[2].some((arg) =>
         arg.includes('QORTAL_SOURCE_COMMIT=' + source.commit)

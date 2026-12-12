@@ -1,45 +1,10 @@
 #!/usr/bin/env bash
-# Run inside the linux-build container (normally mounted at /workspace).
+# Run inside the linux-build container (private workspace).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_ARCH="${QORTAL_LINUX_DOCKER_ARCH:-x64}"
 BUILD_PROFILE="${QORTAL_LINUX_DOCKER_PROFILE:-full}"
-WORKSPACE_OWNER_UID="$(stat -c %u "${REPO_ROOT}")"
-WORKSPACE_OWNER_GID="$(stat -c %g "${REPO_ROOT}")"
-
-restore_host_ownership() {
-  if [[ ! "${WORKSPACE_OWNER_UID}" =~ ^[0-9]+$ || ! "${WORKSPACE_OWNER_GID}" =~ ^[0-9]+$ ]]; then
-    echo "Skipping ownership restoration: workspace owner is invalid." >&2
-    return
-  fi
-
-  local generated_paths=(
-    "${REPO_ROOT}/dist"
-    "${REPO_ROOT}/public/wallet-dependency-licenses.txt"
-    "${REPO_ROOT}/electron/app"
-    "${REPO_ROOT}/electron/build"
-    "${REPO_ROOT}/electron/dist"
-    "${REPO_ROOT}/electron/.build"
-    "${REPO_ROOT}/electron/src/rt"
-    "${REPO_ROOT}/electron/resources/__pycache__"
-    "${REPO_ROOT}/electron/resources/private-transport"
-    "${REPO_ROOT}/electron/resources/reticulum"
-    "${REPO_ROOT}/electron/resources/ffmpeg"
-  )
-  local existing_paths=()
-  local generated_path
-  for generated_path in "${generated_paths[@]}"; do
-    [[ -e "${generated_path}" ]] && existing_paths+=("${generated_path}")
-  done
-  if (( ${#existing_paths[@]} > 0 )); then
-    chown -R "${WORKSPACE_OWNER_UID}:${WORKSPACE_OWNER_GID}" "${existing_paths[@]}"
-  fi
-}
-
-# The repository is a host bind mount while this container runs as root.
-# Always return generated files to the invoking user, including after failures.
-trap restore_host_ownership EXIT
 
 case "${BUILD_ARCH}:${BUILD_PROFILE}" in
   x64:full)

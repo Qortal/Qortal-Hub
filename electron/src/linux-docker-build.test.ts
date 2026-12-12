@@ -35,6 +35,20 @@ const electronRoot = path.join(root, 'electron');
 const arch = process.env.QORTAL_LINUX_DOCKER_ARCH || 'x64';
 if (tool === 'docker') {
   if (args[0] === process.env.FIXTURE_DOCKER_FAIL) process.exit(1);
+  if (args[0] === 'info') console.log(JSON.stringify({NCPU: 2, MemTotal: 8 * 1024 ** 3}));
+  if (args[0] === 'run') {
+    const cwd = fs.mkdtempSync(path.join(path.dirname(root), 'container-'));
+    const env = {...process.env};
+    args.forEach((arg, index) => {
+      if (arg === '-e') {
+        const [key, value] = args[index+1].split('=');
+        env[key] = value;
+      }
+    });
+    const result = spawnSync('bash', args.slice(args.indexOf('bash')+1), {cwd, env, stdio:'inherit'});
+    if (result.status === 0 && env.FIXTURE_LATE_FAILURE) process.exit(125);
+    process.exit(result.status ?? 1);
+  }
 } else if (tool === 'npm' && args[0] === 'run') {
   if (args[1] === 'build' && process.cwd() === root) {
     put(path.join(root, 'dist/index.html'), 'fresh desktop renderer');
@@ -120,6 +134,7 @@ describe('desktop Docker build workflow', () => {
     for (const relative of [
       'build-appimage.sh',
       'electron/scripts/run-linux-build-in-docker.sh',
+      'electron/scripts/docker-build-limits.mjs',
       'electron/scripts/linux-docker-entry.sh',
       'electron/scripts/write-desktop-build-receipt.mjs',
       'electron/scripts/linux-build.Dockerfile',
@@ -211,8 +226,28 @@ describe('desktop Docker build workflow', () => {
     ).toBe(65);
     expect(calls()).toEqual([]);
   });
+  function stubPackaging() {
+    put(
+      'electron/scripts/linux-docker-entry.sh',
+      `set -eu
+test ! -e daemon/package.json
+test ! -e electron/dist
+test ! -e .git
+test ! -e electron/node_modules
+mkdir -p electron/dist
+cd electron/dist
+echo 'builder diagnostic'
+echo fresh > Qortal-Hub.AppImage
+echo metadata > latest-linux.yml
+sha=$(sha256sum Qortal-Hub.AppImage | cut -d ' ' -f1)
+if [[ -v FIXTURE_BAD_HASH ]]; then sha=bad; fi
+echo '{"platform":"linux-x64","source":{"commit":"'"$QORTAL_DESKTOP_SOURCE_COMMIT"'"},"artifact":{"file":"Qortal-Hub.AppImage","sha256":"'"$sha"'"}}' > desktop-build.json
+`
+    );
+  }
   it('ignores untracked daemon leftovers and sends desktop source identity to Docker', () => {
     put('daemon/package.json', '{}');
+    stubPackaging();
     const result = run('electron/scripts/run-linux-build-in-docker.sh', [
       'appimage',
     ]);
@@ -224,7 +259,55 @@ describe('desktop Docker build workflow', () => {
       `QORTAL_DESKTOP_SOURCE_COMMIT=${env.QORTAL_DESKTOP_SOURCE_COMMIT}`
     );
     expect(invoked[2].args).toContain('QORTAL_DESKTOP_SOURCE_BRANCH=develop');
-    expect(invoked[2].args).toContain(`${root}:/workspace`);
+    const args = invoked[2].args;
+    expect(args).not.toContain('-v');
+    expect(args).not.toContain('--mount');
+    expect(args).toEqual(
+      expect.arrayContaining([
+        '--init',
+        '--cpus=2',
+        '--memory=6144m',
+        '--memory-swap=6144m',
+      ])
+    );
+    expect(
+      readFileSync(path.join(root, 'electron/dist/Qortal-Hub.AppImage'), 'utf8')
+    ).toBe('fresh\n');
+    expect(result.stderr).toContain('builder diagnostic');
+  });
+  it('preserves old artifacts on a checksum mismatch', () => {
+    stubPackaging();
+    put('electron/dist/Qortal-Hub.AppImage', 'previous');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['appimage'],
+      { FIXTURE_BAD_HASH: '1' }
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('checksum mismatch');
+    expect(
+      readFileSync(path.join(root, 'electron/dist/Qortal-Hub.AppImage'), 'utf8')
+    ).toBe('previous');
+    expect(
+      existsSync(path.join(root, 'electron/dist/desktop-build.json'))
+    ).toBe(false);
+  });
+  it('discards even a complete transfer if Docker fails during cleanup', () => {
+    stubPackaging();
+    put('electron/dist/Qortal-Hub.AppImage', 'previous');
+    put('electron/dist/desktop-build.json', 'previous receipt');
+    const result = run(
+      'electron/scripts/run-linux-build-in-docker.sh',
+      ['appimage'],
+      { FIXTURE_LATE_FAILURE: '1' }
+    );
+    expect(result.status).toBe(125);
+    expect(
+      readFileSync(path.join(root, 'electron/dist/Qortal-Hub.AppImage'), 'utf8')
+    ).toBe('previous');
+    expect(
+      readFileSync(path.join(root, 'electron/dist/desktop-build.json'), 'utf8')
+    ).toBe('previous receipt');
   });
   it('stops on an unavailable engine and preserves the previous artifact', () => {
     put('electron/dist/Qortal-Hub.AppImage', 'previous build');
@@ -329,6 +412,6 @@ describe('desktop Docker build workflow', () => {
     expect(
       existsSync(path.join(root, 'electron/dist/desktop-build.json'))
     ).toBe(false);
-    expect(calls().some((v) => v.tool === 'chown')).toBe(true);
+    expect(calls().some((v) => v.tool === 'chown')).toBe(false);
   });
 });

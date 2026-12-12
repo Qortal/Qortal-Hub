@@ -195,7 +195,7 @@ empty until it shows again.
 
 ### Regular Linux desktop AppImage
 
-From a desktop source checkout (`main` on this fork), run:
+From a desktop source checkout (`develop` on this fork), run:
 
 ```bash
 ./build-appimage.sh
@@ -210,7 +210,7 @@ Choose either command. The script invokes Phil's packaging command from
 npm run electron:make-lin-docker-appimage
 ```
 
-The host needs Git, npm and a running Docker engine (or Podman via
+The Linux host needs Git, npm, GNU tar, timeout and a running Docker engine (or Podman via
 `CONTAINER_CMD=podman`). Node 22, Python, the Go compiler, native module rebuilds
 and Reticulum freezing run inside the Debian 11 container. It installs locked
 dependencies in both npm projects, builds the standard production renderer,
@@ -218,6 +218,13 @@ syncs Capacitor, clears stale compiled Electron output, builds the desktop
 transport sidecar, builds FFmpeg and FFprobe for the target and packages the
 AppImage with publishing disabled. No manual renderer preparation or host Go
 override is required.
+
+Stage new source files before building. The wrapper streams the current contents
+of Git-tracked files into a disposable container. It leaves dependencies,
+unpacked trees and intermediate files there. The host receives the installers,
+update metadata and build receipt only. A failed build or checksum mismatch
+leaves the previous AppImage in place. No recursive ownership changes run on
+shared folders. Older unpacked folders on the host may belong to earlier builds.
 
 The image installs CMake 3.31.6 and Meson 1.7.2 for llama.cpp and dav1d.
 The Electron install limits Ninja to three compile jobs when llama.cpp falls
@@ -229,7 +236,7 @@ Debian 11's final packages now come from the official Debian archive, including
 signature verification; metadata expiry checks are disabled only for those
 archive entries. This preserves the glibc 2.31 build baseline. If an older build
 fails with `404 Not Found` for `deb.debian.org/debian-security` packages, pull the
-latest `main` and rerun `./build-appimage.sh`; the changed Dockerfile rebuilds
+latest `develop` and rerun `./build-appimage.sh`; the changed Dockerfile rebuilds
 the dependency layers automatically. Host APT configuration is unaffected.
 
 The Go sidecar provides the regular desktop app's QUIC/MASQUE transport. It is
@@ -237,7 +244,7 @@ also shared by other Hub variants; using Go does not select a hosted build.
 Its compiler uses `-buildvcs=false` because Git metadata inspection can fail on
 container bind mounts with a different owner. Source branch, commit and dirty
 state remain recorded in `electron/dist/desktop-build.json`. If an older build
-stops at `error obtaining VCS status`, pull the latest `main` and rerun the
+stops at `error obtaining VCS status`, pull the latest `develop` and rerun the
 normal build command.
 
 The build refuses `hosted-access` / `hub-daemon` branches and tracked hosted

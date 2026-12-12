@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { buildLimits } from './docker-build-limits.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -52,6 +53,7 @@ function run(cmd, args, capture = false) {
     cwd: root,
     env: process.env,
     encoding: 'utf8',
+    ...(args[0] === 'info' ? { timeout: 30000, killSignal: 'SIGKILL' } : {}),
     stdio: capture ? 'pipe' : 'inherit',
   });
   if (result.error || result.status !== 0)
@@ -66,13 +68,19 @@ export function crossDockerArguments(
   source,
   output,
   cache,
-  signingFile
+  signingFile,
+  { cpus, memory }
 ) {
   const args = [
     'run',
     '--rm',
     // Xvfb's readiness handshake must not run as PID 1. Also reap Wine children.
     '--init',
+    `--cpus=${cpus}`,
+    `--memory=${memory}`,
+    `--memory-swap=${memory}`,
+    '-e',
+    `GOMAXPROCS=${cpus}`,
     '--platform',
     'linux/amd64',
     '--user',
@@ -245,7 +253,17 @@ export async function launchCrossBuild(options) {
     throw new Error(
       'Remote Mac builds require a clean committed checkout pushed to origin/develop.'
     );
-  run(engine, ['info'], true);
+  const info = run(
+    engine,
+    [
+      'info',
+      '--format',
+      path.basename(engine) === 'podman' ? 'json' : '{{json .}}',
+    ],
+    true
+  );
+  const limits =
+    options.platform === 'win' ? buildLimits(JSON.parse(info)) : null;
   const file =
     options.platform === 'win'
       ? 'windows-cross.Dockerfile'
@@ -285,7 +303,7 @@ export async function launchCrossBuild(options) {
   if (options.platform === 'win')
     run(
       engine,
-      crossDockerArguments(options, source, output, cache, signingFile)
+      crossDockerArguments(options, source, output, cache, signingFile, limits)
     );
   else
     run(engine, [

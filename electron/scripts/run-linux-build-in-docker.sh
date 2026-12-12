@@ -144,36 +144,79 @@ EOF
   exit 127
 fi
 
-if ! "${CTR[@]}" info >/dev/null; then
+format='{{json .}}'
+if [[ "${CTR[0]##*/}" == podman ]]; then format=json; fi
+if ! limits="$(timeout -k 5s 30s "${CTR[@]}" info --format "$format" |
+  node "$SCRIPT_DIR/docker-build-limits.mjs")" || [[ ! "$limits" =~ ^[1-4]\ [0-9]+m$ ]]; then
   echo "${CTR[*]} is installed, but its container engine is unavailable." >&2
   echo "Start or connect to the engine, then rerun ./build-appimage.sh from the repository root." >&2
   exit 69
 fi
 
+read -r cpus memory <<< "$limits"
 IMAGE_NAME="${LINUX_BUILD_IMAGE:-qortal-hub-linux-build:bullseye-${IMAGE_ARCH_TAG}}"
-ROOT_NODE_MODULES_VOLUME="${LINUX_BUILD_ROOT_NODE_MODULES_VOLUME:-qortal-hub-linux-build-root-node-modules-${IMAGE_ARCH_TAG}}"
-ELECTRON_NODE_MODULES_VOLUME="${LINUX_BUILD_ELECTRON_NODE_MODULES_VOLUME:-qortal-hub-linux-build-electron-node-modules-${IMAGE_ARCH_TAG}}"
-
 DOCKERFILE="${SCRIPT_DIR}/linux-build.Dockerfile"
 
 echo "Using container engine: ${CTR[*]}"
 echo "Building image ${IMAGE_NAME} (${CONTAINER_PLATFORM}, Debian 11 bullseye)…"
 "${CTR[@]}" build --platform "${CONTAINER_PLATFORM}" -f "${DOCKERFILE}" -t "${IMAGE_NAME}" "${SCRIPT_DIR}"
 
-echo "Running ${BUILD_ARCH} ${PROFILE_LABEL} build in container…"
-"${CTR[@]}" run --rm \
-  --platform "${CONTAINER_PLATFORM}" \
-  -e "QORTAL_LINUX_DOCKER_ARCH=${BUILD_ARCH}" \
-  -e "QORTAL_LINUX_DOCKER_PROFILE=${BUILD_PROFILE}" \
-  -e "QORTAL_DESKTOP_SOURCE_BRANCH=${SOURCE_BRANCH:-detached}" \
-  -e "QORTAL_DESKTOP_SOURCE_COMMIT=${SOURCE_COMMIT}" \
-  -e "QORTAL_DESKTOP_SOURCE_DIRTY=${SOURCE_DIRTY}" \
-  -v "${REPO_ROOT}:/workspace" \
-  -v "${ROOT_NODE_MODULES_VOLUME}:/workspace/node_modules" \
-  -v "${ELECTRON_NODE_MODULES_VOLUME}:/workspace/electron/node_modules" \
-  -w /workspace \
-  "${IMAGE_NAME}" \
-  bash /workspace/electron/scripts/linux-docker-entry.sh
+# Avoid Docker Desktop's shared filesystem for npm, compilation, packaging
+# and cleanup. Only tracked working-tree files enter the private workspace.
+cd "$REPO_ROOT"
+mkdir -p electron/dist
+stage="$(mktemp -d electron/dist/.linux-build.XXXXXXXX)"
+trap 'rm -rf -- "$stage"' EXIT
+echo "Running ${BUILD_ARCH} ${PROFILE_LABEL} build ($cpus CPUs, $memory memory limit)…"
+git ls-files -z | tar --no-recursion -cf - --null -T - |
+  "${CTR[@]}" run --rm --init -i --cpus="$cpus" --memory="$memory" --memory-swap="$memory" \
+    --platform "${CONTAINER_PLATFORM}" \
+    -e "GOMAXPROCS=$cpus" \
+    -e "QORTAL_LINUX_DOCKER_ARCH=${BUILD_ARCH}" \
+    -e "QORTAL_LINUX_DOCKER_PROFILE=${BUILD_PROFILE}" \
+    -e "QORTAL_DESKTOP_SOURCE_BRANCH=${SOURCE_BRANCH:-detached}" \
+    -e "QORTAL_DESKTOP_SOURCE_COMMIT=${SOURCE_COMMIT}" \
+    -e "QORTAL_DESKTOP_SOURCE_DIRTY=${SOURCE_DIRTY}" \
+    -w /workspace "${IMAGE_NAME}" bash -euc '
+      tar -xf -
+      # Reserve stdout for the finished packages. Never run npm on the host tree.
+      bash electron/scripts/linux-docker-entry.sh </dev/null >&2
+      cd electron/dist
+      shopt -s nullglob
+      tar -cf - desktop-build.json *.AppImage *.deb *.blockmap latest-linux*.yml
+    ' | tar --no-same-owner -C "$stage" -xf -
 
+# A broken stream, container error or invalid receipt must leave the last
+# known good installers alone. Move the receipt last as the completion marker.
+suffix=""
+if [[ "$BUILD_ARCH" == arm64 ]]; then suffix=-arm64; fi
+app="Qortal-Hub${suffix}.AppImage"
+deb="Qortal-Hub-Setup${suffix}.deb"
+node - "$stage" "$app" "$SOURCE_COMMIT" "$BUILD_ARCH" <<'NODE'
+const fs = require('node:fs');
+const [stage, app, commit, arch] = process.argv.slice(2);
+const receipt = JSON.parse(fs.readFileSync(stage + '/desktop-build.json'));
+const hash = require('node:crypto').createHash('sha256');
+if (receipt.source.commit !== commit || receipt.platform !== 'linux-' + arch ||
+    receipt.artifact.file !== app || !fs.lstatSync(stage + '/' + app).isFile())
+  throw new Error('Unexpected Docker build receipt');
+fs.createReadStream(stage + '/' + app).on('data', chunk => hash.update(chunk)).on('end', () => {
+  if (hash.digest('hex') !== receipt.artifact.sha256)
+    throw new Error('AppImage checksum mismatch');
+});
+NODE
+outputs=("$app")
+if [[ "$BUILD_PROFILE" == full ]]; then outputs+=("$deb"); fi
+shopt -s nullglob
+for metadata in "$stage"/*.blockmap "$stage"/latest-linux*.yml; do
+  outputs+=("${metadata##*/}")
+done
+outputs+=(desktop-build.json)
+for file in "${outputs[@]}"; do
+  [[ -f "$stage/$file" && -s "$stage/$file" && ! -L "$stage/$file" ]] || {
+    echo "Missing or invalid build output: $file" >&2
+    exit 65
+  }
+done
+for file in "${outputs[@]}"; do mv -fT "$stage/$file" "electron/dist/$file"; done
 echo "Done. Outputs are under ${REPO_ROOT}/electron/dist/"
-echo "Updater metadata (if generated): ${REPO_ROOT}/electron/dist/latest-linux.yml"
