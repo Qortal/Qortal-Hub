@@ -21,6 +21,8 @@ import {
   sortablePinnedAppsAtom,
 } from '../../atoms/global';
 import { saveToLocalStorage } from './AppsNavBarDesktop';
+import { inLauncherTab, useLauncherTabId } from './launcherTabs';
+import { isAppOnNode } from './appNodeStatus';
 import { useAtom, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 
@@ -30,11 +32,12 @@ export const AppInfoSnippet = ({
   isFromCategory,
   parentStyles = {},
 }) => {
-  const isInstalled = app?.status?.status === 'READY';
+  const isInstalled = isAppOnNode(app);
   const [sortablePinnedApps, setSortablePinnedApps] = useAtom(
     sortablePinnedAppsAtom
   );
   const setSettingsLocalLastUpdated = useSetAtom(settingsLocalLastUpdatedAtom);
+  const launcherTabId = useLauncherTabId();
 
   const isSelectedAppPinned = !!sortablePinnedApps?.find(
     (item) => item?.name === app?.name && item?.service === app?.service
@@ -82,9 +85,9 @@ export const AppInfoSnippet = ({
                   },
                 }}
                 alt={app?.name}
-                src={`${getBaseApiReact()}/arbitrary/THUMBNAIL/${
+                src={`${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
                   app?.name
-                }/qortal_avatar?async=true`}
+                )}/qortal_avatar?async=true`}
               >
                 <img
                   style={{
@@ -183,7 +186,7 @@ export const AppInfoSnippet = ({
         <AppButton
           onClick={() => {
             executeEvent('addTab', {
-              data: app,
+              data: inLauncherTab(app, launcherTabId),
             });
           }}
           sx={{

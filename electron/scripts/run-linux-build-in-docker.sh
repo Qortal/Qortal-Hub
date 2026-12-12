@@ -72,12 +72,12 @@ SOURCE_BRANCH="$(git -C "${REPO_ROOT}" symbolic-ref --quiet --short HEAD || true
 SOURCE_COMMIT="$(git -C "${REPO_ROOT}" rev-parse --verify HEAD)"
 case "${SOURCE_BRANCH}" in
   hosted-access|hub-daemon)
-    echo "Desktop packaging is unavailable on ${SOURCE_BRANCH}. Switch to develop for the regular desktop app." >&2
+    echo "Desktop packaging is unavailable on ${SOURCE_BRANCH}. Switch to main for the regular desktop app." >&2
     exit 65
     ;;
 esac
 if [[ -n "$(git -C "${REPO_ROOT}" ls-files -- src/hosted/bootstrap.ts daemon/package.json)" ]]; then
-  echo "This checkout contains tracked hosted/daemon implementation. Use the desktop develop checkout." >&2
+  echo "This checkout contains tracked hosted/daemon implementation. Use the desktop main checkout." >&2
   exit 65
 fi
 SOURCE_DIRTY=false

@@ -51,7 +51,7 @@ The app is also the home for newer network-facing features, including Reticulum-
 
 ## Need Help?
 
-If you hit a snag, join the community on [Discord](https://discord.com/invite/54UyhB7), join the Qortal private cloud chat (no registration required) - [Qortal Cloud Chat](https://cloud.qortal.org/call/iiip9ufk)   visit [qortal.dev](https://qortal.dev).
+If you hit a snag, join the community on [Discord](https://discord.com/invite/54UyhB7), join the Qortal private cloud chat (no registration required) - [Qortal Cloud Chat](https://cloud.qortal.org/call/iiip9ufk) visit [qortal.dev](https://qortal.dev).
 
 ## Development
 
@@ -65,5 +65,14 @@ This runs `npm run electron:make-lin-docker-appimage` in `electron/`, including 
 fresh renderer build and Capacitor sync inside Docker. Outputs and build
 provenance are written to `electron/dist/`. Docker supplies the desktop Go
 transport compiler and Reticulum build tools.
+
+For Windows and macOS test packages, use `build-windows.ps1` or
+`build-macos.sh`. See [desktop test releases](./docs/test-releases.md) for native
+host requirements, signed/unsigned builds and the manual Actions workflow.
+
+For Windows builds on Linux, stage the Windows FFmpeg release and run
+`./build-cross-docker.sh win`. See
+[Docker cross-builds](./docs/docker-cross-builds.md) for Windows toolchain
+validation status and the native Mac runner controller.
 
 See the dedicated page for [development](./docs/development.md).

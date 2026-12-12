@@ -39,6 +39,7 @@ export const lightThemeOptions: ThemeOptions = {
       positive: 'rgb(94, 176, 73)',
       danger: 'rgb(177, 70, 70)',
       unread: 'rgb(66, 151, 226)',
+      minting: 'rgb(196, 146, 30)',
     },
   },
 
@@ -46,8 +47,7 @@ export const lightThemeOptions: ThemeOptions = {
     MuiCard: {
       styleOverrides: {
         root: {
-          boxShadow:
-            '0 12px 28px rgba(44, 38, 28, 0.07)',
+          boxShadow: '0 12px 28px rgba(44, 38, 28, 0.07)',
           borderRadius: '8px',
           border: '1px solid rgba(15, 23, 42, 0.1)',
           transition:

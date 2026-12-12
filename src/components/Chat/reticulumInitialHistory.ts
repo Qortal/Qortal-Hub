@@ -21,33 +21,46 @@ type BuildReticulumInitialHistoryOptions = {
 export const reticulumHistoryItemSpecialId = (item: ReticulumHistoryChatItem) =>
   item?.specialId || item?.decryptedData?.specialId;
 
+const RETICULUM_EDIT_PAYLOAD_STATES = new Set([
+  'plain',
+  'opened',
+  'waiting_key',
+  'unreadable',
+]);
+
 export const buildReticulumEditReference = (
   item: ReticulumHistoryChatItem
 ): ReticulumHistoryChatItem =>
-  mergeReticulumPayloadWithVerifiedEnvelope(
-    item.decryptedData || item,
-    {
-      // Content comes from the decrypted payload, but identity and ordering
-      // metadata must come from the verified event envelope. Besides
-      // preventing spoofing, retaining senderName lets the live reducer
-      // recognize that this edit already received its name refresh.
-      id: item.id,
-      signature: item.signature,
-      groupId: item.groupId,
-      channelId: item.channelId,
-      sender: item.sender,
-      senderName: item.senderName,
-      timestamp: item.timestamp,
-      expiresAt: item.expiresAt,
-      chatReference: item.chatReference,
-      eventType: item.eventType,
-      repliedTo: item.repliedTo,
-      reticulumChat: item.reticulumChat,
-      directMentionAuthorized: item.directMentionAuthorized === true,
-      privilegedMentionAuthorized:
-        item.privilegedMentionAuthorized === true,
-    }
-  );
+  mergeReticulumPayloadWithVerifiedEnvelope(item.decryptedData || item, {
+    // Content comes from the decrypted payload, but identity and ordering
+    // metadata must come from the verified event envelope. Besides
+    // preventing spoofing, retaining senderName lets the live reducer
+    // recognize that this edit already received its name refresh.
+    id: item.id,
+    signature: item.signature,
+    groupId: item.groupId,
+    channelId: item.channelId,
+    sender: item.sender,
+    senderName: item.senderName,
+    timestamp: item.timestamp,
+    expiresAt: item.expiresAt,
+    chatReference: item.chatReference,
+    eventType: item.eventType,
+    repliedTo: item.repliedTo,
+    reticulumChat: item.reticulumChat,
+    // The edit's own payload state and "Not encrypted" mark, as the chat set
+    // them from the verified event (a payload can't set either): the mark
+    // shown with an edit follows that edit, and the chat keeps it in step
+    // with the group's state (docs/qchat-encryption.md).
+    ...(RETICULUM_EDIT_PAYLOAD_STATES.has(item.reticulumPayloadState)
+      ? { reticulumPayloadState: item.reticulumPayloadState }
+      : {}),
+    ...(typeof item.isNotEncrypted === 'boolean'
+      ? { isNotEncrypted: item.isNotEncrypted }
+      : {}),
+    directMentionAuthorized: item.directMentionAuthorized === true,
+    privilegedMentionAuthorized: item.privilegedMentionAuthorized === true,
+  });
 
 export const isSameReticulumEditReference = (
   left: ReticulumHistoryChatItem | null | undefined,
@@ -55,15 +68,14 @@ export const isSameReticulumEditReference = (
 ) =>
   Boolean(
     left &&
-      right &&
-      left.signature &&
-      left.signature === right.signature &&
-      left.sender === right.sender &&
-      left.senderName === right.senderName &&
-      left.timestamp === right.timestamp &&
-      left.directMentionAuthorized === right.directMentionAuthorized &&
-      left.privilegedMentionAuthorized ===
-        right.privilegedMentionAuthorized
+    right &&
+    left.signature &&
+    left.signature === right.signature &&
+    left.sender === right.sender &&
+    left.senderName === right.senderName &&
+    left.timestamp === right.timestamp &&
+    left.directMentionAuthorized === right.directMentionAuthorized &&
+    left.privilegedMentionAuthorized === right.privilegedMentionAuthorized
   );
 
 export const reticulumHistoryEnvelopeNeedsRefresh = (
@@ -73,9 +85,20 @@ export const reticulumHistoryEnvelopeNeedsRefresh = (
 ) =>
   Boolean(
     current &&
-      ((senderName && current.senderName !== senderName) ||
-        current.privilegedMentionAuthorized !== privilegedMentionAuthorized)
+    ((senderName && current.senderName !== senderName) ||
+      current.privilegedMentionAuthorized !== privilegedMentionAuthorized)
   );
+
+/**
+ * Whether an event already applied must be converted again because what can
+ * be read from its payload changed: an envelope that opened once its key
+ * arrived, or one that can't be read any more. `appliedState` is the payload
+ * state the event had when it was applied (undefined: not recorded).
+ */
+export const reticulumPayloadStateNeedsRefresh = (
+  appliedState: string | undefined,
+  currentState: string
+) => appliedState !== undefined && appliedState !== currentState;
 
 /**
  * Applies an ordered, already-converted Reticulum history batch in memory.
@@ -209,6 +232,15 @@ export const buildReticulumInitialHistoryState = (
     if (existingIndex !== undefined) {
       const existingMessage = messages[existingIndex];
       if (!existingMessage) continue;
+      // A message shown as waiting for its key takes its content once it
+      // opens (and the other way round), in the same place.
+      if (
+        (existingMessage.reticulumPayloadState ?? 'plain') !==
+        (nextItem.reticulumPayloadState ?? 'plain')
+      ) {
+        messages[existingIndex] = nextItem;
+        continue;
+      }
       let updatedMessage = existingMessage;
       if (
         existingMessage.privilegedMentionAuthorized !==

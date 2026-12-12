@@ -12,9 +12,11 @@ export function canEditOwnReticulumMessage({
   message,
   myAddress,
 }: ReticulumMessagePermissionInput): boolean {
+  // A message still sealed for its key can't be edited: its text isn't here.
   return (
     message?.sender === myAddress &&
     !isOfficialGroupWelcome &&
-    message?.reticulumChat === true
+    message?.reticulumChat === true &&
+    !(message as { reticulumPayloadPending?: unknown }).reticulumPayloadPending
   );
 }

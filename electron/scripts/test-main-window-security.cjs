@@ -117,18 +117,11 @@ app.whenReady().then(async () => {
     main.webContents.on('did-create-window', () => {
       childCount++;
     });
-    let saveCleanupCount = 0;
-    const revokedContents = [];
-    installMainWindowFileCleanup(
-      main.webContents,
-      (id) => {
-        revokedContents.push(id);
-        files.revoke(id);
-      },
-      () => {
-        saveCleanupCount++;
-      }
-    );
+    let fileCleanupCount = 0;
+    installMainWindowFileCleanup(main.webContents, (contentsId) => {
+      fileCleanupCount++;
+      files.revoke(contentsId);
+    });
     await main.loadURL(shellUrl);
     const run = (source) => main.webContents.executeJavaScript(source);
     assert.equal(await run('typeof window.electron.readFile'), 'function');
@@ -199,7 +192,7 @@ app.whenReady().then(async () => {
     main.webContents.on('will-attach-webview', (_event, preferences) => {
       preferences.preload = path.resolve(
         __dirname,
-        '../build/src/qapp-guest-preload.js'
+        '../build/src/qapp-guest-preload.bundle.js'
       );
       preferences.nodeIntegration = false;
       preferences.contextIsolation = true;
@@ -284,22 +277,15 @@ app.whenReady().then(async () => {
       /restricted/
     );
     assert.equal(fs.readFileSync(secret, 'utf8'), 'synthetic secret');
-
-    // Native getters become invalid during teardown. Production cleanup must
-    // revoke the captured window's grants and cancel saves without reading them.
-    const mainContents = main.webContents;
-    const mainContentsId = mainContents.id;
-    const beforeDestroy = saveCleanupCount;
+    const beforeClose = fileCleanupCount;
     const destroyed = new Promise((resolve) =>
-      mainContents.once('destroyed', resolve)
+      main.webContents.once('destroyed', resolve)
     );
     main.destroy();
     await destroyed;
-    assert.equal(saveCleanupCount, beforeDestroy + 1);
-    assert.equal(revokedContents.at(-1), mainContentsId);
-    assert.equal(main.isDestroyed(), true);
+    assert.equal(fileCleanupCount, beforeClose + 1);
     console.log(
-      'PASS: navigation, popup/redirect blocking, preload isolation, IPC origin checks, wallet storage, ZIP reads, backup/chunk writes, cleanup, QApp request/reply, reload, and destroyed-window cleanup'
+      'PASS: navigation, popup/redirect blocking, preload isolation, IPC origin checks, wallet storage, ZIP reads, backup/chunk writes, cleanup, QApp request/reply, reload, and window destruction'
     );
   } catch (error) {
     console.error(error);

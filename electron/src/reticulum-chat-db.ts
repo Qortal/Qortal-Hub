@@ -17,11 +17,22 @@ import {
   type ReticulumCalendarOccurrence,
   type ReticulumCalendarReminder,
 } from './reticulum-calendar';
+import {
+  openWithoutKeys,
+  type ReticulumChatOpenedPayload,
+} from './reticulum-chat-e2e-keys';
+import { parseE2eEnvelope, type E2eScope } from './reticulum-e2e';
+import { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES } from './reticulum-chat-shared';
+
+/** A payload only admins may read: an envelope with scope `a`. */
+function isAdminScopePayload(payload: string | null | undefined): boolean {
+  return parseE2eEnvelope(payload)?.s === 'a';
+}
 
 export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
-export const RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES = 32 * 1024;
+export { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES };
 export const RETICULUM_CHAT_DEFAULT_CHANNEL_ID = 'general';
 export const RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID = 'qortal-land';
 export const RETICULUM_CHAT_GENERAL_CHANNEL_EXPIRY_MS =
@@ -59,8 +70,11 @@ export function normalizeReticulumChatDisplayName(
   value: unknown,
   fallback = ''
 ): string {
+  // Stripping control characters is the point: a channel name may not carry
+  // them into the database or back out to the UI.
   const normalized = (typeof value === 'string' ? value : '')
     .normalize('NFC')
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
     .trim();
   const safeName = Array.from(normalized).slice(0, 80).join('');
@@ -102,6 +116,10 @@ function eventPassesAuthorExclusion(
 
 const RETICULUM_CHAT_EXPIRY_PRUNE_INTERVAL_MS = 60 * 1000;
 const RETICULUM_CHAT_CHANNEL_SUMMARY_CACHE_MAX_ENTRIES = 4096;
+// High, so ordinary sessions never evict, but growth is still bounded on very
+// active long-running Hubs (the report found an unbounded per-process map).
+const RETICULUM_CHAT_MEMORY_EVENTS_MAX_ENTRIES = 200_000;
+const RETICULUM_CHAT_MEMORY_SEARCH_TEXT_MAX_ENTRIES = 100_000;
 const RETICULUM_DM_EXPIRY_DAY_MS = 24 * 60 * 60 * 1000;
 export const RETICULUM_DM_DEFAULT_EXPIRY_MS = 30 * RETICULUM_DM_EXPIRY_DAY_MS;
 const RETICULUM_DM_ALLOWED_EXPIRY_MS = new Set([
@@ -112,8 +130,45 @@ const RETICULUM_DM_ALLOWED_EXPIRY_MS = new Set([
   RETICULUM_DM_DEFAULT_EXPIRY_MS,
 ]);
 const RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES = 32;
+// How long a read receipt is remembered, counted from the newest of its channel.
+const RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * `signedAt` of read coverage that goes with no receipt. A Hub sends what it
+ * knows the account has read this way when it passes on a receipt it cannot
+ * describe, or when it holds a read of a device that sends no coverage
+ * (Hub 3.0.x). Bound to a receipt, the other Hub would take it for the whole
+ * of that read.
+ *
+ * Above 0, because `verifyReticulumChatReadCoverageWire` refuses 0 or less.
+ * Below the `signedAt` of every real receipt, a time in milliseconds, so
+ * `hasAuthorCoverageFromReceipt` never takes it for a receipt's own coverage.
+ */
+export const RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT = 1;
+
 const RETICULUM_CHAT_VISIBLE_EVENT_SQL =
   "(expires_at IS NULL OR expires_at > CAST(strftime('%s','now') AS INTEGER) * 1000)";
+
+/** The events a member may send where only admins write: reactions. */
+const RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL =
+  "'reaction_add', 'reaction_remove'";
+
+function isReticulumChatReactionType(eventType: unknown): boolean {
+  return eventType === 'reaction_add' || eventType === 'reaction_remove';
+}
+
+/**
+ * Since when only admins write in a channel, as 3.0.x reads it: its
+ * `writeModeUpdatedAt`, else when it was last changed.
+ */
+function reticulumChannelWriteModeSince(channel: {
+  writeModeUpdatedAt?: number;
+  updatedAt: number;
+}): number {
+  return Number.isFinite(channel.writeModeUpdatedAt ?? NaN)
+    ? Number(channel.writeModeUpdatedAt)
+    : Number(channel.updatedAt);
+}
 
 export type ReticulumGroupChannelWriteMode =
   | typeof RETICULUM_CHAT_CHANNEL_WRITE_MODE_MEMBERS
@@ -304,6 +359,38 @@ export function hashReticulumChatMetadataEntityState(
     .digest('hex');
 }
 
+/**
+ * The state hash stored for a channel or category whose settings came from,
+ * or wait on, an envelope, in place of the hash of its opened settings. It
+ * is derived from the entity and its head event only: the table every Hub
+ * instance on the PC shares holds no hash of opened settings, and a Hub of an
+ * older version building a v3 snapshot from these rows finds the row and its
+ * revision disagree, so its own check refuses to sign one
+ * (docs/qchat-encryption.md, "Snapshots").
+ */
+export function sealedMetadataEntityStateHash(
+  entityType: 'channel' | 'category',
+  entityId: string,
+  eventId: string
+): string {
+  const normalizedId =
+    entityType === 'channel'
+      ? normalizeReticulumChatChannelId(entityId)
+      : normalizeReticulumChatCategoryId(entityId);
+  return nodeCrypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify([
+        'rchat-e2e-sealed-state-v1',
+        entityType,
+        normalizedId,
+        String(eventId || ''),
+      ]),
+      'utf8'
+    )
+    .digest('hex');
+}
+
 export type ReticulumChatAuthorHead = {
   authorAddress: string;
   authorStreamId: string;
@@ -345,6 +432,11 @@ export type ReticulumChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /**
+   * Unread messages that mention the reader or reply to them, each counted
+   * once: a reply that also mentions them is one message, not two.
+   */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   readThroughTimestamp: number;
@@ -356,6 +448,8 @@ export type ReticulumGroupChatSummary = {
   unreadCount: number;
   replyCount: number;
   mentionCount: number;
+  /** The channels' mentionOrReplyCount, added up. */
+  mentionOrReplyCount: number;
   hasUnreadMention: boolean;
   updatedAt: number;
   channels: ReticulumChatSummary[];
@@ -374,6 +468,25 @@ export type ReticulumChatReadTarget = {
   groupId: number;
   channelId: string;
   timestamp: number;
+};
+
+/**
+ * How a channel decides whether an event is already read.
+ *
+ * Normally that is a sender-timestamp comparison against the read watermark.
+ * When the watermark sits ahead of this device's own clock it can only have
+ * come from another sender's fast clock, and sender timestamps are then no
+ * longer comparable across authors: a correctly-clocked member's later message
+ * sits below the watermark and reads as seen although nobody saw it. In that
+ * case the read moment — this device's arrival counter — is the boundary, and
+ * `stored_at` is the value to compare against it.
+ *
+ * `computeChannelSummary` computes this once and passes it to the unread count,
+ * the reply counter and the mention counter, so all three agree.
+ */
+type ReticulumChatReadBoundary = {
+  /** Arrival sequence recorded when this device marked the channel read. */
+  readMoment: number;
 };
 
 export type ReticulumChatDeviceReadState = {
@@ -587,6 +700,20 @@ type EventRow = {
   expires_at?: number | null;
   message_expiry_duration_ms?: number | null;
   privileged_mention_status?: number;
+  /** The envelope's scope; '-' for a checked non-envelope, NULL unmarked. */
+  e2e_scope?: string | null;
+  /**
+   * 1: a reaction in a channel only admins write in, by a member or by an
+   * author not checked yet, which 3.0.x and GO refuse
+   * (`isWriteExemptEvent`). It follows the channel's settings
+   * (`reactionWriteExempt`).
+   */
+  write_exempt?: number;
+  /**
+   * A reaction's author as Core answered: 1 a member, 0 an admin, NULL not
+   * asked yet. Rows stored before this column read 0.
+   */
+  member_reaction?: number | null;
 };
 
 type ChannelExpiryReconciliationRow = {
@@ -659,6 +786,8 @@ type MessageProjectionRow = {
   author_stream_id?: string;
   author_seq: number;
   created_at: number;
+  /** Local arrival order; see `nextArrivalSequence`. */
+  stored_at?: number;
   root_event_type: string;
   current_event_id: string;
   updated_at: number;
@@ -682,6 +811,22 @@ const rendererExpiresAtByEvent = new WeakMap<
   number | null
 >();
 const projectionUpdatedAtByEvent = new WeakMap<ReticulumChatEvent, number>();
+
+/**
+ * Local arrival order for a projected message.
+ *
+ * Kept off the event object: it is local sequencing, not signed content, and an
+ * enumerable field would leak into wire serialization. Absent for rows written
+ * before the column existed, where the sender timestamp is used instead.
+ */
+const projectionStoredAtByEvent = new WeakMap<ReticulumChatEvent, number>();
+
+function messageArrivalOrder(event: ReticulumChatEvent): number {
+  const storedAt = projectionStoredAtByEvent.get(event);
+  if (typeof storedAt === 'number') return storedAt;
+  const senderTimestamp = Number(event.timestamp);
+  return Number.isFinite(senderTimestamp) ? senderTimestamp : 0;
+}
 
 function rememberRendererExpiresAt<T extends ReticulumChatEvent>(
   event: T,
@@ -999,6 +1144,10 @@ function messageProjectionRowToEvent(
     event,
     Math.max(Number(row.created_at) || 0, Number(row.updated_at) || 0)
   );
+  const storedAt = Number(row.stored_at);
+  if (Number.isFinite(storedAt) && storedAt > 0) {
+    projectionStoredAtByEvent.set(event, storedAt);
+  }
   return rememberRendererExpiresAt(event, row.expires_at);
 }
 
@@ -1109,6 +1258,8 @@ export function reticulumChatPayloadHasPrivilegedMention(
       value
     );
   const raw = String(encryptedPayload || '');
+  // An envelope can't be read here: fail closed. Readers pass opened text.
+  if (parseE2eEnvelope(raw)) return true;
   if (containsPrivilegedMentionMarkup(raw)) {
     return true;
   }
@@ -1276,6 +1427,9 @@ function eventWireBytes(event: ReticulumChatEvent): number {
   return Buffer.byteLength(JSON.stringify(event), 'utf8');
 }
 
+/** How every delete marker starts (`deleted` is its first key). */
+const DELETED_PAYLOAD_SCRUB_PREFIX = '{"deleted":true,';
+
 function deletedPayloadScrubMarker(
   eventId: string,
   deletedEventId: string | null
@@ -1329,6 +1483,8 @@ function collectVisibleMessageStrings(value: unknown, out: string[]): void {
 }
 
 function projectedSearchTextFromPayload(payload: string): string | null {
+  // "Unknown" for an envelope: never index or delete from its raw form.
+  if (parseE2eEnvelope(payload)) return null;
   try {
     const parsed = JSON.parse(payload) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1362,6 +1518,7 @@ function searchTextFromPayload(payload: string): string {
 }
 
 function mentionedAddressesFromPayload(payload: string): string[] | null {
+  if (parseE2eEnvelope(payload)) return null;
   try {
     const parsed = JSON.parse(payload) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1382,7 +1539,9 @@ function mentionedAddressesFromPayload(payload: string): string[] | null {
   }
 }
 
-function payloadHasReticulumFileAttachment(payload: string): boolean {
+/** Whether a payload lists files; null ("unknown") for an envelope. */
+function payloadHasReticulumFileAttachment(payload: string): boolean | null {
+  if (parseE2eEnvelope(payload)) return null;
   try {
     const parsed = JSON.parse(payload) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1398,17 +1557,29 @@ function payloadHasReticulumFileAttachment(payload: string): boolean {
   }
 }
 
-function messageExpiryDurationFromPayload(payload: string): number | undefined {
+function messageExpiryDurationFromPayload(
+  payload: string
+): number | null | undefined {
+  const envelope = parseE2eEnvelope(payload);
+  if (envelope) {
+    // An envelope's own expiry is the sender's choice only: its `expiresInMs`
+    // is the channel's expiry when it was sent (for Hubs that can't read the
+    // channel's settings), never the message's own.
+    if (envelope.expiryDurationMs === undefined) return undefined;
+    if (envelope.expiryDurationMs === 0) return null;
+    return normalizeReticulumChatExpiryDurationMs(envelope.expiryDurationMs);
+  }
   try {
     const parsed = JSON.parse(payload) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       return undefined;
     const record = parsed as Record<string, unknown>;
-    return normalizeReticulumChatExpiryDurationMs(
+    const rawExpiry =
       record.expiryDurationMs ??
-        record.expiresInMs ??
-        record.messageExpiryDurationMs
-    );
+      record.expiresInMs ??
+      record.messageExpiryDurationMs;
+    if (rawExpiry === 0) return null;
+    return normalizeReticulumChatExpiryDurationMs(rawExpiry);
   } catch {
     return undefined;
   }
@@ -1555,6 +1726,89 @@ function buildPlainSnippet(text: string, terms: string[]): string {
   }`;
 }
 
+export type ReticulumChatDbPayloadOpener = {
+  openGroupEvent(event: ReticulumChatEvent): ReticulumChatOpenedPayload;
+  /** The keyed mention hash for an encrypted event, null when it isn't open. */
+  groupMentionHash(event: ReticulumChatEvent, address: string): string | null;
+};
+
+export type ReticulumChatE2ePendingRow = {
+  event_id: string;
+  kind: 'group' | 'dm';
+  group_id: number | null;
+  conversation_id: string | null;
+  scope: string;
+  key_number: number | null;
+  key_fp: string | null;
+  attempts: number;
+};
+
+type ReticulumChatE2eDerivedRow = {
+  event_id: string;
+  has_attachment: number | null;
+  search_text: string | null;
+  mentioned_addresses: string | null;
+  opened_scope: string | null;
+};
+
+/** Every envelope starts with this (its one canonical form). */
+const E2E_ENVELOPE_SQL_PREFIX = '{"e2e":1,';
+/** The reason a group is recorded with once sealed events of it are stored. */
+const E2E_GROUP_REASON_ENVELOPE_STORED = 'envelope_stored';
+// Readiness to send encrypted DMs (docs/qchat-encryption.md, "Encrypted DMs"):
+// at most this many author streams of one account per conversation, and this
+// many of each stream's newest events looked at.
+const RETICULUM_DM_E2E_MAX_STREAMS = 32;
+const RETICULUM_DM_E2E_STREAM_SCAN = 20;
+// Conversations whose stored rows were looked at for envelopes, per run.
+const RETICULUM_DM_E2E_SCANNED_MAX = 4096;
+// The marking pass looks at rows nobody marked yet in batches; a pass stops
+// after this many (the rest waits for the next pass).
+const E2E_MARK_BATCH_ROWS = 2_000;
+const E2E_MARK_MAX_BATCHES = 10;
+// What an older version's reset from the raw envelope leaves on an opened
+// message (`rchat_message_projection` as `projection`, `rchat_e2e_derived` as
+// `derived`): has_attachment not what was worked out, no search row, or a
+// mention row missing.
+const E2E_DERIVED_RESET_SQL = `AND (
+  COALESCE(projection.has_attachment, 0) <>
+    CASE WHEN projection.root_event_type = 'attachment_manifest'
+           OR derived.has_attachment = 1 THEN 1 ELSE 0 END
+  OR (
+    COALESCE(derived.search_text, '') <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_search_index AS search
+      WHERE search.event_id = projection.root_event_id
+    )
+  )
+  OR EXISTS (
+    SELECT 1 FROM json_each(
+      CASE WHEN json_valid(derived.mentioned_addresses)
+        THEN derived.mentioned_addresses ELSE '[]' END
+    ) AS wanted
+    WHERE NOT EXISTS (
+      SELECT 1 FROM reticulum_chat_mentions AS mention
+      WHERE mention.event_id = projection.root_event_id
+        AND mention.mentioned_address = wanted.value
+    )
+  )
+)`;
+
+function parseStoredAddressList(value: unknown): string[] | null {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (address): address is string =>
+            typeof address === 'string' && !!address
+        )
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export class ReticulumChatDatabase {
   private static sharedRelayCaches = new Map<
     string,
@@ -1567,6 +1821,10 @@ export class ReticulumChatDatabase {
   private db: DB;
   private readonly relayCacheKey: string;
   private memoryEvents = new Map<string, ReticulumChatEvent>();
+  private payloadOpener: ReticulumChatDbPayloadOpener | null = null;
+  private e2eStatements = new Map<string, Statement>();
+  // Mirrors rchat_e2e_sealed_metadata for this process.
+  private e2eSealedMetadataMemory = new Map<number, Set<string>>();
   private memoryGroupKeys = new Map<string, ReticulumChatGroupKey>();
   private memoryGroupKeyDigests = new Map<
     string,
@@ -1594,9 +1852,27 @@ export class ReticulumChatDatabase {
       authorAddress: string;
       timestamp: number;
       readAt: number;
+      /** From an admins-only message: counted only for an admin reader. */
+      adminScope?: boolean;
     }>
   >();
   private memoryReadWatermarks = new Map<string, number>();
+  // Kept apart from memoryReadWatermarks on purpose. Folding remote coverage
+  // into the local watermark would make it look like this device read up to a
+  // future sender time, which is exactly the signal the reliability check in
+  // `computeChannelSummary` looks for.
+  private memoryRemoteReadCoverage = new Map<string, number>();
+  // Per-author coverage is consulted once per rendered event to decide
+  // `readByOwner`, so it is cached by scope and invalidated whenever a receipt
+  // writes new rows.
+  private memoryAuthorReadCoverage = new Map<string, Map<string, number>>();
+  /**
+   * Last issued arrival sequence. Strictly increasing so several messages stored
+   * inside one millisecond still order against each other and against a read.
+   * Wall-clock values tie there, and a tie reads as "already seen" — losing a
+   * message.
+   */
+  private lastArrivalSequence = 0;
   private channelSummaryCache = new Map<
     string,
     CachedReticulumChannelSummary
@@ -1613,7 +1889,7 @@ export class ReticulumChatDatabase {
       storedAt: number;
       wireBytes: number;
       expiresAt: number | null;
-      messageExpiryDurationMs?: number;
+      messageExpiryDurationMs?: number | null;
     }
   >();
   private stmtInsertEvent: Statement;
@@ -1629,6 +1905,17 @@ export class ReticulumChatDatabase {
   private stmtGetMessageProjectionEvents: Statement;
   private stmtDeleteMessageProjection: Statement;
   private stmtGetChannelMetadataEvents: Statement;
+  private stmtMembersMetadataEventsBefore: Statement | null = null;
+  private stmtMembersChannelHeadEvents: Statement | null = null;
+  private stmtMembersChannelLatestCursor: Statement | null = null;
+  private stmtRecomputeChannelWriteExempt: Statement | null = null;
+  /**
+   * Told when members' reactions in a channel change: their marks moved, or
+   * one waits for its author to be checked (`setMemberReactionsListener`).
+   */
+  private memberReactionsListener:
+    | ((groupId: number, channelId: string) => void)
+    | null = null;
   private stmtGetChannelMetadataPageAfter: Statement;
   private stmtGetChannelMetadataPageBefore: Statement;
   private stmtGetChannelMetadataPageAtOrBefore: Statement;
@@ -1658,6 +1945,24 @@ export class ReticulumChatDatabase {
   private stmtGetPrivilegedMentionStatus: Statement;
   private stmtUpdatePrivilegedMentionStatus: Statement;
   private stmtGetWatermark: Statement;
+  private stmtGetWatermarkLocalReadAt: Statement;
+  private stmtGetWatermarkRemoteCoverage: Statement;
+  private stmtGetReadAuthorCoverage: Statement;
+  private stmtGetReadCoverageReceipt: Statement;
+  private stmtUpsertReadAuthorCoverage: Statement;
+  private stmtGetReadReceiptTimestamp: Statement;
+  private stmtGetReadReceipt: Statement;
+  private stmtInsertReadReceipt: Statement;
+  private stmtUpsertDescribedReadReceipt: Statement;
+  private stmtDeleteReadReceiptsOfDevice: Statement;
+  private stmtPruneReadReceipts: Statement;
+  private stmtHasReadCoverageDevice: Statement;
+  private stmtInsertReadCoverageDevice: Statement;
+  private stmtGetLocalAuthorCoverageUpTo: Statement;
+  private stmtGetLocalAuthorCoverageAtArrival: Statement;
+  private stmtUpsertWatermarkLocalReadAt: Statement;
+  private stmtUpsertRemoteReadCoverage: Statement;
+  private stmtGetNewestEventTimestamp: Statement;
   private stmtGetDirectWatermark: Statement;
   private stmtUpsertWatermark: Statement;
   private stmtUpsertMention: Statement;
@@ -1678,6 +1983,7 @@ export class ReticulumChatDatabase {
   private stmtDeleteSearchMirror: Statement;
   private stmtSearchMirror: Statement;
   private stmtUpsertSearchText: Statement;
+  private stmtGetSearchMirrorRowid: Statement;
   private stmtDeleteSearchText: Statement;
   private stmtUpsertChannel: Statement;
   private stmtGetChannels: Statement;
@@ -1788,13 +2094,15 @@ export class ReticulumChatDatabase {
          timestamp, feed_timestamp, event_type, target_event_id, reply_to_event_id,
          encrypted_payload, payload_hash, mention_address_hashes, mention_targets, signature, own_event,
          last_served_at, stored_at, accepted_at, wire_bytes, channel_id, expires_at,
-         message_expiry_duration_ms, privileged_mention_status)
+         message_expiry_duration_ms, privileged_mention_status, write_exempt,
+         member_reaction)
       VALUES
         (@event_id, @group_id, @author_address, @author_public_key, @author_stream_id, @author_seq,
          @timestamp, @feed_timestamp, @event_type, @target_event_id, @reply_to_event_id,
          @encrypted_payload, @payload_hash, @mention_address_hashes, @mention_targets, @signature, @own_event,
          @last_served_at, @stored_at, @accepted_at, @wire_bytes, @channel_id, @expires_at,
-         @message_expiry_duration_ms, @privileged_mention_status)
+         @message_expiry_duration_ms, @privileged_mention_status, @write_exempt,
+         @member_reaction)
     `);
     this.stmtGetGroupDigestRevision = this.db.prepare(`
       SELECT revision
@@ -1844,6 +2152,12 @@ export class ReticulumChatDatabase {
       )
       ORDER BY created_at ASC, root_event_id ASC
     `);
+    // Newest visible event timestamp per channel. Bounds read watermarks so one
+    // can never sit ahead of the messages it is meant to cover.
+    this.stmtGetNewestEventTimestamp = this.db.prepare(`
+      SELECT MAX(timestamp) AS timestamp FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+    `);
     this.stmtGetRecentMessageEventsAllChannels = this.db.prepare(`
       SELECT * FROM (
         SELECT * FROM rchat_message_projection
@@ -1860,13 +2174,13 @@ export class ReticulumChatDatabase {
          author_stream_id, author_seq, created_at, root_event_type, current_event_id, updated_at,
          reply_to_event_id, encrypted_payload, payload_hash,
          mention_address_hashes, mention_targets, signature, deleted_at,
-         deleted_event_id, expires_at, has_attachment)
+         deleted_event_id, expires_at, has_attachment, stored_at)
       VALUES
         (@root_event_id, @group_id, @channel_id, @author_address, @author_public_key,
          @author_stream_id, @author_seq, @created_at, @root_event_type, @current_event_id, @updated_at,
          @reply_to_event_id, @encrypted_payload, @payload_hash,
          @mention_address_hashes, @mention_targets, @signature, @deleted_at,
-         @deleted_event_id, @expires_at, @has_attachment)
+         @deleted_event_id, @expires_at, @has_attachment, @stored_at)
       ON CONFLICT(root_event_id) DO UPDATE SET
         group_id = excluded.group_id,
         channel_id = excluded.channel_id,
@@ -1887,7 +2201,16 @@ export class ReticulumChatDatabase {
         deleted_at = excluded.deleted_at,
         deleted_event_id = excluded.deleted_event_id,
         expires_at = excluded.expires_at,
-        has_attachment = excluded.has_attachment
+        has_attachment = excluded.has_attachment,
+        -- Keep the original arrival position. An edit or repair is the same
+        -- message and must not jump forward in the unread sequence: promoting
+        -- the rebuild's freshly-minted arrival value would put the edit after
+        -- the user's last read moment and resurrect it as unread.
+        stored_at = CASE
+          WHEN rchat_message_projection.stored_at > 0
+            THEN rchat_message_projection.stored_at
+          ELSE excluded.stored_at
+        END
     `);
     this.stmtGetMessageProjection = this.db.prepare(
       'SELECT * FROM rchat_message_projection WHERE root_event_id = ? LIMIT 1'
@@ -2216,13 +2539,129 @@ export class ReticulumChatDatabase {
     this.stmtGetWatermark = this.db.prepare(
       'SELECT timestamp FROM reticulum_chat_read_watermarks WHERE group_id = ? AND channel_id = ? AND address = ?'
     );
+    this.stmtGetWatermarkLocalReadAt = this.db.prepare(
+      'SELECT local_read_at FROM reticulum_chat_read_watermarks WHERE group_id = ? AND channel_id = ? AND address = ?'
+    );
+    this.stmtGetWatermarkRemoteCoverage = this.db.prepare(
+      'SELECT remote_covered_timestamp FROM reticulum_chat_read_watermarks WHERE group_id = ? AND channel_id = ? AND address = ?'
+    );
+    this.stmtGetReadAuthorCoverage = this.db.prepare(`
+      SELECT author_address, author_stream_id, covered_seq
+      FROM reticulum_chat_read_author_coverage
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+    `);
+    this.stmtGetReadCoverageReceipt = this.db.prepare(`
+      SELECT MAX(signed_at) AS signed_at
+      FROM reticulum_chat_read_author_coverage
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+    `);
+    this.stmtUpsertReadAuthorCoverage = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_author_coverage
+        (group_id, channel_id, address, author_address, author_stream_id,
+         covered_seq, updated_at, signed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id, channel_id, address, author_address, author_stream_id)
+      DO UPDATE SET
+        covered_seq = MAX(covered_seq, excluded.covered_seq),
+        updated_at = excluded.updated_at,
+        signed_at = MAX(signed_at, excluded.signed_at)
+    `);
+    this.stmtGetReadReceiptTimestamp = this.db.prepare(`
+      SELECT MAX(covered_timestamp) AS covered_timestamp
+      FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+    `);
+    this.stmtGetReadReceipt = this.db.prepare(`
+      SELECT covered_timestamp
+      FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ? AND signed_at = ?
+    `);
+    this.stmtInsertReadReceipt = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO NOTHING
+    `);
+    this.stmtUpsertDescribedReadReceipt = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, '', 0)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO UPDATE SET
+        covered_timestamp = 0
+      WHERE covered_timestamp > 0
+    `);
+    this.stmtDeleteReadReceiptsOfDevice = this.db.prepare(`
+      DELETE FROM reticulum_chat_read_receipts
+      WHERE address = ? AND source_peer = ? AND covered_timestamp > 0
+    `);
+    // The plus keeps SQLite on the primary key, where signed_at bounds the range.
+    this.stmtPruneReadReceipts = this.db.prepare(`
+      DELETE FROM reticulum_chat_read_receipts
+      WHERE group_id = ? AND channel_id = ? AND address = ?
+        AND signed_at < ? AND +covered_timestamp < ?
+    `);
+    this.stmtHasReadCoverageDevice = this.db.prepare(`
+      SELECT 1 AS found
+      FROM reticulum_chat_read_coverage_devices
+      WHERE address = ? AND source_peer = ?
+    `);
+    this.stmtInsertReadCoverageDevice = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_coverage_devices (address, source_peer)
+      VALUES (?, ?)
+      ON CONFLICT(address, source_peer) DO NOTHING
+    `);
+    this.stmtGetLocalAuthorCoverageUpTo = this.db.prepare(`
+      SELECT author_address, author_stream_id, MAX(author_seq) AS covered_seq
+      FROM rchat_event_headers
+      WHERE group_id = ? AND channel_id = ? AND timestamp <= ?
+      GROUP BY author_address, author_stream_id
+    `);
+    // Arrival-bounded variant. `timestamp` above is the sender's clock, so
+    // "at or below the read timestamp" still compares across authors: a
+    // correctly-clocked member's message that landed on this device after the
+    // read is stamped below a fast sender's timestamp and would be covered
+    // although nobody saw it. `stored_at` is this device's own arrival record,
+    // which is the same order `markChannelsRead` uses for `local_read_at`.
+    this.stmtGetLocalAuthorCoverageAtArrival = this.db.prepare(`
+      SELECT author_address, author_stream_id, MAX(author_seq) AS covered_seq
+      FROM rchat_event_headers
+      WHERE group_id = ? AND channel_id = ? AND stored_at <= ?
+      GROUP BY author_address, author_stream_id
+    `);
     this.stmtGetDirectWatermark = this.db.prepare(
       'SELECT timestamp FROM rchat_dm_read_watermarks WHERE conversation_id = ? AND address = ?'
     );
     this.stmtUpsertWatermark = this.db.prepare(`
-      INSERT INTO reticulum_chat_read_watermarks (group_id, channel_id, address, timestamp)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(group_id, channel_id, address) DO UPDATE SET timestamp = excluded.timestamp
+      INSERT INTO reticulum_chat_read_watermarks
+        (group_id, channel_id, address, timestamp, local_read_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(group_id, channel_id, address) DO UPDATE SET
+        timestamp = excluded.timestamp,
+        -- The read *moment* only ever moves forward: it records when the reader
+        -- looked, and a repair replaying an older watermark is not a new read.
+        local_read_at = MAX(local_read_at, excluded.local_read_at)
+    `);
+    this.stmtUpsertWatermarkLocalReadAt = this.db.prepare(`
+      UPDATE reticulum_chat_read_watermarks
+         SET local_read_at = MAX(local_read_at, ?)
+       WHERE group_id = ? AND channel_id = ? AND address = ?
+    `);
+    // Remote coverage is deliberately NOT clamped to the newest locally stored
+    // event. The other device read up to this sender time, so it must keep
+    // covering messages that have not arrived here yet. `timestamp` is left
+    // alone: it stays the clamped local watermark written through
+    // `stmtUpsertWatermark`, which keeps the reliability check in
+    // `computeChannelSummary` meaningful.
+    this.stmtUpsertRemoteReadCoverage = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_watermarks
+        (group_id, channel_id, address, timestamp, local_read_at,
+         remote_covered_timestamp)
+      VALUES (?, ?, ?, 0, 0, ?)
+      ON CONFLICT(group_id, channel_id, address) DO UPDATE SET
+        remote_covered_timestamp =
+          MAX(remote_covered_timestamp, excluded.remote_covered_timestamp)
     `);
     this.stmtUpsertMention = this.db.prepare(`
       INSERT INTO reticulum_chat_mentions
@@ -2245,7 +2684,15 @@ export class ReticulumChatDatabase {
         projection.mention_address_hashes,
         projection.mention_targets,
         projection.encrypted_payload,
-        current_event.privileged_mention_status
+        current_event.privileged_mention_status,
+        current_event.author_stream_id AS author_stream_id,
+        current_event.author_seq AS author_seq,
+        -- The projection's arrival, not the current event's. An edit keeps the
+        -- original message's arrival position, so a mention introduced by an
+        -- edit is positioned where the message it replaced landed. Using the
+        -- edit's own arrival would place it after a read that happened before
+        -- the edit and resurrect the badge.
+        projection.stored_at AS stored_at
       FROM reticulum_chat_mentions AS mention
       JOIN rchat_message_projection AS projection
         ON projection.root_event_id = mention.event_id
@@ -2265,7 +2712,8 @@ export class ReticulumChatDatabase {
       SELECT
         reply.root_event_id,
         reply.author_address,
-        reply.created_at
+        reply.created_at,
+        reply.stored_at
       FROM rchat_message_projection AS reply
       JOIN rchat_message_projection AS parent
         ON parent.root_event_id = reply.reply_to_event_id
@@ -2338,13 +2786,16 @@ export class ReticulumChatDatabase {
     this.stmtDeleteSearchMirror = this.db.prepare(
       'DELETE FROM reticulum_chat_search_index WHERE event_id = ?'
     );
+    this.stmtGetSearchMirrorRowid = this.db.prepare(
+      'SELECT rowid FROM reticulum_chat_search_index WHERE event_id = ?'
+    );
     this.stmtUpsertSearchText = this.db.prepare(`
       INSERT INTO reticulum_chat_search_fts
-        (event_id, group_id, channel_id, author_address, timestamp, event_type, search_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+        (rowid, event_id, group_id, channel_id, author_address, timestamp, event_type, search_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.stmtDeleteSearchText = this.db.prepare(
-      'DELETE FROM reticulum_chat_search_fts WHERE event_id = ?'
+      'DELETE FROM reticulum_chat_search_fts WHERE rowid = ? AND event_id = ?'
     );
     this.stmtUpsertChannel = this.db.prepare(`
       INSERT OR REPLACE INTO reticulum_chat_channels
@@ -2974,9 +3425,12 @@ export class ReticulumChatDatabase {
     this.backfillMessageProjection();
     this.backfillSearchIndex();
     this.migrateProjectedSearchIndex();
+    this.migrateFtsRowidKeys();
     this.scrubExistingDeletedMessagePayloads();
     this.pruneExpiredMessages();
     this.pruneExpiredDirectMessages();
+    // After the search backfills above: they read the raw envelope.
+    this.reapplyE2eDerived();
   }
 
   close(): void {
@@ -3783,6 +4237,17 @@ export class ReticulumChatDatabase {
             AND incoming.event_type = 'message'
             AND incoming.read_at = 0
             AND (incoming.expires_at IS NULL OR incoming.expires_at > ?)
+            -- The chat leaves out a message its sender deleted, so opening the
+            -- chat never marks it read: it isn't unread either (the same rule
+            -- as isDirectEventDeleted).
+            AND NOT EXISTS (
+              SELECT 1
+              FROM rchat_dm_events deletion
+              WHERE deletion.target_event_id = incoming.event_id
+                AND deletion.event_type = 'delete'
+                AND deletion.conversation_id = incoming.conversation_id
+                AND deletion.sender_address = incoming.sender_address
+            )
             AND NOT EXISTS (
               SELECT 1
               FROM rchat_silences silence
@@ -4333,6 +4798,9 @@ export class ReticulumChatDatabase {
         (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const tx = this.db.transaction((ids: string[]) => {
+      // Resolve search-index rows once for the whole pass (not once per event)
+      // and delete by rowid, which is keyed instead of a full FTS table scan.
+      const allIds = new Set<string>();
       for (const rootEventId of ids) {
         const rows = getThreadEvents.all(rootEventId, rootEventId) as Array<{
           event_id?: string;
@@ -4343,9 +4811,6 @@ export class ReticulumChatDatabase {
           author_seq?: number;
           timestamp?: number;
         }>;
-        const eventIds = rows
-          .map((row) => (typeof row.event_id === 'string' ? row.event_id : ''))
-          .filter(Boolean);
         for (const row of rows) {
           if (
             typeof row.event_id !== 'string' ||
@@ -4356,6 +4821,7 @@ export class ReticulumChatDatabase {
           ) {
             continue;
           }
+          allIds.add(row.event_id);
           insertExpiredMarker.run(
             row.event_id,
             row.group_id,
@@ -4367,26 +4833,46 @@ export class ReticulumChatDatabase {
             now
           );
         }
-        for (const eventId of eventIds) {
-          this.memoryMeta.delete(eventId);
-          this.memoryEvents.delete(eventId);
-          this.memoryScrubbedEvents.delete(eventId);
-          this.memoryScrubbedEventOverrides.delete(eventId);
-          this.memorySearchText.delete(eventId);
-          this.memoryMentions.delete(eventId);
-          this.memoryRelayCache.delete(eventId);
-          this.stmtDeleteSearchText.run(eventId);
-          this.stmtDeleteSearchMirror.run(eventId);
-          this.stmtDeleteMentionsForEvent.run(eventId);
-          this.stmtDeleteRelayByEvent.run(eventId);
-          this.stmtDeleteEvent.run(eventId);
+        allIds.add(rootEventId);
+      }
+      const batchIds = [...allIds];
+      // Resolve mirror rowids for the batch in chunks to stay under SQLite's
+      // variable limit. The mirror's rowid is stable because its upsert is
+      // ON CONFLICT(event_id) DO UPDATE.
+      const rowids = new Map<string, number>();
+      for (let i = 0; i < batchIds.length; i += 500) {
+        const chunk = batchIds.slice(i, i + 500);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const rows = this.db
+          .prepare(
+            `SELECT event_id, rowid FROM reticulum_chat_search_index
+             WHERE event_id IN (${placeholders})`
+          )
+          .all(...chunk) as Array<{ event_id?: string; rowid?: number }>;
+        for (const row of rows) {
+          if (row.event_id && typeof row.rowid === 'number') {
+            rowids.set(row.event_id, row.rowid);
+          }
         }
+      }
+      for (const eventId of batchIds) {
+        this.memoryMeta.delete(eventId);
+        this.memoryEvents.delete(eventId);
+        this.memoryScrubbedEvents.delete(eventId);
+        this.memoryScrubbedEventOverrides.delete(eventId);
+        this.memorySearchText.delete(eventId);
+        this.memoryMentions.delete(eventId);
+        this.memoryRelayCache.delete(eventId);
+        const rowid = rowids.get(eventId);
+        if (rowid !== undefined) this.stmtDeleteSearchText.run(rowid, eventId);
+        this.stmtDeleteSearchMirror.run(eventId);
+        this.stmtDeleteMentionsForEvent.run(eventId);
+        this.deleteE2eDerivedForEvent(eventId);
+        this.stmtDeleteRelayByEvent.run(eventId);
+        this.stmtDeleteEvent.run(eventId);
+      }
+      for (const rootEventId of ids) {
         this.stmtDeleteMessageProjection.run(rootEventId);
-        this.memorySearchText.delete(rootEventId);
-        this.stmtDeleteSearchText.run(rootEventId);
-        this.stmtDeleteSearchMirror.run(rootEventId);
-        this.stmtDeleteMentionsForEvent.run(rootEventId);
-        this.stmtDeleteRelayByEvent.run(rootEventId);
       }
     });
     tx(rootIds);
@@ -4498,7 +4984,7 @@ export class ReticulumChatDatabase {
 
   private rootMessageExpiryState(root: ReticulumChatEvent): {
     expiresAt: number | null;
-    messageExpiryDurationMs?: number;
+    messageExpiryDurationMs?: number | null;
   } {
     if (
       root.eventType !== 'message' &&
@@ -4510,12 +4996,24 @@ export class ReticulumChatDatabase {
       root.groupId,
       normalizeReticulumChatChannelId(root.channelId)
     );
-    const channelExpiry = normalizeReticulumChatExpiryDurationMs(
+    let channelExpiry = normalizeReticulumChatExpiryDurationMs(
       channel?.expiryDurationMs
     );
     const messageExpiry = messageExpiryDurationFromPayload(
       root.encryptedPayload
     );
+    const envelope = parseE2eEnvelope(root.encryptedPayload);
+    if (envelope) {
+      // `expiresInMs` carries the channel's expiry for Hubs that can't read
+      // the channel's settings; it stands in for them only until they are
+      // known here.
+      if (!channel && envelope.expiresInMs !== undefined) {
+        channelExpiry =
+          envelope.expiresInMs === 0
+            ? undefined
+            : normalizeReticulumChatExpiryDurationMs(envelope.expiresInMs);
+      }
+    }
     const createdAt = Number(root.timestamp);
     return {
       expiresAt: this.resolveMessageExpiresAt(
@@ -4534,9 +5032,10 @@ export class ReticulumChatDatabase {
     channelId: unknown,
     createdAt: number,
     channelExpiryDurationMs?: number,
-    messageExpiryDurationMs?: number
+    messageExpiryDurationMs?: number | null
   ): number | null {
     if (!Number.isFinite(createdAt) || createdAt <= 0) return null;
+    if (messageExpiryDurationMs === null) return null;
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     const channelExpiryBase =
       normalizedChannelId === RETICULUM_CHAT_DEFAULT_CHANNEL_ID &&
@@ -4733,12 +5232,20 @@ export class ReticulumChatDatabase {
       reconciliation.expiry_duration_ms
     );
     const resolutions = rows.map((row) => {
-      const storedMessageExpiry = normalizeReticulumChatExpiryDurationMs(
-        row.message_expiry_duration_ms
-      );
+      const storedMessageExpiry =
+        row.message_expiry_duration_ms === 0
+          ? null
+          : normalizeReticulumChatExpiryDurationMs(
+              row.message_expiry_duration_ms
+            );
+      // An envelope's own expiry is read from the envelope every time: an
+      // older version on this database stores its `expiresInMs` (the
+      // channel's expiry when sent) as the message's own.
       const messageExpiryDurationMs =
-        storedMessageExpiry ??
-        messageExpiryDurationFromPayload(row.encrypted_payload ?? '');
+        storedMessageExpiry !== undefined &&
+        !parseE2eEnvelope(row.encrypted_payload)
+          ? storedMessageExpiry
+          : messageExpiryDurationFromPayload(row.encrypted_payload ?? '');
       const timestamp = Number(row.timestamp);
       const previousExpiresAt = Number(row.expires_at);
       const alreadyExpired =
@@ -4759,7 +5266,10 @@ export class ReticulumChatDatabase {
       return {
         eventId: row.event_id,
         expiresAt,
-        messageExpiryDurationMs: messageExpiryDurationMs ?? null,
+        messageExpiryDurationMs:
+          messageExpiryDurationMs === null
+            ? 0
+            : (messageExpiryDurationMs ?? null),
       };
     });
 
@@ -4920,17 +5430,29 @@ export class ReticulumChatDatabase {
       );
   }
 
+  /**
+   * `memberReaction`: for a reaction, its author as Core answered (1 a
+   * member, 0 an admin, null not asked); it decides with the channel's
+   * settings whether the reaction is marked (`reactionWriteExempt`).
+   */
   insertEvent(
     event: ReticulumChatEvent,
     ownEvent: boolean,
-    privilegedMentionStatus = 0
+    privilegedMentionStatus = 0,
+    memberReaction: 0 | 1 | null = 0
   ): boolean {
     const authorStreamId = normalizeReticulumChatAuthorStreamId(
       event.authorStreamId
     );
     if (!authorStreamId) return false;
     if (!this.isAuthorizedMessageMutation(event)) return false;
+    // Expiry is irreversible, even if channel settings later change and a
+    // peer still serves the original signed event during history recovery.
+    if (this.hasExpiredEventMarker(event.eventId)) return false;
     const now = Date.now();
+    // Before the expiry check: an expired admins-only event still leaves a
+    // marker on its admin stream, which stays out of the group's shared tree.
+    this.noteAuthorStreamAudience(event, now);
     this.pruneExpiredMessagesThrottled(now);
     const feedTimestamp = this.normalizeFeedTimestamp(event.timestamp, now);
     const rootExpiryState =
@@ -4939,6 +5461,19 @@ export class ReticulumChatDatabase {
         : null;
     const expiresAt = rootExpiryState?.expiresAt ?? this.eventExpiresAt(event);
     const messageExpiryDurationMs = rootExpiryState?.messageExpiryDurationMs;
+    const channelId = normalizeReticulumChatChannelId(event.channelId);
+    const memberReactionValue = isReticulumChatReactionType(event.eventType)
+      ? memberReaction === 0 || memberReaction === 1
+        ? memberReaction
+        : null
+      : 0;
+    const writeExempt = this.reactionWriteExempt(
+      event.groupId,
+      channelId,
+      event.eventType,
+      event.timestamp,
+      memberReactionValue
+    );
     if (expiresAt !== null && expiresAt <= now) {
       this.recordExpiredEventMarker(event, now);
       this.clearMissingRangePeerUnavailable(
@@ -4983,13 +5518,18 @@ export class ReticulumChatDatabase {
       accepted_at: now,
       wire_bytes: eventWireBytes(event),
       expires_at: expiresAt,
-      message_expiry_duration_ms: messageExpiryDurationMs ?? null,
+      message_expiry_duration_ms:
+        messageExpiryDurationMs === null
+          ? 0
+          : (messageExpiryDurationMs ?? null),
       privileged_mention_status:
         privilegedMentionStatus === 1
           ? 1
           : privilegedMentionStatus === 2
             ? 2
             : 0,
+      write_exempt: writeExempt,
+      member_reaction: memberReactionValue,
     });
     const inserted = result.changes > 0;
     if (inserted) {
@@ -5019,7 +5559,16 @@ export class ReticulumChatDatabase {
           );
       }
       this.clearMissingRangesForEvent(event);
-      this.memoryEvents.set(event.eventId, event);
+      if (parseE2eEnvelope(event.encryptedPayload)) {
+        // Before the projection: has_attachment and the search row read the
+        // mark and, while the key is missing, the pending row.
+        this.markGroupEnvelope(
+          event,
+          this.openGroupPayload(event).state === 'waiting_key',
+          now
+        );
+      }
+      this.setMemoryEvent(event.eventId, event);
       this.memoryMeta.set(event.eventId, {
         ownEvent,
         lastServedAt: now,
@@ -5031,9 +5580,13 @@ export class ReticulumChatDatabase {
           : {}),
       });
       this.applyMessageProjectionEvent(event);
+      this.rememberProjectedArrival(event);
       this.refreshMessageProjectionIndexes(event);
       this.applyDeleteScrubForEvent(event);
       this.invalidateChatSummaryCache(event.groupId, event.channelId);
+      if (writeExempt === 1 && memberReactionValue === null) {
+        this.noteMemberReactionsChanged(event.groupId, channelId);
+      }
     }
     if (!ownEvent) this.enforceRelayCacheLimit();
     return inserted;
@@ -5083,37 +5636,27 @@ export class ReticulumChatDatabase {
     ).map(rowToEvent);
   }
 
+  /**
+   * The next sequence number of this account's stream in the group. Admins-
+   * only events (scope `a`) take the author's admin stream for the group, one
+   * of its own per group and account on this PC, so the group's shared streams
+   * never hold them (docs/reticulum-chat-sync-architecture.md, "Admins' own
+   * sync"); everything else takes the author's shared stream.
+   */
   reserveAuthorSequence(
     groupId: number,
-    authorAddress: string
+    authorAddress: string,
+    scope?: string | null
   ): { authorStreamId: string; authorSeq: number } {
     const address = String(authorAddress || '').trim();
     if (!Number.isInteger(groupId) || groupId <= 0 || !address) {
       throw new Error('Invalid group author sequence request');
     }
     this.pruneStaleAuthorSequenceLeases();
-    this.db
-      .prepare(
-        `
-      INSERT OR IGNORE INTO rchat_author_streams (author_address, stream_id, created_at)
-      VALUES (@author_address, @stream_id, @created_at)
-    `
-      )
-      .run({
-        author_address: address,
-        stream_id: nodeCrypto.randomBytes(16).toString('hex'),
-        created_at: Date.now(),
-      });
-    const streamRow = this.db
-      .prepare(
-        `
-      SELECT stream_id FROM rchat_author_streams WHERE author_address = ?
-    `
-      )
-      .get(address) as { stream_id?: string } | undefined;
-    const authorStreamId = normalizeReticulumChatAuthorStreamId(
-      streamRow?.stream_id
-    );
+    const authorStreamId =
+      scope === 'a'
+        ? this.ensureOwnAdminAuthorStream(groupId, address)
+        : this.ensureOwnSharedAuthorStream(address);
     if (!authorStreamId) {
       throw new Error('Failed to resolve group author stream');
     }
@@ -5184,6 +5727,360 @@ export class ReticulumChatDatabase {
     }
   }
 
+  private ensureOwnSharedAuthorStream(address: string): string {
+    this.db
+      .prepare(
+        `
+      INSERT OR IGNORE INTO rchat_author_streams (author_address, stream_id, created_at)
+      VALUES (@author_address, @stream_id, @created_at)
+    `
+      )
+      .run({
+        author_address: address,
+        stream_id: nodeCrypto.randomBytes(16).toString('hex'),
+        created_at: Date.now(),
+      });
+    const streamRow = this.db
+      .prepare(
+        `
+      SELECT stream_id FROM rchat_author_streams WHERE author_address = ?
+    `
+      )
+      .get(address) as { stream_id?: string } | undefined;
+    return normalizeReticulumChatAuthorStreamId(streamRow?.stream_id);
+  }
+
+  private ensureOwnAdminAuthorStream(groupId: number, address: string): string {
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_admin_author_streams
+         (group_id, author_address, stream_id, origin, created_at)
+       VALUES (?, ?, ?, 'own', ?)`
+    ).run(
+      groupId,
+      address,
+      nodeCrypto.randomBytes(16).toString('hex'),
+      Date.now()
+    );
+    return this.ownAdminAuthorStreamId(groupId, address) ?? '';
+  }
+
+  /** This PC's admin stream for the account in the group, if it has one. */
+  ownAdminAuthorStreamId(
+    groupId: number,
+    authorAddress: string
+  ): string | null {
+    const row = this.e2eStatement(
+      `SELECT stream_id FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND origin = 'own'`
+    ).get(groupId, String(authorAddress || '').trim()) as
+      | { stream_id?: string }
+      | undefined;
+    return normalizeReticulumChatAuthorStreamId(row?.stream_id) || null;
+  }
+
+  /**
+   * Records an admin stream. `event`: an admins-only event of it is held
+   * here (a row the lists named it in becomes this). `manifest`: an admin's
+   * list of admin streams named it; kept only while this Hub holds nothing of
+   * that stream, so such a list can never turn a shared stream into an admin
+   * one. Answers whether the stream is recorded as an admin stream now.
+   */
+  recordAdminAuthorStream(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string,
+    origin: 'event' | 'manifest',
+    now = Date.now()
+  ): boolean {
+    const address = String(authorAddress || '').trim();
+    const streamId = normalizeReticulumChatAuthorStreamId(authorStreamId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0 || !address || !streamId)
+      return false;
+    if (origin === 'manifest') {
+      if (
+        !this.adminAuthorStreamOrigin(groupId, address, streamId) &&
+        this.authorStreamHoldsEvents(groupId, address, streamId)
+      ) {
+        return false;
+      }
+      this.e2eStatement(
+        `INSERT OR IGNORE INTO rchat_admin_author_streams
+           (group_id, author_address, stream_id, origin, created_at)
+         VALUES (?, ?, ?, 'manifest', ?)`
+      ).run(groupId, address, streamId, now);
+      return true;
+    }
+    this.e2eStatement(
+      `INSERT INTO rchat_admin_author_streams
+         (group_id, author_address, stream_id, origin, created_at)
+       VALUES (?, ?, ?, 'event', ?)
+       ON CONFLICT (group_id, author_address, stream_id)
+       DO UPDATE SET origin = 'event' WHERE origin = 'manifest'`
+    ).run(groupId, address, streamId, now);
+    return true;
+  }
+
+  /** How this Hub knows a stream is an admin stream, or null when it isn't. */
+  adminAuthorStreamOrigin(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): 'own' | 'event' | 'manifest' | null {
+    const row = this.e2eStatement(
+      `SELECT origin FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND stream_id = ?`
+    ).get(
+      groupId,
+      String(authorAddress || '').trim(),
+      normalizeReticulumChatAuthorStreamId(authorStreamId)
+    ) as { origin?: string } | undefined;
+    const origin = row?.origin;
+    return origin === 'own' || origin === 'event' || origin === 'manifest'
+      ? origin
+      : null;
+  }
+
+  /** Whether the stream is an admin stream (named by a list or not). */
+  isAdminAuthorStream(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): boolean {
+    return (
+      this.adminAuthorStreamOrigin(groupId, authorAddress, authorStreamId) !==
+      null
+    );
+  }
+
+  /** Whether this Hub holds an event or an expiry marker of the stream. */
+  authorStreamHoldsEvents(
+    groupId: number,
+    authorAddress: string,
+    authorStreamId: string
+  ): boolean {
+    const address = String(authorAddress || '').trim();
+    const streamId = normalizeReticulumChatAuthorStreamId(authorStreamId);
+    if (!address || !streamId) return false;
+    const found =
+      this.e2eStatement(
+        `SELECT 1 AS found FROM rchat_event_headers
+         WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         LIMIT 1`
+      ).get(groupId, address, streamId) ||
+      this.e2eStatement(
+        `SELECT 1 AS found FROM rchat_expired_event_markers
+         WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         LIMIT 1`
+      ).get(groupId, address, streamId);
+    if (found) return true;
+    for (const event of this.memoryEvents.values()) {
+      if (
+        event.groupId === groupId &&
+        event.authorAddress === address &&
+        normalizeReticulumChatAuthorStreamId(event.authorStreamId) === streamId
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether an event's scope doesn't fit its stream: an admins-only event on a
+   * stream this Hub holds members' events of, or a members' event on an admin
+   * stream that holds (or will hold) admins-only events. Lists alone never
+   * make a stream an admin one here.
+   */
+  authorStreamAudienceConflict(
+    event: Pick<
+      ReticulumChatEvent,
+      'groupId' | 'authorAddress' | 'authorStreamId' | 'encryptedPayload'
+    >
+  ): boolean {
+    const origin = this.adminAuthorStreamOrigin(
+      event.groupId,
+      event.authorAddress,
+      event.authorStreamId
+    );
+    if (parseE2eEnvelope(event.encryptedPayload)?.s === 'a') {
+      return (
+        origin === null &&
+        this.authorStreamHoldsEvents(
+          event.groupId,
+          event.authorAddress,
+          event.authorStreamId
+        )
+      );
+    }
+    return origin === 'own' || origin === 'event';
+  }
+
+  /**
+   * Keeps the record of admin streams in step with what is stored: an
+   * admins-only event records its stream; a members' event shows that a list
+   * which named its stream as an admin stream was wrong.
+   */
+  private noteAuthorStreamAudience(
+    event: ReticulumChatEvent,
+    now = Date.now()
+  ): void {
+    const streamId = normalizeReticulumChatAuthorStreamId(event.authorStreamId);
+    if (!streamId || !event.authorAddress) return;
+    if (parseE2eEnvelope(event.encryptedPayload)?.s === 'a') {
+      this.recordAdminAuthorStream(
+        event.groupId,
+        event.authorAddress,
+        streamId,
+        'event',
+        now
+      );
+      return;
+    }
+    this.e2eStatement(
+      `DELETE FROM rchat_admin_author_streams
+       WHERE group_id = ? AND author_address = ? AND stream_id = ?
+         AND origin = 'manifest'`
+    ).run(event.groupId, event.authorAddress, streamId);
+  }
+
+  /** Every admin stream recorded for the group. */
+  listAdminAuthorStreams(groupId: number): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    origin: 'own' | 'event' | 'manifest';
+  }> {
+    return (
+      this.e2eStatement(
+        `SELECT author_address, stream_id, origin
+         FROM rchat_admin_author_streams
+         WHERE group_id = ?
+         ORDER BY author_address ASC, stream_id ASC`
+      ).all(groupId) as Array<{
+        author_address: string;
+        stream_id: string;
+        origin: string;
+      }>
+    ).flatMap((row) => {
+      const authorStreamId = normalizeReticulumChatAuthorStreamId(
+        row.stream_id
+      );
+      const origin = row.origin;
+      if (
+        !row.author_address ||
+        !authorStreamId ||
+        (origin !== 'own' && origin !== 'event' && origin !== 'manifest')
+      ) {
+        return [];
+      }
+      return [{ authorAddress: row.author_address, authorStreamId, origin }];
+    });
+  }
+
+  /**
+   * Each stream's highest sequence number for one audience: `shared`, the
+   * group's shared streams (every member's Hub holds them; the tree served to
+   * anyone), or `admin`, the admin streams (served only to admins).
+   */
+  getAuthorSequenceHeadsFor(
+    groupId: number,
+    audience: 'shared' | 'admin'
+  ): ReticulumChatAuthorSequenceHead[] {
+    const adminStreams = this.listAdminAuthorStreams(groupId);
+    if (audience === 'shared') {
+      const admin = new Set(
+        adminStreams.map(
+          (stream) => `${stream.authorAddress}:${stream.authorStreamId}`
+        )
+      );
+      return this.getAllAuthorSequenceHeads(groupId).filter(
+        (head) => !admin.has(`${head.authorAddress}:${head.authorStreamId}`)
+      );
+    }
+    const heads: ReticulumChatAuthorSequenceHead[] = [];
+    for (const stream of adminStreams) {
+      const row = this.e2eStatement(
+        `SELECT MAX(author_seq) AS max_seq FROM (
+           SELECT author_seq FROM rchat_event_headers
+           WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+           UNION ALL
+           SELECT author_seq FROM rchat_expired_event_markers
+           WHERE group_id = ? AND author_address = ? AND author_stream_id = ?
+         )`
+      ).get(
+        groupId,
+        stream.authorAddress,
+        stream.authorStreamId,
+        groupId,
+        stream.authorAddress,
+        stream.authorStreamId
+      ) as { max_seq?: number | null } | undefined;
+      let maxSeq = Number(row?.max_seq ?? 0);
+      for (const event of this.memoryEvents.values()) {
+        if (
+          event.groupId === groupId &&
+          event.authorAddress === stream.authorAddress &&
+          normalizeReticulumChatAuthorStreamId(event.authorStreamId) ===
+            stream.authorStreamId &&
+          event.authorSeq > maxSeq
+        ) {
+          maxSeq = event.authorSeq;
+        }
+      }
+      if (!Number.isSafeInteger(maxSeq) || maxSeq <= 0) continue;
+      heads.push({
+        authorAddress: stream.authorAddress,
+        authorStreamId: stream.authorStreamId,
+        maxSeq,
+      });
+    }
+    return heads;
+  }
+
+  /**
+   * After this PC's account stops being an admin of the group: forgets what
+   * was worked out from its admins-only events once they were opened (their
+   * search text, mention rows and opened-text rows). The sealed events stay,
+   * since another admin account on this PC may open them again, and wait for
+   * the admin key again as unopened ones do. Answers the admins-only
+   * messages, whose files can go.
+   */
+  forgetOpenedAdminScopeEvents(groupId: number): string[] {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return [];
+    const events = new Map<string, ReticulumChatEvent>();
+    for (const row of this.e2eStatement(
+      `SELECT * FROM reticulum_chat_events
+       WHERE group_id = ? AND e2e_scope = 'a'`
+    ).all(groupId) as EventRow[]) {
+      const event = rowToEvent(row);
+      events.set(event.eventId, event);
+    }
+    for (const event of this.memoryEvents.values()) {
+      if (event.groupId === groupId) events.set(event.eventId, event);
+    }
+    const messages: string[] = [];
+    const now = Date.now();
+    const tx = this.db.transaction(() => {
+      for (const event of events.values()) {
+        if (!isAdminScopePayload(event.encryptedPayload)) continue;
+        this.e2eStatement(
+          `DELETE FROM rchat_e2e_derived WHERE event_id = ?`
+        ).run(event.eventId);
+        if (
+          event.eventType === 'message' ||
+          event.eventType === 'attachment_manifest'
+        ) {
+          messages.push(event.eventId);
+          this.deleteSearchText(event.eventId);
+          this.deleteMentionsForEvent(event.eventId);
+        }
+        this.markGroupEnvelope(event, true, now);
+      }
+    });
+    tx();
+    this.invalidateChatSummaryCache(groupId);
+    return messages;
+  }
+
   releaseAuthorSequence(
     groupId: number,
     authorAddress: string,
@@ -5213,7 +6110,7 @@ export class ReticulumChatDatabase {
     feedTimestamp: number,
     now: number,
     expiresAt: number | null,
-    messageExpiryDurationMs?: number
+    messageExpiryDurationMs?: number | null
   ): void {
     const wireBytes = eventWireBytes(event);
     this.stmtInsertEventHeaderV2.run({
@@ -5245,7 +6142,10 @@ export class ReticulumChatDatabase {
       retention_state: 'full',
       scrubbed_at: null,
       expires_at: expiresAt,
-      message_expiry_duration_ms: messageExpiryDurationMs ?? null,
+      message_expiry_duration_ms:
+        messageExpiryDurationMs === null
+          ? 0
+          : (messageExpiryDurationMs ?? null),
     });
   }
 
@@ -5517,9 +6417,10 @@ export class ReticulumChatDatabase {
             null,
         });
       }
-      this.stmtDeleteSearchText.run(eventId);
+      this.deleteSearchIndexRow(eventId);
       this.stmtDeleteSearchMirror.run(eventId);
       this.stmtDeleteMentionsForEvent.run(eventId);
+      this.deleteE2eDerivedForEvent(eventId);
       this.stmtDeleteRelayByEvent.run(eventId);
       this.memoryRelayCache.delete(eventId);
     }
@@ -5591,6 +6492,13 @@ export class ReticulumChatDatabase {
       this.memoryScrubbedEventOverrides.has(eventId) ||
       !!this.stmtHasEvent.get(eventId)
     );
+  }
+
+  hasExpiredEventMarker(eventId: string): boolean {
+    if (!eventId) return false;
+    return !!this.db
+      .prepare('SELECT 1 FROM rchat_expired_event_markers WHERE event_id = ?')
+      .get(eventId);
   }
 
   getRejectedEventMarker(
@@ -5727,7 +6635,7 @@ export class ReticulumChatDatabase {
     const safeRetention = Math.max(1, Math.floor(retentionMs));
     const tx = this.db.transaction(() => {
       // Intermediate builds used this column as a short revalidation timer.
-      // Extend those rows to the full protocol-valid lifetime before pruning.
+      // Extend those rows to the full suppression window before pruning.
       this.db
         .prepare(
           `UPDATE rchat_rejected_event_markers
@@ -5772,6 +6680,209 @@ export class ReticulumChatDatabase {
       return expired + orphaned;
     });
     return tx();
+  }
+
+  /**
+   * Whether an event is an admins-only one (scope `a`) whose envelope a
+   * delete has replaced with the delete marker. Its row keeps the scope, so
+   * it stays out of what members' Hubs are told, as before the delete.
+   */
+  isScrubbedAdminScopeEvent(
+    event: Pick<ReticulumChatEvent, 'eventId' | 'encryptedPayload'>
+  ): boolean {
+    if (
+      typeof event.encryptedPayload !== 'string' ||
+      !event.encryptedPayload.startsWith(DELETED_PAYLOAD_SCRUB_PREFIX) ||
+      !isDeletedPayloadScrubMarker(event.encryptedPayload)
+    ) {
+      return false;
+    }
+    const row = this.e2eStatement(
+      `SELECT e2e_scope FROM reticulum_chat_events WHERE event_id = ?`
+    ).get(event.eventId) as { e2e_scope?: string | null } | undefined;
+    return row?.e2e_scope === 'a';
+  }
+
+  /**
+   * Whether an event is stored marked: a reaction in a channel only admins
+   * write in, by a member or by an author not checked yet. Updated Hubs take
+   * these; 3.0.x and GO refuse them and count them against the Hub that sent
+   * them, so they go only to Hubs that said they take them, and stay out of
+   * digests and channel heads.
+   */
+  isWriteExemptEvent(eventId: string): boolean {
+    if (typeof eventId !== 'string' || !eventId) return false;
+    const row = this.e2eStatement(
+      `SELECT write_exempt FROM reticulum_chat_events WHERE event_id = ?`
+    ).get(eventId) as { write_exempt?: number | null } | undefined;
+    return Number(row?.write_exempt) === 1;
+  }
+
+  /**
+   * The listener told when members' reactions in a channel change (main
+   * clears its digest caches and checks their authors with Core).
+   */
+  setMemberReactionsListener(
+    listener: ((groupId: number, channelId: string) => void) | null
+  ): void {
+    this.memberReactionsListener = listener;
+  }
+
+  private noteMemberReactionsChanged(groupId: number, channelId: string): void {
+    try {
+      this.memberReactionsListener?.(groupId, channelId);
+    } catch {
+      // A listener's failure never undoes a write.
+    }
+  }
+
+  /**
+   * Whether a reaction is marked as one 3.0.x and GO refuse: in a channel
+   * only admins write in (since before the reaction), by a member, or by an
+   * author not checked yet. Archiving leaves it marked: 3.0.x takes such a
+   * reaction only while the channel is archived, so it never gets it.
+   */
+  private reactionWriteExempt(
+    groupId: number,
+    channelId: string,
+    eventType: string,
+    timestamp: number,
+    memberReaction: 0 | 1 | null
+  ): 0 | 1 {
+    if (!isReticulumChatReactionType(eventType) || memberReaction === 0)
+      return 0;
+    const channel = this.getChannel(groupId, channelId);
+    if (channel?.writeMode !== RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS)
+      return 0;
+    return Number(timestamp) >= reticulumChannelWriteModeSince(channel) ? 1 : 0;
+  }
+
+  /**
+   * Marks a channel's reactions again from its settings, once they changed
+   * (`channel` null: it is gone). Returns how many marks moved. Called with
+   * the channel's own write, whose triggers move the group's digest revision,
+   * so other Hubs sharing this database build their digests again.
+   */
+  private recomputeChannelWriteExempt(
+    groupId: number,
+    channelId: string,
+    channel: ReticulumGroupChannel | null
+  ): number {
+    const onlyAdminsWrite =
+      channel?.writeMode === RETICULUM_CHAT_CHANNEL_WRITE_MODE_ADMINS;
+    const since = onlyAdminsWrite ? reticulumChannelWriteModeSince(channel) : 0;
+    const marked = `CASE WHEN ? = 1 AND timestamp >= ?
+          AND COALESCE(member_reaction, 1) <> 0 THEN 1 ELSE 0 END`;
+    this.stmtRecomputeChannelWriteExempt ??= this.db.prepare(`
+      UPDATE reticulum_chat_events SET write_exempt = ${marked}
+      WHERE group_id = ? AND channel_id = ?
+        AND event_type IN (${RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL})
+        AND write_exempt <> ${marked}
+    `);
+    const flag = onlyAdminsWrite ? 1 : 0;
+    return this.stmtRecomputeChannelWriteExempt.run(
+      flag,
+      since,
+      groupId,
+      channelId,
+      flag,
+      since
+    ).changes;
+  }
+
+  /**
+   * Moves the group's digest revision for a change its triggers don't see,
+   * so other Hubs sharing this database build their digests again.
+   */
+  private bumpGroupDigestRevision(groupId: number): void {
+    this.e2eStatement(
+      `INSERT INTO rchat_group_digest_revisions (group_id, revision)
+       VALUES (?, 1)
+       ON CONFLICT(group_id) DO UPDATE SET revision = revision + 1`
+    ).run(groupId);
+  }
+
+  /** Authors of a channel's marked reactions not checked with Core yet. */
+  getUncheckedMemberReactionAuthors(
+    groupId: number,
+    channelId: string,
+    limit: number
+  ): string[] {
+    const rows = this.e2eStatement(
+      `SELECT DISTINCT author_address FROM reticulum_chat_events
+       WHERE group_id = ? AND channel_id = ?
+         AND write_exempt = 1 AND member_reaction IS NULL
+       LIMIT ?`
+    ).all(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      Math.max(1, Math.floor(limit))
+    ) as Array<{ author_address?: unknown }>;
+    return rows
+      .map((row) => row.author_address)
+      .filter(
+        (address): address is string =>
+          typeof address === 'string' && address.length > 0
+      );
+  }
+
+  /** Channels with marked reactions whose authors weren't checked yet. */
+  getChannelsWithUncheckedMemberReactions(
+    limit: number
+  ): Array<{ groupId: number; channelId: string }> {
+    const rows = this.e2eStatement(
+      `SELECT DISTINCT group_id, channel_id FROM reticulum_chat_events
+       WHERE write_exempt = 1 AND member_reaction IS NULL
+       LIMIT ?`
+    ).all(Math.max(1, Math.floor(limit))) as Array<{
+      group_id?: unknown;
+      channel_id?: unknown;
+    }>;
+    return rows
+      .filter(
+        (row) =>
+          Number.isInteger(Number(row.group_id)) &&
+          typeof row.channel_id === 'string'
+      )
+      .map((row) => ({
+        groupId: Number(row.group_id),
+        channelId: normalizeReticulumChatChannelId(row.channel_id as string),
+      }));
+  }
+
+  /**
+   * Records what Core answered of an author whose reactions in a channel
+   * weren't checked yet: a member's stay marked, an admin's lose the mark.
+   * Returns how many marks moved.
+   */
+  setMemberReactionAuthor(
+    groupId: number,
+    channelId: string,
+    authorAddress: string,
+    isMember: boolean
+  ): number {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const unmarked = this.db.transaction(() => {
+      const moved = isMember
+        ? 0
+        : this.e2eStatement(
+            `UPDATE reticulum_chat_events SET write_exempt = 0
+             WHERE group_id = ? AND channel_id = ? AND author_address = ?
+               AND member_reaction IS NULL AND write_exempt = 1`
+          ).run(groupId, normalizedChannelId, authorAddress).changes;
+      this.e2eStatement(
+        `UPDATE reticulum_chat_events SET member_reaction = ?
+         WHERE group_id = ? AND channel_id = ? AND author_address = ?
+           AND member_reaction IS NULL
+           AND event_type IN (${RETICULUM_CHAT_REACTION_EVENT_TYPES_SQL})`
+      ).run(isMember ? 1 : 0, groupId, normalizedChannelId, authorAddress);
+      if (moved > 0) this.bumpGroupDigestRevision(groupId);
+      return moved;
+    })();
+    if (unmarked > 0) {
+      this.noteMemberReactionsChanged(groupId, normalizedChannelId);
+    }
+    return unmarked;
   }
 
   isEventPayloadScrubbed(eventId: string): boolean {
@@ -5846,6 +6957,70 @@ export class ReticulumChatDatabase {
       mentionAddressHashes: [],
       mentionTargets: [],
     };
+  }
+
+  private setMemoryEvent(eventId: string, event: ReticulumChatEvent): void {
+    this.memoryEvents.set(eventId, event);
+    if (this.memoryEvents.size > RETICULUM_CHAT_MEMORY_EVENTS_MAX_ENTRIES) {
+      // Bound the map: it is a supplement for committed rows (SQL is the
+      // authority), so dropping the oldest entries is safe and cheap here.
+      const overflow =
+        this.memoryEvents.size - RETICULUM_CHAT_MEMORY_EVENTS_MAX_ENTRIES;
+      let dropped = 0;
+      for (const key of this.memoryEvents.keys()) {
+        if (dropped >= overflow) break;
+        this.memoryEvents.delete(key);
+        dropped += 1;
+      }
+    }
+  }
+
+  private setMemorySearchText(eventId: string, text: string): void {
+    this.memorySearchText.set(eventId, text);
+    if (
+      this.memorySearchText.size > RETICULUM_CHAT_MEMORY_SEARCH_TEXT_MAX_ENTRIES
+    ) {
+      const overflow =
+        this.memorySearchText.size -
+        RETICULUM_CHAT_MEMORY_SEARCH_TEXT_MAX_ENTRIES;
+      let dropped = 0;
+      for (const key of this.memorySearchText.keys()) {
+        if (dropped >= overflow) break;
+        this.memorySearchText.delete(key);
+        dropped += 1;
+      }
+    }
+  }
+
+  /**
+   * Records the projection's arrival position against the event object that was
+   * just stored.
+   *
+   * `projectionStoredAtByEvent` is otherwise only populated for events
+   * materialised from a projection row, so anything that arrived through
+   * `insertEvent` — the whole live path — had no arrival recorded and fell back
+   * to the sender timestamp. That is wrong for an edit: the projection keeps the
+   * original message's arrival on purpose, so the badge has to be judged there.
+   * Seed the map from the row that was actually written instead of re-deriving
+   * it from sender time.
+   */
+  private rememberProjectedArrival(event: ReticulumChatEvent): void {
+    const rootEventId =
+      (event.eventType === 'edit' || event.eventType === 'delete') &&
+      event.targetEventId
+        ? event.targetEventId
+        : event.eventType === 'message' ||
+            event.eventType === 'attachment_manifest'
+          ? event.eventId
+          : '';
+    if (!rootEventId) return;
+    const storedAt = this.projectionArrivalForRoot(rootEventId);
+    if (storedAt === null) return;
+    projectionStoredAtByEvent.set(event, storedAt);
+    // The root object itself is also consulted when a mention hangs off the
+    // original message rather than the edit that introduced it.
+    const rootEvent = this.memoryEvents.get(rootEventId);
+    if (rootEvent) projectionStoredAtByEvent.set(rootEvent, storedAt);
   }
 
   private applyMessageProjectionEvent(event: ReticulumChatEvent): void {
@@ -5928,6 +7103,7 @@ export class ReticulumChatDatabase {
       current_event_id: current.eventId,
       updated_at: current.timestamp,
       reply_to_event_id: root.replyToEventId ?? null,
+      stored_at: this.nextArrivalSequence(),
       encrypted_payload: current.encryptedPayload,
       payload_hash: current.payloadHash,
       mention_address_hashes: serializeMentionAddressHashes(
@@ -5938,12 +7114,41 @@ export class ReticulumChatDatabase {
       deleted_at: deletedAt,
       deleted_event_id: deletedEventId,
       expires_at: expiresAt,
-      has_attachment:
-        root.eventType === 'attachment_manifest' ||
-        payloadHasReticulumFileAttachment(current.encryptedPayload)
-          ? 1
-          : 0,
+      has_attachment: this.projectionHasAttachment(root, current),
     });
+    const currentEnvelope = parseE2eEnvelope(current.encryptedPayload);
+    if (currentEnvelope || rootRow?.e2e_scope != null) {
+      this.e2eStatement(
+        `UPDATE rchat_message_projection SET e2e_scope = ? WHERE root_event_id = ?`
+      ).run(currentEnvelope ? currentEnvelope.s : null, root.eventId);
+    }
+  }
+
+  /**
+   * has_attachment for a projection: from the readable payload, else from
+   * what was worked out when it opened, else as it was. An envelope that
+   * isn't open here never turns it off.
+   */
+  private projectionHasAttachment(
+    root: ReticulumChatEvent,
+    current: ReticulumChatEvent
+  ): number {
+    if (root.eventType === 'attachment_manifest') return 1;
+    const text = this.readableGroupPayload(current);
+    const known =
+      text === null ? null : payloadHasReticulumFileAttachment(text);
+    if (known !== null) return known ? 1 : 0;
+    const derived = this.getE2eDerived(current.eventId);
+    if (derived && derived.has_attachment !== null) {
+      return Number(derived.has_attachment) === 1 ? 1 : 0;
+    }
+    const existing = this.stmtGetMessageProjection.get(root.eventId) as
+      | MessageProjectionRow
+      | undefined;
+    return existing?.root_event_id === root.eventId &&
+      Number(existing.has_attachment) === 1
+      ? 1
+      : 0;
   }
 
   private deleteCachedEvent(eventId: string): void {
@@ -5954,9 +7159,10 @@ export class ReticulumChatDatabase {
     this.memoryScrubbedEventOverrides.delete(eventId);
     this.memorySearchText.delete(eventId);
     this.memoryMentions.delete(eventId);
-    this.stmtDeleteSearchText.run(eventId);
+    this.deleteSearchIndexRow(eventId);
     this.stmtDeleteSearchMirror.run(eventId);
     this.stmtDeleteMentionsForEvent.run(eventId);
+    this.deleteE2eDerivedForEvent(eventId);
     this.stmtDeleteEvent.run(eventId);
     if (!event) return;
     this.invalidateChatSummaryCache(event.groupId, event.channelId);
@@ -6412,9 +7618,9 @@ export class ReticulumChatDatabase {
   ): void {
     const normalized = normalizeSearchText(text);
     if (!normalized) return;
-    this.memorySearchText.set(event.eventId, normalized);
-    if (replaceExisting) this.stmtDeleteSearchText.run(event.eventId);
-    this.stmtUpsertSearchMirror.run(
+    this.setMemorySearchText(event.eventId, normalized);
+    if (replaceExisting) this.deleteSearchIndexRow(event.eventId);
+    const mirrorResult = this.stmtUpsertSearchMirror.run(
       event.eventId,
       event.groupId,
       normalizeReticulumChatChannelId(event.channelId),
@@ -6424,6 +7630,7 @@ export class ReticulumChatDatabase {
       normalized
     );
     this.stmtUpsertSearchText.run(
+      mirrorResult.lastInsertRowid,
       event.eventId,
       event.groupId,
       normalizeReticulumChatChannelId(event.channelId),
@@ -6516,11 +7723,7 @@ export class ReticulumChatDatabase {
       deleted_at: deletedAt,
       deleted_event_id: deletedEventId,
       expires_at: expiresAt,
-      has_attachment:
-        root.eventType === 'attachment_manifest' ||
-        payloadHasReticulumFileAttachment(current.encryptedPayload)
-          ? 1
-          : 0,
+      has_attachment: this.projectionHasAttachment(root, current),
     };
   }
 
@@ -6535,6 +7738,21 @@ export class ReticulumChatDatabase {
     return row;
   }
 
+  private deleteSearchIndexRow(eventId: string): void {
+    // FTS5 can only address rows by rowid or MATCH; deleting by event_id (an
+    // UNINDEXED column) is a full table scan. Resolve the mirror row's rowid
+    // (primary-key lookup) and only delete when a mirror row exists. Skipping
+    // when there is no mirror row removes the scan from the new-message path,
+    // and the `AND event_id = ?` guard keeps a stale rowid (e.g. written by an
+    // older Hub after a downgrade) from deleting another message's row.
+    const row = this.stmtGetSearchMirrorRowid.get(eventId) as
+      | { rowid?: number }
+      | undefined;
+    if (row && typeof row.rowid === 'number') {
+      this.stmtDeleteSearchText.run(row.rowid, eventId);
+    }
+  }
+
   private upsertProjectedSearchText(
     projection: MessageProjectionRow,
     text: string
@@ -6542,11 +7760,11 @@ export class ReticulumChatDatabase {
     const normalized = normalizeSearchText(text);
     const rootEventId = projection.root_event_id;
     this.memorySearchText.delete(rootEventId);
-    this.stmtDeleteSearchText.run(rootEventId);
+    this.deleteSearchIndexRow(rootEventId);
     this.stmtDeleteSearchMirror.run(rootEventId);
     if (!normalized) return;
-    this.memorySearchText.set(rootEventId, normalized);
-    this.stmtUpsertSearchMirror.run(
+    this.setMemorySearchText(rootEventId, normalized);
+    const mirrorResult = this.stmtUpsertSearchMirror.run(
       rootEventId,
       projection.group_id,
       normalizeReticulumChatChannelId(projection.channel_id),
@@ -6555,7 +7773,10 @@ export class ReticulumChatDatabase {
       projection.root_event_type,
       normalized
     );
+    // Give the FTS row the mirror row's rowid so deletes are keyed lookups.
+    // ON CONFLICT(event_id) DO UPDATE preserves the rowid across updates.
     this.stmtUpsertSearchText.run(
+      mirrorResult.lastInsertRowid,
       rootEventId,
       projection.group_id,
       normalizeReticulumChatChannelId(projection.channel_id),
@@ -6590,28 +7811,48 @@ export class ReticulumChatDatabase {
     ) {
       return;
     }
-    const projectedSearchText = projectedSearchTextFromPayload(
-      projection.encrypted_payload
-    );
+    // `event` is the projection's current event: open it with its own ID and
+    // type. An envelope that isn't open here changes nothing ("unknown").
+    const readablePayload = this.readableGroupPayload(event);
+    if (readablePayload === null) return;
+    const projectedSearchText = projectedSearchTextFromPayload(readablePayload);
     if (projectedSearchText !== null) {
       this.upsertProjectedSearchText(projection, projectedSearchText);
     }
-    const mentionedAddresses = mentionedAddressesFromPayload(
-      projection.encrypted_payload
-    );
+    const mentionedAddresses = mentionedAddressesFromPayload(readablePayload);
+    let resolvedMentions: string[] | null = null;
     if (
       mentionedAddresses !== null &&
       (mentionedAddresses.length > 0 || event.eventType === 'edit')
     ) {
-      this.replaceMentionsForProjection(projection, mentionedAddresses);
+      resolvedMentions = this.replaceMentionsForProjection(
+        projection,
+        mentionedAddresses,
+        event
+      );
+    }
+    if (parseE2eEnvelope(event.encryptedPayload)) {
+      this.writeE2eDerived(event, {
+        hasAttachment:
+          projection.root_event_type === 'attachment_manifest' ||
+          payloadHasReticulumFileAttachment(readablePayload) === true,
+        searchText: projectedSearchText,
+        mentionedAddresses: resolvedMentions ?? [],
+      });
     }
   }
 
+  /**
+   * The renderer's search text for a message. An end-to-end envelope's text
+   * and mentions are worked out here when it opens, so the renderer's are
+   * refused for one (they could replace what another account resolved).
+   */
   indexSearchText(eventId: string, text: string): boolean {
     const event = this.getEvent(eventId);
     if (!event) return false;
     const projection = this.currentMessageProjectionForIndexEvent(event);
     if (!projection) return false;
+    if (parseE2eEnvelope(projection.encrypted_payload)) return false;
     this.upsertProjectedSearchText(projection, text);
     return true;
   }
@@ -6619,11 +7860,12 @@ export class ReticulumChatDatabase {
   deleteSearchText(eventId: string): boolean {
     if (typeof eventId !== 'string' || !eventId) return false;
     this.memorySearchText.delete(eventId);
-    this.stmtDeleteSearchText.run(eventId);
+    this.deleteSearchIndexRow(eventId);
     this.stmtDeleteSearchMirror.run(eventId);
     return true;
   }
 
+  /** The renderer's mentions for a message; refused for an envelope. */
   replaceMentionsForEvent(
     eventId: string,
     mentionedAddresses: string[]
@@ -6632,21 +7874,41 @@ export class ReticulumChatDatabase {
     if (!event) return false;
     const projection = this.currentMessageProjectionForIndexEvent(event);
     if (!projection) return false;
+    if (parseE2eEnvelope(projection.encrypted_payload)) return false;
     this.replaceMentionsForProjection(projection, mentionedAddresses);
     return true;
   }
 
   private replaceMentionsForProjection(
     projection: MessageProjectionRow,
-    mentionedAddresses: string[]
-  ): void {
+    mentionedAddresses: string[],
+    currentEvent: ReticulumChatEvent | null = null
+  ): string[] {
     const rootEventId = projection.root_event_id;
     const mentionTargets = parseMentionTargets(projection.mention_targets);
+    // Encrypted events: the payload is read opened (fails closed until then)
+    // and mention hashes are keyed per event (docs/qchat-encryption.md).
+    const current =
+      currentEvent && currentEvent.eventId === projection.current_event_id
+        ? currentEvent
+        : parseE2eEnvelope(projection.encrypted_payload)
+          ? this.getEvent(projection.current_event_id)
+          : null;
     const hasPrivilegedTarget =
       mentionTargets.some(
         (target) => target.type === 'everyone' || target.type === 'here'
       ) ||
-      reticulumChatPayloadHasPrivilegedMention(projection.encrypted_payload);
+      (current
+        ? this.payloadHasPrivilegedMentionForEvent(current)
+        : parseE2eEnvelope(projection.encrypted_payload)
+          ? true
+          : reticulumChatPayloadHasPrivilegedMention(
+              projection.encrypted_payload
+            ));
+    const mentionHash = (address: string): string =>
+      current
+        ? this.mentionAddressHashForEvent(current, address)
+        : hashReticulumChatMentionAddress(address);
     const privilegedMentionAuthorized =
       this.getPrivilegedMentionStatus(projection.current_event_id) === 1;
     const signedMentionHashes = new Set(
@@ -6663,10 +7925,11 @@ export class ReticulumChatDatabase {
             (address) =>
               !!address &&
               (!hasPrivilegedTarget || privilegedMentionAuthorized) &&
-              signedMentionHashes.has(hashReticulumChatMentionAddress(address))
+              signedMentionHashes.has(mentionHash(address))
           )
       ),
     ];
+    const adminScope = isAdminScopePayload(projection.encrypted_payload);
     this.memoryMentions.set(
       rootEventId,
       uniqueMentionedAddresses.map((mentionedAddress) => ({
@@ -6676,6 +7939,7 @@ export class ReticulumChatDatabase {
         authorAddress: projection.author_address,
         timestamp: projection.updated_at,
         readAt: 0,
+        ...(adminScope ? { adminScope: true } : {}),
       }))
     );
     const tx = this.db.transaction(() => {
@@ -6693,6 +7957,7 @@ export class ReticulumChatDatabase {
     });
     tx();
     this.invalidateChatSummaryCache(projection.group_id, projection.channel_id);
+    return uniqueMentionedAddresses;
   }
 
   deleteMentionsForEvent(eventId: string): boolean {
@@ -7092,17 +8357,30 @@ export class ReticulumChatDatabase {
     );
   }
 
+  /**
+   * `leaveOutMemberReactions`: without marked reactions (`write_exempt`),
+   * left out before the limit, as a 3.0.x Hub's window never holds them.
+   */
   getRecentEvents(
     groupId: number,
     limit: number,
     channelId: string | null = null,
-    excludedAuthorAddresses: readonly string[] = []
+    excludedAuthorAddresses: readonly string[] = [],
+    options: { leaveOutMemberReactions?: boolean } = {}
   ): ReticulumChatEvent[] {
     this.pruneExpiredMessagesThrottled();
     const normalizedChannelId =
       channelId == null ? null : normalizeReticulumChatChannelId(channelId);
     const excludedAuthors = normalizeExcludedAuthors(excludedAuthorAddresses);
     const excludedAuthorSet = new Set(excludedAuthors);
+    const leaveOutMemberReactions = options.leaveOutMemberReactions === true;
+    const memberReactionClause = leaveOutMemberReactions
+      ? 'AND write_exempt = 0'
+      : '';
+    const keepsMemoryEvent = (event: ReticulumChatEvent): boolean =>
+      !leaveOutMemberReactions ||
+      !isReticulumChatReactionType(event.eventType) ||
+      !this.isWriteExemptEvent(event.eventId);
     if (excludedAuthors.length > 0) {
       const channelClause =
         normalizedChannelId == null ? '' : 'AND channel_id = ?';
@@ -7118,6 +8396,7 @@ export class ReticulumChatDatabase {
               ${channelClause}
               AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
               ${exclusionClause}
+              ${memberReactionClause}
             ORDER BY timestamp DESC, event_id DESC
             LIMIT ?
           )
@@ -7140,7 +8419,8 @@ export class ReticulumChatDatabase {
                 normalizeReticulumChatChannelId(event.channelId) ===
                   normalizedChannelId) &&
               this.eventIsVisible(event) &&
-              eventPassesAuthorExclusion(event, excludedAuthorSet)
+              eventPassesAuthorExclusion(event, excludedAuthorSet) &&
+              keepsMemoryEvent(event)
           )
           .sort(
             (a, b) =>
@@ -7157,6 +8437,7 @@ export class ReticulumChatDatabase {
           SELECT * FROM (
             SELECT * FROM reticulum_chat_events
             WHERE group_id = ? AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
+              ${memberReactionClause}
             ORDER BY timestamp DESC, event_id DESC
             LIMIT ?
           )
@@ -7168,7 +8449,10 @@ export class ReticulumChatDatabase {
         rows.map(rowToEvent),
         [...this.memoryEvents.values()]
           .filter(
-            (event) => event.groupId === groupId && this.eventIsVisible(event)
+            (event) =>
+              event.groupId === groupId &&
+              this.eventIsVisible(event) &&
+              keepsMemoryEvent(event)
           )
           .sort(
             (a, b) =>
@@ -7178,13 +8462,22 @@ export class ReticulumChatDatabase {
         limit
       );
     }
+    const channelWindow = leaveOutMemberReactions
+      ? this.e2eStatement(`
+          SELECT * FROM (
+            SELECT * FROM reticulum_chat_events
+            WHERE group_id = ? AND channel_id = ?
+              AND ${RETICULUM_CHAT_VISIBLE_EVENT_SQL}
+              ${memberReactionClause}
+            ORDER BY timestamp DESC, event_id DESC
+            LIMIT ?
+          )
+          ORDER BY timestamp ASC, event_id ASC
+        `)
+      : this.stmtGetRecentEvents;
     return this.mergeWindowEvents(
       (
-        this.stmtGetRecentEvents.all(
-          groupId,
-          normalizedChannelId,
-          limit
-        ) as EventRow[]
+        channelWindow.all(groupId, normalizedChannelId, limit) as EventRow[]
       ).map(rowToEvent),
       [...this.memoryEvents.values()]
         .filter(
@@ -7192,7 +8485,8 @@ export class ReticulumChatDatabase {
             event.groupId === groupId &&
             normalizeReticulumChatChannelId(event.channelId) ===
               normalizedChannelId &&
-            this.eventIsVisible(event)
+            this.eventIsVisible(event) &&
+            keepsMemoryEvent(event)
         )
         .sort(
           (a, b) =>
@@ -7337,7 +8631,8 @@ export class ReticulumChatDatabase {
   getDiscussionIndex(
     groupId: number,
     channelId: string,
-    excludedAuthorAddresses: readonly string[] = []
+    excludedAuthorAddresses: readonly string[] = [],
+    hideAdminScope = false
   ): {
     replyCounts: Record<string, number>;
     rootByEventId: Record<string, string>;
@@ -7348,6 +8643,11 @@ export class ReticulumChatDatabase {
     const excludedAuthors = normalizeExcludedAuthors(excludedAuthorAddresses);
     const excludedClause = excludedAuthors.length
       ? `AND projection.author_address NOT IN (${excludedAuthors.map(() => '?').join(', ')})`
+      : '';
+    // Admins-only replies (scope `a`) don't count for a reader who isn't an
+    // admin.
+    const scopeClause = hideAdminScope
+      ? `AND (projection.e2e_scope IS NULL OR projection.e2e_scope <> 'a')`
       : '';
     const rows = this.db
       .prepare(
@@ -7374,6 +8674,7 @@ export class ReticulumChatDatabase {
             AND (projection.expires_at IS NULL OR projection.expires_at > ?)
             AND tree.event_id <> tree.discussion_root_id
             ${excludedClause}
+            ${scopeClause}
           GROUP BY tree.discussion_root_id
         `
       )
@@ -7676,6 +8977,89 @@ export class ReticulumChatDatabase {
         (a, b) =>
           a.timestamp - b.timestamp || a.eventId.localeCompare(b.eventId)
       );
+  }
+
+  /**
+   * The newest channel or category settings event at or before a point that
+   * members' Hubs hold too (not admins-only, scope `a`), however many
+   * admins-only settings events came after it.
+   */
+  getLatestMembersMetadataEventUpTo(
+    groupId: number,
+    bound: { timestamp: number; eventId: string }
+  ): ReticulumChatEvent | null {
+    if (!Number.isInteger(groupId) || groupId <= 0 || !bound.eventId)
+      return null;
+    const isMembers = (event: ReticulumChatEvent | null): boolean =>
+      Boolean(event) &&
+      event.groupId === groupId &&
+      this.isChannelMetadataEventType(event.eventType) &&
+      parseE2eEnvelope(event.encryptedPayload)?.s !== 'a';
+    const isNewer = (
+      a: ReticulumChatEvent,
+      b: ReticulumChatEvent | null
+    ): boolean =>
+      !b ||
+      a.timestamp > b.timestamp ||
+      (a.timestamp === b.timestamp && a.eventId > b.eventId);
+    const atOrBefore = (event: ReticulumChatEvent): boolean =>
+      event.timestamp < bound.timestamp ||
+      (event.timestamp === bound.timestamp && event.eventId <= bound.eventId);
+    let latest: ReticulumChatEvent | null = null;
+    for (const event of this.memoryEvents.values()) {
+      if (isMembers(event) && atOrBefore(event) && isNewer(event, latest)) {
+        latest = event;
+      }
+    }
+    const boundEvent = this.getEvent(bound.eventId);
+    if (
+      boundEvent &&
+      isMembers(boundEvent) &&
+      boundEvent.timestamp === bound.timestamp
+    ) {
+      return isNewer(boundEvent, latest) ? boundEvent : latest;
+    }
+    // Rows another Hub instance stored may not be marked yet, so each row's
+    // envelope is read too.
+    this.stmtMembersMetadataEventsBefore ??= this.db.prepare(`
+      SELECT * FROM reticulum_chat_events
+      WHERE group_id = ?
+        AND event_type IN (
+          'channel_create',
+          'channel_update',
+          'channel_archive',
+          'channel_restore',
+          'channel_reorder',
+          'category_create',
+          'category_update',
+          'category_delete'
+        )
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND (timestamp < ? OR (timestamp = ? AND event_id < ?))
+      ORDER BY timestamp DESC, event_id DESC
+      LIMIT ?
+    `);
+    const pageSize = 200;
+    let timestamp = bound.timestamp;
+    let eventId = bound.eventId;
+    for (let page = 0; page < 50; page += 1) {
+      const rows = this.stmtMembersMetadataEventsBefore.all(
+        groupId,
+        timestamp,
+        timestamp,
+        eventId,
+        pageSize
+      ) as EventRow[];
+      for (const row of rows) {
+        const event = rowToEvent(row);
+        if (isMembers(event)) return isNewer(event, latest) ? event : latest;
+      }
+      if (rows.length < pageSize) break;
+      const last = rows[rows.length - 1];
+      timestamp = Number(last.timestamp);
+      eventId = String(last.event_id);
+    }
+    return latest;
   }
 
   getChannelMetadataEventsForChannel(
@@ -8162,6 +9546,72 @@ export class ReticulumChatDatabase {
       if (this.compareFeedCursors(next, cursor) > 0) cursor = next;
     }
     return cursor;
+  }
+
+  /**
+   * A channel's head from members' events (not admins-only, scope `a`), as
+   * the digest worker builds it: the newest 25 of them, and the newest one's
+   * feed cursor. In a plain group that is what 3.0.x and GO hash. Members'
+   * reactions where only admins write (`write_exempt`) are left out too:
+   * 3.0.x and GO never hold them.
+   */
+  getMembersChannelHead(
+    groupId: number,
+    channelId: string,
+    now = Date.now()
+  ): { events: ReticulumChatEvent[]; latest: ReticulumChatFeedCursor | null } {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    this.stmtMembersChannelHeadEvents ??= this.db.prepare(`
+      SELECT * FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND write_exempt = 0
+      ORDER BY timestamp DESC, event_id DESC
+      LIMIT 25
+    `);
+    const events = (
+      this.stmtMembersChannelHeadEvents.all(
+        groupId,
+        normalizedChannelId,
+        now
+      ) as EventRow[]
+    ).map(rowToEvent);
+    return {
+      events,
+      latest: this.getMembersChannelLatestCursor(groupId, channelId, now),
+    };
+  }
+
+  /**
+   * The feed cursor of a channel's newest event that isn't admins-only nor
+   * a member's reaction where only admins write.
+   */
+  getMembersChannelLatestCursor(
+    groupId: number,
+    channelId: string,
+    now = Date.now()
+  ): ReticulumChatFeedCursor | null {
+    this.stmtMembersChannelLatestCursor ??= this.db.prepare(`
+      SELECT event_id, feed_timestamp FROM reticulum_chat_events
+      WHERE group_id = ? AND channel_id = ?
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (e2e_scope IS NULL OR e2e_scope <> 'a')
+        AND write_exempt = 0
+      ORDER BY feed_timestamp DESC, event_id DESC
+      LIMIT 1
+    `);
+    const latest = this.stmtMembersChannelLatestCursor.get(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      now
+    ) as { event_id?: string; feed_timestamp?: number } | undefined;
+    return latest?.event_id && Number.isFinite(latest.feed_timestamp)
+      ? {
+          eventId: latest.event_id,
+          feedTimestamp: Number(latest.feed_timestamp),
+        }
+      : null;
   }
 
   getOldestFeedCursor(
@@ -9435,6 +10885,8 @@ export class ReticulumChatDatabase {
   }
 
   private clearMissingRangesForEvent(event: ReticulumChatEvent): void {
+    // A late event inside a known-unavailable range must clear that marker so
+    // the range can be re-served/imported normally.
     const rows = this.dedupeMissingRangeRows([
       ...(this.stmtGetMissingRangesForSeq.all(
         event.groupId,
@@ -9950,6 +11402,17 @@ export class ReticulumChatDatabase {
     );
   }
 
+  /**
+   * Author sequence gaps worth requesting.
+   *
+   * Known limitation, tracked separately from the permanent-gone removal: the
+   * LIMIT is applied by SQL (and by the memory loop below) before any
+   * eligibility filter, so a page can be filled by ranges that will not be
+   * requested — a parked range, for instance — and a later recoverable gap is
+   * not returned at all. Fixing it means filtering eligibility before the final
+   * limit, or paging until an eligible gap is found or the candidates run out.
+   * This predates the removal and is not caused by it.
+   */
   getAuthorSequenceGaps(
     groupId: number,
     limit: number
@@ -10265,6 +11728,7 @@ export class ReticulumChatDatabase {
     );
     const expiryPolicyChanged =
       existing === null || existingExpiryDurationMs !== expiryDurationMs;
+    let writeExemptChanges = 0;
     const tx = this.db.transaction(() => {
       const result = this.stmtUpsertChannel.run(
         normalizedChannel.groupId,
@@ -10282,6 +11746,20 @@ export class ReticulumChatDatabase {
         normalizedChannel.createdAt,
         normalizedChannel.updatedAt
       );
+      // Reactions in a channel only admins write in are marked by its
+      // settings (`reactionWriteExempt`): when those change, so do the marks.
+      if (
+        existing === null ||
+        existing.writeMode !== normalizedChannel.writeMode ||
+        reticulumChannelWriteModeSince(existing) !==
+          reticulumChannelWriteModeSince(normalizedChannel)
+      ) {
+        writeExemptChanges = this.recomputeChannelWriteExempt(
+          normalizedChannel.groupId,
+          normalizedChannel.channelId,
+          normalizedChannel
+        );
+      }
       if (expiryPolicyChanged) {
         this.db
           .prepare(
@@ -10312,6 +11790,12 @@ export class ReticulumChatDatabase {
       `${normalizedChannel.groupId}:${normalizedChannel.channelId}`,
       normalizedChannel
     );
+    if (writeExemptChanges > 0) {
+      this.noteMemberReactionsChanged(
+        normalizedChannel.groupId,
+        normalizedChannel.channelId
+      );
+    }
     return result.changes > 0;
   }
 
@@ -10572,7 +12056,23 @@ export class ReticulumChatDatabase {
         category,
       ])
     );
+    // A v3 snapshot carries settings in the clear: it never replaces an
+    // entity whose settings came from an envelope, whatever head it names.
+    // An older Hub applies a sealed change as one that keeps the old
+    // settings, and its later plain reorder, archive or restore carries them
+    // on; the sealed head may also be gone from the cache by now.
+    const sealedEntityKeys = this.getE2eSnapshotExcludedKeys(snapshot.groupId);
     for (const revision of snapshot.revisions) {
+      if (
+        sealedEntityKeys.has(
+          `${revision.entityType}:${
+            revision.entityType === 'channel'
+              ? normalizeReticulumChatChannelId(revision.entityId)
+              : normalizeReticulumChatCategoryId(revision.entityId)
+          }`
+        )
+      )
+        continue;
       const revisionChannel =
         revision.entityType === 'channel' && !revision.deleted
           ? channels.get(normalizeReticulumChatChannelId(revision.entityId))
@@ -10608,6 +12108,13 @@ export class ReticulumChatDatabase {
           comparison < 0)
       )
         continue;
+      // A v3 snapshot can't carry encrypted settings: it never replaces an
+      // entity whose head event this Hub holds as an envelope.
+      if (
+        this.isEventHeldAsEnvelope(projectedRevision.eventId) ||
+        (current && this.isEventHeldAsEnvelope(current.eventId))
+      )
+        continue;
       if (projectedRevision.entityType === 'channel') {
         const channelId = normalizeReticulumChatChannelId(
           projectedRevision.entityId
@@ -10632,6 +12139,15 @@ export class ReticulumChatDatabase {
           ) {
             this.memoryChannels.delete(`${snapshot.groupId}:${channelId}`);
             this.stmtDeleteChannel.run(snapshot.groupId, channelId);
+            // Gone: what 3.0.x would take now loses its mark.
+            if (
+              this.recomputeChannelWriteExempt(
+                snapshot.groupId,
+                channelId,
+                null
+              ) > 0
+            )
+              this.noteMemberReactionsChanged(snapshot.groupId, channelId);
           }
         } else if (channel) {
           this.upsertChannel(channel);
@@ -10812,6 +12328,38 @@ export class ReticulumChatDatabase {
     }));
   }
 
+  /**
+   * The revision as this table keeps it: a channel or category recorded as
+   * sealed (or `sealed` for one about to be) gets the sealed state hash in
+   * place of the hash of its settings, unless it is a deletion (whose hash
+   * says only that it is gone).
+   */
+  metadataEntityRevisionAsStored(
+    groupId: number,
+    revision: ReticulumChatMetadataEntityRevision,
+    sealed = false
+  ): ReticulumChatMetadataEntityRevision {
+    if (revision.deleted) return revision;
+    if (
+      !sealed &&
+      !this.isE2eSealedMetadataEntity(
+        groupId,
+        revision.entityType,
+        revision.entityId
+      )
+    ) {
+      return revision;
+    }
+    return {
+      ...revision,
+      stateHash: sealedMetadataEntityStateHash(
+        revision.entityType,
+        revision.entityId,
+        revision.eventId
+      ),
+    };
+  }
+
   upsertMetadataEntityRevision(
     groupId: number,
     revision: ReticulumChatMetadataEntityRevision,
@@ -10835,7 +12383,11 @@ export class ReticulumChatDatabase {
       revision.entityType,
       normalizedId
     );
-    const normalized = { ...revision, entityId: normalizedId };
+    // No hash of opened settings in the shared table.
+    const normalized = this.metadataEntityRevisionAsStored(groupId, {
+      ...revision,
+      entityId: normalizedId,
+    });
     const source = options.source === 'snapshot' ? 'snapshot' : 'event';
     const replacesSameEvent =
       options.replaceSameEvent === true &&
@@ -10974,13 +12526,15 @@ export class ReticulumChatDatabase {
     groupId: number,
     channelId: string,
     ownerAddress: string,
-    onlineSince: number
+    onlineSince: number,
+    hideAdminScope = false
   ): string {
     return JSON.stringify([
       groupId,
       channelId,
       ownerAddress,
       Math.max(0, Math.floor(onlineSince)),
+      ...(hideAdminScope ? ['hide-a'] : []),
     ]);
   }
 
@@ -11020,7 +12574,11 @@ export class ReticulumChatDatabase {
 
   getChatSummaries(
     myAddress = '',
-    onlineSince = 0
+    onlineSince = 0,
+    options: {
+      /** Groups whose admins-only events (scope `a`) this reader can't see. */
+      hideAdminScope?: (groupId: number) => boolean;
+    } = {}
   ): ReticulumGroupChatSummary[] {
     const groupIds = new Set(this.getKnownGroupIds());
 
@@ -11055,6 +12613,7 @@ export class ReticulumChatDatabase {
         );
       }
       const channelIds = this.getSummaryChannelIds(groupId);
+      const hideAdminScope = options.hideAdminScope?.(groupId) === true;
       const channelSummaries = channelIds
         .map((channelId) =>
           this.getChannelSummary(
@@ -11064,7 +12623,8 @@ export class ReticulumChatDatabase {
             onlineSince,
             activeSilencedAuthors,
             ignoredThroughByAuthor,
-            nextSilenceExpiry
+            nextSilenceExpiry,
+            hideAdminScope
           )
         )
         .filter((summary): summary is ReticulumChatSummary => !!summary);
@@ -11087,6 +12647,10 @@ export class ReticulumChatDatabase {
         (total, summary) => total + summary.mentionCount,
         0
       );
+      const mentionOrReplyCount = chatNotificationSummaries.reduce(
+        (total, summary) => total + summary.mentionOrReplyCount,
+        0
+      );
 
       summaries.push({
         groupId,
@@ -11094,6 +12658,7 @@ export class ReticulumChatDatabase {
         unreadCount,
         replyCount,
         mentionCount,
+        mentionOrReplyCount,
         hasUnreadMention: mentionCount > 0,
         updatedAt: lastChannel.updatedAt,
         channels: channelSummaries.sort((a, b) => b.updatedAt - a.updatedAt),
@@ -11290,11 +12855,9 @@ export class ReticulumChatDatabase {
     for (const channel of this.getChannels(groupId, false)) {
       channels.add(channel.channelId);
     }
-    for (const event of this.memoryEvents.values()) {
-      if (event.groupId !== groupId) continue;
-      const channelId = normalizeReticulumChatChannelId(event.channelId);
-      if (!archivedChannels.has(channelId)) channels.add(channelId);
-    }
+    // Events enter memoryEvents only after their SQL insert succeeded, so
+    // stmtGetKnownChannels already returns every event-bearing channel. The
+    // previous per-group scan of the whole in-memory map was redundant.
     return [...channels];
   }
 
@@ -11305,18 +12868,29 @@ export class ReticulumChatDatabase {
     watermark: number,
     now: number,
     activeSilencedAuthors: ReadonlySet<string>,
-    ignoredThroughByAuthor: ReadonlyMap<string, number>
+    ignoredThroughByAuthor: ReadonlyMap<string, number>,
+    remoteAuthorCoverage: ReadonlyMap<string, number> = new Map(),
+    arrivalBoundary?: ReticulumChatReadBoundary,
+    receiptTimestamp = 0,
+    countedEventIds?: Set<string>
   ): number {
     const myMentionHash = hashReticulumChatMentionAddress(myAddress);
+    // As in `countUnreadReplies`: when the watermark is ahead of this device's
+    // clock it came from a fast sender, and a correctly-clocked member's mention
+    // stamped below it produced no badge. Drop the SQL bound and decide from the
+    // arrival record instead.
+    const useArrival = arrivalBoundary != null;
     const rows = this.stmtGetUnreadMentionRecords.all(
       groupId,
       channelId,
       myAddress,
       myAddress,
-      watermark,
+      useArrival ? 0 : watermark,
       `%${myMentionHash}%`,
       now
     ) as Array<{
+      event_id?: string;
+      current_event_id?: string;
       author_address?: string;
       encrypted_payload?: string;
       mention_address_hashes?: string;
@@ -11324,7 +12898,59 @@ export class ReticulumChatDatabase {
       privileged_mention_status?: number;
       projection_author_address?: string;
       timestamp?: number;
+      author_stream_id?: string;
+      author_seq?: number;
+      stored_at?: number;
+      e2e?: boolean;
     }>;
+    // Encrypted messages: their mention rows were resolved with the keyed
+    // hash when they opened, so they are matched by row, not by the LIKE.
+    const seenRootIds = new Set(rows.map((row) => String(row.event_id ?? '')));
+    const e2eRows = this.e2eStatement(
+      `
+      SELECT
+        mention.event_id,
+        mention.author_address,
+        mention.timestamp,
+        projection.current_event_id,
+        projection.author_address AS projection_author_address,
+        projection.mention_address_hashes,
+        projection.mention_targets,
+        projection.encrypted_payload,
+        current_event.privileged_mention_status,
+        current_event.author_stream_id AS author_stream_id,
+        current_event.author_seq AS author_seq,
+        projection.stored_at AS stored_at
+      FROM reticulum_chat_mentions AS mention
+      JOIN rchat_message_projection AS projection
+        ON projection.root_event_id = mention.event_id
+      JOIN reticulum_chat_events AS current_event
+        ON current_event.event_id = projection.current_event_id
+      WHERE mention.group_id = ?
+        AND mention.channel_id = ?
+        AND mention.mentioned_address = ?
+        AND mention.author_address != ?
+        AND mention.timestamp > ?
+        AND mention.read_at = 0
+        AND current_event.e2e_scope IN ('g', 'a')
+        AND projection.deleted_at IS NULL
+        AND (projection.expires_at IS NULL OR projection.expires_at > ?)
+    `
+    ).all(
+      groupId,
+      channelId,
+      myAddress,
+      myAddress,
+      useArrival ? 0 : watermark,
+      now
+    ) as typeof rows;
+    for (const row of e2eRows) {
+      const rootId = String(row?.event_id ?? '');
+      if (!rootId || seenRootIds.has(rootId)) continue;
+      if (!parseE2eEnvelope(row.encrypted_payload)) continue;
+      seenRootIds.add(rootId);
+      rows.push({ ...row, e2e: true });
+    }
     let count = 0;
     for (const row of rows) {
       const authorAddress = String(row.projection_author_address || '');
@@ -11337,21 +12963,55 @@ export class ReticulumChatDatabase {
       ) {
         continue;
       }
-      const signedHashes = parseMentionAddressHashes(
-        row.mention_address_hashes
-      ).slice(0, RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES);
-      if (!signedHashes.includes(myMentionHash)) continue;
+      if (timestamp <= receiptTimestamp) continue;
+      if (useArrival) {
+        if (Number(row.stored_at || 0) <= arrivalBoundary!.readMoment) continue;
+      } else if (timestamp <= watermark) {
+        continue;
+      }
+      // Per-author coverage, when a remote read on another device cleared it.
+      if (remoteAuthorCoverage.size > 0) {
+        const stream = normalizeReticulumChatAuthorStreamId(
+          row.author_stream_id
+        );
+        const seq = Number(row.author_seq);
+        if (stream && Number.isInteger(seq)) {
+          const coveredSeq = remoteAuthorCoverage.get(
+            `${authorAddress}|${stream}`
+          );
+          if (coveredSeq !== undefined && coveredSeq >= seq) continue;
+        }
+      }
+      let payloadHasPrivilegedMention: boolean;
+      if (row.e2e) {
+        // Counted only for an account that opens the message.
+        const currentEvent = this.getEvent(String(row.current_event_id ?? ''));
+        if (
+          !currentEvent ||
+          this.openGroupPayload(currentEvent).state !== 'opened'
+        ) {
+          continue;
+        }
+        payloadHasPrivilegedMention =
+          this.payloadHasPrivilegedMentionForEvent(currentEvent);
+      } else {
+        const signedHashes = parseMentionAddressHashes(
+          row.mention_address_hashes
+        ).slice(0, RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES);
+        if (!signedHashes.includes(myMentionHash)) continue;
+        payloadHasPrivilegedMention = reticulumChatPayloadHasPrivilegedMention(
+          String(row.encrypted_payload || '')
+        );
+      }
       const hasPrivilegedMention =
         parseMentionTargets(row.mention_targets).some(
           (target) => target.type === 'everyone' || target.type === 'here'
-        ) ||
-        reticulumChatPayloadHasPrivilegedMention(
-          String(row.encrypted_payload || '')
-        );
+        ) || payloadHasPrivilegedMention;
       if (hasPrivilegedMention && Number(row.privileged_mention_status) !== 1) {
         continue;
       }
       count += 1;
+      if (row.event_id) countedEventIds?.add(String(row.event_id));
     }
     return count;
   }
@@ -11364,13 +13024,24 @@ export class ReticulumChatDatabase {
     now: number,
     activeSilencedAuthors: ReadonlySet<string>,
     ignoredThroughByAuthor: ReadonlyMap<string, number>,
-    recentMessageEvents: readonly ReticulumChatEvent[]
+    recentMessageEvents: readonly ReticulumChatEvent[],
+    isCoveredByRemoteRead?: (event: ReticulumChatEvent) => boolean,
+    arrivalBoundary?: ReticulumChatReadBoundary,
+    countedEventIds?: Set<string>,
+    hideAdminScope = false
   ): number {
     if (!myAddress) return 0;
+    // `created_at` is the sender's clock. When the watermark sits ahead of this
+    // device's clock it came from another sender's fast clock, and comparing a
+    // reply against it hides replies from correctly-clocked members — the badge
+    // drops to 0 for a message that is counted as unread. In that case the SQL
+    // bound is removed (0 keeps every row) and the decision is made below from
+    // this device's own arrival record instead.
+    const useArrival = arrivalBoundary != null;
     const rows = this.stmtGetUnreadReplyRecords.all(
       groupId,
       channelId,
-      watermark,
+      useArrival ? 0 : watermark,
       myAddress,
       myAddress,
       now,
@@ -11379,6 +13050,7 @@ export class ReticulumChatDatabase {
       root_event_id?: string;
       author_address?: string;
       created_at?: number;
+      stored_at?: number;
     }>;
     const replyEventIds = new Set<string>();
     for (const row of rows) {
@@ -11392,6 +13064,27 @@ export class ReticulumChatDatabase {
       ) {
         continue;
       }
+      if (useArrival) {
+        // Same rule the unread count uses: a reply this device received after it
+        // recorded the read is unread, whatever the other sender's clock says.
+        if (Number(row.stored_at || 0) <= arrivalBoundary!.readMoment) continue;
+      } else if (createdAt <= watermark) {
+        continue;
+      }
+      // The reply projection carries no author_seq, so the event is resolved to
+      // test per-author coverage. Gated on coverage being present, which is only
+      // true after a remote read, so the common path does no extra work.
+      if (isCoveredByRemoteRead) {
+        const resolved = this.getEvent(row.root_event_id);
+        if (resolved && isCoveredByRemoteRead(resolved)) continue;
+      }
+      // An admins-only reply isn't counted for a reader who isn't an admin.
+      if (
+        hideAdminScope &&
+        isAdminScopePayload(this.getEvent(row.root_event_id)?.encryptedPayload)
+      ) {
+        continue;
+      }
       replyEventIds.add(row.root_event_id);
     }
 
@@ -11402,11 +13095,16 @@ export class ReticulumChatDatabase {
       if (
         replyEventIds.has(event.eventId) ||
         !event.replyToEventId ||
-        event.timestamp <= watermark ||
+        (isCoveredByRemoteRead?.(event) ?? false) ||
         event.authorAddress === myAddress ||
         activeSilencedAuthors.has(event.authorAddress) ||
         event.timestamp <=
-          (ignoredThroughByAuthor.get(event.authorAddress) ?? 0)
+          (ignoredThroughByAuthor.get(event.authorAddress) ?? 0) ||
+        // Same two modes as the query above: sender time normally, this
+        // device's arrival order when the watermark is not trustworthy.
+        (useArrival
+          ? this.eventArrivalOrder(event) <= arrivalBoundary!.readMoment
+          : event.timestamp <= watermark)
       ) {
         continue;
       }
@@ -11424,7 +13122,63 @@ export class ReticulumChatDatabase {
       }
       replyEventIds.add(event.eventId);
     }
+    replyEventIds.forEach((eventId) => countedEventIds?.add(eventId));
     return replyEventIds.size;
+  }
+
+  /**
+   * Arrival position of a message root, read from the projection that preserves
+   * it across an edit. Null when the row predates the column.
+   */
+  private projectionArrivalForRoot(rootEventId: string): number | null {
+    if (typeof rootEventId !== 'string' || !rootEventId) return null;
+    const row = this.stmtGetMessageProjection.get(rootEventId) as
+      | MessageProjectionRow
+      | undefined;
+    const storedAt = Number(row?.stored_at);
+    return Number.isFinite(storedAt) && storedAt > 0 ? storedAt : null;
+  }
+
+  /**
+   * Arrival order the read boundary compares against, for an event that may have
+   * come from the event log rather than from the projection.
+   *
+   * An edit keeps the original message's arrival position — the projection
+   * preserves `stored_at` across the edit on purpose — so a mention introduced
+   * by an edit must be judged by where the message it replaced landed, not by
+   * the edit's own, later timestamp. The WeakMap only carries that value for
+   * objects materialised from a projection row; events loaded straight from
+   * `reticulum_chat_events` (including every event after a restart, since the
+   * memory window is empty then) would otherwise fall back to the sender
+   * timestamp and resurrect the badge. Resolve through the projection for those.
+   */
+  private eventArrivalOrder(event: ReticulumChatEvent): number {
+    const known = projectionStoredAtByEvent.get(event);
+    if (typeof known === 'number') return known;
+    const rootEventId =
+      (event.eventType === 'edit' || event.eventType === 'delete') &&
+      event.targetEventId
+        ? event.targetEventId
+        : event.eventId;
+    const projected = this.projectionArrivalForRoot(rootEventId);
+    if (projected !== null) return projected;
+    return messageArrivalOrder(event);
+  }
+
+  /**
+   * Next strictly-increasing arrival sequence number.
+   *
+   * Seeded from the wall clock so values stay comparable with rows that stored a
+   * bare timestamp, then incremented per insert. Several messages routinely land
+   * inside one millisecond; with a raw timestamp those tie, and a tie against a
+   * read moment reads as "already seen" — losing the message. The counter cannot
+   * tie.
+   */
+  private nextArrivalSequence(): number {
+    const now = Date.now();
+    this.lastArrivalSequence =
+      now > this.lastArrivalSequence ? now : this.lastArrivalSequence + 1;
+    return this.lastArrivalSequence;
   }
 
   private getChannelSummary(
@@ -11434,7 +13188,8 @@ export class ReticulumChatDatabase {
     onlineSince = 0,
     activeSilencedAuthors: ReadonlySet<string> = new Set(),
     ignoredThroughByAuthor: ReadonlyMap<string, number> = new Map(),
-    silenceValidUntil = Number.POSITIVE_INFINITY
+    silenceValidUntil = Number.POSITIVE_INFINITY,
+    hideAdminScope = false
   ): ReticulumChatSummary | null {
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     const normalizedOwner = String(myAddress || '').trim();
@@ -11443,7 +13198,8 @@ export class ReticulumChatDatabase {
       groupId,
       normalizedChannelId,
       normalizedOwner,
-      normalizedOnlineSince
+      normalizedOnlineSince,
+      hideAdminScope
     );
     const now = Date.now();
     const cached = this.channelSummaryCache.get(key);
@@ -11462,7 +13218,8 @@ export class ReticulumChatDatabase {
       normalizedOwner,
       normalizedOnlineSince,
       activeSilencedAuthors,
-      ignoredThroughByAuthor
+      ignoredThroughByAuthor,
+      hideAdminScope
     );
     const validUntil = Math.min(
       silenceValidUntil,
@@ -11485,21 +13242,29 @@ export class ReticulumChatDatabase {
     myAddress = '',
     onlineSince = 0,
     activeSilencedAuthors: ReadonlySet<string> = new Set(),
-    ignoredThroughByAuthor: ReadonlyMap<string, number> = new Map()
+    ignoredThroughByAuthor: ReadonlyMap<string, number> = new Map(),
+    hideAdminScope = false
   ): ReticulumChatSummary | null {
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     const now = Date.now();
+    // Admins-only events (scope `a`) are left out for a reader who isn't an
+    // admin: no unread, reply or mention count, never the last event.
+    const visibleScope = (event: ReticulumChatEvent): boolean =>
+      !hideAdminScope || !isAdminScopePayload(event.encryptedPayload);
     const events = this.getRecentMessageEvents(
       groupId,
       500,
       normalizedChannelId,
       [...activeSilencedAuthors]
-    );
+    ).filter(visibleScope);
     const recentEvents = this.getRecentEvents(
       groupId,
       500,
       normalizedChannelId
-    ).filter((event) => !activeSilencedAuthors.has(event.authorAddress));
+    ).filter(
+      (event) =>
+        !activeSilencedAuthors.has(event.authorAddress) && visibleScope(event)
+    );
     const memoryLast = events[events.length - 1] ?? null;
     const lastEvent = memoryLast;
     if (!lastEvent) return null;
@@ -11511,27 +13276,134 @@ export class ReticulumChatDatabase {
       normalizedChannelId,
       myAddress
     );
+    const readMoment = this.getReadWatermarkLocalReadAt(
+      groupId,
+      normalizedChannelId,
+      myAddress
+    );
+    // Coverage of a read another device of this account already performed.
+    // Compared by sender time and never clamped, so history imported after the
+    // read receipt arrived here is still honouring that read. Without it, a
+    // device that receives the receipt first and the messages second has to
+    // guess, and the arrival-order fallback below would call them unread.
+    const remoteCoverage = this.getReadWatermarkRemoteCoverage(
+      groupId,
+      normalizedChannelId,
+      myAddress
+    );
+    // Clock-free coverage of a read another device performed, keyed by author
+    // stream and compared by author_seq. Preferred over the scalar above: a
+    // sender timestamp is only comparable within one author's stream, so the
+    // scalar let a fast-clocked author's read cover a different author's later
+    // message. The scalar is still consulted for receipts sent by a peer that
+    // has not upgraded, which carry no per-author data.
+    const remoteAuthorCoverage = this.getReadAuthorCoverage(
+      groupId,
+      normalizedChannelId,
+      myAddress
+    );
+    const isCoveredByRemoteAuthorRead = (
+      event: ReticulumChatEvent
+    ): boolean => {
+      if (remoteAuthorCoverage.size === 0) return false;
+      const key = `${event.authorAddress}|${event.authorStreamId}`;
+      const coveredSeq = remoteAuthorCoverage.get(key);
+      return coveredSeq !== undefined && coveredSeq >= event.authorSeq;
+    };
+    // Reads of a device that sends no coverage. Unlike the scalar above, this is
+    // never the timestamp of a read that per-author rows describe, so it holds
+    // next to them and in arrival mode.
+    const receiptTimestamp = this.getReadReceiptTimestamp(
+      groupId,
+      normalizedChannelId,
+      myAddress
+    );
+    const isCoveredByRemoteRead = (event: ReticulumChatEvent): boolean =>
+      event.timestamp <= receiptTimestamp || isCoveredByRemoteAuthorRead(event);
+    // A watermark ahead of the local clock can only come from another sender's
+    // fast clock: the reader cannot have read a message stamped in their own
+    // future. When that has happened, comparing sender timestamps is no longer
+    // meaningful, because a later message from a correctly-clocked sender sits
+    // below the watermark and is counted as read although nobody has seen it.
+    // That is the intermittent "push arrived, but no red dot" report —
+    // notifications never consult the watermark, so they keep firing while the
+    // count stays at zero.
+    //
+    // In that case only, fall back to arrival order, which is recorded locally
+    // and so is the one sequence every sender's message shares. Every other
+    // channel keeps the existing sender-timestamp comparison untouched, so
+    // backfilled history below the watermark is still correctly treated as read.
+    const watermarkIsUnreliable =
+      myAddress !== '' && readMoment > 0 && watermark > readMoment;
+    // Shared by the unread count, the reply counter and the mention counter so
+    // the three cannot disagree about which event is read. Undefined means the
+    // normal sender-time comparison applies.
+    const arrivalBoundary: ReticulumChatReadBoundary | undefined =
+      watermarkIsUnreliable ? { readMoment } : undefined;
     const unreadCount =
       myAddress && !suppressUnreadState
-        ? events.filter(
-            (event) =>
-              event.timestamp > watermark &&
-              event.authorAddress !== myAddress &&
-              event.timestamp >
-                (ignoredThroughByAuthor.get(event.authorAddress) ?? 0)
-          ).length
+        ? events.filter((event) => {
+            if (event.authorAddress === myAddress) return false;
+            if (
+              event.timestamp <=
+              (ignoredThroughByAuthor.get(event.authorAddress) ?? 0)
+            ) {
+              return false;
+            }
+            // Checked before the arrival-order fallback: a read another device
+            // already performed is authoritative by sender time even when this
+            // device's watermark was clamped below it. Skipping the clamp alone
+            // would not be enough, because a remote watermark ahead of the local
+            // clock switches the channel into arrival mode and the late message
+            // would still read as unread.
+            if (isCoveredByRemoteRead(event)) return false;
+            // Sender-time scalar, used only when this channel has no per-author
+            // coverage at all. Once any coverage exists the scalar is ignored,
+            // because the two coexist: the receipt still writes the scalar for
+            // backward compatibility, and honouring it alongside per-author rows
+            // would let a fast sender's timestamp cover another author's later
+            // message — exactly the defect the rows exist to prevent.
+            if (
+              remoteAuthorCoverage.size === 0 &&
+              remoteCoverage > 0 &&
+              event.timestamp <= remoteCoverage
+            ) {
+              return false;
+            }
+            return arrivalBoundary
+              ? this.eventArrivalOrder(event) > arrivalBoundary.readMoment
+              : event.timestamp > watermark;
+          }).length
         : 0;
+    // Reply and mention counters compare sender time directly. Remote reads are
+    // handled per author below; this stays the local boundary so a scalar
+    // V1 receipt can still clear the reply and mention badges it covers.
+    // Same precedence for the reply and mention counters: the scalar boundary is
+    // dropped entirely once per-author coverage exists, so it cannot clear a
+    // badge for a message no one read.
+    const senderTimeBoundary =
+      remoteAuthorCoverage.size === 0
+        ? Math.max(watermark, remoteCoverage)
+        : watermark;
+    // The root of every message counted as mentioning the reader or replying
+    // to them, so a reply that also mentions them is one in
+    // mentionOrReplyCount.
+    const mentionOrReplyEventIds = new Set<string>();
     const replyCount =
       myAddress && !suppressUnreadState
         ? this.countUnreadReplies(
             groupId,
             normalizedChannelId,
             myAddress,
-            watermark,
+            senderTimeBoundary,
             now,
             activeSilencedAuthors,
             ignoredThroughByAuthor,
-            events
+            events,
+            isCoveredByRemoteRead,
+            arrivalBoundary,
+            mentionOrReplyEventIds,
+            hideAdminScope
           )
         : 0;
     const mentionCount =
@@ -11540,10 +13412,14 @@ export class ReticulumChatDatabase {
             groupId,
             normalizedChannelId,
             myAddress,
-            watermark,
+            senderTimeBoundary,
             now,
             activeSilencedAuthors,
-            ignoredThroughByAuthor
+            ignoredThroughByAuthor,
+            remoteAuthorCoverage,
+            arrivalBoundary,
+            receiptTimestamp,
+            mentionOrReplyEventIds
           )
         : 0;
     let memoryMentionCount = 0;
@@ -11569,11 +13445,20 @@ export class ReticulumChatDatabase {
         effectiveMentionEvents.delete(event.targetEventId);
       }
     }
-    const countEventMentionHash = (event: ReticulumChatEvent) => {
+    const countEventMentionHash = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
         !myMentionHash ||
         event.authorAddress === myAddress ||
-        event.timestamp <= watermark ||
+        // A remote read on another device cleared this mention, matched per
+        // author so a fast-clocked author's read cannot cover another author's
+        // later mention.
+        isCoveredByRemoteRead(event) ||
+        (arrivalBoundary
+          ? this.eventArrivalOrder(event) <= arrivalBoundary.readMoment
+          : event.timestamp <= senderTimeBoundary) ||
         event.timestamp <=
           (ignoredThroughByAuthor.get(event.authorAddress) ?? 0) ||
         (event.eventType !== 'message' &&
@@ -11584,10 +13469,17 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
-    const countEventMentionTarget = (event: ReticulumChatEvent) => {
+    const countEventMentionTarget = (
+      event: ReticulumChatEvent,
+      rootEventId: string
+    ) => {
       if (
-        event.timestamp <= watermark ||
+        isCoveredByRemoteRead(event) ||
+        (arrivalBoundary
+          ? this.eventArrivalOrder(event) <= arrivalBoundary.readMoment
+          : event.timestamp <= senderTimeBoundary) ||
         event.timestamp <=
           (ignoredThroughByAuthor.get(event.authorAddress) ?? 0) ||
         (event.eventType !== 'message' &&
@@ -11605,13 +13497,14 @@ export class ReticulumChatDatabase {
         return;
       }
       eventMentionHashCount += 1;
+      mentionOrReplyEventIds.add(rootEventId);
     };
     if (!suppressUnreadState) {
-      for (const event of effectiveMentionEvents.values()) {
+      for (const [rootEventId, event] of effectiveMentionEvents) {
         const hasPrivilegedTarget =
           sanitizeMentionTargets(event.mentionTargets).some(
             (target) => target.type === 'everyone' || target.type === 'here'
-          ) || reticulumChatPayloadHasPrivilegedMention(event.encryptedPayload);
+          ) || this.payloadHasPrivilegedMentionForEvent(event);
         const privilegedMentionAuthorized =
           this.getPrivilegedMentionStatus(event.eventId) === 1;
         if (
@@ -11620,13 +13513,16 @@ export class ReticulumChatDatabase {
             .includes(myMentionHash) &&
           (!hasPrivilegedTarget || privilegedMentionAuthorized)
         ) {
-          countEventMentionHash(event);
+          countEventMentionHash(event, rootEventId);
         } else {
-          countEventMentionTarget(event);
+          countEventMentionTarget(event, rootEventId);
         }
       }
     }
     if (myAddress && !suppressUnreadState) {
+      // Fetched from the local watermark, not senderTimeBoundary: the scalar in
+      // that boundary only covers V1 receipts, and filtering rows out here
+      // would hide mentions a per-author read has not covered.
       const mentionTargetRows = this.stmtGetUnreadMentionTargetEvents.all(
         groupId,
         normalizedChannelId,
@@ -11653,6 +13549,7 @@ export class ReticulumChatDatabase {
       for (const row of mentionTargetRows) {
         const event = rowToEvent(row);
         if (
+          !visibleScope(event) ||
           activeSilencedAuthors.has(event.authorAddress) ||
           event.timestamp <=
             (ignoredThroughByAuthor.get(event.authorAddress) ?? 0)
@@ -11666,7 +13563,9 @@ export class ReticulumChatDatabase {
           event.groupId !== groupId ||
           normalizeReticulumChatChannelId(event.channelId) !==
             normalizedChannelId ||
-          event.timestamp <= watermark ||
+          !visibleScope(event) ||
+          isCoveredByRemoteAuthorRead(event) ||
+          event.timestamp <= senderTimeBoundary ||
           event.authorAddress === myAddress ||
           activeSilencedAuthors.has(event.authorAddress) ||
           event.timestamp <=
@@ -11679,8 +13578,9 @@ export class ReticulumChatDatabase {
         }
         collectTargetCandidate(event);
       }
-      for (const event of effectiveTargetEvents.values()) {
+      for (const [rootEventId, event] of effectiveTargetEvents) {
         if (
+          !isCoveredByRemoteRead(event) &&
           mentionTargetAppliesTo(
             event,
             myAddress,
@@ -11691,24 +13591,54 @@ export class ReticulumChatDatabase {
           )
         ) {
           eventMentionTargetCount += 1;
+          mentionOrReplyEventIds.add(rootEventId);
         }
       }
     }
     if (myAddress && !suppressUnreadState) {
-      for (const mentions of this.memoryMentions.values()) {
+      const mentionBoundary = Math.max(senderTimeBoundary, receiptTimestamp);
+      for (const [rootEventId, mentions] of this.memoryMentions.entries()) {
         for (const mention of mentions) {
           if (
             mention.groupId === groupId &&
             mention.channelId === normalizedChannelId &&
             mention.mentionedAddress === myAddress &&
             mention.authorAddress !== myAddress &&
-            mention.timestamp > watermark &&
+            // Remembered while an admin account on this PC had it open: an
+            // admins-only message never counts for a reader who isn't one.
+            !(hideAdminScope && mention.adminScope) &&
+            mention.timestamp >
+              (arrivalBoundary ? receiptTimestamp : mentionBoundary) &&
             !activeSilencedAuthors.has(mention.authorAddress) &&
             mention.timestamp >
               (ignoredThroughByAuthor.get(mention.authorAddress) ?? 0) &&
             mention.readAt === 0
           ) {
+            // The mention record carries no author_seq, so the event it came
+            // from is consulted. Absent means it cannot be proven read on
+            // another device, so it still counts.
+            if (remoteAuthorCoverage.size > 0) {
+              const event =
+                this.memoryEvents.get(rootEventId) ??
+                this.getEvent(rootEventId);
+              if (event && isCoveredByRemoteAuthorRead(event)) continue;
+            }
+            // Arrival mode: the mention record has no arrival value of its own,
+            // so the event it came from decides. Absent means it cannot be
+            // compared, and it counts — same rule as the coverage check above.
+            if (arrivalBoundary) {
+              const event =
+                this.memoryEvents.get(rootEventId) ??
+                this.getEvent(rootEventId);
+              if (
+                event &&
+                this.eventArrivalOrder(event) <= arrivalBoundary.readMoment
+              ) {
+                continue;
+              }
+            }
             memoryMentionCount += 1;
+            mentionOrReplyEventIds.add(rootEventId);
           }
         }
       }
@@ -11718,6 +13648,14 @@ export class ReticulumChatDatabase {
       memoryMentionCount,
       eventMentionHashCount,
       eventMentionTargetCount
+    );
+    // Every mention source above and the reply counter add the root of what
+    // they counted, so a reply that also mentions the reader is one message.
+    // Never below either count.
+    const mentionOrReplyCount = Math.max(
+      mentionOrReplyEventIds.size,
+      totalMentionCount,
+      replyCount
     );
     // A message edit can add a mention after the original message timestamp.
     // Keep this boundary separate from updatedAt/lastEvent so read state can
@@ -11739,6 +13677,7 @@ export class ReticulumChatDatabase {
       unreadCount,
       replyCount,
       mentionCount: totalMentionCount,
+      mentionOrReplyCount,
       hasUnreadMention: totalMentionCount > 0,
       updatedAt: lastEvent.timestamp,
       readThroughTimestamp,
@@ -11749,7 +13688,8 @@ export class ReticulumChatDatabase {
     groupId: number,
     channelIdOrTimestamp: string | number,
     upToTimestampOrAddress?: string | number,
-    myAddress = ''
+    myAddress = '',
+    options: { recordReadMoment?: boolean } = {}
   ): void {
     const channelId =
       typeof channelIdOrTimestamp === 'string'
@@ -11768,11 +13708,28 @@ export class ReticulumChatDatabase {
         : myAddress;
     this.markChannelsRead(
       [{ groupId, channelId, timestamp }],
-      effectiveAddress
+      effectiveAddress,
+      options
     );
   }
 
-  markChannelsRead(targets: ReticulumChatReadTarget[], myAddress = ''): number {
+  /**
+   * Records a read.
+   *
+   * `recordReadMoment` defaults to true. It must be false when the read belongs
+   * to another device of this account: `local_read_at` is this device's arrival
+   * position at the moment the reader looked, and it is what bounds the coverage
+   * this device will later resend. Recording another device's receipt there says
+   * "this device looked now", so the next resend describes messages that arrived
+   * after the other device's read as read too — and a peer that trusts the resend
+   * shows a message nobody read as read.
+   */
+  markChannelsRead(
+    targets: ReticulumChatReadTarget[],
+    myAddress = '',
+    options: { recordReadMoment?: boolean } = {}
+  ): number {
+    const recordReadMoment = options.recordReadMoment !== false;
     const address = typeof myAddress === 'string' ? myAddress.trim() : '';
     const normalizedTargets = new Map<string, ReticulumChatReadTarget>();
     for (const target of targets) {
@@ -11795,14 +13752,69 @@ export class ReticulumChatDatabase {
     }
     if (normalizedTargets.size === 0) return 0;
 
-    const readAt = Date.now();
+    // A read watermark is compared against `event.timestamp`, which is stamped
+    // by the *sender's* clock. A caller passing the local wall clock can
+    // therefore place the watermark ahead of messages from a sender whose clock
+    // runs fast; those messages satisfy `timestamp > watermark` forever and are
+    // stranded as permanently unread. Clamp every request to the newest event
+    // actually stored for the channel, and drop requests that have no event to
+    // anchor to. See src/utils/qChatReadWatermark.ts for the renderer side.
+    for (const [key, target] of normalizedTargets) {
+      const newestKnownEventTimestamp = this.getNewestEventTimestamp(
+        target.groupId,
+        target.channelId
+      );
+      if (newestKnownEventTimestamp <= 0) {
+        normalizedTargets.delete(key);
+        continue;
+      }
+      if (target.timestamp > newestKnownEventTimestamp) {
+        normalizedTargets.set(key, {
+          ...target,
+          timestamp: newestKnownEventTimestamp,
+        });
+      }
+    }
+    if (normalizedTargets.size === 0) return 0;
+
+    // Same strictly-increasing sequence as message arrival: a wall-clock value
+    // ties with messages stored in the same millisecond, and a tie reads as
+    // "already seen", losing the message.
+    const readAt = this.nextArrivalSequence();
     const watermarkUpdates = [...normalizedTargets.values()].filter(
       ({ groupId, channelId, timestamp }) =>
         timestamp > this.getReadWatermark(groupId, channelId, address)
     );
     const transaction = this.db.transaction(() => {
       for (const { groupId, channelId, timestamp } of watermarkUpdates) {
-        this.stmtUpsertWatermark.run(groupId, channelId, address, timestamp);
+        this.stmtUpsertWatermark.run(
+          groupId,
+          channelId,
+          address,
+          timestamp,
+          // The read moment rides on the watermark insert and is maxed on
+          // conflict, so it has to be suppressed here too. 0 leaves any existing
+          // value untouched.
+          recordReadMoment ? readAt : 0
+        );
+      }
+      // Record the read moment even when the watermark did not advance. A read
+      // of an already-read channel still tells us the reader looked *now*, which
+      // is what bounds a watermark that another sender's clock pushed ahead.
+      //
+      // Not for another device's receipt. That read happened elsewhere; the
+      // arrival order recorded here is this device's, and this device did not
+      // look. Keeping it would let the next coverage resend claim messages that
+      // arrived after the other device's read as read on this one too.
+      if (recordReadMoment) {
+        for (const { groupId, channelId } of normalizedTargets.values()) {
+          this.stmtUpsertWatermarkLocalReadAt.run(
+            readAt,
+            groupId,
+            channelId,
+            address
+          );
+        }
       }
       if (address) {
         for (const {
@@ -11859,6 +13871,597 @@ export class ReticulumChatDatabase {
     return normalizedTargets.size;
   }
 
+  /**
+   * Arrival order of the last recorded read on this device, or 0 when none was
+   * recorded.
+   *
+   * Used only to detect a watermark that another sender's fast clock pushed into
+   * the future. See the unread computation in `computeChannelSummary`.
+   */
+  getReadWatermarkLocalReadAt(
+    groupId: number,
+    channelId: string,
+    address = ''
+  ): number {
+    if (!Number.isInteger(groupId) || groupId <= 0) return 0;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    if (!normalizedAddress) return 0;
+    const row = this.stmtGetWatermarkLocalReadAt.get(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    ) as { local_read_at?: number } | undefined;
+    const stored = Number(row?.local_read_at);
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  }
+
+  /**
+   * Sender-time coverage of an authenticated read from another device of this
+   * account, or 0 when none was applied.
+   *
+   * Kept separate from `getReadWatermark` because the two mean different
+   * things. The local watermark is clamped to the newest event stored here, so
+   * it cannot cover history this device has not received yet. A remote read
+   * describes what the *other* device saw, and must keep applying to messages
+   * that land later.
+   */
+  getReadWatermarkRemoteCoverage(
+    groupId: number,
+    channelId: string,
+    address = ''
+  ): number {
+    if (!Number.isInteger(groupId) || groupId <= 0) return 0;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    if (!normalizedAddress) return 0;
+    const row = this.stmtGetWatermarkRemoteCoverage.get(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    ) as { remote_covered_timestamp?: number } | undefined;
+    const stored = Number(row?.remote_covered_timestamp);
+    const fromDb = Number.isFinite(stored) && stored > 0 ? stored : 0;
+    const fromMemory =
+      this.memoryRemoteReadCoverage.get(
+        this.readWatermarkKey(groupId, normalizedChannelId, normalizedAddress)
+      ) ?? 0;
+    return Math.max(fromDb, fromMemory);
+  }
+
+  /**
+   * Per-author read coverage applied from another device of this account.
+   *
+   * Keyed `author|stream`, valued by the highest `author_seq` covered. This is
+   * the clock-free form of {@link getReadWatermarkRemoteCoverage}: a sender
+   * timestamp is comparable only within one author's stream, so a single
+   * channel-wide boundary let a fast-clocked author's read cover a different
+   * author's later message.
+   */
+  getReadAuthorCoverage(
+    groupId: number,
+    channelId: string,
+    address = ''
+  ): Map<string, number> {
+    const coverage = new Map<string, number>();
+    if (!Number.isInteger(groupId) || groupId <= 0) return coverage;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    if (!normalizedAddress) return coverage;
+    const cacheKey = this.readWatermarkKey(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    );
+    const cached = this.memoryAuthorReadCoverage.get(cacheKey);
+    if (cached) return new Map(cached);
+    const rows = this.stmtGetReadAuthorCoverage.all(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    ) as ReadonlyArray<{
+      author_address?: string;
+      author_stream_id?: string;
+      covered_seq?: number;
+    }>;
+    for (const row of rows) {
+      const author = String(row?.author_address || '').trim();
+      const stream = String(row?.author_stream_id || '').trim();
+      const seq = Number(row?.covered_seq);
+      if (!author || !stream || !Number.isInteger(seq)) continue;
+      coverage.set(`${author}|${stream}`, seq);
+    }
+    this.memoryAuthorReadCoverage.set(cacheKey, new Map(coverage));
+    return coverage;
+  }
+
+  /**
+   * Whether the coverage belonging to a specific receipt has already landed.
+   *
+   * `handleReadSync` used to ask "does this channel have any coverage rows?" and
+   * then skip the receipt entirely. That is per channel, not per receipt, so once
+   * any device had ever sent coverage every later receipt for the channel was
+   * ignored — including reads from an older Hub that sends no coverage at all,
+   * and an updated device's read whose own coverage wires were lost. Both are
+   * reads nobody else would ever see.
+   *
+   * Comparing the receipt's `signedAt` makes the question per receipt: only a
+   * receipt whose own coverage has arrived skips the watermark path.
+   */
+  hasAuthorCoverageFromReceipt(
+    groupId: number,
+    channelId: string,
+    address = '',
+    signedAt = 0
+  ): boolean {
+    if (!Number.isInteger(groupId) || groupId <= 0) return false;
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    const receiptSignedAt = Math.floor(Number(signedAt));
+    if (!normalizedAddress || !Number.isFinite(receiptSignedAt)) return false;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const row = this.stmtGetReadCoverageReceipt.get(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    ) as { signed_at?: number } | undefined;
+    const stored = Number(row?.signed_at);
+    if (!Number.isFinite(stored) || stored <= 0) return false;
+    // `>=` because a later receipt's coverage also proves this read reached us;
+    // coverage is monotonic per author, so a newer set cannot be missing an
+    // older one's entries.
+    // Coverage that goes with no receipt lifts `stored` no higher than
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+    // `signedAt`, so it never answers for a receipt.
+    return stored >= receiptSignedAt;
+  }
+
+  /**
+   * Records a receipt that was signed here, or whose coverage has landed.
+   * Another device passing it on is not taken for a read of that device.
+   */
+  recordDescribedReadReceipt(
+    groupId: number,
+    channelId: string,
+    address: string,
+    signedAt: number
+  ): void {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const recorded = this.stmtUpsertDescribedReadReceipt.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt
+    ).changes;
+    if (recorded === 0) return;
+    this.stmtPruneReadReceipts.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt - RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS,
+      1
+    );
+  }
+
+  /** Whether a receipt was signed here, or its own coverage has landed. */
+  isReadReceiptDescribed(
+    groupId: number,
+    channelId: string,
+    address: string,
+    signedAt: number
+  ): boolean {
+    const row = this.stmtGetReadReceipt.get(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      address,
+      signedAt
+    ) as { covered_timestamp?: number } | undefined;
+    return !!row && Number(row.covered_timestamp) === 0;
+  }
+
+  /**
+   * Applies a receipt from a device that sends no coverage. Returns whether it
+   * is a read this device did not know.
+   *
+   * Not subject to `upsertDeviceReadState`: that keeps one receipt per channel,
+   * and the one it keeps need not cover what this one does.
+   */
+  applyReadReceiptWithoutCoverage(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address: string,
+    signedAt: number,
+    sourcePeer: string
+  ): boolean {
+    if (
+      !sourcePeer ||
+      this.stmtHasReadCoverageDevice.get(address, sourcePeer)
+    ) {
+      return false;
+    }
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const inserted = this.stmtInsertReadReceipt.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt,
+      sourcePeer,
+      upToTimestamp
+    ).changes;
+    if (inserted === 0) return false;
+    this.stmtPruneReadReceipts.run(
+      groupId,
+      normalizedChannelId,
+      address,
+      signedAt - RETICULUM_CHAT_READ_RECEIPT_RETENTION_MS,
+      upToTimestamp
+    );
+    this.invalidateChatSummaryCache(groupId, normalizedChannelId, address);
+    return true;
+  }
+
+  /** Sender time up to which a device that sends no coverage has read, or 0. */
+  getReadReceiptTimestamp(
+    groupId: number,
+    channelId: string,
+    address: string
+  ): number {
+    const row = this.stmtGetReadReceiptTimestamp.get(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      address
+    ) as { covered_timestamp?: number } | undefined;
+    const stored = Number(row?.covered_timestamp);
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  }
+
+  /**
+   * Records per-author coverage for a read performed on another device.
+   *
+   * Monotonic per author and stream: the upsert keeps the larger seq, so a
+   * replayed or out-of-order receipt cannot un-read history. Returns how many
+   * entries were written.
+   */
+  applyRemoteAuthorReadCoverage(
+    groupId: number,
+    channelId: string,
+    coverage: ReadonlyArray<{
+      authorAddress: string;
+      authorStreamId: string;
+      coveredSeq: number;
+    }>,
+    address = '',
+    signedAt = 0,
+    sourcePeer = ''
+  ): number {
+    if (!Number.isInteger(groupId) || groupId <= 0) return 0;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    if (!normalizedAddress || !Array.isArray(coverage)) return 0;
+    // The receipt these entries belong to. Stored so a later receipt can ask
+    // whether ITS coverage landed instead of treating any coverage in the
+    // channel as its own — see `hasAuthorCoverageFromReceipt`.
+    // Coverage that goes with no receipt has
+    // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT` instead.
+    const receiptSignedAt = Math.floor(Number(signedAt));
+    const rowSignedAt =
+      Number.isFinite(receiptSignedAt) && receiptSignedAt > 0
+        ? receiptSignedAt
+        : 0;
+    const now = Date.now();
+    let applied = 0;
+    const write = this.db.transaction(() => {
+      for (const entry of coverage) {
+        const author = String(entry?.authorAddress || '').trim();
+        const stream = normalizeReticulumChatAuthorStreamId(
+          entry?.authorStreamId
+        );
+        const seq = Number(entry?.coveredSeq);
+        if (!author || !stream || !Number.isInteger(seq) || seq <= 0) continue;
+        this.stmtUpsertReadAuthorCoverage.run(
+          groupId,
+          normalizedChannelId,
+          normalizedAddress,
+          author,
+          stream,
+          seq,
+          now,
+          rowSignedAt
+        );
+        applied += 1;
+      }
+      if (applied === 0 || rowSignedAt === 0 || !sourcePeer) return;
+      // For coverage that goes with no receipt, this records a row under
+      // `RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT`, below every receipt's
+      // `signedAt`. `getReadReceiptTimestamp` skips it, as its
+      // covered_timestamp is 0, and the next receipt recorded for the channel
+      // prunes it.
+      this.recordDescribedReadReceipt(
+        groupId,
+        normalizedChannelId,
+        normalizedAddress,
+        rowSignedAt
+      );
+      const firstCoverage = this.stmtInsertReadCoverageDevice.run(
+        normalizedAddress,
+        sourcePeer
+      ).changes;
+      if (firstCoverage > 0) {
+        // What this device sent before need not be a read without coverage.
+        // One that is comes back with the device that signed it.
+        this.stmtDeleteReadReceiptsOfDevice.run(normalizedAddress, sourcePeer);
+        this.invalidateChatSummaryCache(
+          undefined,
+          undefined,
+          normalizedAddress
+        );
+      }
+    });
+    write();
+    if (applied > 0) {
+      this.memoryAuthorReadCoverage.delete(
+        this.readWatermarkKey(groupId, normalizedChannelId, normalizedAddress)
+      );
+      this.invalidateChatSummaryCache(
+        groupId,
+        normalizedChannelId,
+        normalizedAddress
+      );
+    }
+    return applied;
+  }
+
+  /**
+   * Highest `author_seq` this account has locally read for each author stream
+   * in a channel, for inclusion in a read receipt.
+   *
+   * Bounded by the read timestamp the receipt carries, so it describes exactly
+   * the events being marked read.
+   */
+  getLocalAuthorCoverageUpTo(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address = ''
+  ): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    coveredSeq: number;
+  }> {
+    if (!Number.isInteger(groupId) || groupId <= 0) return [];
+    const timestamp = Number(upToTimestamp);
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return [];
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    // Prefer this device's own arrival record of the read over the sender
+    // timestamp that travels in the receipt.
+    //
+    // `local_read_at` is the arrival sequence recorded when this device marked
+    // the channel read, so `stored_at <= local_read_at` selects exactly the
+    // messages it had received at that moment — no clocks involved. Bounding by
+    // `timestamp` instead would cover a correctly-clocked author's message that
+    // arrived after the read but is stamped below a fast sender's timestamp,
+    // which is the cross-author over-coverage this whole mechanism exists to
+    // fix. The sender-time query stays as a fallback for a channel with no
+    // recorded read moment yet.
+    const readMoment = this.getReadWatermarkLocalReadAt(
+      groupId,
+      normalizedChannelId,
+      address
+    );
+    if (readMoment > 0) {
+      const arrivalRows = this.stmtGetLocalAuthorCoverageAtArrival.all(
+        groupId,
+        normalizedChannelId,
+        readMoment
+      ) as ReadonlyArray<{
+        author_address?: string;
+        author_stream_id?: string;
+        covered_seq?: number;
+      }>;
+      const arrivalCoverage = this.mapLocalCoverageRows(arrivalRows);
+      if (arrivalCoverage.length > 0) return arrivalCoverage;
+    }
+    const rows = this.stmtGetLocalAuthorCoverageUpTo.all(
+      groupId,
+      normalizedChannelId,
+      Math.floor(timestamp)
+    ) as ReadonlyArray<{
+      author_address?: string;
+      author_stream_id?: string;
+      covered_seq?: number;
+    }>;
+    return this.mapLocalCoverageRows(rows);
+  }
+
+  /**
+   * Everything this device knows the account to have read: its own reads, the
+   * coverage other devices sent, and the reads of devices that send none, as far
+   * as a sender time can describe those.
+   */
+  getKnownAuthorCoverage(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address = ''
+  ): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    coveredSeq: number;
+  }> {
+    const seqByAuthor = this.getReadAuthorCoverage(groupId, channelId, address);
+    const rows = this.stmtGetLocalAuthorCoverageUpTo.all(
+      groupId,
+      normalizeReticulumChatChannelId(channelId),
+      this.getReadReceiptTimestamp(groupId, channelId, address)
+    ) as ReadonlyArray<{
+      author_address?: string;
+      author_stream_id?: string;
+      covered_seq?: number;
+    }>;
+    for (const entry of [
+      ...this.getLocalAuthorCoverageUpTo(
+        groupId,
+        channelId,
+        upToTimestamp,
+        address
+      ),
+      ...this.mapLocalCoverageRows(rows),
+    ]) {
+      const key = `${entry.authorAddress}|${entry.authorStreamId}`;
+      if ((seqByAuthor.get(key) ?? 0) < entry.coveredSeq) {
+        seqByAuthor.set(key, entry.coveredSeq);
+      }
+    }
+    return [...seqByAuthor].map(([key, coveredSeq]) => {
+      const [authorAddress, authorStreamId] = key.split('|');
+      return { authorAddress, authorStreamId, coveredSeq };
+    });
+  }
+
+  /** Shared row mapping for the two local-coverage queries. */
+  private mapLocalCoverageRows(
+    rows: ReadonlyArray<{
+      author_address?: string;
+      author_stream_id?: string;
+      covered_seq?: number;
+    }>
+  ): Array<{
+    authorAddress: string;
+    authorStreamId: string;
+    coveredSeq: number;
+  }> {
+    const coverage: Array<{
+      authorAddress: string;
+      authorStreamId: string;
+      coveredSeq: number;
+    }> = [];
+    for (const row of rows) {
+      const authorAddress = String(row?.author_address || '').trim();
+      const authorStreamId = normalizeReticulumChatAuthorStreamId(
+        row?.author_stream_id
+      );
+      const coveredSeq = Number(row?.covered_seq);
+      if (!authorAddress || !authorStreamId) continue;
+      if (!Number.isInteger(coveredSeq) || coveredSeq <= 0) continue;
+      coverage.push({ authorAddress, authorStreamId, coveredSeq });
+    }
+    return coverage;
+  }
+
+  /**
+   * Applies an authenticated read that happened on another device of this
+   * account.
+   *
+   * Unlike `markChannelsRead`, the timestamp is NOT clamped to the newest
+   * locally stored event and is not dropped for an empty channel: the coverage
+   * has to be durable so that history imported afterwards is still counted as
+   * read. The signed record itself is validated by the caller before reaching
+   * here; this only records its coverage.
+   */
+  applyRemoteReadCoverage(
+    groupId: number,
+    channelId: string,
+    upToTimestamp: number,
+    address = ''
+  ): boolean {
+    if (!Number.isInteger(groupId) || groupId <= 0) return false;
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    const timestamp = Number(upToTimestamp);
+    if (!normalizedAddress || !Number.isFinite(timestamp) || timestamp <= 0) {
+      return false;
+    }
+    const watermark = Math.floor(timestamp);
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (
+      watermark <=
+      this.getReadWatermarkRemoteCoverage(
+        groupId,
+        normalizedChannelId,
+        normalizedAddress
+      )
+    ) {
+      return false;
+    }
+    this.stmtUpsertRemoteReadCoverage.run(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress,
+      watermark
+    );
+    this.memoryRemoteReadCoverage.set(
+      this.readWatermarkKey(groupId, normalizedChannelId, normalizedAddress),
+      watermark
+    );
+    // The coverage changes the unread count this account sees for the channel,
+    // so any cached summary for it is stale.
+    this.invalidateChatSummaryCache(
+      groupId,
+      normalizedChannelId,
+      normalizedAddress
+    );
+    return true;
+  }
+
+  /**
+   * Whether a single event should render as read for this account.
+   *
+   * Two sources, checked in order of authority. Per-author coverage is
+   * clock-free and decided by `author_seq`. The scalar watermark is the older,
+   * channel-wide sender-time boundary, kept only for V1 receipts and for reads
+   * this device performed itself.
+   *
+   * The renderer's read tick used to consult the watermark alone, which meant a
+   * V2 receipt (which deliberately does not move that watermark) left messages
+   * the account had already read on another device still rendering as unread.
+   */
+  isEventCoveredByReadState(
+    groupId: number,
+    channelId: string,
+    address: string,
+    event: {
+      authorAddress?: string;
+      authorStreamId?: string;
+      authorSeq?: number;
+      timestamp?: number;
+    }
+  ): boolean {
+    const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+    if (!normalizedAddress) return false;
+    const timestamp = Number(event?.timestamp);
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return false;
+    if (timestamp <= this.getReadWatermark(groupId, channelId, address)) {
+      return true;
+    }
+    // The watermark is clamped to what is stored here, so a message that lands
+    // after the receipt covering it is above it.
+    if (
+      timestamp <=
+      this.getReadReceiptTimestamp(groupId, channelId, normalizedAddress)
+    ) {
+      return true;
+    }
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const authorAddress = String(event?.authorAddress || '').trim();
+    const authorStreamId = normalizeReticulumChatAuthorStreamId(
+      event?.authorStreamId
+    );
+    const authorSeq = Number(event?.authorSeq);
+    if (
+      !authorAddress ||
+      !authorStreamId ||
+      !Number.isInteger(authorSeq) ||
+      authorSeq <= 0
+    ) {
+      return false;
+    }
+    const coveredSeq = this.getReadAuthorCoverage(
+      groupId,
+      normalizedChannelId,
+      address
+    ).get(`${authorAddress}|${authorStreamId}`);
+    return coveredSeq !== undefined && coveredSeq >= authorSeq;
+  }
+
   getReadWatermark(groupId: number, channelId: string, address = ''): number {
     const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
     const normalizedAddress = typeof address === 'string' ? address.trim() : '';
@@ -11889,6 +14492,39 @@ export class ReticulumChatDatabase {
     address: string
   ): string {
     return `${groupId}:${normalizeReticulumChatChannelId(channelId)}:${address}`;
+  }
+
+  /**
+   * Newest event timestamp actually stored for a channel.
+   *
+   * Used to bound read watermarks: a watermark above this value would sit ahead
+   * of every message it is meant to cover, stranding them as unread forever
+   * because their sender-stamped timestamps can never exceed it. Returns 0 when
+   * the channel has no stored events.
+   */
+  getNewestEventTimestamp(groupId: number, channelId: string): number {
+    if (!Number.isInteger(groupId) || groupId <= 0) return 0;
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    const row = this.stmtGetNewestEventTimestamp.get(
+      groupId,
+      normalizedChannelId
+    ) as { timestamp?: number } | undefined;
+    const stored =
+      typeof row?.timestamp === 'number' && Number.isFinite(row.timestamp)
+        ? row.timestamp
+        : 0;
+    let newest = stored;
+    for (const event of this.memoryEvents.values()) {
+      if (event.groupId !== groupId) continue;
+      if (
+        normalizeReticulumChatChannelId(event.channelId) !== normalizedChannelId
+      ) {
+        continue;
+      }
+      const timestamp = Number(event.timestamp);
+      if (Number.isFinite(timestamp) && timestamp > newest) newest = timestamp;
+    }
+    return newest;
   }
 
   getMissingEvents(
@@ -12274,6 +14910,75 @@ export class ReticulumChatDatabase {
     tx(rows);
   }
 
+  private migrateFtsRowidKeys(): void {
+    // One-time local rebuild: older Hubs inserted FTS rows without an explicit
+    // rowid, so a `WHERE event_id = ?` delete scanned the whole (unindexed)
+    // virtual table. Give every FTS row the rowid of its mirror row so future
+    // deletes are keyed lookups. FTS5 only addresses rows by rowid or MATCH,
+    // and both tables hold the same normalized text today.
+    const migrationName = 'fts-rowid-keyed-deletes-v1';
+    const applied = this.db
+      .prepare('SELECT 1 FROM rchat_schema_migrations WHERE name = ? LIMIT 1')
+      .get(migrationName);
+    if (applied) return;
+    const rows = this.db
+      .prepare(
+        `
+          SELECT event_id, group_id, channel_id, author_address, timestamp, event_type, search_text,
+                 rowid
+          FROM reticulum_chat_search_index
+          ORDER BY timestamp DESC, event_id DESC
+        `
+      )
+      .all() as Array<{
+      event_id?: string;
+      group_id?: number;
+      channel_id?: string;
+      author_address?: string;
+      timestamp?: number;
+      event_type?: string;
+      search_text?: string;
+      rowid?: number;
+    }>;
+    const tx = this.db.transaction(() => {
+      this.db.exec('DELETE FROM reticulum_chat_search_fts');
+      const insert = this.db.prepare(`
+        INSERT INTO reticulum_chat_search_fts
+          (rowid, event_id, group_id, channel_id, author_address, timestamp, event_type, search_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const row of rows) {
+        if (
+          typeof row.event_id !== 'string' ||
+          typeof row.rowid !== 'number' ||
+          typeof row.group_id !== 'number' ||
+          typeof row.author_address !== 'string' ||
+          typeof row.timestamp !== 'number' ||
+          typeof row.event_type !== 'string' ||
+          typeof row.search_text !== 'string'
+        ) {
+          continue;
+        }
+        insert.run(
+          row.rowid,
+          row.event_id,
+          row.group_id,
+          normalizeReticulumChatChannelId(row.channel_id),
+          row.author_address,
+          row.timestamp,
+          row.event_type,
+          row.search_text
+        );
+      }
+      this.db
+        .prepare(
+          'INSERT INTO rchat_schema_migrations (name, applied_at) VALUES (?, ?)'
+        )
+        .run(migrationName, Date.now());
+    });
+    tx();
+  }
+
   private migrateProjectedSearchIndex(): void {
     // v4 rebuilds rows created by the early visible-text indexer, which could
     // include reply event IDs, special IDs, and other non-message metadata.
@@ -12538,7 +15243,10 @@ export class ReticulumChatDatabase {
         deleted_at INTEGER,
         deleted_event_id TEXT,
         expires_at INTEGER,
-        has_attachment INTEGER NOT NULL DEFAULT 0
+        has_attachment INTEGER NOT NULL DEFAULT 0,
+        -- Local arrival order. Sender timestamps are not comparable across
+        -- senders; this is the only sequence every message shares.
+        stored_at INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_rchat_message_projection_visible
         ON rchat_message_projection (group_id, channel_id, deleted_at, created_at, root_event_id);
@@ -12734,7 +15442,41 @@ export class ReticulumChatDatabase {
         channel_id TEXT NOT NULL DEFAULT 'general',
         address TEXT NOT NULL DEFAULT '',
         timestamp INTEGER NOT NULL,
+        -- This device's clock reading at the moment of the read. Used to detect
+        -- a watermark that a fast-clocked sender pushed into the future; see
+        -- effectiveReadWatermark. 0 means never recorded.
+        local_read_at INTEGER NOT NULL DEFAULT 0,
+        -- Sender-time coverage of an authenticated read performed on another
+        -- device of this same account. Stored unclamped, unlike the local
+        -- watermark, so it still covers history that arrives here later. 0
+        -- means no remote read has been applied.
+        remote_covered_timestamp INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (group_id, channel_id, address)
+      );
+      -- Per-author coverage of a read performed on another device of this
+      -- account. One row per author stream the reader has caught up with.
+      --
+      -- A sender timestamp is comparable only within one author's stream, so a
+      -- single channel-wide boundary let a fast-clocked author's read cover a
+      -- different author's later message. author_seq is a dense counter per
+      -- (group, author, stream) allocated from max(seq)+1 rather than from a
+      -- clock, so it cannot be skewed.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_author_coverage (
+        group_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL DEFAULT 'general',
+        address TEXT NOT NULL DEFAULT '',
+        author_address TEXT NOT NULL,
+        author_stream_id TEXT NOT NULL,
+        covered_seq INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        -- The signedAt of the receipt that produced these rows. It is what lets
+        -- a receipt decide whether its OWN coverage has landed, so a read from a
+        -- device that does not send coverage is no longer ignored merely because
+        -- some other receipt once did. 0 for rows written before the column,
+        -- and RETICULUM_CHAT_UNBOUND_COVERAGE_SIGNED_AT for coverage that
+        -- came with no receipt.
+        signed_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, channel_id, address, author_address, author_stream_id)
       );
       CREATE TABLE IF NOT EXISTS rchat_dm_read_watermarks (
         conversation_id TEXT NOT NULL,
@@ -13048,6 +15790,154 @@ export class ReticulumChatDatabase {
     );
   }
 
+  /**
+   * Local clock reading stored alongside each read watermark.
+   *
+   * Needed because a watermark can legitimately be *ahead* of this device's
+   * clock: it is taken from the newest event's sender timestamp, and a sender
+   * whose clock runs fast produces one in the future. Recording when the reader
+   * actually looked lets `effectiveReadWatermark` tell a normal read from one
+   * dragged forward by another participant's clock.
+   */
+  /** Local arrival order for projected messages. See `nextArrivalSequence`. */
+  private migrateMessageProjectionStoredAtSchema(): void {
+    this.ensureColumn(
+      'rchat_message_projection',
+      'stored_at',
+      `
+      ALTER TABLE rchat_message_projection
+        ADD COLUMN stored_at INTEGER NOT NULL DEFAULT 0
+      `
+    );
+    // Rows written before this column existed have no recorded arrival order.
+    // Their sender timestamp is the best available stand-in and preserves their
+    // previous unread behaviour exactly, so an upgrade changes nothing visible.
+    this.db.exec(`
+      UPDATE rchat_message_projection
+         SET stored_at = created_at
+       WHERE stored_at = 0
+    `);
+  }
+
+  private migrateReadWatermarkLocalReadAtSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_read_watermarks',
+      'local_read_at',
+      `
+      ALTER TABLE reticulum_chat_read_watermarks
+        ADD COLUMN local_read_at INTEGER NOT NULL DEFAULT 0
+      `
+    );
+  }
+
+  private migrateReadAuthorCoverageReceiptSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_read_author_coverage',
+      'signed_at',
+      `
+      ALTER TABLE reticulum_chat_read_author_coverage
+        ADD COLUMN signed_at INTEGER NOT NULL DEFAULT 0
+      `
+    );
+  }
+
+  private initReadReceiptSchema(): void {
+    const known = this.tableColumns('reticulum_chat_read_receipts').size > 0;
+    this.db.exec(`
+      -- Devices of this account that have sent per-author coverage. Hub 3.0.x
+      -- sends none, and its receipts carry a sender timestamp only.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_coverage_devices (
+        address TEXT NOT NULL,
+        source_peer TEXT NOT NULL,
+        PRIMARY KEY (address, source_peer)
+      );
+      -- Read receipts of this account, one row each. A device that sends no
+      -- coverage also passes on the receipts of those that do, and signed_at is
+      -- what tells such a receipt from one of its own.
+      CREATE TABLE IF NOT EXISTS reticulum_chat_read_receipts (
+        group_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL DEFAULT 'general',
+        address TEXT NOT NULL DEFAULT '',
+        signed_at INTEGER NOT NULL,
+        -- The device that sent it, for a receipt without coverage.
+        source_peer TEXT NOT NULL DEFAULT '',
+        -- Sender time that a receipt without coverage read up to. 0 for a
+        -- receipt signed here and for one whose coverage has landed.
+        covered_timestamp INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, channel_id, address, signed_at)
+      );
+      CREATE INDEX IF NOT EXISTS idx_rchat_read_receipts_covered
+        ON reticulum_chat_read_receipts
+          (group_id, channel_id, address, covered_timestamp);
+    `);
+    if (known) return;
+    // A Hub that ran before this table knows receipts already: those signed
+    // here and those whose coverage landed. A device that sends no coverage
+    // passes them on again after the update, and that is no read of its own.
+    // Only the newest receipt of each channel is left, and the newest of each
+    // author's coverage. The newest can also be a read of such a device, which
+    // then counts as it did before the update until that device reads again.
+    const rows = [
+      ...this.db
+        .prepare(
+          `
+          SELECT group_id, channel_id, owner_address AS address, signed_at
+          FROM rchat_device_read_state
+          WHERE scope_type = 'group'
+        `
+        )
+        .all(),
+      ...this.db
+        .prepare(
+          `
+          SELECT DISTINCT group_id, channel_id, address, signed_at
+          FROM reticulum_chat_read_author_coverage
+          WHERE signed_at > 0
+        `
+        )
+        .all(),
+    ] as Array<{
+      group_id?: number;
+      channel_id?: string | null;
+      address?: string;
+      signed_at?: number;
+    }>;
+    const insert = this.db.prepare(`
+      INSERT INTO reticulum_chat_read_receipts
+        (group_id, channel_id, address, signed_at, source_peer,
+         covered_timestamp)
+      VALUES (?, ?, ?, ?, '', 0)
+      ON CONFLICT(group_id, channel_id, address, signed_at) DO NOTHING
+    `);
+    const write = this.db.transaction(() => {
+      for (const row of rows) {
+        const groupId = Number(row.group_id);
+        const address = String(row.address || '').trim();
+        const signedAt = Number(row.signed_at);
+        if (!Number.isInteger(groupId) || groupId <= 0 || !address) continue;
+        if (!Number.isSafeInteger(signedAt) || signedAt <= 0) continue;
+        insert.run(
+          groupId,
+          normalizeReticulumChatChannelId(row.channel_id),
+          address,
+          signedAt
+        );
+      }
+    });
+    write();
+  }
+
+  private migrateReadWatermarkRemoteCoverageSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_read_watermarks',
+      'remote_covered_timestamp',
+      `
+      ALTER TABLE reticulum_chat_read_watermarks
+        ADD COLUMN remote_covered_timestamp INTEGER NOT NULL DEFAULT 0
+      `
+    );
+  }
+
   private migrateMetadataSnapshotLineageSchema(): void {
     this.ensureColumn(
       'rchat_metadata_snapshots',
@@ -13184,6 +16074,23 @@ export class ReticulumChatDatabase {
         name: 'channel-write-mode-updated-at',
         run: () => this.migrateChannelWriteModeUpdatedAtSchema(),
       },
+      {
+        name: 'message-projection-stored-at',
+        run: () => this.migrateMessageProjectionStoredAtSchema(),
+      },
+      {
+        name: 'read-watermark-local-read-at',
+        run: () => this.migrateReadWatermarkLocalReadAtSchema(),
+      },
+      {
+        name: 'read-watermark-remote-coverage',
+        run: () => this.migrateReadWatermarkRemoteCoverageSchema(),
+      },
+      {
+        name: 'read-author-coverage-receipt',
+        run: () => this.migrateReadAuthorCoverageReceiptSchema(),
+      },
+      { name: 'read-receipts', run: () => this.initReadReceiptSchema() },
       { name: 'message-expiry', run: () => this.migrateExpirySchema() },
       {
         name: 'dynamic-channel-expiry-policy',
@@ -13192,6 +16099,17 @@ export class ReticulumChatDatabase {
       {
         name: 'general-channel-expiry-policy',
         run: () => this.migrateGeneralChannelExpiryPolicySchema(),
+      },
+      // Before qchat-e2e: marking a DM envelope marks its conversation.
+      {
+        name: 'qchat-e2e-dm-conversations',
+        run: () => this.migrateE2eDmConversationSchema(),
+      },
+      // Before the attachment migration: it skips the rows this marks.
+      { name: 'qchat-e2e', run: () => this.migrateE2eSchema() },
+      {
+        name: 'qchat-e2e-sealed-metadata',
+        run: () => this.migrateE2eSealedMetadataSchema(),
       },
       {
         name: 'message-projection-attachments',
@@ -13208,6 +16126,10 @@ export class ReticulumChatDatabase {
       {
         name: 'event-scrubbed-at',
         run: () => this.migrateEventScrubbedAtSchema(),
+      },
+      {
+        name: 'event-member-reactions',
+        run: () => this.migrateEventMemberReactionSchema(),
       },
       {
         name: 'dm-delivery-status',
@@ -13264,6 +16186,10 @@ export class ReticulumChatDatabase {
       {
         name: 'author-gap-known-unavailable',
         run: () => this.initAuthorGapKnownUnavailableSchema(),
+      },
+      {
+        name: 'author-gap-gone-ranges-removed',
+        run: () => this.dropAuthorGoneRangeSchema(),
       },
       {
         name: 'rejected-event-author-sequence',
@@ -14122,6 +17048,23 @@ export class ReticulumChatDatabase {
     `);
   }
 
+  private dropAuthorGoneRangeSchema(): void {
+    // The permanent "gone" marker is removed: a permission denial is not
+    // evidence that history was deleted, and no marker of this kind could be
+    // woken by a later access grant. Develop's bounded, retryable
+    // known-unavailable park already keeps a dead range out of the hot loop.
+    //
+    // The table is dropped rather than left unread so that databases written by
+    // an earlier build of this branch get their suppressed gaps back through
+    // normal discovery. Markers carry no reason column, so a marker written
+    // from a refusal cannot be told apart from a genuine one and is not worth
+    // preserving.
+    this.db.exec(`
+      DROP INDEX IF EXISTS idx_rchat_gone_ranges_author;
+      DROP TABLE IF EXISTS rchat_gone_ranges;
+    `);
+  }
+
   private migrateAuthorGapPeerRetryBackoff(): void {
     const migrationName = 'author-gap-peer-retry-backoff-v1';
     const appliedAt = Date.now();
@@ -14289,11 +17232,53 @@ export class ReticulumChatDatabase {
           'scrubbed_at',
           'expires_at',
           'message_expiry_duration_ms',
+          'e2e_scope',
+          'write_exempt',
+          'member_reaction',
         ],
       },
       {
         table: 'rchat_message_projection',
-        columns: ['author_stream_id', 'expires_at', 'has_attachment'],
+        columns: [
+          'author_stream_id',
+          'expires_at',
+          'has_attachment',
+          'e2e_scope',
+        ],
+      },
+      { table: 'rchat_dm_events', columns: ['e2e_scope'] },
+      {
+        table: 'rchat_e2e_pending',
+        columns: [
+          'event_id',
+          'kind',
+          'group_id',
+          'conversation_id',
+          'scope',
+          'key_number',
+          'key_fp',
+          'first_seen_at',
+          'attempts',
+        ],
+      },
+      {
+        table: 'rchat_e2e_derived',
+        columns: [
+          'event_id',
+          'has_attachment',
+          'search_text',
+          'mentioned_addresses',
+          'opened_scope',
+          'updated_at',
+        ],
+      },
+      {
+        table: 'rchat_e2e_groups',
+        columns: ['group_id', 'marked_at', 'reason'],
+      },
+      {
+        table: 'rchat_e2e_dm_conversations',
+        columns: ['conversation_id', 'marked_at', 'reason'],
       },
       {
         table: 'rchat_event_headers',
@@ -14740,6 +17725,1255 @@ export class ReticulumChatDatabase {
     tx();
   }
 
+  // -------------------------------------------------------------------------
+  // End-to-end envelopes (docs/qchat-encryption.md)
+  //
+  // The database is shared by every Hub instance on the PC, older versions
+  // included. Those store envelopes without marking them and work out search
+  // text, mentions and "has files" from the envelope, which reads as empty.
+  // Updated Hubs mark envelope rows (`e2e_scope`), keep what they could not
+  // open in `rchat_e2e_pending`, and keep what they worked out from opened
+  // text in `rchat_e2e_derived`, which they put back after an older version
+  // overwrote it.
+  // -------------------------------------------------------------------------
+
+  private migrateE2eSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_events',
+      'e2e_scope',
+      `ALTER TABLE reticulum_chat_events ADD COLUMN e2e_scope TEXT`
+    );
+    this.ensureColumn(
+      'rchat_dm_events',
+      'e2e_scope',
+      `ALTER TABLE rchat_dm_events ADD COLUMN e2e_scope TEXT`
+    );
+    this.ensureColumn(
+      'rchat_message_projection',
+      'e2e_scope',
+      `ALTER TABLE rchat_message_projection ADD COLUMN e2e_scope TEXT`
+    );
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rchat_e2e_pending (
+        event_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        group_id INTEGER,
+        conversation_id TEXT,
+        scope TEXT NOT NULL,
+        key_number INTEGER,
+        key_fp TEXT,
+        first_seen_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_rchat_e2e_pending_group_key
+        ON rchat_e2e_pending (group_id, scope, key_number);
+      CREATE INDEX IF NOT EXISTS idx_rchat_e2e_pending_conversation
+        ON rchat_e2e_pending (conversation_id);
+      CREATE TABLE IF NOT EXISTS rchat_e2e_derived (
+        event_id TEXT PRIMARY KEY,
+        has_attachment INTEGER,
+        search_text TEXT,
+        mentioned_addresses TEXT,
+        opened_scope TEXT,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS rchat_e2e_groups (
+        group_id INTEGER PRIMARY KEY,
+        marked_at INTEGER NOT NULL,
+        reason TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS rchat_e2e_channel_flags (
+        group_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL,
+        admin_only INTEGER NOT NULL DEFAULT 0,
+        head_event_id TEXT NOT NULL,
+        head_scope TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, channel_id)
+      );
+      -- Admins' own numbered streams: admins-only events (scope a) go on a
+      -- stream of their own, one per author and group, so the group's shared
+      -- streams never have gaps that count them. origin: 'own' (this PC
+      -- writes it), 'event' (an admins-only event of it is held here) or
+      -- 'manifest' (an admin's list of admin streams named it; no event yet).
+      CREATE TABLE IF NOT EXISTS rchat_admin_author_streams (
+        group_id INTEGER NOT NULL,
+        author_address TEXT NOT NULL,
+        stream_id TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, author_address, stream_id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_rchat_admin_author_streams_own
+        ON rchat_admin_author_streams (group_id, author_address)
+        WHERE origin = 'own';
+    `);
+    // The reply index finds the replies an admins-only message got before it
+    // came (`getReceivedEventsOn`).
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_e2e_unmarked
+        ON reticulum_chat_events (event_id) WHERE e2e_scope IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_rchat_dm_events_e2e_unmarked
+        ON rchat_dm_events (event_id) WHERE e2e_scope IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_reticulum_chat_events_reply_to
+        ON reticulum_chat_events (reply_to_event_id)
+        WHERE reply_to_event_id IS NOT NULL;
+    `);
+    // Marks only: the statements the re-apply step uses aren't ready yet. The
+    // constructor puts derived values back once they are.
+    this.markUnmarkedE2eRows(Date.now(), { start: true });
+    this.upgradeE2eGroupReasons();
+  }
+
+  private e2eDirectScanned?: Set<string>;
+
+  private e2eStatement(sql: string): Statement {
+    let statement = this.e2eStatements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.e2eStatements.set(sql, statement);
+    }
+    return statement;
+  }
+
+  /**
+   * The function that opens envelopes with the keys main holds for the
+   * signed-in account. Without one, envelopes count as waiting for a key.
+   */
+  setPayloadOpener(opener: ReticulumChatDbPayloadOpener | null): void {
+    this.payloadOpener = opener;
+  }
+
+  openGroupPayload(event: ReticulumChatEvent): ReticulumChatOpenedPayload {
+    if (this.payloadOpener) return this.payloadOpener.openGroupEvent(event);
+    return openWithoutKeys(event?.encryptedPayload, 'group');
+  }
+
+  /** The text to read, or null when it is an envelope that isn't open here. */
+  private readableGroupPayload(event: ReticulumChatEvent): string | null {
+    const opened = this.openGroupPayload(event);
+    return opened.state === 'plain' || opened.state === 'opened'
+      ? opened.text
+      : null;
+  }
+
+  /** The @here / @everyone payload check; fails closed while unopened. */
+  private payloadHasPrivilegedMentionForEvent(
+    event: ReticulumChatEvent
+  ): boolean {
+    const text = this.readableGroupPayload(event);
+    return text === null
+      ? true
+      : reticulumChatPayloadHasPrivilegedMention(text);
+  }
+
+  /** The signed mention hash of `address` in `event`; '' when unknown. */
+  private mentionAddressHashForEvent(
+    event: ReticulumChatEvent,
+    address: string
+  ): string {
+    if (!parseE2eEnvelope(event?.encryptedPayload)) {
+      return hashReticulumChatMentionAddress(address);
+    }
+    return this.payloadOpener?.groupMentionHash(event, address) ?? '';
+  }
+
+  isOwnEvent(eventId: string): boolean {
+    const meta = this.memoryMeta.get(eventId);
+    if (meta) return meta.ownEvent === true;
+    const row = this.e2eStatement(
+      `SELECT event_id, own_event FROM reticulum_chat_events WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as { event_id?: string; own_event?: number } | undefined;
+    return row?.event_id === eventId && Number(row.own_event) === 1;
+  }
+
+  isOwnDirectEvent(eventId: string): boolean {
+    const row = this.e2eStatement(
+      `SELECT event_id, own_event FROM rchat_dm_events WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as { event_id?: string; own_event?: number } | undefined;
+    return row?.event_id === eventId && Number(row.own_event) === 1;
+  }
+
+  isEventHeldAsEnvelope(eventId: string | null | undefined): boolean {
+    if (typeof eventId !== 'string' || !eventId) return false;
+    return !!parseE2eEnvelope(this.getEvent(eventId)?.encryptedPayload);
+  }
+
+  /**
+   * Stored group events this Hub didn't publish whose target or reply parent
+   * is `eventId`, as they were signed.
+   */
+  getReceivedEventsOn(groupId: number, eventId: string): ReticulumChatEvent[] {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return [];
+    if (typeof eventId !== 'string' || !eventId) return [];
+    const rows = [
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE target_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+      ...(this.e2eStatement(
+        `SELECT * FROM reticulum_chat_events
+         WHERE reply_to_event_id = ? AND group_id = ? AND own_event = 0`
+      ).all(eventId, groupId) as EventRow[]),
+    ];
+    const seen = new Set<string>();
+    return rows
+      .filter((row) => {
+        if (typeof row?.event_id !== 'string' || seen.has(row.event_id)) {
+          return false;
+        }
+        seen.add(row.event_id);
+        return true;
+      })
+      .map(rowToEvent);
+  }
+
+  /**
+   * Takes a stored group event out of the cache as eviction does (its header
+   * stays): one refused only once something it points to came.
+   */
+  removeCachedEvent(eventId: string): void {
+    if (typeof eventId !== 'string' || !eventId) return;
+    this.deleteCachedEvent(eventId);
+  }
+
+  /**
+   * A channel's admin-only flag that came from an envelope's scope (null
+   * clears it). Kept apart from the channel row, so a member without the
+   * admin key knows the channel is admins-only without knowing its settings.
+   */
+  setE2eChannelFlag(
+    groupId: number,
+    channelId: string,
+    flag: {
+      adminOnly: boolean;
+      headEventId: string;
+      headScope: 'g' | 'a';
+    } | null
+  ): void {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+    if (!flag) {
+      this.e2eStatement(
+        `DELETE FROM rchat_e2e_channel_flags WHERE group_id = ? AND channel_id = ?`
+      ).run(groupId, normalizedChannelId);
+      return;
+    }
+    this.e2eStatement(
+      `INSERT INTO rchat_e2e_channel_flags
+         (group_id, channel_id, admin_only, head_event_id, head_scope, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(group_id, channel_id) DO UPDATE SET
+         admin_only = excluded.admin_only,
+         head_event_id = excluded.head_event_id,
+         head_scope = excluded.head_scope,
+         updated_at = excluded.updated_at`
+    ).run(
+      groupId,
+      normalizedChannelId,
+      flag.adminOnly && !isReticulumChatBuiltInChannelId(normalizedChannelId)
+        ? 1
+        : 0,
+      flag.headEventId,
+      flag.headScope,
+      Date.now()
+    );
+  }
+
+  /** A channel's stored admin-only flag row (`setE2eChannelFlag`), if any. */
+  getE2eChannelFlag(
+    groupId: number,
+    channelId: string
+  ): { adminOnly: boolean; headEventId: string; headScope: 'g' | 'a' } | null {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0 || !normalizedChannelId)
+      return null;
+    const row = this.e2eStatement(
+      `SELECT admin_only, head_event_id, head_scope FROM rchat_e2e_channel_flags
+       WHERE group_id = ? AND channel_id = ? LIMIT 1`
+    ).get(groupId, normalizedChannelId) as
+      | { admin_only?: number; head_event_id?: unknown; head_scope?: unknown }
+      | undefined;
+    if (
+      typeof row?.head_event_id !== 'string' ||
+      !row.head_event_id ||
+      (row.head_scope !== 'g' && row.head_scope !== 'a')
+    ) {
+      return null;
+    }
+    return {
+      adminOnly: Number(row.admin_only) === 1,
+      headEventId: row.head_event_id,
+      headScope: row.head_scope,
+    };
+  }
+
+  /**
+   * Where, by whom and when a group event this Hub stored was signed, from
+   * its header, which stays when the event leaves the cache.
+   */
+  getStoredEventHeader(eventId: string): {
+    groupId: number;
+    channelId: string;
+    authorAddress: string;
+    timestamp: number;
+  } | null {
+    if (typeof eventId !== 'string' || !eventId) return null;
+    const row = this.e2eStatement(
+      `SELECT group_id, channel_id, author_address, timestamp
+       FROM rchat_event_headers WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as
+      | {
+          group_id?: unknown;
+          channel_id?: unknown;
+          author_address?: unknown;
+          timestamp?: unknown;
+        }
+      | undefined;
+    const groupId = Number(row?.group_id);
+    const timestamp = Number(row?.timestamp);
+    if (
+      !Number.isSafeInteger(groupId) ||
+      !Number.isFinite(timestamp) ||
+      typeof row?.channel_id !== 'string' ||
+      typeof row.author_address !== 'string' ||
+      !row.author_address
+    ) {
+      return null;
+    }
+    return {
+      groupId,
+      channelId: normalizeReticulumChatChannelId(row.channel_id),
+      authorAddress: row.author_address,
+      timestamp,
+    };
+  }
+
+  private migrateE2eSealedMetadataSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rchat_e2e_sealed_metadata (
+        group_id INTEGER NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        marked_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, entity_type, entity_id)
+      );
+    `);
+  }
+
+  /**
+   * Records that a channel's or category's settings came from an envelope:
+   * one opened and projected, or (channels) an admin's settings envelope that
+   * waits for its key. Never removed: the record outlives the event (non-own
+   * events can be evicted from the cache), so v3 snapshots, which carry
+   * settings in the clear, keep leaving the entity out, never replace it,
+   * and its stored revision never carries a hash of its settings
+   * (`sealedMetadataEntityStateHash`).
+   */
+  markE2eSealedMetadata(
+    groupId: number,
+    entityType: 'channel' | 'category',
+    entityId: string,
+    eventId: string,
+    now = Date.now()
+  ): void {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+    const normalizedId =
+      entityType === 'channel'
+        ? normalizeReticulumChatChannelId(entityId)
+        : normalizeReticulumChatCategoryId(entityId);
+    if (!normalizedId) return;
+    const key = `${entityType}:${normalizedId}`;
+    let memory = this.e2eSealedMetadataMemory.get(groupId);
+    if (!memory) {
+      memory = new Set();
+      this.e2eSealedMetadataMemory.set(groupId, memory);
+    }
+    memory.add(key);
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_e2e_sealed_metadata
+         (group_id, entity_type, entity_id, event_id, marked_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(groupId, entityType, normalizedId, String(eventId || ''), now);
+  }
+
+  /**
+   * `channel:<id>` / `category:<id>` of every entity of the group whose
+   * settings ever came from an envelope, opened or waiting for its key (any
+   * Hub instance sharing this database).
+   */
+  getE2eSealedMetadataKeys(groupId: number): Set<string> {
+    const keys = new Set(this.e2eSealedMetadataMemory.get(groupId) ?? []);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return keys;
+    const rows = this.e2eStatement(
+      `SELECT entity_type, entity_id FROM rchat_e2e_sealed_metadata
+       WHERE group_id = ?`
+    ).all(groupId) as Array<{ entity_type?: unknown; entity_id?: unknown }>;
+    for (const row of rows ?? []) {
+      if (
+        (row?.entity_type === 'channel' || row?.entity_type === 'category') &&
+        typeof row.entity_id === 'string' &&
+        row.entity_id
+      ) {
+        keys.add(`${row.entity_type}:${row.entity_id}`);
+      }
+    }
+    return keys;
+  }
+
+  /** Whether one channel or category is in `getE2eSealedMetadataKeys`. */
+  isE2eSealedMetadataEntity(
+    groupId: number,
+    entityType: 'channel' | 'category',
+    entityId: string
+  ): boolean {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return false;
+    const normalizedId =
+      entityType === 'channel'
+        ? normalizeReticulumChatChannelId(entityId)
+        : normalizeReticulumChatCategoryId(entityId);
+    if (!normalizedId) return false;
+    if (
+      this.e2eSealedMetadataMemory
+        .get(groupId)
+        ?.has(`${entityType}:${normalizedId}`)
+    ) {
+      return true;
+    }
+    const row = this.e2eStatement(
+      `SELECT entity_id FROM rchat_e2e_sealed_metadata
+       WHERE group_id = ? AND entity_type = ? AND entity_id = ? LIMIT 1`
+    ).get(groupId, entityType, normalizedId) as
+      | { entity_id?: unknown }
+      | undefined;
+    return row?.entity_id === normalizedId;
+  }
+
+  /**
+   * `channel:<id>` / `category:<id>` of every entity a v3 snapshot may
+   * neither carry nor replace (docs/qchat-encryption.md, "Snapshots"): those
+   * in `getE2eSealedMetadataKeys`, and every channel whose admins-only flag
+   * an envelope decides (its flag row), opened here or not. Such entities
+   * sync from their events only.
+   */
+  getE2eSnapshotExcludedKeys(groupId: number): Set<string> {
+    const keys = this.getE2eSealedMetadataKeys(groupId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return keys;
+    const rows = this.e2eStatement(
+      `SELECT group_id, channel_id FROM rchat_e2e_channel_flags
+       WHERE group_id = ?`
+    ).all(groupId) as Array<{ group_id?: unknown; channel_id?: unknown }>;
+    for (const row of rows ?? []) {
+      if (
+        Number(row?.group_id) === groupId &&
+        typeof row.channel_id === 'string' &&
+        row.channel_id
+      ) {
+        keys.add(`channel:${row.channel_id}`);
+      }
+    }
+    return keys;
+  }
+
+  /** Whether a channel is admins-only by an envelope's scope `a`. */
+  isE2eChannelAdminOnly(groupId: number, channelId: string): boolean {
+    const normalizedChannelId = normalizeReticulumChatChannelId(channelId);
+    if (isReticulumChatBuiltInChannelId(normalizedChannelId)) return false;
+    const row = this.e2eStatement(
+      `SELECT group_id, channel_id, admin_only FROM rchat_e2e_channel_flags
+       WHERE group_id = ? AND channel_id = ? LIMIT 1`
+    ).get(groupId, normalizedChannelId) as
+      | { group_id?: number; channel_id?: string; admin_only?: number }
+      | undefined;
+    return (
+      Number(row?.group_id) === groupId &&
+      row?.channel_id === normalizedChannelId &&
+      Number(row?.admin_only) === 1
+    );
+  }
+
+  /** Whether a stored group event was resolved as mentioning `address`. */
+  hasResolvedMention(rootEventId: string, address: string): boolean {
+    if (!rootEventId || !address) return false;
+    return !!this.e2eStatement(
+      `SELECT 1 AS found FROM reticulum_chat_mentions
+       WHERE event_id = ? AND mentioned_address = ? LIMIT 1`
+    ).get(rootEventId, address);
+  }
+
+  isE2eGroup(groupId: number): boolean {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return false;
+    const row = this.e2eStatement(
+      `SELECT group_id FROM rchat_e2e_groups WHERE group_id = ? LIMIT 1`
+    ).get(groupId) as { group_id?: number } | undefined;
+    return Number(row?.group_id) === groupId;
+  }
+
+  /**
+   * Every group recorded as encrypting, lowest ID first, and whether sealed
+   * events of it were stored here (reason `envelope_stored`).
+   */
+  listE2eGroupRecords(
+    limit = 100_000
+  ): Array<{ groupId: number; envelopeStored: boolean }> {
+    const rows = this.e2eStatement(
+      `SELECT group_id, reason FROM rchat_e2e_groups ORDER BY group_id LIMIT ?`
+    ).all(Math.max(1, Math.floor(limit))) as Array<{
+      group_id?: unknown;
+      reason?: unknown;
+    }>;
+    const records: Array<{ groupId: number; envelopeStored: boolean }> = [];
+    for (const row of rows) {
+      const groupId = Number(row?.group_id);
+      if (!Number.isSafeInteger(groupId) || groupId <= 0) continue;
+      records.push({
+        groupId,
+        envelopeStored: row?.reason === E2E_GROUP_REASON_ENVELOPE_STORED,
+      });
+    }
+    return records;
+  }
+
+  /** Every group recorded as encrypting, lowest ID first. */
+  listE2eGroupIds(limit = 100_000): number[] {
+    const rows = this.e2eStatement(
+      `SELECT group_id FROM rchat_e2e_groups ORDER BY group_id LIMIT ?`
+    ).all(Math.max(1, Math.floor(limit))) as Array<{ group_id?: unknown }>;
+    const groupIds: number[] = [];
+    for (const row of rows) {
+      const groupId = Number(row?.group_id);
+      if (Number.isSafeInteger(groupId) && groupId > 0) groupIds.push(groupId);
+    }
+    return groupIds;
+  }
+
+  /**
+   * Records that a group encrypts. The first reason is kept, except that a
+   * stored sealed event always makes it `envelope_stored` (with the group
+   * send switch off, only those groups encrypt). Never removed.
+   */
+  markE2eGroup(groupId: number, reason: string, now = Date.now()): void {
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+    if (reason === E2E_GROUP_REASON_ENVELOPE_STORED) {
+      this.e2eStatement(
+        `INSERT INTO rchat_e2e_groups (group_id, marked_at, reason)
+         VALUES (?, ?, '${E2E_GROUP_REASON_ENVELOPE_STORED}')
+         ON CONFLICT(group_id) DO UPDATE
+           SET reason = '${E2E_GROUP_REASON_ENVELOPE_STORED}'
+           WHERE reason <> '${E2E_GROUP_REASON_ENVELOPE_STORED}'`
+      ).run(groupId, now);
+      return;
+    }
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_e2e_groups (group_id, marked_at, reason)
+       VALUES (?, ?, ?)`
+    ).run(groupId, now, String(reason || 'envelope').slice(0, 64));
+  }
+
+  /**
+   * Groups recorded for another reason that hold sealed events (stored by a
+   * version that kept the first reason) become `envelope_stored`. At start
+   * and after another instance's notification; reads only recorded groups'
+   * rows, by group.
+   */
+  private upgradeE2eGroupReasons(): number {
+    const result = this.e2eStatement(
+      `UPDATE rchat_e2e_groups
+         SET reason = '${E2E_GROUP_REASON_ENVELOPE_STORED}'
+         WHERE reason <> '${E2E_GROUP_REASON_ENVELOPE_STORED}'
+           AND EXISTS (
+             SELECT 1 FROM reticulum_chat_events e
+             WHERE e.group_id = rchat_e2e_groups.group_id
+               AND e.e2e_scope IN ('g', 'a')
+           )`
+    ).run() as { changes?: unknown } | undefined;
+    return Number(result?.changes ?? 0) || 0;
+  }
+
+  /** Marks one stored group event as an envelope and records it as waiting. */
+  private markGroupEnvelope(
+    event: Pick<
+      ReticulumChatEvent,
+      'eventId' | 'groupId' | 'encryptedPayload'
+    > &
+      Partial<Pick<ReticulumChatEvent, 'authorAddress' | 'authorStreamId'>>,
+    pending: boolean,
+    now = Date.now()
+  ): E2eScope | null {
+    const envelope = parseE2eEnvelope(event.encryptedPayload);
+    if (!envelope) return null;
+    this.e2eStatement(
+      `UPDATE reticulum_chat_events SET e2e_scope = ? WHERE event_id = ?`
+    ).run(envelope.s, event.eventId);
+    if (envelope.s === 'a' && event.authorAddress && event.authorStreamId) {
+      // Also for rows another Hub instance on this PC wrote.
+      this.recordAdminAuthorStream(
+        event.groupId,
+        event.authorAddress,
+        event.authorStreamId,
+        'event',
+        now
+      );
+    }
+    if (pending) {
+      this.e2eStatement(
+        `INSERT OR IGNORE INTO rchat_e2e_pending
+           (event_id, kind, group_id, conversation_id, scope, key_number,
+            key_fp, first_seen_at, attempts)
+         VALUES (?, 'group', ?, NULL, ?, ?, ?, ?, 0)`
+      ).run(
+        event.eventId,
+        event.groupId,
+        envelope.s,
+        Number.isSafeInteger(envelope.kn) ? envelope.kn : null,
+        envelope.kf ?? null,
+        now
+      );
+    }
+    if (envelope.s === 'g' || envelope.s === 'a') {
+      this.markE2eGroup(event.groupId, 'envelope_stored', now);
+    }
+    return envelope.s;
+  }
+
+  private markDirectEnvelope(
+    event: Pick<ReticulumDmEvent, 'eventId' | 'conversationId' | 'payload'>,
+    pending: boolean,
+    now = Date.now()
+  ): E2eScope | null {
+    const envelope = parseE2eEnvelope(event.payload);
+    if (!envelope) return null;
+    this.e2eStatement(
+      `UPDATE rchat_dm_events SET e2e_scope = ? WHERE event_id = ?`
+    ).run(envelope.s, event.eventId);
+    if (envelope.s === 'd') {
+      this.markE2eDirectConversation(event.conversationId, 'envelope', now);
+    }
+    if (pending) {
+      this.e2eStatement(
+        `INSERT OR IGNORE INTO rchat_e2e_pending
+           (event_id, kind, group_id, conversation_id, scope, key_number,
+            key_fp, first_seen_at, attempts)
+         VALUES (?, 'dm', NULL, ?, ?, NULL, NULL, ?, 0)`
+      ).run(event.eventId, event.conversationId, envelope.s, now);
+    }
+    return envelope.s;
+  }
+
+  // A DM conversation that has held an envelope always encrypts, also after
+  // that envelope expired (docs/qchat-encryption.md, "Encrypted DMs"). Rows
+  // stored before this table existed are found by isE2eDirectConversation.
+  private migrateE2eDmConversationSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rchat_e2e_dm_conversations (
+        conversation_id TEXT PRIMARY KEY,
+        marked_at INTEGER NOT NULL,
+        reason TEXT NOT NULL
+      );
+    `);
+  }
+
+  hasE2eDirectConversationMark(conversationId: string): boolean {
+    if (typeof conversationId !== 'string' || !conversationId) return false;
+    const row = this.e2eStatement(
+      `SELECT conversation_id FROM rchat_e2e_dm_conversations
+       WHERE conversation_id = ? LIMIT 1`
+    ).get(conversationId) as { conversation_id?: string } | undefined;
+    return row?.conversation_id === conversationId;
+  }
+
+  isE2eDirectConversation(conversationId: string): boolean {
+    if (typeof conversationId !== 'string' || !conversationId) return false;
+    if (this.hasE2eDirectConversationMark(conversationId)) return true;
+    // Envelope rows nobody marked yet: an older version sharing this database
+    // stores them without a mark, also while this one runs. Looked at on
+    // every call (only unmarked rows that start like an envelope), and marked
+    // as they are found, so each is read once.
+    for (let batch = 0; batch < E2E_MARK_MAX_BATCHES; batch += 1) {
+      const rows = this.e2eStatement(
+        `SELECT event_id, payload FROM rchat_dm_events
+         WHERE conversation_id = ? AND e2e_scope IS NULL AND payload LIKE ?
+         LIMIT 64`
+      ).all(conversationId, `${E2E_ENVELOPE_SQL_PREFIX}%`) as Array<{
+        event_id?: string;
+        payload?: string;
+      }>;
+      for (const row of rows) {
+        if (typeof row.event_id !== 'string') continue;
+        // An envelope gets its scope (and marks the conversation when it is
+        // a DM one); anything else is never looked at again.
+        if (
+          !this.markDirectEnvelope(
+            {
+              eventId: row.event_id,
+              conversationId,
+              payload: String(row.payload ?? ''),
+            },
+            true
+          )
+        ) {
+          this.e2eStatement(
+            `UPDATE rchat_dm_events SET e2e_scope = '-' WHERE event_id = ?`
+          ).run(row.event_id);
+        }
+      }
+      if (this.hasE2eDirectConversationMark(conversationId)) return true;
+      if (rows.length < 64) break;
+    }
+    // Rows marked as DM envelopes before the conversation table existed:
+    // looked at once per conversation and run (every envelope marked since
+    // marks its conversation too). Remembered only once the query answered.
+    this.e2eDirectScanned ??= new Set();
+    if (this.e2eDirectScanned.has(conversationId)) return false;
+    const marked = this.e2eStatement(
+      `SELECT payload FROM rchat_dm_events
+       WHERE conversation_id = ? AND e2e_scope = 'd'
+       LIMIT 8`
+    ).all(conversationId) as Array<{ payload?: string }>;
+    if (this.e2eDirectScanned.size >= RETICULUM_DM_E2E_SCANNED_MAX) {
+      this.e2eDirectScanned.clear();
+    }
+    this.e2eDirectScanned.add(conversationId);
+    if (!marked.some((item) => parseE2eEnvelope(item.payload)?.s === 'd')) {
+      return false;
+    }
+    this.markE2eDirectConversation(conversationId, 'envelope');
+    return true;
+  }
+
+  markE2eDirectConversation(
+    conversationId: string,
+    reason: string,
+    now = Date.now()
+  ): void {
+    if (typeof conversationId !== 'string' || !conversationId) return;
+    this.e2eStatement(
+      `INSERT OR IGNORE INTO rchat_e2e_dm_conversations
+         (conversation_id, marked_at, reason)
+       VALUES (?, ?, ?)`
+    ).run(conversationId, now, String(reason || 'envelope').slice(0, 64));
+  }
+
+  /**
+   * The author streams `senderAddress` used in a DM conversation since
+   * `since`, each with the payloads of its newest events (newest first), for
+   * the readiness rule (docs/qchat-encryption.md, "Encrypted DMs").
+   */
+  getDirectE2eStreamPayloads(
+    conversationId: string,
+    senderAddress: string,
+    since: number
+  ): Array<{ streamId: string; lastSeenAt: number; payloads: string[] }> {
+    if (!conversationId || !senderAddress) return [];
+    const streams = this.e2eStatement(
+      `SELECT sender_stream_id, MAX(timestamp) AS last_seen_at
+       FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ? AND timestamp >= ?
+       GROUP BY sender_stream_id
+       ORDER BY last_seen_at DESC
+       LIMIT ?`
+    ).all(
+      conversationId,
+      senderAddress,
+      since,
+      // One more than are looked at: a stream past the limit is answered as
+      // not ready, so it can't be left out of the rule.
+      RETICULUM_DM_E2E_MAX_STREAMS + 1
+    ) as Array<{ sender_stream_id?: string; last_seen_at?: number }>;
+    const payloadsOf = this.e2eStatement(
+      `SELECT payload FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ?
+         AND sender_stream_id = ?
+       ORDER BY sender_seq DESC
+       LIMIT ?`
+    );
+    return streams
+      .slice(0, RETICULUM_DM_E2E_MAX_STREAMS + 1)
+      .map((row, index) => {
+        const streamId = String(row.sender_stream_id ?? '');
+        return {
+          streamId,
+          lastSeenAt: Number(row.last_seen_at) || 0,
+          payloads:
+            index < RETICULUM_DM_E2E_MAX_STREAMS
+              ? (
+                  payloadsOf.all(
+                    conversationId,
+                    senderAddress,
+                    streamId,
+                    RETICULUM_DM_E2E_STREAM_SCAN
+                  ) as Array<{ payload?: string }>
+                ).map((item) => String(item.payload ?? ''))
+              : [],
+        };
+      });
+  }
+
+  /** The public key on `senderAddress`'s newest stored DM in a conversation. */
+  latestDirectSenderPublicKey(
+    conversationId: string,
+    senderAddress: string
+  ): string | null {
+    if (!conversationId || !senderAddress) return null;
+    const row = this.e2eStatement(
+      `SELECT sender_public_key FROM rchat_dm_events
+       WHERE conversation_id = ? AND sender_address = ?
+       ORDER BY timestamp DESC LIMIT 1`
+    ).get(conversationId, senderAddress) as
+      | { sender_public_key?: string }
+      | undefined;
+    return typeof row?.sender_public_key === 'string' && row.sender_public_key
+      ? row.sender_public_key
+      : null;
+  }
+
+  /**
+   * The public key on `authorAddress`'s newest stored group event, for an
+   * encrypted DM conversation whose own DMs from them are gone (expired).
+   * Not indexed by author: called only then.
+   */
+  latestGroupAuthorPublicKey(authorAddress: string): string | null {
+    if (!authorAddress) return null;
+    const row = this.e2eStatement(
+      `SELECT author_public_key FROM reticulum_chat_events
+       WHERE author_address = ?
+       ORDER BY timestamp DESC LIMIT 1`
+    ).get(authorAddress) as { author_public_key?: string } | undefined;
+    return typeof row?.author_public_key === 'string' && row.author_public_key
+      ? row.author_public_key
+      : null;
+  }
+
+  /** Called by the manager when a DM envelope couldn't be opened. */
+  recordDirectEnvelope(event: ReticulumDmEvent, pending: boolean): void {
+    this.markDirectEnvelope(event, pending);
+  }
+
+  /**
+   * Marks envelope rows written without a mark (by an older version sharing
+   * this database), records them as waiting, and puts back what updated
+   * versions worked out from opened text. Runs at start and after another
+   * instance's notification.
+   */
+  backfillE2eRows(now = Date.now()): { marked: number; reapplied: number } {
+    const { marked } = this.markUnmarkedE2eRows(now);
+    this.upgradeE2eGroupReasons();
+    return {
+      marked,
+      reapplied: this.reapplyE2eDerived({ onlyWhereReset: true }),
+    };
+  }
+
+  /**
+   * Marks rows nobody looked at yet: envelopes get their scope (and a waiting
+   * row), every other row `-`, so the next pass sees only rows written since.
+   * At start it also looks for envelopes among every unmarked row by their
+   * prefix, so none waits for a later pass, and marks projections that hold
+   * an envelope.
+   */
+  private markUnmarkedE2eRows(
+    now = Date.now(),
+    options: { start?: boolean } = {}
+  ): { marked: number } {
+    let marked = 0;
+    const prefixPattern = `${E2E_ENVELOPE_SQL_PREFIX}%`;
+    const markGroupRow = (row: {
+      event_id?: string;
+      group_id?: number;
+      encrypted_payload?: string;
+      author_address?: string;
+      author_stream_id?: string;
+    }): void => {
+      if (typeof row.event_id !== 'string') return;
+      const scope = this.markGroupEnvelope(
+        {
+          eventId: row.event_id,
+          groupId: Number(row.group_id),
+          encryptedPayload: String(row.encrypted_payload ?? ''),
+          authorAddress: String(row.author_address ?? ''),
+          authorStreamId: String(row.author_stream_id ?? ''),
+        },
+        !this.hasE2eDerived(row.event_id),
+        now
+      );
+      if (scope) {
+        marked += 1;
+        // Its projection, when the event is the current one there (an older
+        // version projects envelopes without marking them).
+        this.e2eStatement(
+          `UPDATE rchat_message_projection SET e2e_scope = ?
+           WHERE current_event_id = ?
+             AND (e2e_scope IS NULL OR e2e_scope <> ?)`
+        ).run(scope, row.event_id, scope);
+      } else {
+        // Not an envelope: don't look again.
+        this.e2eStatement(
+          `UPDATE reticulum_chat_events SET e2e_scope = '-' WHERE event_id = ?`
+        ).run(row.event_id);
+      }
+    };
+    const markDirectRow = (row: {
+      event_id?: string;
+      conversation_id?: string;
+      payload?: string;
+    }): void => {
+      if (typeof row.event_id !== 'string') return;
+      const scope = this.markDirectEnvelope(
+        {
+          eventId: row.event_id,
+          conversationId: String(row.conversation_id ?? ''),
+          payload: String(row.payload ?? ''),
+        },
+        true,
+        now
+      );
+      if (scope) {
+        marked += 1;
+      } else {
+        this.e2eStatement(
+          `UPDATE rchat_dm_events SET e2e_scope = '-' WHERE event_id = ?`
+        ).run(row.event_id);
+      }
+    };
+    const tx = this.db.transaction(() => {
+      if (options.start) {
+        for (const row of this.e2eStatement(
+          `SELECT event_id, group_id, encrypted_payload, author_address,
+                  author_stream_id
+           FROM reticulum_chat_events
+           WHERE e2e_scope IS NULL AND encrypted_payload LIKE ?`
+        ).all(prefixPattern) as Array<{
+          event_id?: string;
+          group_id?: number;
+          encrypted_payload?: string;
+          author_address?: string;
+          author_stream_id?: string;
+        }>) {
+          markGroupRow(row);
+        }
+        const projectionRows = this.e2eStatement(
+          `SELECT root_event_id, encrypted_payload
+           FROM rchat_message_projection
+           WHERE e2e_scope IS NULL AND encrypted_payload LIKE ?`
+        ).all(prefixPattern) as Array<{
+          root_event_id?: string;
+          encrypted_payload?: string;
+        }>;
+        for (const row of projectionRows) {
+          if (typeof row.root_event_id !== 'string') continue;
+          const envelope = parseE2eEnvelope(row.encrypted_payload);
+          this.e2eStatement(
+            `UPDATE rchat_message_projection SET e2e_scope = ? WHERE root_event_id = ?`
+          ).run(envelope ? envelope.s : '-', row.root_event_id);
+        }
+        for (const row of this.e2eStatement(
+          `SELECT event_id, conversation_id, payload
+           FROM rchat_dm_events
+           WHERE e2e_scope IS NULL AND payload LIKE ?`
+        ).all(prefixPattern) as Array<{
+          event_id?: string;
+          conversation_id?: string;
+          payload?: string;
+        }>) {
+          markDirectRow(row);
+        }
+      }
+      // Every row not looked at yet, in bounded batches: after the first
+      // passes, only rows written since the last one.
+      for (let batch = 0; batch < E2E_MARK_MAX_BATCHES; batch += 1) {
+        const rows = this.e2eStatement(
+          `SELECT event_id, group_id, encrypted_payload, author_address,
+                  author_stream_id
+           FROM reticulum_chat_events
+           WHERE e2e_scope IS NULL
+           LIMIT ${E2E_MARK_BATCH_ROWS}`
+        ).all() as Array<{
+          event_id?: string;
+          group_id?: number;
+          encrypted_payload?: string;
+          author_address?: string;
+          author_stream_id?: string;
+        }>;
+        for (const row of rows) markGroupRow(row);
+        if (rows.length < E2E_MARK_BATCH_ROWS) break;
+      }
+      for (let batch = 0; batch < E2E_MARK_MAX_BATCHES; batch += 1) {
+        const rows = this.e2eStatement(
+          `SELECT event_id, conversation_id, payload
+           FROM rchat_dm_events
+           WHERE e2e_scope IS NULL
+           LIMIT ${E2E_MARK_BATCH_ROWS}`
+        ).all() as Array<{
+          event_id?: string;
+          conversation_id?: string;
+          payload?: string;
+        }>;
+        for (const row of rows) markDirectRow(row);
+        if (rows.length < E2E_MARK_BATCH_ROWS) break;
+      }
+    });
+    tx();
+    return { marked };
+  }
+
+  private hasE2eDerived(eventId: string): boolean {
+    return !!this.e2eStatement(
+      `SELECT 1 AS found FROM rchat_e2e_derived WHERE event_id = ? LIMIT 1`
+    ).get(eventId);
+  }
+
+  private getE2eDerived(eventId: string): ReticulumChatE2eDerivedRow | null {
+    const row = this.e2eStatement(
+      `SELECT event_id, has_attachment, search_text, mentioned_addresses, opened_scope
+       FROM rchat_e2e_derived WHERE event_id = ? LIMIT 1`
+    ).get(eventId) as ReticulumChatE2eDerivedRow | undefined;
+    return row && row.event_id === eventId ? row : null;
+  }
+
+  private writeE2eDerived(
+    event: ReticulumChatEvent,
+    derived: {
+      hasAttachment: boolean;
+      searchText: string | null;
+      mentionedAddresses: string[] | null;
+    }
+  ): void {
+    const envelope = parseE2eEnvelope(event.encryptedPayload);
+    if (!envelope) return;
+    this.e2eStatement(
+      `INSERT INTO rchat_e2e_derived
+         (event_id, has_attachment, search_text, mentioned_addresses, opened_scope, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(event_id) DO UPDATE SET
+         has_attachment = excluded.has_attachment,
+         search_text = excluded.search_text,
+         mentioned_addresses = excluded.mentioned_addresses,
+         opened_scope = excluded.opened_scope,
+         updated_at = excluded.updated_at`
+    ).run(
+      event.eventId,
+      derived.hasAttachment ? 1 : 0,
+      derived.searchText,
+      derived.mentionedAddresses === null
+        ? null
+        : JSON.stringify(derived.mentionedAddresses),
+      envelope.s,
+      Date.now()
+    );
+    this.deleteE2ePending(event.eventId);
+  }
+
+  /**
+   * Puts back has_attachment, search rows and mention rows that an older
+   * version reset from the raw envelope. At start it looks at every opened
+   * message. After another instance's notification (`onlyWhereReset`) it
+   * looks only at those one query finds with what such a reset leaves
+   * (`E2E_DERIVED_RESET_SQL`), instead of checking every opened message
+   * kept, row by row, after each notification.
+   */
+  reapplyE2eDerived(options: { onlyWhereReset?: boolean } = {}): number {
+    this.dropOrphanE2eRows();
+    const rows = this.e2eStatement(
+      `SELECT projection.*, derived.has_attachment AS derived_has_attachment,
+              derived.search_text AS derived_search_text,
+              derived.mentioned_addresses AS derived_mentioned_addresses
+       FROM rchat_message_projection AS projection
+       JOIN rchat_e2e_derived AS derived
+         ON derived.event_id = projection.current_event_id
+       WHERE projection.deleted_at IS NULL
+         ${options.onlyWhereReset ? E2E_DERIVED_RESET_SQL : ''}`
+    ).all() as Array<
+      MessageProjectionRow & {
+        derived_has_attachment?: number | null;
+        derived_search_text?: string | null;
+        derived_mentioned_addresses?: string | null;
+      }
+    >;
+    let changed = 0;
+    for (const row of rows) {
+      if (typeof row?.root_event_id !== 'string') continue;
+      if (!parseE2eEnvelope(row.encrypted_payload)) continue;
+      try {
+        changed += this.reapplyE2eDerivedRow(row);
+      } catch (error) {
+        // One bad row must never stop the database from opening.
+        console.warn('[ReticulumChatDB] e2e_derived_reapply_failed', {
+          eventId: row.root_event_id.slice(0, 128),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return changed;
+  }
+
+  private reapplyE2eDerivedRow(
+    row: MessageProjectionRow & {
+      derived_has_attachment?: number | null;
+      derived_search_text?: string | null;
+      derived_mentioned_addresses?: string | null;
+    }
+  ): number {
+    let changed = 0;
+    const hasAttachment =
+      row.root_event_type === 'attachment_manifest' ||
+      Number(row.derived_has_attachment) === 1
+        ? 1
+        : 0;
+    if (Number(row.has_attachment) !== hasAttachment) {
+      this.e2eStatement(
+        `UPDATE rchat_message_projection SET has_attachment = ? WHERE root_event_id = ?`
+      ).run(hasAttachment, row.root_event_id);
+      changed += 1;
+    }
+    if (typeof row.derived_search_text === 'string') {
+      const current = this.e2eStatement(
+        `SELECT search_text FROM reticulum_chat_search_index WHERE event_id = ? LIMIT 1`
+      ).get(row.root_event_id) as { search_text?: string } | undefined;
+      const wanted = normalizeSearchText(row.derived_search_text);
+      if ((current?.search_text ?? '') !== wanted) {
+        this.upsertProjectedSearchText(row, row.derived_search_text);
+        changed += 1;
+      }
+    }
+    const addresses = parseStoredAddressList(row.derived_mentioned_addresses);
+    if (addresses && addresses.length > 0) {
+      const existing = new Set(
+        (
+          this.e2eStatement(
+            `SELECT mentioned_address FROM reticulum_chat_mentions WHERE event_id = ?`
+          ).all(row.root_event_id) as Array<{ mentioned_address?: string }>
+        ).map((mention) => String(mention.mentioned_address ?? ''))
+      );
+      for (const address of addresses) {
+        if (existing.has(address)) continue;
+        // Insert only: a mention already read keeps its read time.
+        this.e2eStatement(
+          `INSERT OR IGNORE INTO reticulum_chat_mentions
+               (event_id, group_id, channel_id, mentioned_address, author_address, timestamp)
+             VALUES (?, ?, ?, ?, ?, ?)`
+        ).run(
+          row.root_event_id,
+          row.group_id,
+          normalizeReticulumChatChannelId(row.channel_id),
+          address,
+          row.author_address,
+          row.updated_at
+        );
+        changed += 1;
+      }
+    }
+    return changed;
+  }
+
+  listE2ePending(limit = 200, afterEventId = ''): ReticulumChatE2ePendingRow[] {
+    return (
+      this.e2eStatement(
+        `SELECT event_id, kind, group_id, conversation_id, scope, key_number, key_fp, attempts
+         FROM rchat_e2e_pending
+         WHERE event_id > ?
+         ORDER BY event_id ASC
+         LIMIT ?`
+      ).all(afterEventId, Math.max(1, Math.min(1_000, limit))) as Array<
+        Partial<ReticulumChatE2ePendingRow>
+      >
+    ).filter(
+      (row): row is ReticulumChatE2ePendingRow =>
+        typeof row?.event_id === 'string' &&
+        (row.kind === 'group' || row.kind === 'dm')
+    );
+  }
+
+  noteE2ePendingAttempt(eventId: string): void {
+    this.e2eStatement(
+      `UPDATE rchat_e2e_pending SET attempts = attempts + 1 WHERE event_id = ?`
+    ).run(eventId);
+  }
+
+  /**
+   * Forgets what was worked out from an event's opened text, and its waiting
+   * row: an expired, deleted or pruned message leaves nothing behind.
+   */
+  private deleteE2eDerivedForEvent(eventId: string): void {
+    if (typeof eventId !== 'string' || !eventId) return;
+    this.e2eStatement(`DELETE FROM rchat_e2e_derived WHERE event_id = ?`).run(
+      eventId
+    );
+    this.deleteE2ePending(eventId);
+  }
+
+  /**
+   * Drops derived and waiting rows whose event is gone or scrubbed (an older
+   * version sharing this database prunes and deletes without knowing them).
+   */
+  private dropOrphanE2eRows(): number {
+    let dropped = this.e2eStatement(
+      `DELETE FROM rchat_e2e_derived
+       WHERE NOT EXISTS (
+         SELECT 1 FROM reticulum_chat_events AS events
+         WHERE events.event_id = rchat_e2e_derived.event_id
+           AND events.scrubbed_at IS NULL
+       )`
+    ).run().changes;
+    dropped += this.e2eStatement(
+      `DELETE FROM rchat_e2e_pending
+       WHERE kind = 'group'
+         AND NOT EXISTS (
+           SELECT 1 FROM reticulum_chat_events AS events
+           WHERE events.event_id = rchat_e2e_pending.event_id
+             AND events.scrubbed_at IS NULL
+         )`
+    ).run().changes;
+    dropped += this.e2eStatement(
+      `DELETE FROM rchat_e2e_pending
+       WHERE kind = 'dm'
+         AND NOT EXISTS (
+           SELECT 1 FROM rchat_dm_events AS events
+           WHERE events.event_id = rchat_e2e_pending.event_id
+         )`
+    ).run().changes;
+    return dropped;
+  }
+
+  deleteE2ePending(eventId: string): void {
+    if (typeof eventId !== 'string' || !eventId) return;
+    this.e2eStatement(`DELETE FROM rchat_e2e_pending WHERE event_id = ?`).run(
+      eventId
+    );
+  }
+
+  /**
+   * Works out search text, mentions and has_attachment again for a stored
+   * group event once it opens here, and keeps them for older versions.
+   * Returns false when the event isn't stored or doesn't open.
+   */
+  reprocessOpenedGroupEvent(eventId: string): boolean {
+    const event = this.getEvent(eventId);
+    if (!event) {
+      this.deleteE2ePending(eventId);
+      return false;
+    }
+    if (!parseE2eEnvelope(event.encryptedPayload)) {
+      this.deleteE2ePending(eventId);
+      return false;
+    }
+    const opened = this.openGroupPayload(event);
+    if (opened.state !== 'opened') return false;
+    const rootEventId = this.rootEventIdForIndexEvent(event);
+    if (
+      event.eventType === 'message' ||
+      event.eventType === 'attachment_manifest' ||
+      event.eventType === 'edit'
+    ) {
+      this.rebuildMessageProjection(rootEventId);
+      this.refreshMessageProjectionIndexes(event);
+    } else {
+      this.deleteE2ePending(eventId);
+    }
+    this.invalidateChatSummaryCache(event.groupId, event.channelId);
+    return true;
+  }
+
   private migrateMessageProjectionAttachmentSchema(): void {
     this.ensureColumn(
       'rchat_message_projection',
@@ -14753,6 +18987,8 @@ export class ReticulumChatDatabase {
       CREATE INDEX IF NOT EXISTS idx_rchat_message_projection_attachments
         ON rchat_message_projection (group_id, has_attachment, deleted_at, created_at, root_event_id);
     `);
+    // Encrypted rows keep what was worked out when they opened: the raw
+    // envelope has no attachment list to read.
     this.db.exec(`
       UPDATE rchat_message_projection
       SET has_attachment = CASE
@@ -14761,6 +18997,7 @@ export class ReticulumChatDatabase {
         THEN 1
         ELSE 0
       END
+      WHERE e2e_scope IS NULL
     `);
   }
 
@@ -14800,6 +19037,31 @@ export class ReticulumChatDatabase {
         ADD COLUMN scrubbed_at INTEGER
       `
     );
+  }
+
+  private migrateEventMemberReactionSchema(): void {
+    this.ensureColumn(
+      'reticulum_chat_events',
+      'write_exempt',
+      `
+      ALTER TABLE reticulum_chat_events
+        ADD COLUMN write_exempt INTEGER NOT NULL DEFAULT 0
+      `
+    );
+    // Rows stored before read 0: stored as before, never marked.
+    this.ensureColumn(
+      'reticulum_chat_events',
+      'member_reaction',
+      `
+      ALTER TABLE reticulum_chat_events
+        ADD COLUMN member_reaction INTEGER DEFAULT 0
+      `
+    );
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_rchat_events_unchecked_member_reactions
+      ON reticulum_chat_events(group_id, channel_id)
+      WHERE write_exempt = 1 AND member_reaction IS NULL
+    `);
   }
 
   private migrateDirectDeliveryStatusSchema(): void {

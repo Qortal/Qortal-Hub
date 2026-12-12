@@ -3,6 +3,30 @@
   "2_overview": "2. Overview",
   "3_groups": "3. Qortal Groups",
   "4_obtain_qort": "4. Obtaining Qort",
+  "access_requests": {
+    "accepted_your_request": "{{name}} accepted your request to join {{group}}",
+    "asked_while_away": "{{name}} asked to join {{group}} while you were away",
+    "asks_to_join": "{{name}} asks to join {{group}}",
+    "invite_title": "Group invite",
+    "invited_you": "{{name}} invited you to join {{group}}",
+    "join_request_title": "Join request",
+    "key_request_title": "Group key request",
+    "key_waiting_name_and_others_one": "{{name}} and {{count}} other member are waiting for the group key in {{group}}",
+    "key_waiting_name_and_others_other": "{{name}} and {{count}} other members are waiting for the group key in {{group}}",
+    "key_waiting_one_name": "{{name}} is waiting for the group key in {{group}}",
+    "key_waiting_three_names": "{{first}}, {{second}} and {{third}} are waiting for the group key in {{group}}",
+    "key_waiting_two_names": "{{first}} and {{second}} are waiting for the group key in {{group}}",
+    "key_waiting_two_names_and_others_one": "{{first}}, {{second}} and {{count}} other member are waiting for the group key in {{group}}",
+    "key_waiting_two_names_and_others_other": "{{first}}, {{second}} and {{count}} other members are waiting for the group key in {{group}}",
+    "key_waiting_unnamed_one": "{{count}} member is waiting for the group key in {{group}}",
+    "key_waiting_unnamed_other": "{{count}} members are waiting for the group key in {{group}}",
+    "many_ask_to_join_one": "{{count}} person asks to join {{group}}",
+    "many_ask_to_join_other": "{{count}} people ask to join {{group}}",
+    "many_asked_while_away_one": "{{count}} person asked to join {{group}} while you were away",
+    "many_asked_while_away_other": "{{count}} people asked to join {{group}} while you were away",
+    "request_accepted_title": "Join request accepted",
+    "waiting_for_key": "{{name}} is waiting for the group key in {{group}}. You can make a new key in the group's admin panel."
+  },
   "action": {
     "add_promotion": "add promotion",
     "ban": "ban member from group",
@@ -31,6 +55,7 @@
     "scroll_bottom": "scroll to bottom",
     "scroll_unread_messages": "scroll to Unread Messages",
     "select_group": "select a group",
+    "update_group": "update group",
     "visit_q_mintership": "visit Q-Mintership"
   },
   "activity_dashboard": {
@@ -61,23 +86,47 @@
     "approval_single": "One",
     "approval_threshold_description": "Percentage of admins required to approve group decisions.",
     "approval_threshold_label": "Approval threshold",
+    "avatar_hint": "Optional. It's published under your name as soon as the chain confirms the group.",
+    "avatar_label": "Group avatar",
+    "avatar_publish_failed": "The group {{group_name}} is ready, but its avatar couldn't be published ({{error}}). You can set it with “{{menu_item}}”: click the group's name at the top of its channel list.",
+    "avatar_publish_failed_no_update_group": "The group {{group_name}} is ready, but its avatar couldn't be published ({{error}}).",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "Create the group {{group_name}} and publish its avatar? The group costs {{group_fee}} QORT and the avatar {{avatar_fee}} QORT. The avatar is published by itself as soon as the chain confirms the group.",
+    "created_pending": "{{group_name}} is being created. It's in your group list now and is ready once the chain confirms it, usually within a minute or two.",
     "creating": "Creating...",
     "description_create": "Choose a name, describe your group, and get started.",
     "description_invites": "Review the invitations you have received.",
     "description_placeholder": "What is this group about?",
     "description_too_long": "Description must be {{max}} characters or fewer",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "The group {{group_name}} may not have been created: the network dropped its transaction. If it was created after all, it will appear in your list.",
+    "failed_tooltip": "{{group_name}} wasn't created: the network dropped its transaction.",
     "max_delay_label": "Maximum approval delay",
     "min_delay_label": "Minimum approval delay",
     "modes_aria": "Group management modes",
     "name_hint": "Use a clear, recognizable name.",
-    "name_placeholder": "e.g. Qortal developers"
+    "name_placeholder": "e.g. Qortal developers",
+    "pending_status": "creating… waiting for the chain",
+    "pending_tooltip": "{{group_name}}: creating… It's ready once the chain confirms it, usually within a minute or two.",
+    "ready_message": "The group {{group_name}} is ready.",
+    "remove_failed": "remove from the list",
+    "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK"
+    "ask_description": "This key encrypts what only admins can read, such as admin-only channels.",
+    "ask_title": "Admin key",
+    "create_ask": "Create the admin key",
+    "create_gsk": "Create the group key",
+    "create_gsk_confirm": "Create and publish the first group key? It is encrypted for the group's members. A QDN publishing fee applies.",
+    "gsk_description": "This key encrypts what every group member can read, such as group chat and shared data.",
+    "gsk_description_compact": "This key encrypts what every group member can read.",
+    "gsk_title": "Group key",
+    "public_group_note": "This group is public, so its messages aren't encrypted and Q-Chat needs no group secret key or admin secret key. Q-Apps can still use them for their own data.",
+    "publish_ask": "Publish the admin key",
+    "publish_gsk": "Publish the group key",
+    "publish_gsk_confirm": "Publish a new group key for the current members? Earlier keys stay in the file, so earlier messages stay readable. A QDN publishing fee applies.",
+    "published": "Secret key published. It may take a few minutes to appear.",
+    "qapp_keys_toggle": "Keys for Q-Apps"
   },
   "advanced_options": "advanced options",
   "announcement_placeholder": "Write an announcement...",
@@ -85,9 +134,73 @@
     "dashboard": "1. Apps Dashboard",
     "navigation": "2. Apps Navigation"
   },
+  "avatar_admin": {
+    "check_failed": "couldn't check the group's admins, so nothing was published. Please try again.",
+    "not_allowed": "only admins of a group without an owner can change its avatar.",
+    "note": "This group has no owner, so its admins set its avatar. Hub shows the newest avatar a current admin published."
+  },
   "block_delay": {
     "maximum": "maximum Block delay",
     "minimum": "minimum Block delay"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "A channel only admins can read needs the admin key first.",
+    "admins_only_off": "Send this message to the group's admins only",
+    "admins_only_on": "Admins only: only the group's admins will see this message. Click to send it to everyone.",
+    "admins_only_toggle": "Admins only",
+    "channel_unavailable": "This channel is no longer available, so nothing was sent.",
+    "composer_admins_only": "Message the admins (only admins will see it)",
+    "seal_failed": "This couldn't be encrypted, so it wasn't sent.",
+    "send_wait": {
+      "awaiting_admin_key": "The new admin key didn't arrive in time, so nothing was sent.",
+      "awaiting_key": "The new group key didn't arrive in time, so nothing was sent.",
+      "check_failed": "Couldn't check the group key, so nothing was sent.",
+      "checking": "Hub is still getting the group key, so nothing was sent. Try again in a moment.",
+      "locked": "Hub is locked. Unlock it to send this.",
+      "newest_key_not_current": "The newest key is no longer published by a current admin, so nothing was sent. A current admin needs to make a new key in the group's admin panel.",
+      "no_admin_key": "You don't have the admin key yet, so nothing was sent.",
+      "no_file": "The group key wasn't found, so nothing was sent.",
+      "not_covered": "You'll be able to send here once an admin adds you to the group key. Nothing was sent.",
+      "privacy_unknown": "Hub is still checking whether this group is private, so nothing was sent."
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "admins only",
+    "admins_only_tooltip": "Only the group's admins can read this",
+    "find_groups_encrypted": "Private group, end-to-end encrypted",
+    "header": {
+      "encrypted": "End-to-end encrypted",
+      "encrypted_tooltip": "Messages in this group are encrypted on your device. Only its members can read them. Photos and files aren't encrypted yet.",
+      "no_file": "No group key yet",
+      "no_file_tooltip": "This group's key wasn't found, so messages can't be sent here until an admin makes it.",
+      "not_covered": "Waiting for the group key",
+      "not_covered_tooltip": "The newest group key doesn't include you yet, so you can't send messages here until an admin adds you.",
+      "not_encrypted_yet": "Not encrypted yet",
+      "not_encrypted_yet_tooltip": "Messages in this group aren't encrypted yet. An admin can turn encryption on."
+    },
+    "message": {
+      "not_encrypted_tooltip": "This message was sent without encryption."
+    },
+    "not_covered": "You'll be able to read and write here once an admin adds you to the group key.",
+    "notice": {
+      "awaiting_admin_key": "Getting the new admin key…",
+      "awaiting_key": "Getting the new group key…",
+      "check_failed": "Couldn't check the group key, so messages can't be sent here yet.",
+      "checking": "Checking the group key…",
+      "locked": "Hub is locked. Unlock it to send messages here.",
+      "newest_key_not_current_admin": "The newest group key is no longer published by a current admin. Make a new group key to send messages here.",
+      "newest_key_not_current_admin_key": "The newest admin key is no longer published by a current admin. Make a new admin key to send admins-only messages.",
+      "newest_key_not_current_member": "The newest group key is no longer published by a current admin, so messages can't be sent here until a current admin makes a new key in the group's admin panel.",
+      "no_admin_key_ask": "Admins-only messages need the admin key. Another admin can add you to it.",
+      "no_admin_key_create": "Admins-only messages need an admin key, and this group doesn't have one yet.",
+      "no_admin_key_member": "Only the group's admins can send admins-only messages.",
+      "no_file": "This group's key wasn't found, so messages can't be sent here yet. You can make the group key, or look for it again.",
+      "no_file_member": "This group's key wasn't found, so messages can't be sent here yet. An admin needs to make it.",
+      "not_covered": "You'll be able to write here once an admin adds you to the group key.",
+      "not_encrypted_admins_only": "This group isn't encrypted, so admins-only messages can't be sent here.",
+      "not_encrypted_target": "This group isn't encrypted now, so a reply to or an edit of an encrypted message can't be sent here.",
+      "privacy_unknown": "Checking whether this group is private…"
+    }
   },
   "chat_group": {
     "admins_area_only": "This area is available to group admins.",
@@ -167,6 +280,7 @@
     "leave_call": "Leave Call",
     "load_channels_failed": "Unable to finish loading Reticulum chat channels",
     "message_placeholder": "Message channel...",
+    "no_longer_member": "You're no longer a member of this group, so you can't send messages here.",
     "no_results": "No results",
     "no_users_hidden": "No users hidden",
     "not_specified": "Not specified",
@@ -197,19 +311,37 @@
     "unread_reply": "Unread reply",
     "write_not_allowed": "You cannot write in this channel"
   },
+  "chat_keys": {
+    "check_failed": "couldn't check the group key.",
+    "getting_new_admin_key": "getting the new admin key…",
+    "getting_new_key": "getting the new group key…"
+  },
   "context_menu": {
-    "about_group": "About group",
+    "about_group": "About Group",
     "change_group_avatar": "Change group avatar",
     "create_category": "Create category",
     "create_channel": "Create channel",
     "hidden_users": "Hidden users",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "Invite link copied",
     "invite_link_copy_failed": "Could not copy invite link",
-    "leave_group": "Leave group",
-    "mark_all_read": "Mark all as read",
-    "mark_as_read": "Mark as read",
+    "leave_group": "Leave Group",
+    "mark_all_groups_read": "Mark All Groups as Read",
+    "mark_all_read": "Mark All as Read",
+    "mark_as_read": "Mark as Read",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "Mute push notifications",
-    "unmute_push_notifications": "Unmute push notifications"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "Notification Settings",
+    "sort_alphabetically": "Alphabetically",
+    "sort_groups": "Sort Groups",
+    "sort_manually": "Manually",
+    "sort_most_recent_post": "Most Recent Post",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "Unmute push notifications",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "Account Overview",
@@ -219,9 +351,15 @@
     "account_status_invisible": "Invisible",
     "account_status_offline": "Offline",
     "account_status_online": "Online",
+    "add_widget_window_desc": "A Q-App widget in a window of its own, to move and resize like the others.",
     "addresses": "Addresses",
     "apply": "Apply",
+    "arrange_home": "Arrange Home",
+    "arrange_home_desc": "Move and resize Home's windows right on Home.",
     "attention_needed": "Attention needed",
+    "behavior": "Behavior",
+    "behavior_settings": "Behavior Settings",
+    "behavior_settings_description": "Enable or Disable optional features.",
     "block_list": "Block list",
     "block_list_desc": "Review blocked names and addresses, then unblock accounts when you are ready.",
     "blocked": "Blocked",
@@ -247,10 +385,18 @@
     "disable_startup_sound": "Disable Startup Sound",
     "disable_startup_sound_desc": "Turn on to mute the intro audio played when the Hub starts.",
     "download_qr": "Download QR",
+    "duplicate_window": "Duplicate {{window}}",
+    "edit_home": "Edit Home",
+    "edit_home_hint": "Drag a window to move it, and its edges to resize it.",
+    "edit_home_wider": "Make the Hub window wider to edit Home.",
+    "edit_window": "{{window}}: drag it to move it. Arrow keys move it, Shift and arrow keys resize it, Delete hides it.",
+    "edit_window_no_hide": "{{window}}: drag it to move it. Arrow keys move it, Shift and arrow keys resize it.",
+    "edit_window_removable": "{{window}}: drag it to move it. Arrow keys move it, Shift and arrow keys resize it, Delete removes it.",
     "enable_dev_mode": "Enable Dev Mode",
     "enable_dev_mode_desc": "Unlock local developer surfaces, diagnostics, and testing tools across the Hub.",
     "explore_all_q_apps": "Explore All Q-Apps",
     "featured_q_apps": "Featured Q-Apps",
+    "featured_q_apps_module_desc": "Show the featured Q-Apps on Home.",
     "featured_q_apps_subtitle": "Launch trusted community apps directly from your dashboard.",
     "featured_q_chat_eyebrow": "NATIVE",
     "featured_q_chat_keyword_connect": "connect.",
@@ -258,9 +404,9 @@
     "featured_q_chat_keyword_talk": "talk.",
     "featured_q_chat_subtitle": "Your conversations, your groups, your network.\nPowered by Reticulum\nValidated on Qortal Blockchain",
     "featured_q_tube_eyebrow": "Always on",
-    "featured_q_tube_keyword_cat_videos": "cat. videos.",
     "featured_q_tube_keyword_decentralized": "decentralized.",
     "featured_q_tube_keyword_platform": "platform.",
+    "featured_q_tube_keyword_video_sharing": "video. sharing.",
     "featured_q_tube_subtitle": "Network-hosted video drops, weird clips, and creator rabbit holes.",
     "fully_operational": "Fully operational",
     "group_activity_module": "Group Activity",
@@ -268,6 +414,8 @@
     "help": "Help",
     "help_settings": "Help",
     "help_settings_description": "Restart the guided introduction to Hub and Q-Chat.",
+    "hide_window": "Hide {{window}}",
+    "home_layout_saved_per_account": "Saved for this account.",
     "hub": "Hub",
     "hub_tutorial": "Hub Tutorial",
     "hub_tutorial_description": "Take the guided tour again to revisit Hub, Q-Chat, groups, Direct Messages, and Q-Apps.",
@@ -285,7 +433,7 @@
     "minter_pin_save_progress_default": "Save level bar as default view",
     "modules": "Modules",
     "modules_settings": "Modules Settings",
-    "modules_settings_description": "Choose which dashboard modules are shown on Home.",
+    "modules_settings_description": "Choose what Home shows. Edit Home moves and resizes its windows.",
     "name_availability_available": "Name is available.",
     "name_availability_checking": "Checking name availability...",
     "name_availability_same_as_current": "Choose a different name from the one you already use.",
@@ -313,6 +461,7 @@
     "node_menu_local": "Local Node",
     "node_menu_public": "Public Node",
     "node_status": "Node Status",
+    "node_status_module_desc": "Show the node's status on Home.",
     "node_switch_error": "Could not switch nodes right now.",
     "node_type": "Node Type",
     "node_unavailable": "Node unavailable",
@@ -342,11 +491,12 @@
     "qort_balance": "QORT Balance",
     "qortal_address_or_name": "Qortal address or registered name",
     "qortal_name_address": "QORTAL NAME & ADDRESS",
+    "qortino_module": "Qortino",
+    "qortino_module_desc": "Show Qortino on Home, and Getting started on a new account.",
     "qortino_runtime_body": "The rest of the dashboard is still safe. Refresh the Hub and if this keeps happening report it to the team.",
     "qortino_runtime_title": "QORTINO card shell hit a runtime snag.",
-    "quitter_feed": "Quitter Feed",
-    "quitter_feed_module": "Quitter Feed",
-    "quitter_feed_module_desc": "Show the Quitter Feed module on Home. Turn off to stop rendering it.",
+    "quick_tools_module": "Quick Tools",
+    "quick_tools_module_desc": "Show the shortcuts to user search, wallets, minting, Q-Chat, Q-Apps and more.",
     "quitter_show_less": "Show less",
     "quitter_show_more": "Show more",
     "quitter_video_attachment": "Video attachment",
@@ -362,7 +512,12 @@
     "reduce_ui_animations": "Reduce UI Animations",
     "reduce_ui_animations_desc": "Turn on to minimize motion throughout the Hub. Leave off for the normal animated interface.",
     "reload": "Reload",
+    "remove_window": "Remove {{window}}",
+    "reset_home_layout": "Reset to default",
+    "reset_layout": "Reset layout",
     "reset_reticulum_default": "Reset to Hub default",
+    "resize_window": "Resize {{window}}",
+    "resize_window_width": "Change the width of {{window}}. Its height follows its content.",
     "restart_hub_tutorial": "Restart Tutorial",
     "reticulum": "Reticulum",
     "reticulum_chat_update_error": "We could not update Reticulum group chat right now.",
@@ -400,17 +555,24 @@
     "send_qort_subtitle": "Transfer QORT to any registered name or address.",
     "sent_to": "sent to ",
     "show_receive_qr": "Show receive QR",
+    "show_window": "Show a window",
     "startup_sound_update_error": "We could not update startup sound right now.",
     "sync_percent": "{{percent}}% Synced",
     "synchronizing": "Synchronizing",
     "system": "System",
     "system_settings": "System Settings",
-    "system_settings_description": "Control notifications, motion, pinned apps, and blocked accounts.",
+    "system_settings_description": "Control notifications, window behavior, and pinned Q-App backup preferences.",
     "toggle_privacy_mode": "Toggle privacy mode",
+    "torq_feed": "Torq Feed",
+    "torq_feed_module_desc": "Show the Torq Feed module on Home. Turn off to stop rendering it.",
     "unavailable": "Unavailable",
     "unblock": "Unblock",
     "using_node": "Using Node",
+    "video_publisher_module": "Video publisher",
+    "video_publisher_module_desc": "Convert videos to MP4s that play in every Q-App, and publish them to Q-Tube, Subscreen, Torq or Q-Share in one go, or save them.",
+    "video_publisher_module_subtitle": "Convert videos to play in every Q-App, and publish them in one go.",
     "wallet_activity": "Wallet Activity",
+    "wallet_activity_module_desc": "Show the account's recent payments on Home.",
     "wallet_activity_relative_days_ago_one": "{{count}} day ago",
     "wallet_activity_relative_days_ago_other": "{{count}} days ago",
     "wallet_activity_relative_hours_ago_one": "{{count}} hour ago",
@@ -423,10 +585,24 @@
     "wallet_address": "Wallet address",
     "wallet_decrypt_error": "We could not decrypt your wallet with that password.",
     "wallet_decrypt_error_with_message": "We could not decrypt your wallet: {{message}}",
+    "wallet_history": "Transaction history",
+    "wallet_history_empty": "No payments yet.",
+    "wallet_history_error": "Couldn't load the history.",
+    "wallet_history_load_more": "Show more",
+    "wallet_history_loading": "Loading history…",
+    "wallet_history_received": "Received",
+    "wallet_history_retry": "Try again",
+    "wallet_history_sent": "Sent",
+    "wallet_history_show": "History",
     "wallet_password": "Wallet password",
     "wallet_password_placeholder": "Enter your wallet password",
     "wallet_password_required": "Enter your wallet password to decrypt the private key.",
-    "wallet_unavailable_error": "Wallet data is unavailable right now."
+    "wallet_unavailable_error": "Wallet data is unavailable right now.",
+    "widgets_module": "Widgets",
+    "widgets_module_desc": "Show your widgets on Home: small Q-Apps such as a clock or the weather. Turn off to stop running them.",
+    "workspace_module": "Workspace",
+    "workspace_module_desc": "Your app hotkeys or the music player. Edit Home duplicates it for more.",
+    "workspace_numbered": "Workspace {{n}}"
   },
   "dm": {
     "add_friend_before_calling": "Add this user as a friend before calling",
@@ -474,7 +650,7 @@
     "close_preview": "Close group preview",
     "copied": "Copied",
     "copy_owner_address": "Copy owner address",
-    "encrypted_group": "Reticulum Encrypted Group",
+    "filter_all": "All",
     "filter_open": "Open",
     "filter_private": "Private",
     "join_error": "Unable to join this group. Please try again.",
@@ -521,7 +697,6 @@
     "member": "member",
     "member_number": "number of members",
     "member_other": "members",
-    "messaging": "messaging",
     "name": "group name",
     "no_groups_found": "no groups found",
     "open": "open (public)",
@@ -660,12 +835,41 @@
     "persistent_guide_get_qorts": "Let's start with 2 QORT. Pick any option above.",
     "persistent_guide_load_avatar": "Finally, add your avatar.",
     "persistent_guide_register_name": "Next, register your name.",
-    "post_onboarding_workspace_ready": "All set. You can start building your workspace above.",
+    "post_onboarding_workspace_ready": "All set. You can start building your workspace now.",
     "qorts_acquired": "QORT acquired",
     "qorts_acquired_hint": "The hardest part is over. Press Next when you are ready to register your name.",
     "register_name": "Register your name",
     "register_name_pending_hint": "Saving name on-chain. This can take a moment.",
     "register_name_workspace_hint": "A registered name turns this account into a recognizable identity."
+  },
+  "home_widgets": {
+    "add": "add",
+    "add_widget": "add widget",
+    "added": "added",
+    "arrange": "arrange",
+    "arrange_hint": "Drag a widget to move it, its corner to resize it.",
+    "arrange_widget": "{{title}}: arrow keys move it, Shift and arrow keys resize it, Delete removes it.",
+    "by": "by {{name}}",
+    "done": "done",
+    "empty": "Put small Q-Apps on Home: a clock, the weather, the latest posts of your favourite apps.",
+    "error": {
+      "not_allowed": "Widgets cannot do this. Open the app for it (OPEN_NEW_TAB).",
+      "not_on_screen": "Home is not showing, so widgets cannot ask for this."
+    },
+    "limit": "You can have up to {{max}} widgets on Home.",
+    "load_failed": "{{title}} didn't load.",
+    "loading": "Loading {{title}}",
+    "open_app": "open {{name}}",
+    "picker_developers": "Q-App developers: publish a widget as an APP with the tag go-widget, ideally with an identifier starting with go-widget.",
+    "picker_empty": "No widgets published yet.",
+    "picker_error": "Couldn't load the widgets. Check the node connection.",
+    "picker_none_found": "No widgets match.",
+    "picker_note": "Widgets are small Q-Apps on Home. They can show things and open apps, but they can't pay, publish or sign anything.",
+    "picker_search": "Search widgets",
+    "picker_title": "Add a widget",
+    "reload": "reload widget",
+    "remove": "remove widget",
+    "title": "Widgets"
   },
   "important_info": "important information",
   "initial": {
@@ -676,10 +880,64 @@
   "invitees_list": "invitees list",
   "join_link": "join group link",
   "join_requests": "join requests",
+  "key_prompt": {
+    "admin_removed_admin": "an admin was removed: make a new admin key.",
+    "admin_removed_group": "an admin was removed: make a new group key.",
+    "admins_waiting": "new admins are waiting for the admin key.",
+    "ask_admin_with_name": "you need a registered name to make a new key. Ask an admin who has one.",
+    "ask_another_admin_admin_key": "you aren't in the newest admin key yet. Ask another admin to make a new one.",
+    "ask_another_admin_group_key": "you aren't in the newest group key yet. Ask another admin to make a new one.",
+    "members_waiting": "new members are waiting for the group key.",
+    "newest_key_not_current_admin": "the newest admin key is no longer published by a current admin: make a new admin key.",
+    "newest_key_not_current_group": "the newest group key is no longer published by a current admin: make a new group key.",
+    "no_key_yet": "this group is set to encrypt, but it has no group key yet: make the group key.",
+    "someone_left": "someone left the group: make a new group key.",
+    "title": "group encryption",
+    "waiting_members": "members waiting for the group key",
+    "waiting_more": "and {{count}} more"
+  },
+  "key_publish": {
+    "admin_key_failed": "encryption is on, but the admin key couldn't be made. Try again with \"Create the admin key\".",
+    "create_admin_key": "create the admin key",
+    "create_admin_key_fee": "create the admin key ({{fee}} QORT)",
+    "turn_on": "turn on encryption",
+    "turn_on_fee": "turn on encryption ({{fee}} QORT)",
+    "turn_on_with_admin_key_fee": "turn on encryption ({{groupFee}} QORT + {{adminFee}} QORT)",
+    "turn_on_with_admin_key_hint": "this makes the group key and the admin key: one fee for each.",
+    "update_admin_key": "update the admin key",
+    "update_admin_key_fee": "update the admin key ({{fee}} QORT)",
+    "update_group_key": "update the group key",
+    "update_group_key_fee": "update the group key ({{fee}} QORT)"
+  },
+  "key_update": {
+    "added_admins": "new admins",
+    "added_members": "added",
+    "key_number": "key {{number}}",
+    "reason": {
+      "admins_added": "New admins can now read admins only messages.",
+      "admins_removed": "Former admins can't read new admins only messages.",
+      "first_key_admin": "Admins only messages can now be sent.",
+      "first_key_group": "Messages in this group are now end-to-end encrypted.",
+      "members_joined": "New members can now read the chat.",
+      "members_left": "Members who are out can't read new messages.",
+      "not_current": "The newest key was made by someone who is no longer an admin.",
+      "refresh": "A new key for new messages."
+    },
+    "removed_admins": "no longer in the admin key",
+    "removed_members": "removed",
+    "title_first_admin": "{{name}} made the admin key",
+    "title_first_group": "{{name}} made the group key",
+    "title_updated_admin": "{{name}} updated the admin key",
+    "title_updated_group": "{{name}} updated the group key",
+    "why": {
+      "banned": "banned",
+      "demoted": "no longer an admin",
+      "kicked": "removed by an admin",
+      "left": "left the group"
+    }
+  },
   "last_message": "last message",
   "last_message_date": "last message: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "You",
   "latest_mails": "latest Q-Mails",
   "member_category": {
     "admins": "admins",
@@ -690,6 +948,15 @@
     "offline": "offline",
     "park": "park"
   },
+  "member_name": {
+    "primary_in_brackets": "({{name}})"
+  },
+  "members_panel": {
+    "hide": "Hide members",
+    "show": "Members",
+    "with_join_requests_one": "Members, {{count}} pending join request",
+    "with_join_requests_other": "Members, {{count}} pending join requests"
+  },
   "message": {
     "error": {
       "access_name": "cannot send a message without a access to your name",
@@ -699,8 +966,12 @@
       "group_join": "failed to join the group",
       "group_promotion": "error publishing the promotion. Please try again",
       "group_secret_key": "cannot get group secret key",
+      "key_not_covered": "you aren't in the newest key yet. Ask another admin to make a new one.",
+      "key_number_limit": "no new key can be added: this group's keys have reached the highest key number.",
+      "key_publish_busy": "this key is already being updated. Wait for it to finish.",
       "name_required": "please provide a name",
-      "notify_admins": "try notifying an admin from the list of admins below:",
+      "no_admin_names": "no admin of this group has a registered name, so it has no key file",
+      "not_group_admin": "only an admin of this group can do this.",
       "qortals_required": "you need at least {{ quantity }} QORT to send a message",
       "thread_id": "unable to locate thread Id",
       "timeout_reward": "timeout waiting for reward share confirmation",
@@ -709,8 +980,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "Accept this request to add them to the group.",
-      "add_new_key_option": "Add a new key",
-      "add_new_key_sparingly": "Adding a new key should be done sparingly to avoid increasing the size of the group keys.",
       "admin_only": "only groups where you are an admin will be shown",
       "already_in_group": "you are already in this group!",
       "avatar_publish_fee": "publishing an Avatar requires {{ fee }}",
@@ -727,7 +996,6 @@
       "group_key_created": "first group key created.",
       "group_member_list_changed": "the group member list has changed. Please re-encrypt the secret key.",
       "group_no_secret_key": "there is no group secret key. Be the first admin to publish one!",
-      "group_secret_key_no_owner": "the latest group secret key was published by a non-owner. As the owner of the group please re-encrypt the key as a safeguard.",
       "invalid_content": "invalid content, sender, or timestamp in reaction data",
       "invalid_data": "error loading content: Invalid Data",
       "invited_you": "has invited you",
@@ -759,7 +1027,6 @@
     },
     "success": {
       "group_ban": "successfully banned member from group. It may take a couple of minutes for the changes to propagate",
-      "group_creation": "successfully created group. It may take a couple of minutes for the changes to propagate",
       "group_creation_label": "created group {{group_name}}: success!",
       "group_creation_name": "created group {{group_name}}: awaiting confirmation",
       "group_invite": "successfully invited {{invitee}}. It may take a couple of minutes for the changes to propagate",
@@ -775,6 +1042,9 @@
       "group_member_admin": "successfully made member an admin. It may take a couple of minutes for the changes to propagate",
       "group_promotion": "successfully published promotion. It may take a couple of minutes for the promotion to appear",
       "group_remove_member": "successfully removed member as an admin. It may take a couple of minutes for the changes to propagate",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "successfully canceled invitation. It may take a couple of minutes for the changes to propagate",
       "invitation_request": "accepted join request: awaiting confirmation",
       "loading_threads": "loading threads... please wait.",
@@ -796,12 +1066,16 @@
     }
   },
   "message_item": {
+    "attachment_disk_full": "Not enough disk space to save this attachment",
+    "cannot_open": "This message can't be opened",
     "delete_shortcut": "Delete (shift+del)",
     "download_failed": "Download failed",
     "file_attachment": "File attachment",
     "file_transfer": "File transfer",
     "file_unavailable": "File unavailable",
     "image_attachment": "Image attachment",
+    "image_disk_full": "Not enough disk space to save this image",
+    "image_download_failed": "Couldn't download image",
     "image_unavailable_no_peers": "Image unavailable right now (no peers)",
     "invalid_attachment": "Invalid resource attachment",
     "new_messages": "New messages",
@@ -809,11 +1083,47 @@
     "open_failed": "The operating system could not open this file.",
     "open_file": "Open file",
     "quick_reactions": "Quick reactions",
+    "reactors": {
+      "more": "and {{number}} more",
+      "you": "You"
+    },
     "replied_to_deleted": "Replied to deleted message",
     "replying_to_you": "Replying to you",
     "try_again": "Try again",
     "unencrypted": "Unencrypted",
-    "verification_failed": "Verification failed"
+    "verification_failed": "Verification failed",
+    "waiting_for_key": "Waiting for the key to show this message"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "All Messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "None",
+    "notify_on_access_requests": "Notify on Join and Group Key Requests",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "Notify on Replies",
+    "notify_on_welcome_posts": "Notify on Welcome Posts",
+    "only_mentions": "Only @Mentions",
+    "suppress_everyone_here": "Suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "Notify the admins",
+    "cooldown": "You notified the admins a few minutes ago. You can do it again a little later.",
+    "failed": "Couldn't notify the admins. Please try again.",
+    "join_waiting": "Your request to join is waiting for an admin.",
+    "key_hint": "The admins can add you to the group key.",
+    "offline": "No admin is online right now. They'll see your request when they open Hub.",
+    "sent_one": "Sent to {{count}} admin",
+    "sent_other": "Sent to {{count}} admins"
   },
   "onboarding": {
     "action": {
@@ -918,6 +1228,26 @@
       "title": "Welcome to Qortal Hub"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "This message couldn't be encrypted, so it wasn't sent.",
+      "send_failed": "Couldn't send this message. Try again.",
+      "too_large": "This message is too long."
+    },
+    "waiting": {
+      "awaiting_key": "Getting the new group key…",
+      "check_failed": "Couldn't check the group key, so nothing can be sent yet.",
+      "checking": "Getting the group key…",
+      "locked": "Hub is locked. Unlock it to send messages.",
+      "newest_key_not_current": "The newest group key is no longer published by a current admin, so nothing can be sent until a current admin makes a new key in the group's admin panel.",
+      "newest_key_not_current_admin": "The newest group key is no longer published by a current admin. Make a new group key to send here.",
+      "no_admin_key": "The admin key isn't available yet, so nothing can be sent.",
+      "no_file": "The group key wasn't found, so nothing can be sent yet. You can make the group key.",
+      "no_file_member": "The group key wasn't found, so nothing can be sent yet. An admin needs to make it.",
+      "not_covered": "You'll be able to chat here once an admin adds you to the group key.",
+      "privacy_unknown": "Checking whether this group is private…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} action",
     "actions_badge_other": "{{count}} actions",
@@ -1003,7 +1333,7 @@
   "thread_posts": "new thread posts",
   "whats_new": {
     "close": "Close What's New",
-    "closing_note": "This is the beginning of the new Q-Chat. More social experiences, community tools, and refinements are already on the way.",
+    "closing_note": "More social experiences, community tools, and refinements are already on the way.",
     "comparison": {
       "aria_label": "Legacy and Reticulum Q-Chat comparison",
       "body": "Legacy Q-Chat established decentralized social communication inside Qortal. The Reticulum edition builds on that achievement with a network and interface designed for faster, more interactive daily conversation.",
@@ -1012,17 +1342,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "Community discovery",
-        "legacy": "Member count and established group information",
-        "reticulum": "Search, practical filters, previews, and Group Score"
+        "legacy": "Search by name, with member count and group details",
+        "reticulum": "Search by name and description, Open/Private filter, sorting, and Group Score"
       },
       "live": {
         "area": "Live communication",
-        "legacy": "Focused on durable text chat",
-        "reticulum": "Text, mentions, direct chat, calls, and proximity voice"
+        "legacy": "Text chat with replies, reactions, and images",
+        "reticulum": "Text, @here and @everyone mentions, calls, and proximity voice in QortalLand"
       },
       "organization": {
         "area": "Organization",
-        "legacy": "A group generally centered on one conversation",
+        "legacy": "One chat per group, plus announcements and forum threads",
         "reticulum": "Channels and categories inside the same group"
       },
       "title": "From legacy Q-Chat to Reticulum Q-Chat",
@@ -1032,18 +1362,9 @@
         "reticulum": "Fast, real-time Reticulum conversations"
       }
     },
-    "gallery": {
-      "legacy_caption": "Legacy Q-Chat (2022)",
-      "legacy_heart_aria": "Celebrating Legacy Q-Chat",
-      "legacy_placeholder_aria": "Legacy Q-Chat image placeholder",
-      "legacy_placeholder_text": "Legacy interface image coming soon",
-      "reticulum_alt": "Reticulum Q-Chat interface in 2026",
-      "reticulum_caption": "Reticulum Q-Chat (2026)",
-      "reticulum_star_aria": "Celebrating Reticulum Q-Chat"
-    },
     "highlights": {
       "calls": {
-        "description": "Start one-to-one and group calls without leaving Q-Chat. Group calls support up to seven people and begin in a compact view that can be expanded whenever you need it.",
+        "description": "Start one-to-one and group calls without leaving Q-Chat. Group calls take up to 15 people and begin in a compact view that can be expanded whenever you need it.",
         "title": "Calls that stay out of the way"
       },
       "channels": {
@@ -1051,25 +1372,33 @@
         "title": "One community, many conversations"
       },
       "discovery": {
-        "description": "The new Group Score brings holdings, activity, history, and community size into one clear 0–100 score, helping active public groups stand out in Find Groups and invitations.",
+        "description": "Group Score brings members' QORT holdings, activity, history, and community size into one 0–100 score, so you can see at a glance how much QORT a group's members hold and which groups are active, established, and large. It shows in Find Groups, on group invite links in chat, and on a group's About page.",
         "title": "Discover communities with context"
       },
+      "encryption": {
+        "description": "DMs and private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages, and a private group once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always": "DMs are now sent end-to-end encrypted, and private groups can be too: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
+        "description_dm_always_only": "DMs are now sent end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. Photos and files aren't encrypted yet.",
+        "description_dm_only": "DMs can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A DM switches over once the other person's Hub can read encrypted messages. Photos and files aren't encrypted yet.",
+        "description_group_only": "Private groups can now be end-to-end encrypted: messages are encrypted on your device, and only the people in the conversation can read them. A private group switches over once an admin turns it on. Photos and files aren't encrypted yet.",
+        "title": "Private conversations, encrypted"
+      },
       "expiry": {
-        "description": "Choose how long messages should remain, from 24 hours to one week, or keep them with no expiry. Replies, mentions, attachments, editing, and richer message tools make everyday chat easier.",
+        "description": "Choose how long messages should remain, from one day to one month, or keep them with no expiry. Replies, mentions, attachments, editing, and richer message tools make everyday chat easier.",
         "title": "Messages on your terms"
       },
       "network": {
-        "description": "Q-Chat now uses Reticulum for its real-time conversations while keeping Qortal identities and group membership at the center. Messages feel immediate, dependable, and at home inside the Hub.",
+        "description": "Q-Chat now uses Reticulum for its real-time conversations while keeping Qortal identities and group membership at the center. Messages are signed and saved on your device first, and the ones you missed arrive from other members who are online when you reconnect.",
         "title": "A faster chat network"
       },
       "qortalland": {
-        "description": "Enter a new shared social space where you can meet other members, use moods and proximity voice, and challenge people to Chess, Checkers, or Qonnect Four, all from inside your community.",
-        "title": "Introducing QortalLand"
+        "description": "Enter a shared social space where you can meet other members, use moods and proximity voice, and challenge people to Chess, Checkers, or Qonnect Four, all from inside your community.",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "Highlights",
-    "intro_body": "This release combines Qortal's community identity with the speed of Reticulum. It is a substantial evolution of Q-Chat: quicker to use, easier to organize, and built for richer ways to spend time together.",
-    "intro_title": "A new foundation for Qortal conversations",
+    "intro_body": "Q-Chat combines Qortal's community identity with Reticulum's peer-to-peer network: messages go from Hub to Hub, with no proof-of-work or blockchain transaction for each one. It is quicker to use, easier to organize, and built for richer ways to spend time together.",
+    "intro_title": "A foundation for Qortal conversations",
     "title": "What's new in Q-Chat",
     "version": "Version {{version}}"
   }

@@ -37,7 +37,13 @@ import { effectivePresenceStatusAtomFamily } from '../../atoms/presence';
 import type { DmFriendStored } from '../../atoms/global';
 import { PresenceStatusBadge } from '../common/PresenceStatusBadge';
 import { hasInvisibleCharacters } from '../../utils/hasInvisibleCharacters';
+import { useChatDraftKeys } from '../../hooks/useChatDraftKeys';
+import { directDraftKey } from '../../utils/chatDrafts';
+import { DraftBadge } from '../Chat/DraftBadge';
 import qortalWhiteLogo from '../../assets/sidebar/qortal-logo-white.png';
+
+const RETICULUM_ACTIVE_BLUE_DARK = '#2563eb';
+const RETICULUM_ACTIVE_BLUE_LIGHT = '#5090e1';
 
 /** Renders only the presence badge for a single DM address.
  * Subscribes to per-address atoms so a change to any other peer
@@ -120,6 +126,7 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
 
   const theme = useTheme();
   const { t } = useTranslation();
+  const draftKeys = useChatDraftKeys(myAddress);
 
   return (
     <Box
@@ -451,6 +458,9 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
             const hasUnsafeName = Boolean(
               direct?.name && hasInvisibleCharacters(direct.name)
             );
+            const hasDraft = Boolean(
+              direct?.address && draftKeys.has(directDraftKey(direct.address))
+            );
 
             return (
               <ListItem
@@ -482,25 +492,17 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
                   position: 'relative',
                   width: '100%',
                   backgroundColor: isSelected
-                    ? theme.palette.action.selected
+                    ? theme.palette.mode === 'dark'
+                      ? RETICULUM_ACTIVE_BLUE_DARK
+                      : RETICULUM_ACTIVE_BLUE_LIGHT
                     : 'transparent',
                   transition:
                     'background-color 0.15s ease, border-color 0.15s ease',
-                  '&::before': {
-                    backgroundColor: isSelected
-                      ? theme.palette.primary.main
-                      : 'transparent',
-                    borderRadius: '999px',
-                    bottom: '5px',
-                    content: '""',
-                    left: 0,
-                    position: 'absolute',
-                    top: '5px',
-                    width: '3px',
-                  },
                   '&:hover': {
                     backgroundColor: isSelected
-                      ? theme.palette.action.selected
+                      ? theme.palette.mode === 'dark'
+                        ? RETICULUM_ACTIVE_BLUE_DARK
+                        : RETICULUM_ACTIVE_BLUE_LIGHT
                       : theme.palette.action.hover,
                     '& .dm-friend-indicator': {
                       opacity: 1,
@@ -587,7 +589,34 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
                   </ListItemAvatar>
 
                   <ListItemText
-                    primary={directName}
+                    primary={
+                      hasDraft ? (
+                        <Box
+                          component="span"
+                          sx={{
+                            alignItems: 'center',
+                            display: 'flex',
+                            gap: '6px',
+                            minWidth: 0,
+                          }}
+                        >
+                          <Box
+                            component="span"
+                            sx={{
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {directName}
+                          </Box>
+                          <DraftBadge />
+                        </Box>
+                      ) : (
+                        directName
+                      )
+                    }
                     secondary={
                       !direct?.timestamp
                         ? t('core:message.generic.no_messages', {
@@ -621,7 +650,10 @@ export const DirectsSidebar = (props: DirectsSidebarProps) => {
                     }}
                     secondaryTypographyProps={{
                       sx: {
-                        color: theme.palette.text.secondary,
+                        color:
+                          theme.palette.mode === 'dark'
+                            ? 'rgb(240, 240, 240)'
+                            : 'rgb(21, 26, 35)',
                         fontFamily: 'Inter',
                         fontSize: reticulumChatEnabled ? '11px' : '12px',
                         lineHeight: 1.4,

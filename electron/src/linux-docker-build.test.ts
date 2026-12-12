@@ -43,6 +43,12 @@ if (tool === 'docker') {
     put(path.join(electronRoot, 'build/src/index.js'), 'fresh Electron');
   } else if (args[1] === 'build:private-transport') {
     put(path.join(electronRoot, 'resources/private-transport/linux-' + arch + '/qortal-private-transport'), 'fresh transport');
+  } else if (args[1] === 'build:ffmpeg') {
+    for (const tool of ['ffmpeg', 'ffprobe']) {
+      const file = path.join(electronRoot, 'resources/ffmpeg/linux-' + arch, tool);
+      put(file, 'fresh ' + tool);
+      fs.chmodSync(file, 0o755);
+    }
   } else if (args[1] === 'bundle:reticulum') {
     put(path.join(electronRoot, 'resources/reticulum/rnsd'), 'fresh rnsd');
     put(path.join(electronRoot, 'resources/reticulum/presence_bridge'), 'fresh bridge');
@@ -63,6 +69,7 @@ if (tool === 'docker') {
   } else if (args.includes('electron-builder')) {
     put(path.join(electronRoot, 'dist/Qortal-Hub' + (arch === 'arm64' ? '-arm64' : '') + '.AppImage'), fs.readFileSync(path.join(electronRoot, 'app/index.html')));
     const unpacked = arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked';
+    fs.cpSync(path.join(electronRoot, 'resources/ffmpeg'), path.join(electronRoot, 'dist', unpacked, 'resources/ffmpeg'), {recursive:true});
     const native = 'node_modules/better-sqlite3/prebuilds/linux-' + arch + '.node';
     put(path.join(electronRoot, 'dist', unpacked, 'resources/app.asar.unpacked', native), fs.readFileSync(path.join(electronRoot, native)));
   }
@@ -192,7 +199,7 @@ describe('desktop Docker build workflow', () => {
         'appimage',
       ]);
       expect(result.status).toBe(65);
-      expect(result.stderr).toContain('Switch to develop');
+      expect(result.stderr).toContain('Switch to main');
       expect(calls()).toEqual([]);
     }
   );

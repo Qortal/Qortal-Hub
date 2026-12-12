@@ -1,4 +1,6 @@
 import { registerMainWindowWalletStorage } from './main-window-storage';
+import { registerNodeDataFolderIpc } from './node-data-folder';
+import { qortaldir, winjar } from './core-constants';
 import {
   installMainWindowNavigationPolicy,
   isMainWindowUrl,
@@ -9,6 +11,26 @@ import {
   registerMainWindowFileIpc,
 } from './main-window-files';
 import {
+  keepMainWindowState,
+  mainWindowShower,
+  mainWindowStart,
+} from './main-window-state';
+import {
+  PUBLISH_PROFILES_FILE,
+  registerPublishProfileIpc,
+} from './publish-profiles';
+import {
+  VideoToolService,
+  isAllowedNodeEndpoint,
+  registerVideoToolIpc,
+  resolveFfmpegDir,
+} from './video-tool';
+import {
+  VIDEO_TOOL_CHANNELS,
+  VIDEO_TOOL_PAGE_ARG,
+  VIDEO_TOOL_PREVIEW_SCHEME,
+} from './video-tool-types';
+import {
   clearForeignWalletSigner,
   importForeignWalletKeys,
   foreignWalletPublicKey,
@@ -16,9 +38,47 @@ import {
 } from './foreign-wallet-signer';
 import { createForeignWalletJournal } from './foreign-wallet-journal';
 import { QAppFileSaves, SaveError } from './qapp-file-save';
-import { qappGuestPartition, qappGuestUrlAllowed, type QAppGuestOwner } from './qapp-guest-policy';
+import {
+  qappGuestPartition,
+  qappGuestUrlAllowed,
+  type QAppGuestOwner,
+} from './qapp-guest-policy';
 import { restrictQAppGuestWebRtc } from './qapp-guest-network-policy';
+import { QAppFileWorkers, QAPP_FILE_WORKER_CSP } from './qapp-file-workers';
+import { QAPP_FILE_WORKER_URL } from './qapp-file-protocol';
+import { isQAppFileGuest } from './qapp-file-guest';
+import { isUrlOnAllowedOrigin } from './qortino-llm-files';
 import type { CapacitorElectronConfig } from '@capacitor-community/electron';
+import { QChatNotificationSink } from './qchat-notification-sink';
+import {
+  TEST_PROFILE_DIR_ENV,
+  TEST_MODE_FLAG,
+  isSuppressedInTestMode,
+} from './test-mode';
+
+/**
+ * Whether this process is a test-mode run.
+ *
+ * Read directly from argv/env rather than threading a flag through every
+ * constructor, because the decisions that depend on it are spread across module
+ * scope (tray, audio surface, notification presentation) where there is no
+ * natural parameter to pass.
+ */
+export function isTestModeActive(): boolean {
+  const argv = process.argv;
+  return (
+    argv.includes(TEST_MODE_FLAG) ||
+    argv.some((arg) => arg.startsWith(`${TEST_MODE_FLAG}=`)) ||
+    process.env[TEST_PROFILE_DIR_ENV] != null ||
+    process.env.QORTAL_TEST_MODE === '1'
+  );
+}
+import {
+  LinuxNotificationManager,
+  defaultHelperScriptPath,
+  handleToCloser,
+} from './linux-notifications';
+import { QChatViewContextStore } from './qchat-view-context';
 import {
   CapElectronEventEmitter,
   CapacitorSplashScreen,
@@ -29,16 +89,21 @@ import type { MenuItemConstructorOptions, WebContents } from 'electron';
 import {
   app,
   BrowserWindow,
+  clipboard,
+  ClipboardItem,
   desktopCapturer,
   Menu,
   MenuItem,
   nativeImage,
+  Notification,
   Tray,
   session,
   ipcMain,
   dialog,
   net,
   shell,
+  webContents,
+  WebContentsView,
 } from 'electron';
 import electronIsDev from 'electron-is-dev';
 import windowStateKeeper from 'electron-window-state';
@@ -47,7 +112,28 @@ import { randomUUID } from 'crypto';
 import { pipeline } from 'stream/promises';
 import { pathToFileURL } from 'url';
 import { materializeReticulumResourceForOpen } from './reticulum-resource-open';
+import { openExternalHttp, openLocalPath } from './desktop-shell';
 import { installDisplayMediaPicker } from './display-media-picker';
+import { QAppContextMenus, registerQAppMenuIpc } from './qapp-context-menu';
+import { addQortalSpellingTerms } from './qapp-spelling-terms';
+import { installTabShortcuts } from './tab-shortcuts';
+import {
+  followHubZoom,
+  installZoomKeys,
+  menuPopupPoint,
+  screenAppTab,
+} from './hub-zoom';
+import {
+  APP_ZOOM_FILE,
+  HUB_ZOOM_TAB_PREFIXES,
+  preparedForGuest,
+  registerHubZoomIpc,
+} from './app-zoom';
+import {
+  DEVTOOLS_VIEW_PREFERENCES,
+  DevToolsDock,
+  registerDevToolsDockIpc,
+} from './devtools-dock';
 import {
   DEV_LOGS_DISABLED_STORAGE_KEY,
   log as loggerLog,
@@ -140,8 +226,15 @@ import {
   replaceReticulumChatMentionsInDb,
   deleteReticulumChatMentionsInDb,
   type ReticulumChatEvent,
+  type ReticulumChatGroupAccessPingResult,
   type ReticulumChatHistoryReadOptions,
 } from './reticulum-chat';
+import {
+  registerReticulumChatE2eIpc,
+  reticulumChatAdminGroupsStaleForRenderer,
+  reticulumChatGroupKeyNoticeForRenderer,
+  reticulumChatKeysNeededForRenderer,
+} from './reticulum-chat-e2e-ipc';
 import { startCallManager, stopCallManager, getCallManager } from './call';
 import type { DmCallLinkControlPayload } from './call';
 import {
@@ -232,6 +325,7 @@ import {
   noteMainLoopStallForProfiling,
   runMainPressureTask,
 } from './main-pressure';
+import { encodeCapturedShot, parseShotRequest } from './qapp-screenshot';
 
 const GCALL_AUDIO_RENDERER_SEND_AT_MS = Symbol.for(
   'qortal.gcallAudioRendererSendAtMs'
@@ -582,6 +676,11 @@ const domainHolder = {
   allowedDomains: [...defaultDomains],
 };
 
+/** `url` is on one of the nodes Hub's page may reach: Qortino's downloads. */
+export function isAllowedNodeUrl(url: string): boolean {
+  return isUrlOnAllowedOrigin(url, domainHolder.allowedDomains);
+}
+
 /** Same path layout as `getSharedSettingsFilePath('wallet-storage.json')` (preload `walletStorage`). */
 function getWalletStorageJsonPathSync(): string {
   return path.join(app.getPath('appData'), 'qortal-hub', 'wallet-storage.json');
@@ -683,7 +782,10 @@ function isMainShellSender(sender: Electron.WebContents): boolean {
     mainWindow &&
     !mainWindow.isDestroyed() &&
     mainWindow.webContents.id === sender.id &&
-    isMainWindowUrl(sender.getURL(), `${myCapacitorApp.getCustomURLScheme()}://-`)
+    isMainWindowUrl(
+      sender.getURL(),
+      `${myCapacitorApp.getCustomURLScheme()}://-`
+    )
   );
 }
 
@@ -892,8 +994,8 @@ export class ElectronCapacitorApp {
     if (this.reticulumChatMentionBadgeCount > 0) {
       const suffix =
         this.reticulumChatMentionBadgeCount === 1
-          ? '1 unread mention'
-          : `${this.reticulumChatMentionBadgeCount} unread mentions`;
+          ? '1 unread mention or reply'
+          : `${this.reticulumChatMentionBadgeCount} unread mentions and replies`;
       this.TrayIcon.setToolTip(`${appName} - ${suffix}`);
       return;
     }
@@ -1055,9 +1157,11 @@ export class ElectronCapacitorApp {
       join(app.getAppPath(), 'app')
     );
     await registerReticulumResourceProtocol();
-    this.audioSurfaceHttpsOrigin = await ensureAudioSurfaceHttpsServer(
-      join(app.getAppPath(), 'app')
-    );
+    // The audio surface needs a certificate and a bound port; neither is useful
+    // in a headless scenario run.
+    this.audioSurfaceHttpsOrigin = isTestModeActive()
+      ? null
+      : await ensureAudioSurfaceHttpsServer(join(app.getAppPath(), 'app'));
     const icon = nativeImage.createFromPath(
       join(
         app.getAppPath(),
@@ -1094,10 +1198,12 @@ export class ElectronCapacitorApp {
         webviewTag: true,
         preload: preloadPath,
         backgroundThrottling: false,
+        spellcheck: true,
         additionalArguments: [
           `--hub-p2p-seeds=${seedsB64}`,
           `--window-role=${MAIN_WINDOW_ROLE}`,
           `--hub-shell-url=${this.customScheme}://-`,
+          ...(videoTool.hasBinaries() ? [VIDEO_TOOL_PAGE_ARG] : []),
         ],
       },
     });
@@ -1107,39 +1213,53 @@ export class ElectronCapacitorApp {
       (url) => shell.openExternal(url),
       (error) => loggerError('Main window navigation failed', error)
     );
-    installMainWindowFileCleanup(
-      this.MainWindow.webContents,
-      mainWindowFiles.revoke,
-      () => {
-        void qappFileSaves?.cleanup();
+    installMainWindowFileCleanup(this.MainWindow.webContents, (contentsId) => {
+      mainWindowFiles.revoke(contentsId);
+      videoTool.releaseOwner(contentsId);
+      void qappFileSaves?.cleanup();
+    });
+    // Tab shortcuts typed in the Hub page or in a Q-App (did-attach-webview)
+    // all go to the Hub page, which owns the tabs.
+    const hubPage = () =>
+      this.MainWindow && !this.MainWindow.isDestroyed()
+        ? this.MainWindow.webContents
+        : null;
+    installTabShortcuts(this.MainWindow.webContents, hubPage, process.platform);
+    // The zoom keys too, from anywhere: they zoom the Hub page, and every
+    // Q-App with it.
+    installZoomKeys(this.MainWindow.webContents, hubPage, process.platform);
+    configuredQAppSessions.clear();
+    this.MainWindow.webContents.on(
+      'will-attach-webview',
+      (event, webPreferences, params) => {
+        const prepared = [...preparedQAppGuests.values()].find(
+          (candidate) =>
+            qappGuestUrlAllowed(
+              candidate.url,
+              params.src,
+              candidate.owner,
+              candidate.isDevMode
+            ) &&
+            candidate.partition === params.partition &&
+            candidate.preloadTokenUrl === params.preload
+        );
+        if (!prepared) {
+          event.preventDefault();
+          return;
+        }
+        webPreferences.preload = qappGuestPreloadPath;
+        params.preload = pathToFileURL(qappGuestPreloadPath).toString();
+        webPreferences.nodeIntegration = false;
+        webPreferences.nodeIntegrationInSubFrames = false;
+        webPreferences.contextIsolation = true;
+        webPreferences.sandbox = true;
+        webPreferences.webviewTag = false;
+        webPreferences.partition = prepared.partition;
+        webPreferences.additionalArguments = [
+          `--qapp-guest-token=${prepared.guestToken}`,
+        ];
       }
     );
-    configuredQAppSessions.clear();
-    this.MainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-      const prepared = [...preparedQAppGuests.values()].find(
-        (candidate) => qappGuestUrlAllowed(
-          candidate.url,
-          params.src,
-          candidate.owner,
-          candidate.isDevMode
-        ) &&
-          candidate.partition === params.partition &&
-          candidate.preloadTokenUrl === params.preload
-      );
-      if (!prepared) {
-        event.preventDefault();
-        return;
-      }
-      webPreferences.preload = qappGuestPreloadPath;
-      params.preload = pathToFileURL(qappGuestPreloadPath).toString();
-      webPreferences.nodeIntegration = false;
-      webPreferences.nodeIntegrationInSubFrames = false;
-      webPreferences.contextIsolation = true;
-      webPreferences.sandbox = true;
-      webPreferences.webviewTag = false;
-      webPreferences.partition = prepared.partition;
-      webPreferences.additionalArguments = [`--qapp-guest-token=${prepared.guestToken}`];
-    });
     this.MainWindow.webContents.on('did-attach-webview', (_event, guest) => {
       attachedQAppGuests.set(guest.id, { contents: guest, prepared: null });
       // Defense in depth alongside the guest session's document-level WebRTC
@@ -1149,13 +1269,24 @@ export class ElectronCapacitorApp {
         maybeStartRendererCpuProfile(guest, 'qapp-guest');
       });
       guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+      // A Q-App's key presses never reach the Hub page.
+      installTabShortcuts(guest, hubPage, process.platform);
+      installZoomKeys(guest, hubPage, process.platform);
+      devToolsDock.installKey(guest, process.platform);
+      followHubZoom(guest, hubPage);
+      qappContextMenus.attach(guest);
       const allowedGuestUrl = (nextUrl: string) => {
         const bound = attachedQAppGuests.get(guest.id)?.prepared;
         const candidates = bound ? [bound] : [...preparedQAppGuests.values()];
         return candidates.some(
           (candidate) =>
             guest.session === session.fromPartition(candidate.partition) &&
-            qappGuestUrlAllowed(candidate.url, nextUrl, candidate.owner, candidate.isDevMode)
+            qappGuestUrlAllowed(
+              candidate.url,
+              nextUrl,
+              candidate.owner,
+              candidate.isDevMode
+            )
         );
       };
       guest.on('will-navigate', (event, nextUrl) => {
@@ -1164,12 +1295,15 @@ export class ElectronCapacitorApp {
       guest.on('will-redirect', (event, nextUrl, _inPlace, isMainFrame) => {
         if (isMainFrame && !allowedGuestUrl(nextUrl)) event.preventDefault();
       });
-      guest.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-        if (mainFrame && !inPlace) {
-          const owner = attachedQAppGuests.get(guest.id)?.prepared?.owner;
-          if (owner) void cleanupQAppOwner(owner);
+      guest.on(
+        'did-frame-navigate',
+        (_event, _url, _code, _status, mainFrame) => {
+          if (mainFrame) {
+            const owner = attachedQAppGuests.get(guest.id)?.prepared?.owner;
+            if (owner) void cleanupQAppOwner(owner);
+          }
         }
-      });
+      );
       const cleanup = () => {
         const attached = attachedQAppGuests.get(guest.id);
         attachedQAppGuests.delete(guest.id);
@@ -1179,6 +1313,7 @@ export class ElectronCapacitorApp {
       guest.on('render-process-gone', cleanup);
     });
     const clearGuestRegistrations = () => {
+      devToolsDock.closeAll();
       for (const attached of attachedQAppGuests.values()) {
         if (attached.prepared) void cleanupQAppOwner(attached.prepared.owner);
       }
@@ -1188,7 +1323,13 @@ export class ElectronCapacitorApp {
     // Blocked external links must not disconnect the active QApps.
     this.MainWindow.webContents.on('did-navigate', clearGuestRegistrations);
     this.MainWindow.webContents.on('destroyed', clearGuestRegistrations);
-    this.mainWindowState.manage(this.MainWindow);
+    // Maximized when nothing is saved yet, else as it was left. Test mode
+    // keeps the fixed size: its profile always starts empty.
+    keepMainWindowState(this.MainWindow, this.mainWindowState, app);
+    const showMainWindow = mainWindowShower(
+      this.MainWindow,
+      mainWindowStart(this.mainWindowState, !isTestModeActive())
+    );
     installDisplayMediaPicker(this.MainWindow);
     this.MainWindow.on('maximize', () => {
       this.MainWindow?.webContents.send('window:state-changed', true);
@@ -1283,8 +1424,15 @@ export class ElectronCapacitorApp {
       }
     });
 
+    // A view context published by a window that is no longer visible must not
+    // keep suppressing notifications. Main also clears on renderer unmount;
+    // these cover the window-lifecycle cases the renderer cannot observe.
+    this.MainWindow.on('blur', clearQChatViewContext);
+    this.MainWindow.on('hide', clearQChatViewContext);
+
     // If we close the main window with the splashscreen enabled we need to destroy the ref.
     this.MainWindow.on('closed', () => {
+      clearQChatViewContext();
       stopPresenceMainHeartbeatScheduler();
       if (
         this.SplashScreen?.getSplashWindow() &&
@@ -1294,8 +1442,12 @@ export class ElectronCapacitorApp {
       }
     });
 
-    // When the tray icon is enabled, setup the options.
-    if (this.CapacitorFileConfig.electron?.trayIconAndMenuEnabled) {
+    // When the tray icon is enabled, setup the options. Test mode owns no OS
+    // state, so the tray is skipped entirely.
+    if (
+      this.CapacitorFileConfig.electron?.trayIconAndMenuEnabled &&
+      !isSuppressedInTestMode(isTestModeActive(), 'tray')
+    ) {
       // On macOS, use dock instead of menu bar tray icon (more conventional)
       // On Windows and Linux, use the system tray icon
       if (process.platform !== 'darwin') {
@@ -1367,7 +1519,7 @@ export class ElectronCapacitorApp {
         this.SplashScreen.getSplashWindow().hide();
       }
       if (!this.CapacitorFileConfig.electron?.hideMainWindowOnLaunch) {
-        this.MainWindow.show();
+        showMainWindow();
       }
       setTimeout(() => {
         if (electronIsDev && OPEN_DEVTOOLS_IN_DEVELOPMENT) {
@@ -1387,53 +1539,61 @@ export function setupContentSecurityPolicy(
   targetSession = session.defaultSession,
   documentScope: WebRtcDocumentScope = 'hub'
 ): void {
-  targetSession.webRequest.onHeadersReceived(
-    (details: any, callback) => {
-      const requestUrl = details.url;
-      const expandedDomains = [...domainHolder.allowedDomains];
-      for (const d of domainHolder.allowedDomains) {
-        try {
-          const url = new URL(d);
-          if (isLocalPrivateHost(url.hostname)) {
-            const hostPort = url.port
-              ? `${url.hostname}:${url.port}`
-              : url.hostname;
-            expandedDomains.push(
-              `http://${hostPort}`,
-              `https://${hostPort}`,
-              `ws://${hostPort}`,
-              `wss://${hostPort}`
-            );
-          }
-        } catch {
-          /* ignore */
+  targetSession.webRequest.onHeadersReceived((details: any, callback) => {
+    const requestUrl = details.url;
+    // The file executor has no page scripts or embedded content. Never replace
+    // its policy with the permissive policy required by untrusted Q-Apps.
+    if (requestUrl === QAPP_FILE_WORKER_URL) {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [QAPP_FILE_WORKER_CSP],
+        },
+      });
+      return;
+    }
+    const expandedDomains = [...domainHolder.allowedDomains];
+    for (const d of domainHolder.allowedDomains) {
+      try {
+        const url = new URL(d);
+        if (isLocalPrivateHost(url.hostname)) {
+          const hostPort = url.port
+            ? `${url.hostname}:${url.port}`
+            : url.hostname;
+          expandedDomains.push(
+            `http://${hostPort}`,
+            `https://${hostPort}`,
+            `ws://${hostPort}`,
+            `wss://${hostPort}`
+          );
         }
+      } catch {
+        /* ignore */
       }
-      const allowedSources = [
-        "'self'",
-        customScheme,
-        ...new Set(expandedDomains),
-      ];
+    }
+    const allowedSources = [
+      "'self'",
+      customScheme,
+      ...new Set(expandedDomains),
+    ];
 
-      const frameSources = [
-        "'self'",
-        'http://localhost:*',
-        'https://localhost:*',
-        'ws://localhost:*',
-        'ws://127.0.0.1:*',
-        'http://127.0.0.1:*',
-        'https://127.0.0.1:*',
-        ...allowedSources,
-      ];
-      const isHubShellRequest = requestUrl.startsWith(`${customScheme}://`);
-      const inlineScriptSource = isHubShellRequest ? '' : " 'unsafe-inline'";
-      const evalScriptSource = isHubShellRequest ? '' : " 'unsafe-eval'";
-      const wasmEvalScriptSource = isHubShellRequest
-        ? ''
-        : " 'wasm-unsafe-eval'";
+    const frameSources = [
+      "'self'",
+      'http://localhost:*',
+      'https://localhost:*',
+      'ws://localhost:*',
+      'ws://127.0.0.1:*',
+      'http://127.0.0.1:*',
+      'https://127.0.0.1:*',
+      ...allowedSources,
+    ];
+    const isHubShellRequest = requestUrl.startsWith(`${customScheme}://`);
+    const inlineScriptSource = isHubShellRequest ? '' : " 'unsafe-inline'";
+    const evalScriptSource = isHubShellRequest ? '' : " 'unsafe-eval'";
+    const wasmEvalScriptSource = isHubShellRequest ? '' : " 'wasm-unsafe-eval'";
 
-      // Create the Content Security Policy (CSP) string
-      const csp = `
+    // Create the Content Security Policy (CSP) string
+    const csp = `
     default-src 'self' ${frameSources.join(' ')};
     frame-src ${frameSources.join(' ')};
     script-src 'self'${wasmEvalScriptSource}${evalScriptSource}${inlineScriptSource} ${frameSources.join(' ')};
@@ -1441,79 +1601,76 @@ export function setupContentSecurityPolicy(
     object-src 'self';
     connect-src 'self' blob: ${frameSources.join(' ')};
     img-src 'self' data: blob: ${frameSources.join(' ')};
-    media-src 'self' blob: ${frameSources.join(' ')};  
+    media-src 'self' blob: ${VIDEO_TOOL_PREVIEW_SCHEME}: ${frameSources.join(' ')};  
     style-src 'self' 'unsafe-inline';
     font-src 'self' data:;
   `
-        .replace(/\s+/g, ' ')
-        .trim();
+      .replace(/\s+/g, ' ')
+      .trim();
 
-      // Get the request URL and origin
-      const requestOrigin =
-        details.origin || details.referrer || 'capacitor-electron://-';
+    // Get the request URL and origin
+    const requestOrigin =
+      details.origin || details.referrer || 'capacitor-electron://-';
 
-      // Parse the request URL to get its origin
-      let requestUrlOrigin: string;
-      try {
-        const parsedUrl = new URL(requestUrl);
-        requestUrlOrigin = parsedUrl.origin;
-      } catch (e) {
-        // Handle invalid URLs gracefully
-        requestUrlOrigin = '';
-      }
-
-      // Determine if the request is cross-origin
-      const isCrossOrigin = requestOrigin !== requestUrlOrigin;
-      const originalResponseHeaders = details.responseHeaders ?? {};
-
-      // Check if the response already includes Access-Control-Allow-Origin
-      const hasAccessControlAllowOrigin = Object.keys(
-        originalResponseHeaders
-      ).some(
-        (header) => header.toLowerCase() === 'access-control-allow-origin'
-      );
-
-      // Prepare response headers: remove any existing CSP (e.g. from node over HTTPS)
-      // so only our permissive CSP is applied and qapps (e.g. extract7z) can use eval.
-      const cspHeaderLower = 'content-security-policy';
-      const filtered = Object.fromEntries(
-        Object.entries(originalResponseHeaders).filter(
-          ([key]) => key.toLowerCase() !== cspHeaderLower
-        )
-      );
-      const responseHeaders = withEmbeddedFrameWebRtcBlocked(
-        {
-          ...filtered,
-          'Content-Security-Policy': [csp],
-        },
-        { resourceType: details.resourceType },
-        documentScope
-      );
-
-      Object.assign(
-        responseHeaders,
-        withAudioSurfaceIsolationHeaders(responseHeaders, {
-          url: details.url,
-          resourceType: details.resourceType,
-          origin: details.origin,
-          referrer: details.referrer,
-        })
-      );
-
-      if (isCrossOrigin && !hasAccessControlAllowOrigin) {
-        // Handle CORS for cross-origin requests lacking CORS headers
-        // Optionally, check if the requestOrigin is allowed
-        responseHeaders['Access-Control-Allow-Origin'] = requestOrigin;
-        responseHeaders['Access-Control-Allow-Methods'] =
-          'GET, POST, OPTIONS, DELETE';
-        responseHeaders['Access-Control-Allow-Headers'] =
-          'Content-Type, Authorization, x-api-key';
-      }
-
-      // Callback with modified headers
-      callback({ responseHeaders });
+    // Parse the request URL to get its origin
+    let requestUrlOrigin: string;
+    try {
+      const parsedUrl = new URL(requestUrl);
+      requestUrlOrigin = parsedUrl.origin;
+    } catch (e) {
+      // Handle invalid URLs gracefully
+      requestUrlOrigin = '';
     }
-  );
+
+    // Determine if the request is cross-origin
+    const isCrossOrigin = requestOrigin !== requestUrlOrigin;
+    const originalResponseHeaders = details.responseHeaders ?? {};
+
+    // Check if the response already includes Access-Control-Allow-Origin
+    const hasAccessControlAllowOrigin = Object.keys(
+      originalResponseHeaders
+    ).some((header) => header.toLowerCase() === 'access-control-allow-origin');
+
+    // Prepare response headers: remove any existing CSP (e.g. from node over HTTPS)
+    // so only our permissive CSP is applied and qapps (e.g. extract7z) can use eval.
+    const cspHeaderLower = 'content-security-policy';
+    const filtered = Object.fromEntries(
+      Object.entries(originalResponseHeaders).filter(
+        ([key]) => key.toLowerCase() !== cspHeaderLower
+      )
+    );
+    const responseHeaders = withEmbeddedFrameWebRtcBlocked(
+      {
+        ...filtered,
+        'Content-Security-Policy': [csp],
+      },
+      { resourceType: details.resourceType },
+      documentScope
+    );
+
+    Object.assign(
+      responseHeaders,
+      withAudioSurfaceIsolationHeaders(responseHeaders, {
+        url: details.url,
+        resourceType: details.resourceType,
+        origin: details.origin,
+        referrer: details.referrer,
+      })
+    );
+
+    if (isCrossOrigin && !hasAccessControlAllowOrigin) {
+      // Handle CORS for cross-origin requests lacking CORS headers
+      // Optionally, check if the requestOrigin is allowed
+      responseHeaders['Access-Control-Allow-Origin'] = requestOrigin;
+      responseHeaders['Access-Control-Allow-Methods'] =
+        'GET, POST, OPTIONS, DELETE';
+      responseHeaders['Access-Control-Allow-Headers'] =
+        'Content-Type, Authorization, x-api-key';
+    }
+
+    // Callback with modified headers
+    callback({ responseHeaders });
+  });
 }
 
 // IPC listener for updating allowed domains
@@ -1606,23 +1763,98 @@ ipcMain.handle('systemCallReadiness:refreshSnapshot', () =>
 
 ipcMain.handle(
   'window:showAppMenu',
-  (event, { x, y }: { x?: number; y?: number }) => {
+  (event, point: { x?: number; y?: number }) => {
     const win = myCapacitorApp.getMainWindow();
     const menu = Menu.getApplicationMenu();
     if (menu && win && !win.isDestroyed()) {
       menu.popup({
         window: win,
-        x: x ?? 0,
-        y: y ?? 32,
+        ...menuPopupPoint(point, win.webContents.getZoomFactor()),
       });
     }
   }
 );
 
+// Each Q-App's and website's own zoom (hub-zoom.ts, app-zoom.ts): which app a
+// webview shows, the levels kept for them, and the search bar's magnifier.
+registerHubZoomIpc({
+  ipcMain,
+  app,
+  checkSender: requireMainShellEvent,
+  getHubPage: () => {
+    const win = myCapacitorApp?.getMainWindow?.();
+    return win && !win.isDestroyed() ? win.webContents : null;
+  },
+  preparedOf: (guest) => {
+    const attached = attachedQAppGuests.get(guest.id);
+    return preparedForGuest(
+      attached?.contents === guest ? attached.prepared : null,
+      preparedQAppGuests.values(),
+      (partition) => guest.session === session.fromPartition(partition),
+      guest.getURL()
+    );
+  },
+  getFilePath: () => path.join(app.getPath('userData'), APP_ZOOM_FILE),
+  onError: (error) => loggerError('App zoom', error),
+});
+
 const mainWindowFiles = registerMainWindowFileIpc({
   ipcMain,
   dialog,
   checkSender: requireMainShellEvent,
+});
+
+registerPublishProfileIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  getFilePath: () => path.join(app.getPath('userData'), PUBLISH_PROFILES_FILE),
+  onError: (error) => loggerError('Publish profiles', error),
+});
+/** Home's Video publisher: ffmpeg jobs for the main window. */
+export const videoTool = new VideoToolService({
+  userDataDir: () => app.getPath('userData'),
+  binDir: () =>
+    resolveFfmpegDir({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+    }),
+  emit: (ownerId, event) => {
+    const contents = webContents.fromId(ownerId);
+    if (contents && !contents.isDestroyed()) {
+      contents.send(VIDEO_TOOL_CHANNELS.jobEvent, event);
+    }
+  },
+  fetch: (url, init) => net.fetch(url, init),
+  // The node origins the main window's CSP connects to, and no others.
+  allowEndpoint: (endpoint) =>
+    isAllowedNodeEndpoint(
+      endpoint,
+      domainHolder.allowedDomains,
+      isLocalPrivateHost
+    ),
+  showSaveDialog: (options) => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    return mainWindow && !mainWindow.isDestroyed()
+      ? dialog.showSaveDialog(mainWindow, options)
+      : dialog.showSaveDialog(options);
+  },
+  openPath: async (filePath) => {
+    await openLocalPath(filePath, shell);
+  },
+  showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
+  showOpenDialog: (options) => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    return mainWindow && !mainWindow.isDestroyed()
+      ? dialog.showOpenDialog(mainWindow, options)
+      : dialog.showOpenDialog(options);
+  },
+  log: (...args) => loggerWarn(...args),
+});
+registerVideoToolIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  service: videoTool,
 });
 
 // Helper to get or create the shared settings directory
@@ -2427,6 +2659,21 @@ ipcMain.handle('coreSetup:isCoreInstalledOnSystem', async () => {
   } catch (error) {}
 });
 
+// Core's own folder on this PC, as Hub's Core setup knows it.
+const coreFolderForNodeData = async () =>
+  (await customQortalInstalledDir()) ||
+  (process.platform === 'win32' ? path.dirname(winjar) : qortaldir);
+
+// A publish's folder in Core's data folder: whether it's still there, and the
+// file manager opened at it (the Node Manager's Data section, for a node on
+// this PC).
+registerNodeDataFolderIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  coreFolder: coreFolderForNodeData,
+  show: (folder) => shell.showItemInFolder(folder),
+});
+
 ipcMain.handle('coreSetup:installCore', async (event) => {
   try {
     const isInstalled = await isCoreInstalled();
@@ -2811,7 +3058,9 @@ async function startReticulumManagers(): Promise<void> {
     {
       signLocalFields: signReticulumChatControlFields,
       validateGroupMember: validateQortalGroupMember,
+      validateGroupMembers: validateQortalGroupMembers,
       validateGroupAdmin: validateQortalGroupAdmin,
+      validateGroupJoinRequest: validateQortalGroupJoinRequest,
       getVerifiedReticulumPeers: () =>
         getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
       getAccountEndpointLeases: () =>
@@ -2980,57 +3229,120 @@ function validateQAppReticulumIpcSender(
 
 let qappFileSaves: QAppFileSaves;
 function fileSaves() {
-  return (qappFileSaves ??= new QAppFileSaves(join(app.getPath('userData'), 'file-save-journal')));
+  return (qappFileSaves ??= new QAppFileSaves(
+    join(app.getPath('userData'), 'file-save-journal')
+  ));
 }
-void app.whenReady().then(() => fileSaves().initialize()).catch(() => undefined);
+void app
+  .whenReady()
+  .then(() => fileSaves().initialize())
+  .catch(() => undefined);
 function saveOwner(owner: any) {
-  if (!owner || !['tabId', 'name', 'service'].every(key =>
-    typeof owner[key] === 'string' && owner[key].length > 0 && owner[key].length <= 256))
+  if (
+    !owner ||
+    !['tabId', 'name', 'service'].every(
+      (key) =>
+        typeof owner[key] === 'string' &&
+        owner[key].length > 0 &&
+        owner[key].length <= 256
+    )
+  )
     throw new SaveError('SAVE_INVALID_REQUEST');
   return JSON.stringify([owner.tabId, owner.name, owner.service]);
 }
 ipcMain.handle('qappFileSave:request', async (event, owner, request) => {
-  if (!isMainShellSender(event.sender) || event.senderFrame !== event.sender.mainFrame)
+  if (
+    !isMainShellSender(event.sender) ||
+    event.senderFrame !== event.sender.mainFrame
+  )
     return { error: 'SAVE_PERMISSION_DENIED' };
   try {
     const key = saveOwner(owner);
     const manager = fileSaves();
     switch (request?.action) {
       case 'FILE_SAVE_OPEN':
-        return await manager.open(key, request.filename, request.size, async (filename, _size, checkLive) => {
-          const labels = request.labels;
-          if (!labels || !['title', 'detail', 'allow', 'cancel'].every(k =>
-            typeof labels[k] === 'string' && labels[k].length <= 2048))
-            throw new SaveError('SAVE_INVALID_REQUEST');
-          const win = myCapacitorApp.getMainWindow();
-          const permission = await dialog.showMessageBox(win, {
-            type: 'question', message: labels.title, detail: labels.detail,
-            buttons: [labels.cancel, labels.allow], defaultId: 0, cancelId: 0,
-            noLink: true,
-          });
-          if (permission.response !== 1) return undefined;
-          checkLive();
-          const result = await dialog.showSaveDialog(win, {
-            defaultPath: filename, title: labels.title,
-            properties: ['showOverwriteConfirmation', 'createDirectory'],
-          });
-          return result.canceled ? undefined : result.filePath;
-        });
-      case 'FILE_SAVE_WRITE': return await manager.write(key, request.saveId, request.offset, request.data);
-      case 'FILE_SAVE_FINISH': return await manager.finish(key, request.saveId);
-      case 'FILE_SAVE_ABORT': return await manager.abort(key, request.saveId);
-      case 'FILE_SAVE_CLEANUP': await manager.cleanup(key); return { aborted: true };
-      default: throw new SaveError('SAVE_INVALID_REQUEST');
+        return await manager.open(
+          key,
+          request.filename,
+          request.size,
+          async (filename, _size, checkLive) => {
+            const labels = request.labels;
+            if (
+              !labels ||
+              !['title', 'detail', 'allow', 'cancel'].every(
+                (k) => typeof labels[k] === 'string' && labels[k].length <= 2048
+              )
+            )
+              throw new SaveError('SAVE_INVALID_REQUEST');
+            const win = myCapacitorApp.getMainWindow();
+            const permission = await dialog.showMessageBox(win, {
+              type: 'question',
+              message: labels.title,
+              detail: labels.detail,
+              buttons: [labels.cancel, labels.allow],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+            if (permission.response !== 1) return undefined;
+            checkLive();
+            const result = await dialog.showSaveDialog(win, {
+              defaultPath: filename,
+              title: labels.title,
+              properties: ['showOverwriteConfirmation', 'createDirectory'],
+            });
+            return result.canceled ? undefined : result.filePath;
+          }
+        );
+      case 'FILE_SAVE_WRITE':
+        return await manager.write(
+          key,
+          request.saveId,
+          request.offset,
+          request.data
+        );
+      case 'FILE_SAVE_FINISH':
+        return await manager.finish(key, request.saveId);
+      case 'FILE_SAVE_ABORT':
+        return await manager.abort(key, request.saveId);
+      case 'FILE_SAVE_CLEANUP':
+        await manager.cleanup(key);
+        return { aborted: true };
+      default:
+        throw new SaveError('SAVE_INVALID_REQUEST');
     }
   } catch (error) {
     // Never expose OS errors containing filesystem paths to a QApp.
-    return { error: error instanceof SaveError ? error.message : 'SAVE_IO_ERROR' };
+    return {
+      error: error instanceof SaveError ? error.message : 'SAVE_IO_ERROR',
+    };
   }
 });
-setInterval(() => { void qappFileSaves?.expire(); }, 30_000).unref();
-app.on('before-quit', () => { void qappFileSaves?.cleanup(); });
+setInterval(() => {
+  void qappFileSaves?.expire();
+}, 30_000).unref();
+app.on('before-quit', () => {
+  void qappFileSaves?.cleanup();
+});
+app.on('web-contents-created', (_event, contents) => {
+  const cleanup = () => {
+    if (isMainShellSender(contents)) void qappFileSaves?.cleanup();
+  };
+  contents.on('render-process-gone', cleanup);
+  contents.on('destroyed', cleanup);
+  contents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) cleanup();
+  });
+});
 
 async function cleanupQAppOwner(owner: QAppReticulumOwner): Promise<void> {
+  for (const attached of attachedQAppGuests.values()) {
+    if (
+      attached.prepared &&
+      qappGuestOwnerKey(attached.prepared.owner) === qappGuestOwnerKey(owner)
+    )
+      qappFileWorkers.releaseGuest(attached.contents);
+  }
   // All managers snapshot their old resources before any shutdown is awaited.
   await Promise.allSettled([
     privateChannelManager?.cleanupOwner(owner),
@@ -3049,9 +3361,162 @@ type PreparedQAppGuest = {
   preloadTokenUrl: string;
 };
 const preparedQAppGuests = new Map<string, PreparedQAppGuest>();
-const attachedQAppGuests = new Map<number, { contents: WebContents; prepared: PreparedQAppGuest | null }>();
+const attachedQAppGuests = new Map<
+  number,
+  {
+    contents: WebContents;
+    prepared: PreparedQAppGuest | null;
+    documentId?: string;
+  }
+>();
+const qappFileWorkers = new QAppFileWorkers();
 const configuredQAppSessions = new Set<string>();
-const qappGuestPreloadPath = join(__dirname, 'qapp-guest-preload.js');
+const qappGuestPreloadPath = join(__dirname, 'qapp-guest-preload.bundle.js');
+
+// DevTools docked in the window: the app on screen's beside it, else the
+// Hub page's (devtools-dock.ts).
+const devToolsHubPage = () => {
+  const mainWindow = myCapacitorApp?.getMainWindow?.();
+  return mainWindow && !mainWindow.isDestroyed()
+    ? mainWindow.webContents
+    : null;
+};
+const devToolsDock = new DevToolsDock({
+  hubPage: devToolsHubPage,
+  screenTabId: screenAppTab,
+  guests: () =>
+    [...attachedQAppGuests.values()].map((attached) => attached.contents),
+  guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  // As the zoom finds a webview's app (registerHubZoomIpc's preparedOf).
+  // Home widgets and Hub's screenshot page are webviews with no tab of
+  // their own.
+  tabOf: (guest) => {
+    const attached = attachedQAppGuests.get(guest.id);
+    if (attached?.contents !== guest) return null;
+    const tabId = preparedForGuest(
+      attached.prepared,
+      preparedQAppGuests.values(),
+      (partition) =>
+        attached.contents.session === session.fromPartition(partition),
+      attached.contents.getURL()
+    )?.owner.tabId;
+    return typeof tabId === 'string' &&
+      !HUB_ZOOM_TAB_PREFIXES.some((prefix) => tabId.startsWith(prefix))
+      ? tabId
+      : null;
+  },
+  createView: () => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    // Only the DevTools load in it: no preload, no Node, its own session.
+    const view = new WebContentsView({
+      webPreferences: { ...DEVTOOLS_VIEW_PREFERENCES },
+    });
+    view.setVisible(false);
+    mainWindow.contentView.addChildView(view);
+    // Hub's tab keys and Toggle Developer Tools work from the DevTools too,
+    // but Ctrl+L clears their console, as in a browser.
+    installTabShortcuts(view.webContents, devToolsHubPage, process.platform, [
+      'focusSearch',
+    ]);
+    devToolsDock.installKey(view.webContents, process.platform);
+    return {
+      webContents: view.webContents,
+      setBounds: (bounds) => view.setBounds(bounds),
+      setVisible: (visible) => view.setVisible(visible),
+      destroy: () => {
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.contentView.removeChildView(view);
+        }
+        if (!view.webContents.isDestroyed()) view.webContents.close();
+      },
+    };
+  },
+});
+registerDevToolsDockIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  dock: devToolsDock,
+});
+
+/** The View menu's Toggle Developer Tools. */
+export function toggleDevTools(): void {
+  devToolsDock.toggle();
+}
+
+// The right-click menu inside Q-Apps and websites: only for webviews Hub
+// registered, while their page is still in their app.
+const qappContextMenus = new QAppContextMenus({
+  guestInfo: (guest) => {
+    const attached = attachedQAppGuests.get(guest.id);
+    const prepared = attached?.prepared;
+    if (!prepared || attached.contents !== guest || guest.isDestroyed()) {
+      return null;
+    }
+    if (
+      guest.session !== session.fromPartition(prepared.partition) ||
+      !qappGuestUrlAllowed(
+        prepared.url,
+        guest.getURL(),
+        prepared.owner,
+        prepared.isDevMode
+      )
+    ) {
+      return null;
+    }
+    return {
+      tabId: prepared.owner.tabId,
+      appName: prepared.owner.name,
+      nodeOrigin: new URL(prepared.url).origin,
+      service: prepared.owner.service,
+      devApp: prepared.isDevMode,
+      identifier: new URL(prepared.url).searchParams.get('identifier') ?? '',
+    };
+  },
+  hubPage: () => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    return mainWindow && !mainWindow.isDestroyed()
+      ? mainWindow.webContents
+      : null;
+  },
+  showSaveDialog: (options) => {
+    const mainWindow = myCapacitorApp?.getMainWindow?.();
+    return mainWindow && !mainWindow.isDestroyed()
+      ? dialog.showSaveDialog(mainWindow, options)
+      : dialog.showSaveDialog(options);
+  },
+  downloadsDir: () => app.getPath('downloads'),
+  writeClipboardText: (text) => clipboard.writeText(text),
+  writeClipboardImage: (image) =>
+    clipboard.write([
+      new ClipboardItem({
+        'image/png': new Blob([new Uint8Array(image.toPNG())], {
+          type: 'image/png',
+        }),
+      }),
+    ]),
+  imageFromDataUrl: (dataUrl) => nativeImage.createFromDataURL(dataUrl),
+  writeFile: (filePath, data) => fs.promises.writeFile(filePath, data),
+  openInBrowser: (url) =>
+    openExternalHttp(url, shell, (error) =>
+      loggerError('Opening a link from a Q-App menu failed', error)
+    ),
+  showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
+  fileExists: (filePath) => fs.existsSync(filePath),
+  guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
+  inspectElement: (guest, x, y) => devToolsDock.inspect(guest, x, y),
+  // A video's sound, saved with the Video publisher's ffmpeg.
+  sound: {
+    available: () => videoTool.canSaveSound(),
+    workFolder: () => videoTool.soundWorkFolder(),
+    save: (request) => videoTool.saveSound(request),
+  },
+});
+registerQAppMenuIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  menus: qappContextMenus,
+});
 
 function qappGuestOwnerKey(owner: QAppGuestOwner): string {
   return `${owner.tabId}\u0000${owner.service}\u0000${owner.name}`;
@@ -3073,74 +3538,159 @@ function configureQAppGuestSession(partition: string): void {
     guestSession,
     (contents) => Boolean(attachedQAppGuests.get(contents.id)?.prepared)
   );
+  // Qortal's own words aren't underlined by the spellcheck in Q-Apps.
+  void addQortalSpellingTerms(guestSession);
   configuredQAppSessions.add(partition);
 }
 
-ipcMain.handle('qappGuest:prepare', (event, owner: QAppGuestOwner, url: string, isDevMode: boolean) => {
-  validateQAppReticulumIpcSender(event);
-  if (event.senderFrame !== event.sender.mainFrame) throw new Error('QAPP_PERMISSION_DENIED');
-  saveOwner(owner);
-  if (typeof url !== 'string' || url.length > 4096) throw new Error('QAPP_INVALID_URL');
-  const parsed = new URL(url);
-  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('QAPP_INVALID_URL');
-  if (!qappGuestUrlAllowed(url, url, owner, isDevMode === true)) throw new Error('QAPP_INVALID_URL');
-  const guestToken = randomUUID();
-  const prepared = {
-    owner,
-    url,
-    partition: qappGuestPartition(parsed.origin, owner),
-    isDevMode: isDevMode === true,
-    guestToken,
-    preloadTokenUrl: `${pathToFileURL(qappGuestPreloadPath).toString()}?authorization=${guestToken}`,
-  };
-  configureQAppGuestSession(prepared.partition);
-  preparedQAppGuests.set(qappGuestOwnerKey(owner), prepared);
-  return {
-    partition: prepared.partition,
-    preload: prepared.preloadTokenUrl,
-  };
-});
+ipcMain.handle(
+  'qappGuest:prepare',
+  (event, owner: QAppGuestOwner, url: string, isDevMode: boolean) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    saveOwner(owner);
+    if (typeof url !== 'string' || url.length > 4096)
+      throw new Error('QAPP_INVALID_URL');
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol))
+      throw new Error('QAPP_INVALID_URL');
+    if (!qappGuestUrlAllowed(url, url, owner, isDevMode === true))
+      throw new Error('QAPP_INVALID_URL');
+    const guestToken = randomUUID();
+    const prepared = {
+      owner,
+      url,
+      partition: qappGuestPartition(parsed.origin, owner),
+      isDevMode: isDevMode === true,
+      guestToken,
+      preloadTokenUrl: `${pathToFileURL(qappGuestPreloadPath).toString()}?authorization=${guestToken}`,
+    };
+    configureQAppGuestSession(prepared.partition);
+    preparedQAppGuests.set(qappGuestOwnerKey(owner), prepared);
+    return {
+      partition: prepared.partition,
+      preload: prepared.preloadTokenUrl,
+    };
+  }
+);
 
-ipcMain.handle('qappGuest:hello', (event, guestToken: string) => {
-  if (event.sender.getType() !== 'webview' ||
+ipcMain.handle(
+  'qappGuest:hello',
+  (event, guestToken: string, documentId: string) => {
+    if (
+      event.sender.getType() !== 'webview' ||
       event.senderFrame !== event.sender.mainFrame ||
       typeof guestToken !== 'string' ||
-      !/^[a-f0-9-]{36}$/.test(guestToken))
-    throw new Error('QAPP_PERMISSION_DENIED');
-  const prepared = [...preparedQAppGuests.values()].find(
-    (candidate) => candidate.guestToken === guestToken
-  );
-  const attached = attachedQAppGuests.get(event.sender.id);
-  if (!prepared || !attached ||
-      (attached.prepared && attached.prepared !== prepared))
-    throw new Error('QAPP_GUEST_UNAVAILABLE');
-  if (attached.contents.session !== session.fromPartition(prepared.partition))
-    throw new Error('QAPP_GUEST_MISMATCH');
-  const currentUrl = attached.contents.getURL();
-  if (!qappGuestUrlAllowed(
-    prepared.url,
-    !currentUrl || currentUrl === 'about:blank' ? prepared.url : currentUrl,
-    prepared.owner,
-    prepared.isDevMode
-  ))
-    throw new Error('QAPP_GUEST_MISMATCH');
-  attached.prepared = prepared;
-  return true;
-});
+      !/^[a-f0-9-]{36}$/.test(guestToken) ||
+      typeof documentId !== 'string' ||
+      !/^[a-f0-9]{32}$/.test(documentId)
+    )
+      throw new Error('QAPP_PERMISSION_DENIED');
+    const prepared = [...preparedQAppGuests.values()].find(
+      (candidate) => candidate.guestToken === guestToken
+    );
+    const attached = attachedQAppGuests.get(event.sender.id);
+    if (
+      !prepared ||
+      !attached ||
+      (attached.prepared && attached.prepared !== prepared)
+    )
+      throw new Error('QAPP_GUEST_UNAVAILABLE');
+    if (attached.contents.session !== session.fromPartition(prepared.partition))
+      throw new Error('QAPP_GUEST_MISMATCH');
+    const currentUrl = attached.contents.getURL();
+    if (
+      !qappGuestUrlAllowed(
+        prepared.url,
+        !currentUrl || currentUrl === 'about:blank' ? prepared.url : currentUrl,
+        prepared.owner,
+        prepared.isDevMode
+      )
+    )
+      throw new Error('QAPP_GUEST_MISMATCH');
+    attached.prepared = prepared;
+    if (attached.documentId && attached.documentId !== documentId)
+      qappFileWorkers.releaseGuest(event.sender);
+    attached.documentId = documentId;
+    return true;
+  }
+);
+ipcMain.handle(
+  'qappFiles:open',
+  async (event, documentId, requestId, bytes, files) => {
+    const attached = attachedQAppGuests.get(event.sender.id);
+    const prepared = attached?.prepared;
+    if (
+      !isQAppFileGuest(
+        event,
+        attached,
+        prepared && preparedQAppGuests.get(qappGuestOwnerKey(prepared.owner)),
+        prepared && session.fromPartition(prepared.partition),
+        documentId
+      )
+    )
+      throw new Error('QAPP_PERMISSION_DENIED');
+    try {
+      await qappFileWorkers.open(
+        event.sender,
+        myCapacitorApp.getMainWindow().webContents,
+        attached.prepared.partition,
+        documentId,
+        requestId,
+        bytes,
+        files
+      );
+    } catch (error) {
+      if (error?.message === 'QAPP_BRIDGE_BUSY') return { busy: true };
+      throw error;
+    }
+  }
+);
 
 ipcMain.handle('qappGuest:release', (event, owner: QAppGuestOwner) => {
   validateQAppReticulumIpcSender(event);
-  if (event.senderFrame !== event.sender.mainFrame) throw new Error('QAPP_PERMISSION_DENIED');
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
   const key = qappGuestOwnerKey(owner);
   preparedQAppGuests.delete(key);
   for (const [guestId, attached] of attachedQAppGuests) {
-    if (!attached.prepared || qappGuestOwnerKey(attached.prepared.owner) !== key)
+    if (
+      !attached.prepared ||
+      qappGuestOwnerKey(attached.prepared.owner) !== key
+    )
       continue;
+    qappFileWorkers.releaseGuest(attached.contents);
     attachedQAppGuests.delete(guestId);
   }
   void cleanupQAppOwner(owner);
   return true;
 });
+// Screenshots for an app's page: a capture of a guest Hub prepared for this
+// owner, taken when the publisher asks. Nothing runs inside the app.
+ipcMain.handle(
+  'qappGuest:shot',
+  async (event, owner: QAppGuestOwner, request) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    if (!parseShotRequest(request)) throw new Error('QAPP_INVALID_REQUEST');
+    const key = qappGuestOwnerKey(owner);
+    let contents: WebContents | null = null;
+    for (const attached of attachedQAppGuests.values()) {
+      if (
+        attached.prepared &&
+        qappGuestOwnerKey(attached.prepared.owner) === key
+      ) {
+        contents = attached.contents;
+        break;
+      }
+    }
+    if (!contents || contents.isDestroyed())
+      throw new Error('QAPP_GUEST_NOT_FOUND');
+    return encodeCapturedShot(await contents.capturePage());
+  }
+);
 ipcMain.handle(
   'qappReticulum:request',
   async (event, owner: QAppReticulumOwner, options) => {
@@ -3809,6 +4359,114 @@ async function validateQortalGroupMember(
   }
 }
 
+/**
+ * Core's membership answer for many accounts in one question (the same one
+ * `validateQortalGroupMember` asks for one): true for a member, false for
+ * anyone else it was asked about; null when Core couldn't be asked.
+ */
+async function validateQortalGroupMembers(
+  groupId: number,
+  addresses: string[]
+): Promise<Map<string, boolean> | null> {
+  if (!Number.isInteger(groupId) || groupId <= 0) return null;
+  const normalizedAddresses = [
+    ...new Set(
+      (Array.isArray(addresses) ? addresses : [])
+        .map((address) => (typeof address === 'string' ? address.trim() : ''))
+        .filter(Boolean)
+    ),
+  ];
+  if (normalizedAddresses.length === 0) return new Map();
+  const main = myCapacitorApp.getMainWindow();
+  if (!main || main.isDestroyed()) return null;
+  const payloadJson = JSON.stringify({
+    groupId,
+    addresses: normalizedAddresses,
+  });
+  try {
+    const rows = await main.webContents.executeJavaScript(
+      `(async () => {
+        const payload = ${payloadJson};
+        const rows = await window.sendMessage(
+          'validateGroupMembers',
+          { groupId: payload.groupId, addresses: payload.addresses },
+          10000
+        ).catch(() => '__RETICULUM_VALIDATION_UNAVAILABLE__');
+        if (rows === '__RETICULUM_VALIDATION_UNAVAILABLE__' || !Array.isArray(rows)) {
+          return null;
+        }
+        return rows
+          .filter((item) => item && typeof item === 'object' && item.isMember === true)
+          .map((item) => item.address)
+          .filter((address) => typeof address === 'string');
+      })()`,
+      true
+    );
+    if (!Array.isArray(rows)) return null;
+    const members = new Set(rows);
+    return new Map(
+      normalizedAddresses.map((address) => [address, members.has(address)])
+    );
+  } catch (err) {
+    loggerWarn(
+      '[ReticulumChat] Selected-node group membership validation (batch) failed:',
+      err
+    );
+    return null;
+  }
+}
+
+/**
+ * Whether the selected Core lists an open join request from `address`.
+ *
+ * Asked through the wallet window, like membership, but with no public-node
+ * fallback: the answer decides whether an admin is shown someone's note, so it
+ * comes from the user's own Core or not at all (null).
+ */
+async function validateQortalGroupJoinRequest(
+  groupId: number,
+  address: string
+): Promise<boolean | null> {
+  const normalizedAddress = typeof address === 'string' ? address.trim() : '';
+  if (!Number.isInteger(groupId) || groupId <= 0 || !normalizedAddress) {
+    return false;
+  }
+  const main = myCapacitorApp.getMainWindow();
+  if (!main || main.isDestroyed()) return null;
+  const payloadJson = JSON.stringify({
+    groupId,
+    address: normalizedAddress,
+  });
+  try {
+    const result = await main.webContents.executeJavaScript(
+      `(async () => {
+        const payload = ${payloadJson};
+        const rows = await window.sendMessage(
+          'validateGroupJoinRequests',
+          { groupId: payload.groupId, addresses: [payload.address] },
+          10000
+        ).catch(() => '__RETICULUM_VALIDATION_UNAVAILABLE__');
+        if (rows === '__RETICULUM_VALIDATION_UNAVAILABLE__' || !Array.isArray(rows)) {
+          return null;
+        }
+        return rows.some((item) =>
+          item &&
+          typeof item === 'object' &&
+          item.address === payload.address &&
+          item.isJoiner === true
+        );
+      })()`,
+      true
+    );
+    if (result === true) return true;
+    if (result === false) return false;
+    return null;
+  } catch (err) {
+    loggerWarn('[ReticulumChat] Join request validation failed:', err);
+    return null;
+  }
+}
+
 type PendingGroupAdminValidation = {
   address: string;
   resolve: (isAdmin: boolean) => void;
@@ -4321,8 +4979,15 @@ const reticulumDirectTypingSubscribers = new Set<Electron.WebContents>();
 const reticulumDirectSummarySubscribers = new Set<Electron.WebContents>();
 const reticulumChatResourceSubscribers = new Set<Electron.WebContents>();
 const reticulumChatSilenceSubscribers = new Set<Electron.WebContents>();
+const reticulumChatKeysNeededSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
+const reticulumChatGroupKeyNoticeSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
+const reticulumChatAdminGroupsStaleSubscription =
+  createRefcountedSubscriberSet<Electron.WebContents>();
 const reticulumCalendarSubscribers = new Set<Electron.WebContents>();
 const reticulumCalendarReminderSubscribers = new Set<Electron.WebContents>();
+const reticulumGroupAccessRequestSubscribers = new Set<Electron.WebContents>();
 const pendingReticulumCalendarReminders: Array<{
   payload: unknown;
   queuedAt: number;
@@ -4445,8 +5110,13 @@ export function attachReticulumChatListeners(
       typeof payload === 'object' &&
       (payload as { readStateChanged?: unknown }).readStateChanged === true
     ) {
+      // Hub's window writes the badge again with the user's mutes once it
+      // has the new summaries; until then it shows what the group badges
+      // count, mentions and replies.
       myCapacitorApp.updateReticulumChatMentionBadge(
-        manager.getTotalUnreadMentionCount(RETICULUM_CHAT_ONLINE_SINCE_MS)
+        manager.getTotalUnreadMentionOrReplyCount(
+          RETICULUM_CHAT_ONLINE_SINCE_MS
+        )
       );
     }
     for (const wc of reticulumChatSummarySubscription.subscribers) {
@@ -4507,6 +5177,50 @@ export function attachReticulumChatListeners(
     )
   );
 
+  // Main asks Hub's window for keys it lacks; never for the admin key list of
+  // a group the account doesn't admin.
+  manager.on('keysNeeded', (payload: unknown) => {
+    const need = reticulumChatKeysNeededForRenderer(payload, manager);
+    if (!need) return;
+    for (const wc of reticulumChatKeysNeededSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:keysNeeded', need) === 'destroyed'
+      ) {
+        reticulumChatKeysNeededSubscription.drop(wc);
+      }
+    }
+  });
+
+  // Key notices main checked go to Hub's window only; an admin-key notice
+  // only while the account admins that group.
+  manager.on('groupKeyNotice', (payload: unknown) => {
+    const notice = reticulumChatGroupKeyNoticeForRenderer(payload, manager);
+    if (!notice) return;
+    for (const wc of reticulumChatGroupKeyNoticeSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:groupKeyNotice', notice) ===
+        'destroyed'
+      ) {
+        reticulumChatGroupKeyNoticeSubscription.drop(wc);
+      }
+    }
+  });
+
+  // What only admins' Hubs get came for a group the window doesn't take the
+  // account for an admin of: the window reads the account's admin groups.
+  manager.on('adminGroupsStale', (payload: unknown) => {
+    const stale = reticulumChatAdminGroupsStaleForRenderer(payload, manager);
+    if (!stale) return;
+    for (const wc of reticulumChatAdminGroupsStaleSubscription.subscribers) {
+      if (
+        sendToRenderer(wc, 'reticulumChat:adminGroupsStale', stale) ===
+        'destroyed'
+      ) {
+        reticulumChatAdminGroupsStaleSubscription.drop(wc);
+      }
+    }
+  });
+
   manager.on('calendarChanged', (payload: unknown) =>
     broadcastToSet(
       reticulumCalendarSubscribers,
@@ -4516,6 +5230,14 @@ export function attachReticulumChatListeners(
   );
 
   manager.on('calendarReminderDue', deliverReticulumCalendarReminder);
+
+  manager.on('groupAccessRequest', (payload: unknown) =>
+    broadcastToSet(
+      reticulumGroupAccessRequestSubscribers,
+      'reticulumChat:groupAccessRequest',
+      payload
+    )
+  );
 }
 
 ipcMain.handle('reticulumChat:isEnabled', async () => {
@@ -4528,6 +5250,9 @@ ipcMain.handle('reticulumChat:getReadinessStatus', () =>
 );
 
 let reticulumLocalAccountLifecycleGeneration = 0;
+// The generation an account was last registered in (setLocalDmAddresses);
+// Q-Chat keys are taken only while it is the current one.
+let reticulumE2eKeysAccountGeneration: number | null = null;
 
 ipcMain.handle(
   'reticulumChat:setLocalGroupMemberships',
@@ -4632,16 +5357,25 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     if (!isReticulumChatEffectivelyEnabled(settings)) {
+      reticulumE2eKeysAccountGeneration = null;
       manager.setLocalDmAddresses([]);
       if (normalizedAddresses.length === 0) return { success: true };
       return { success: false, error: 'Reticulum chat is disabled' };
     }
     manager.setLocalDmAddresses(normalizedAddresses);
+    reticulumE2eKeysAccountGeneration =
+      normalizedAddresses.length > 0
+        ? reticulumLocalAccountLifecycleGeneration
+        : null;
     return { success: true };
   }
 );
 
-ipcMain.handle('reticulumChat:clearLocalAccountState', async () => {
+ipcMain.handle('reticulumChat:clearLocalAccountState', async (event) => {
+  validateQAppReticulumIpcSender(event);
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+  qappFileWorkers.releaseAll();
   await qappFileSaves?.cleanup();
   setRelayAccount('', true);
   reticulumLocalAccountLifecycleGeneration += 1;
@@ -4656,6 +5390,92 @@ ipcMain.handle('reticulumChat:clearLocalAccountState', async () => {
   const manager = getReticulumChatManager();
   if (manager) await manager.clearLocalAccountState();
   return { success: true };
+});
+
+// Whether a DM conversation encrypts, and the peer's streams' readiness
+// (docs/qchat-encryption.md, "Encrypted DMs"). Hub's own window only.
+ipcMain.handle(
+  'reticulumChat:getDirectE2eState',
+  async (event, localAddress: unknown, peerAddress: unknown) => {
+    validateQAppReticulumIpcSender(event);
+    if (event.senderFrame !== event.sender.mainFrame)
+      throw new Error('QAPP_PERMISSION_DENIED');
+    const manager = getReticulumChatManager();
+    if (!manager) {
+      return { success: false, error: 'Reticulum chat manager is not running' };
+    }
+    const state = manager.getDirectE2eState(
+      String(localAddress ?? ''),
+      String(peerAddress ?? '')
+    );
+    if (!state) return { success: false, error: 'not_local_account' };
+    return { success: true, ...state };
+  }
+);
+
+// Hub's lock state, from its own window. While locked, main holds no Q-Chat
+// keys or opened text and takes none (docs/qchat-encryption.md).
+ipcMain.handle('reticulumChat:setLocked', async (event, locked: unknown) => {
+  validateQAppReticulumIpcSender(event);
+  if (event.senderFrame !== event.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+  if (typeof locked !== 'boolean') {
+    return { success: false, error: 'locked must be a boolean' };
+  }
+  getReticulumChatManager()?.setLocked(locked);
+  return { success: true };
+});
+
+// Q-Chat keys and the group marker, from Hub's own window, main frame only
+// (docs/qchat-encryption.md, "How a Hub gets its keys").
+function assertHubMainFrameReticulumIpc(event: unknown): void {
+  const ipcEvent = event as Electron.IpcMainInvokeEvent;
+  validateQAppReticulumIpcSender(ipcEvent);
+  if (ipcEvent.senderFrame !== ipcEvent.sender.mainFrame)
+    throw new Error('QAPP_PERMISSION_DENIED');
+}
+
+registerReticulumChatE2eIpc(ipcMain, {
+  assertHubMainFrame: assertHubMainFrameReticulumIpc,
+  getManager: () => getReticulumChatManager(),
+  accountGeneration: () => reticulumLocalAccountLifecycleGeneration,
+  registeredAccountGeneration: () => reticulumE2eKeysAccountGeneration,
+  isChatEnabled: async () =>
+    isReticulumChatEffectivelyEnabled(await readAppSettings()),
+});
+
+ipcMain.on('reticulumChat:keysNeeded:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatKeysNeededSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:keysNeeded:unsubscribe', (event) => {
+  reticulumChatKeysNeededSubscription.unsubscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatGroupKeyNoticeSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:groupKeyNotice:unsubscribe', (event) => {
+  reticulumChatGroupKeyNoticeSubscription.unsubscribe(event.sender);
+});
+ipcMain.on('reticulumChat:adminGroupsStale:subscribe', (event) => {
+  try {
+    assertHubMainFrameReticulumIpc(event);
+  } catch {
+    return;
+  }
+  reticulumChatAdminGroupsStaleSubscription.subscribe(event.sender);
+});
+ipcMain.on('reticulumChat:adminGroupsStale:unsubscribe', (event) => {
+  reticulumChatAdminGroupsStaleSubscription.unsubscribe(event.sender);
 });
 
 ipcMain.handle(
@@ -5207,13 +6027,15 @@ ipcMain.handle(
 
 ipcMain.handle(
   'reticulumChat:reserveAuthorSequence',
-  async (ipcEvent, groupId: number, authorAddress: string) => {
+  async (ipcEvent, groupId: number, authorAddress: string, scope?: unknown) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
     const epoch = ensureReticulumChatReservationLifecycle(ipcEvent.sender);
+    // `a`: an admins-only event, on the account's admin stream.
     const reserved = await manager.reserveAuthorSequence(
       groupId,
-      authorAddress
+      authorAddress,
+      scope === 'a' ? 'a' : null
     );
     if (
       ipcEvent.sender.isDestroyed() ||
@@ -5265,6 +6087,42 @@ ipcMain.handle(
       authorStreamId,
       authorSeq
     );
+  }
+);
+
+ipcMain.handle(
+  'reticulumChat:sendGroupAccessPing',
+  async (
+    _event,
+    groupId: unknown,
+    reason: unknown,
+    targetAddresses: unknown
+  ): Promise<ReticulumChatGroupAccessPingResult> => {
+    const settings = await readAppSettings();
+    if (!isReticulumChatEffectivelyEnabled(settings)) {
+      return { ok: false, reason: 'not-ready' };
+    }
+    const manager = getReticulumChatManager();
+    if (!manager) return { ok: false, reason: 'not-ready' };
+    if (
+      typeof groupId !== 'number' ||
+      (reason !== 'j' && reason !== 'r') ||
+      !Array.isArray(targetAddresses)
+    ) {
+      return { ok: false, reason: 'invalid' };
+    }
+    try {
+      return await manager.sendGroupAccessPing(
+        groupId,
+        reason,
+        targetAddresses.filter(
+          (address): address is string => typeof address === 'string'
+        )
+      );
+    } catch (err) {
+      loggerWarn('[ReticulumChat] Group access note failed:', err);
+      return { ok: false, reason: 'unsent' };
+    }
   }
 );
 
@@ -6163,7 +7021,7 @@ ipcMain.handle(
           suggestedFileName,
           fallbackFileName: manifest.fileName || 'attachment.bin',
         });
-        const openError = await shell.openPath(openPath);
+        const openError = await openLocalPath(openPath, shell);
         if (openError) {
           return { success: false, error: openError };
         }
@@ -6375,12 +7233,13 @@ ipcMain.handle(
 
 ipcMain.handle(
   'reticulumChat:applyChannelMetadata',
-  async (_event, eventId: string, payload: unknown) => {
+  async (_event, eventId: string) => {
+    // Main reads the settings from its own stored copy of the event.
     if (typeof eventId !== 'string' || !eventId) return { success: false };
     const manager = getReticulumChatManager();
     const applied = manager
-      ? await manager.applyChannelMetadataEvent(eventId, payload)
-      : await applyReticulumChatChannelMetadataInDb(eventId, payload);
+      ? await manager.applyChannelMetadataEvent(eventId)
+      : await applyReticulumChatChannelMetadataInDb(eventId);
     return { success: applied };
   }
 );
@@ -6636,6 +7495,231 @@ ipcMain.handle(
   }
 );
 
+/**
+ * Linux notifications are sent by an untracked helper process rather than by
+ * `new Notification()`. Cinnamon destroys an app's notifications when that app
+ * gains focus, keyed on the PID of the D-Bus sender; Electron sends from the
+ * process that owns the Hub window, so the notification is withdrawn the
+ * instant Hub is focused. A sender with no window is not resolvable to an app,
+ * so the focus loop skips it and the notification survives.
+ *
+ * See `electron/src/linux-notifications.ts` and `docs/linux-notifications.md`.
+ * When the helper is unavailable the Electron path is used unchanged.
+ */
+const linuxNotifications =
+  process.platform === 'linux'
+    ? new LinuxNotificationManager({
+        scriptPath: defaultHelperScriptPath(
+          app.isPackaged
+            ? process.resourcesPath
+            : join(__dirname, '..', '..', 'resources')
+        ),
+        onEvent: handleLinuxNotifyEvent,
+        onUnavailable: (reason) => {
+          console.error(
+            '[linux-notify] falling back to Electron notifications:',
+            reason
+          );
+        },
+      })
+    : null;
+
+/** Payloads retained so a helper click can forward `data` to the renderer. */
+const linuxNotificationPayloadById = new Map<string, unknown>();
+
+/**
+ * Routes helper events back into the registry. A `closed` the helper did not
+ * request is a desktop-initiated close (expiry or shade collapse), which the
+ * registry records without terminating the entry's logical life.
+ */
+function handleLinuxNotifyEvent(event: {
+  event: string;
+  id?: string | null;
+  dbusId?: number;
+  reason?: number;
+  selfClosed?: boolean;
+  unknown?: boolean;
+}): void {
+  if (!linuxNotifications) return;
+  if (event.event === 'closed') {
+    const dbusId = Number(event.dbusId ?? 0);
+    const rendererId =
+      (event.id && String(event.id)) ||
+      (dbusId > 0 ? linuxNotifications.rendererIdFor(dbusId) : undefined);
+    // The notification is gone either way, so its payload is no longer needed.
+    // Without this the map grows for the life of the process.
+    if (rendererId) linuxNotificationPayloadById.delete(rendererId);
+    if (event.selfClosed) return; // our own close; entry already removed
+    if (rendererId) {
+      // Idempotent: an unknown id is a no-op, which covers the entry having
+      // been app-closed before the desktop reported the close.
+      qChatNotificationSink.markOsClosed(rendererId);
+    }
+    return;
+  }
+  if (event.event === 'action') {
+    const rendererId = event.id ? String(event.id) : '';
+    if (!rendererId) return;
+    const mainWindow = myCapacitorApp.getMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.focus();
+      mainWindow.webContents.send(
+        'reticulumChat:notificationClicked',
+        rendererId,
+        linuxNotificationPayloadById.get(rendererId)
+      );
+    }
+  }
+}
+
+app.on('before-quit', () => {
+  linuxNotifications?.dispose();
+});
+
+/**
+ * The decision half of Q-Chat notifications — show-time suppression, id
+ * assignment, cap and dedupe — lives in `QChatNotificationSink` so it can be
+ * exercised without Electron. The presentation half stays in this file, wired
+ * in as the presenter below. The view-context store is owned by the sink so
+ * there is exactly one.
+ */
+const qChatNotificationSink = new QChatNotificationSink();
+
+/**
+ * The Q-Chat channel the renderer currently has on screen, published over
+ * `reticulumChat:setViewContext`. Consulted at notification *show* time, not
+ * submit time: notifications drain from a queue with a multi-second delay, so
+ * the renderer's state when a notification was submitted can be stale by the
+ * time it is presented.
+ */
+const qChatViewContext = qChatNotificationSink.getViewContextStore();
+
+function clearQChatViewContext(): void {
+  qChatNotificationSink.clearViewContext();
+}
+
+qChatNotificationSink.setPresenter(async (payload, nid) => {
+  // Test mode registers the entry so a scenario can assert on it, but must not
+  // present anything to the desktop.
+  if (isTestModeActive()) {
+    return null;
+  }
+
+  const mainWindow = myCapacitorApp.getMainWindow();
+
+  let notificationIcon: Electron.NativeImage | undefined;
+  if (typeof payload.icon === 'string' && payload.icon.length > 0) {
+    try {
+      if (payload.icon.startsWith('data:')) {
+        notificationIcon = nativeImage.createFromDataURL(payload.icon);
+      } else if (
+        payload.icon.startsWith('file://') ||
+        payload.icon.startsWith('/')
+      ) {
+        notificationIcon = nativeImage.createFromPath(
+          payload.icon.startsWith('file://')
+            ? decodeURIComponent(payload.icon.slice(7))
+            : payload.icon
+        );
+      }
+    } catch {
+      // Icon resolution failed — proceed without an icon
+    }
+  }
+
+  // Linux: send through the untracked helper so the desktop's focus handler
+  // cannot attribute the notification to the Hub window.
+  if (linuxNotifications?.available) {
+    if (payload.data) linuxNotificationPayloadById.set(nid, payload.data);
+    const handle = await linuxNotifications.notify({
+      id: nid,
+      summary: payload.title,
+      body: payload.body,
+      icon: typeof payload.icon === 'string' ? payload.icon : undefined,
+    });
+    if (handle) {
+      return { notification: null, close: handleToCloser(handle) };
+    }
+    // Helper failed for this one notification; fall through to Electron.
+  }
+
+  const notification = new Notification({
+    title: payload.title,
+    body: payload.body,
+    icon: notificationIcon,
+    urgency: 'normal',
+  });
+  notification.on('click', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.focus();
+      if (payload.notificationId) {
+        mainWindow.webContents.send(
+          'reticulumChat:notificationClicked',
+          payload.notificationId,
+          payload.data
+        );
+      }
+    }
+  });
+  notification.on('close', () => {
+    // App-initiated closes remove the entry from the registry first, so this
+    // handler only sees DE-initiated closes (auto-dismiss after timeout, or
+    // shade collapse on clicking another notification). Those must NOT
+    // terminate the entry's logical life — retain it (D1/E1).
+    qChatNotificationSink.markOsClosed(nid);
+  });
+  notification.show();
+  // Keep the handle alive: GC-finalizing the wrapper closes the OS
+  // notification on Linux.
+  return { notification };
+});
+
+ipcMain.handle(
+  'reticulumChat:showNotification',
+  async (
+    _event,
+    payload: {
+      title: string;
+      body: string;
+      icon?: string;
+      notificationId?: string;
+      data?: Record<string, unknown>;
+      groupContext?: { groupId: number; channelId: string };
+      eventId?: string;
+    }
+  ) => {
+    const result = await qChatNotificationSink.submit(payload);
+    if ('error' in result) {
+      console.error('[showNotification]', result.error);
+    }
+    return result;
+  }
+);
+
+ipcMain.handle(
+  'reticulumChat:dismissNotifications',
+  async (_event, params: { groupId: number; channelId?: string }) => {
+    qChatNotificationSink.dismissByContext(params.groupId, params.channelId);
+    return { success: true };
+  }
+);
+
+ipcMain.handle(
+  'reticulumChat:setViewContext',
+  async (_event, context: unknown) => {
+    qChatNotificationSink.setViewContext(context);
+    return { success: true };
+  }
+);
+
+ipcMain.handle(
+  'reticulumChat:dismissNotification',
+  async (_event, params: { eventId: string }) => {
+    qChatNotificationSink.dismissByEventId(params.eventId);
+    return { success: true };
+  }
+);
+
 ipcMain.on('reticulumChat:event:subscribe', (event) => {
   reticulumChatEventSubscription.subscribe(event.sender);
 });
@@ -6749,6 +7833,12 @@ ipcMain.on('reticulumChat:calendarReminderDue:subscribe', (event) => {
 });
 ipcMain.on('reticulumChat:calendarReminderDue:unsubscribe', (event) => {
   reticulumCalendarReminderSubscribers.delete(event.sender);
+});
+ipcMain.on('reticulumChat:groupAccessRequest:subscribe', (event) => {
+  reticulumGroupAccessRequestSubscribers.add(event.sender);
+});
+ipcMain.on('reticulumChat:groupAccessRequest:unsubscribe', (event) => {
+  reticulumGroupAccessRequestSubscribers.delete(event.sender);
 });
 
 /**

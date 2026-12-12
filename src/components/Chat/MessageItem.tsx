@@ -38,6 +38,8 @@ import {
 import { alpha } from '@mui/material/styles';
 import { formatTimestamp } from '../../utils/time';
 import { QORTAL_APP_CONTEXT, getBaseApiReact } from '../../App';
+import { useGroupAvatarPicture } from '../Group/groupAvatarPicture';
+import { groupAvatarUrl } from '../Group/groupAvatarName';
 import { generateHTML } from '@tiptap/react';
 import Highlight from '@tiptap/extension-highlight';
 import Mention from '@tiptap/extension-mention';
@@ -46,8 +48,12 @@ import Underline from '@tiptap/extension-underline';
 import { WrapperUserAction } from '../WrapperUserAction';
 import ReplyIcon from '@mui/icons-material/Reply';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import { ReactionPicker } from '../ReactionPicker';
 import KeyOffIcon from '@mui/icons-material/KeyOff';
+import { AdminsOnlyBadge } from './AdminsOnlyBadge';
+import { GroupKeyUpdateNotice } from '../Group/GroupKeyUpdateNotice';
+import { parseGroupKeyUpdateSystem } from '../Group/groupKeyUpdateNotice';
 import EditIcon from '@mui/icons-material/Edit';
 import { canEditOwnReticulumMessage } from './reticulumMessagePermissions';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -72,6 +78,8 @@ import level9Img from '../../assets/badges/level-9.png';
 import level10Img from '../../assets/badges/level-10.png';
 import { Embed } from '../Embeds/Embed';
 import CommentsDisabledIcon from '@mui/icons-material/CommentsDisabled';
+import LockClockRoundedIcon from '@mui/icons-material/LockClockRounded';
+import NoEncryptionGmailerrorredRoundedIcon from '@mui/icons-material/NoEncryptionGmailerrorredRounded';
 import {
   buildImageEmbedLink,
   isHtmlString,
@@ -103,8 +111,16 @@ import { CustomStyledMenu } from '../ContextMenu';
 import FormatQuoteRoundedIcon from '@mui/icons-material/FormatQuoteRounded';
 import { ReticulumRoleBadge } from './ReticulumRoleBadge';
 import { createReticulumImageRequestGate } from './reticulumImageRequestGate';
+import {
+  copyChatImageToClipboard,
+  noteClipboardCopy,
+} from './chatImageClipboard';
+import { executeEvent } from '../../utils/events';
 import { useAtomValue } from 'jotai';
 import { reticulumHighlightOwnMessagesAtom } from '../../atoms/global';
+import { useMessageSentAs } from './sentAsName';
+import type { ReticulumDmChatMessage } from '../../hooks/useReticulumDirectChat';
+import { isAppRenderSegment } from '../Apps/appRenderUrl';
 
 const QCHAT_FILE_TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
 const RETICULUM_FILE_UNAVAILABLE_TIMEOUT_MS = 12_000;
@@ -300,6 +316,185 @@ const UserBadge = memo(({ userInfo }) => {
   );
 });
 
+type Reactor = ReactionsMap[string][number];
+
+/**
+ * A reactor's name: the name they reacted as once Core confirms they own it,
+ * like their messages, and otherwise their primary name.
+ */
+const useReactorName = (reaction: Reactor) => {
+  const reactor = useMessageSentAs(reaction);
+  return {
+    // Only a registered name has a picture; an address alone has none, and a
+    // name that isn't one path segment asks the node for none.
+    avatarName: isAppRenderSegment(reactor.senderName)
+      ? reactor.senderName
+      : '',
+    name: reactor.senderName || reactor.sender,
+    unsafe: Boolean(
+      reactor.senderName && hasInvisibleCharacters(reactor.senderName)
+    ),
+  };
+};
+
+/** Someone in a reaction's list. */
+const ReactorListItem = ({ reaction }: { reaction: Reactor }) => {
+  const theme = useTheme();
+  const { name, unsafe: hasUnsafeReactionName } = useReactorName(reaction);
+
+  return (
+    <ListItem
+      disablePadding
+      sx={{
+        borderRadius: '8px',
+        marginBottom: '2px',
+        '&:last-of-type': { marginBottom: 0 },
+        '&:hover': {
+          backgroundColor: theme.palette.action.hover,
+        },
+      }}
+    >
+      <ListItemText
+        primary={name}
+        primaryTypographyProps={{
+          sx: {
+            fontSize: '14px',
+            fontWeight: 500,
+            ...(hasUnsafeReactionName
+              ? {
+                  textDecorationLine: 'line-through',
+                  textDecorationThickness: '2px',
+                  textDecorationColor: theme.palette.error.main,
+                }
+              : {}),
+          },
+        }}
+        sx={{ py: '8px', px: '12px' }}
+      />
+    </ListItem>
+  );
+};
+
+/** Reactors a reaction chip's tooltip names; the rest are counted. */
+const REACTORS_NAMED_ON_HOVER = 10;
+
+/** Size of a reactor's picture in a reaction chip's tooltip, in px. */
+const REACTOR_AVATAR_ON_HOVER = 20;
+const REACTOR_AVATAR_GAP = 6;
+
+/**
+ * Someone in a reaction chip's tooltip: their picture, as the name they
+ * reacted as publishes it, and that name, or `label` in its place.
+ */
+const ReactorOnHover = ({
+  label,
+  reaction,
+}: {
+  label?: string;
+  reaction: Reactor;
+}) => {
+  const theme = useTheme();
+  const { avatarName, name, unsafe } = useReactorName(reaction);
+  return (
+    <Box
+      component="span"
+      sx={{
+        alignItems: 'center',
+        display: 'flex',
+        gap: `${REACTOR_AVATAR_GAP}px`,
+        py: '1px',
+      }}
+    >
+      <Avatar
+        alt=""
+        aria-hidden
+        src={
+          avatarName
+            ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
+                avatarName
+              )}/qortal_avatar?async=true`
+            : undefined
+        }
+        // In the tooltip's own text colour, so the letter shown without a
+        // picture reads on whatever the tooltip is drawn on.
+        sx={{
+          backgroundColor: 'color-mix(in srgb, currentColor 20%, transparent)',
+          color: 'inherit',
+          flexShrink: 0,
+          fontSize: '11px',
+          fontWeight: 600,
+          height: `${REACTOR_AVATAR_ON_HOVER}px`,
+          width: `${REACTOR_AVATAR_ON_HOVER}px`,
+        }}
+      >
+        {avatarName ? avatarName.charAt(0) : undefined}
+      </Avatar>
+      <Box
+        component="span"
+        sx={{
+          minWidth: 0,
+          overflowWrap: 'anywhere',
+          ...(unsafe && !label
+            ? {
+                textDecorationLine: 'line-through',
+                textDecorationThickness: '2px',
+                textDecorationColor: theme.palette.error.main,
+              }
+            : {}),
+        }}
+      >
+        {label ?? name}
+      </Box>
+    </Box>
+  );
+};
+
+/**
+ * Who reacted, as a reaction chip shows them on hover and keyboard focus:
+ * the account itself first, as "You", then the others by name, and how many
+ * more there are past the first few.
+ */
+const ReactorsOnHover = ({
+  myAddress,
+  reactors,
+}: {
+  myAddress: string;
+  reactors: Reactor[];
+}) => {
+  const { t } = useTranslation(['group']);
+  const isOwn = (item: Reactor) =>
+    Boolean(myAddress) && item?.sender === myAddress;
+  const myself = reactors.find(isOwn);
+  const others = reactors.filter((item) => !isOwn(item));
+  const named = others.slice(0, REACTORS_NAMED_ON_HOVER - (myself ? 1 : 0));
+  const more = others.length - named.length;
+  return (
+    <Box component="span" sx={{ display: 'block' }}>
+      {myself && (
+        <ReactorOnHover
+          label={t('group:message_item.reactors.you')}
+          reaction={myself}
+        />
+      )}
+      {named.map((item, index) => (
+        <ReactorOnHover key={item?.sender || index} reaction={item} />
+      ))}
+      {more > 0 && (
+        <Box
+          component="span"
+          sx={{
+            display: 'block',
+            // In line with the names above, past their pictures.
+            pl: `${REACTOR_AVATAR_ON_HOVER + REACTOR_AVATAR_GAP}px`,
+          }}
+        >
+          {t('group:message_item.reactors.more', { number: more })}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 const getQchatFileTransfer = (message: any) => {
   if (message?.decryptedData?.type === 'qchat-dm-file-transfer') {
     return {
@@ -327,6 +522,12 @@ type MessageItemProps = {
   isLast: boolean;
   isGroupedWithPrevious?: boolean;
   isPrivate: boolean;
+  /** Reticulum group items: a plain message in a group that encrypts. */
+  isNotEncrypted?: boolean;
+  /** Reticulum items: the scope of the envelope it came in (none: plain). */
+  e2eScope?: 'g' | 'a' | null;
+  /** Reticulum items: plain, opened envelope, or one not opened (yet). */
+  payloadState?: 'plain' | 'opened' | 'waiting_key' | 'unreadable';
   isScrollTarget?: boolean;
   isShowingAsReply?: boolean;
   isTemp: boolean;
@@ -370,12 +571,15 @@ export const MessageItemComponent = ({
   isLast,
   isGroupedWithPrevious = false,
   isPrivate,
+  isNotEncrypted: isNotEncryptedProp,
+  e2eScope,
+  payloadState,
   isScrollTarget,
   isShowingAsReply,
   isTemp,
   isUpdating,
   lastSignature,
-  message,
+  message: rawMessage,
   myAddress,
   onEdit,
   onDelete,
@@ -387,9 +591,9 @@ export const MessageItemComponent = ({
   secretKeyObject,
   onSeen,
   reactions,
-  reply,
+  reply: rawReply,
   replyIndex,
-  replyExpiredMeta,
+  replyExpiredMeta: rawReplyExpiredMeta,
   reticulumChatEnabled = false,
   reticulumDiscussionReplyCount = 0,
   onOpenReticulumDiscussion,
@@ -404,6 +608,10 @@ export const MessageItemComponent = ({
   reticulumMemberRolesReady = true,
   scrollToItem,
 }: MessageItemProps) => {
+  // Sent as another of the sender's names: shown once Core confirms it.
+  const message = useMessageSentAs(rawMessage);
+  const reply = useMessageSentAs(rawReply);
+  const replyExpiredMeta = useMessageSentAs(rawReplyExpiredMeta);
   const { getIndividualUserInfo } = useContext(QORTAL_APP_CONTEXT);
   const highlightOwnReticulumMessages = useAtomValue(
     reticulumHighlightOwnMessagesAtom
@@ -421,7 +629,7 @@ export const MessageItemComponent = ({
   const [nowMs, setNowMs] = useState(Date.now());
   const [expiryClockMs, setExpiryClockMs] = useState(Date.now());
   const [reticulumMessageMenuPosition, setReticulumMessageMenuPosition] =
-    useState<{ mouseX: number; mouseY: number } | null>(null);
+    useState<{ mouseX: number; mouseY: number; onImage: boolean } | null>(null);
   const signedGroupWelcomeSystem =
     message?.qchatSystem?.type === 'group-welcome'
       ? message.qchatSystem
@@ -457,9 +665,34 @@ export const MessageItemComponent = ({
     Number(message.qchatSystem.groupId) === Number(message?.groupId)
       ? message.qchatSystem
       : null;
-  const officialGroupSystem = groupWelcomeSystem || calendarSystem;
+  // A group key or admin key update note (groupKeyUpdateNotice.ts): drawn as
+  // the group's, in orange, only when its sender is an admin of the group;
+  // otherwise its text shows as the sender's message.
+  const keyUpdateMessage = message as any;
+  const signedKeyUpdate =
+    keyUpdateMessage?.qchatSystem?.type === 'group-key-update'
+      ? keyUpdateMessage.qchatSystem
+      : keyUpdateMessage?.decryptedData?.qchatSystem?.type ===
+          'group-key-update'
+        ? keyUpdateMessage.decryptedData.qchatSystem
+        : null;
+  const keyUpdateSenderRole =
+    reticulumMemberRolesByAddress?.[keyUpdateMessage?.sender];
+  const keyUpdateSystem =
+    reticulumChatEnabled &&
+    reticulumMemberRolesReady &&
+    signedKeyUpdate &&
+    (keyUpdateSenderRole === 'admin' || keyUpdateSenderRole === 'owner')
+      ? parseGroupKeyUpdateSystem(
+          signedKeyUpdate,
+          keyUpdateMessage?.sender,
+          keyUpdateMessage?.groupId
+        )
+      : null;
+  const officialGroupSystem =
+    groupWelcomeSystem || keyUpdateSystem || calendarSystem;
   const isOfficialGroupSystem = Boolean(
-    isOfficialGroupWelcome || calendarSystem
+    isOfficialGroupWelcome || keyUpdateSystem || calendarSystem
   );
   const displaySenderName = isOfficialGroupSystem
     ? reticulumGroupDisplayName || officialGroupSystem?.groupName || 'Group'
@@ -599,30 +832,31 @@ export const MessageItemComponent = ({
     return null;
   }, [replyExpiredMeta?.messageText, replyExpiredMeta?.editTimestamp]);
 
-  const userAvatarUrl = useMemo(() => {
-    if (
-      isOfficialGroupSystem &&
-      (reticulumGroupAvatarOwnerName ||
-        officialGroupSystem?.groupAvatarOwnerName) &&
+  const officialGroupAvatarUrl = useMemo(() => {
+    if (!isOfficialGroupSystem) return null;
+    return groupAvatarUrl(
+      getBaseApiReact(),
+      reticulumGroupAvatarOwnerName ||
+        officialGroupSystem?.groupAvatarOwnerName,
       officialGroupSystem?.groupId
-    ) {
-      return `${getBaseApiReact()}/arbitrary/THUMBNAIL/${encodeURIComponent(
-        reticulumGroupAvatarOwnerName ||
-          officialGroupSystem.groupAvatarOwnerName
-      )}/qortal_group_avatar_${officialGroupSystem.groupId}?async=true`;
-    }
+    );
+  }, [
+    isOfficialGroupSystem,
+    officialGroupSystem?.groupAvatarOwnerName,
+    officialGroupSystem?.groupId,
+    reticulumGroupAvatarOwnerName,
+  ]);
+  // Tried again while Core still builds it (groupAvatarPicture.ts).
+  const officialGroupPicture = useGroupAvatarPicture(officialGroupAvatarUrl);
+
+  const userAvatarUrl = useMemo(() => {
+    if (officialGroupAvatarUrl) return officialGroupPicture ?? '';
     return message?.senderName
       ? `${getBaseApiReact()}/arbitrary/THUMBNAIL/${
           message?.senderName
         }/qortal_avatar?async=true`
       : '';
-  }, [
-    isOfficialGroupSystem,
-    message?.senderName,
-    officialGroupSystem?.groupAvatarOwnerName,
-    officialGroupSystem?.groupId,
-    reticulumGroupAvatarOwnerName,
-  ]);
+  }, [message?.senderName, officialGroupAvatarUrl, officialGroupPicture]);
 
   useEffect(() => {
     setIsAvatarLoaded(false);
@@ -649,6 +883,9 @@ export const MessageItemComponent = ({
   }, [message?.id]);
 
   const theme = useTheme();
+  const officialGroupTone = keyUpdateSystem
+    ? theme.palette.warning.main
+    : theme.palette.primary.main;
   const reticulumMemberRole = reticulumChatEnabled
     ? reticulumMemberRolesByAddress?.[message?.sender]
     : undefined;
@@ -679,6 +916,57 @@ export const MessageItemComponent = ({
     'question',
     'reticulum',
   ]);
+  // A plain DM in a conversation that encrypts (set by useReticulumDirectChat
+  // after the payload's own fields), a plain Reticulum group message in a
+  // group that encrypts (never a local calendar reminder), or the legacy
+  // group mark. The `message` prop is typed as a string, so its fields are
+  // read through the DM type, with a group message's own fields beside it.
+  const markFields = message as unknown as
+    | (ReticulumDmChatMessage & Record<string, unknown>)
+    | null;
+  const isNotEncryptedDirect =
+    markFields?.reticulumDirect === true &&
+    markFields?.reticulumNotEncrypted === true;
+  const isSyntheticReticulumItem =
+    markFields?.syntheticReticulumCalendarSystem === true ||
+    markFields?.eventType === 'calendar_system';
+  const messagePayloadState =
+    payloadState === 'plain' ||
+    payloadState === 'opened' ||
+    payloadState === 'waiting_key' ||
+    payloadState === 'unreadable'
+      ? payloadState
+      : null;
+  const isReticulumGroupItem =
+    reticulumChatEnabled &&
+    markFields?.reticulumChat === true &&
+    markFields?.reticulumDirect !== true &&
+    !isSyntheticReticulumItem;
+  const isNotEncryptedGroup =
+    isReticulumGroupItem &&
+    isNotEncryptedProp === true &&
+    (messagePayloadState === null || messagePayloadState === 'plain');
+  const showNotEncryptedMark =
+    isNotEncryptedDirect ||
+    isNotEncryptedGroup ||
+    Boolean(markFields?.isNotEncrypted && isPrivate && !reticulumChatEnabled);
+  const notEncryptedMarkLabel =
+    isNotEncryptedDirect || isNotEncryptedGroup
+      ? t('core:message.generic.encrypted_not', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      : t('group:message_item.unencrypted');
+  const notEncryptedMarkText = isNotEncryptedDirect
+    ? t('core:message.generic.dm_not_encrypted_tooltip')
+    : isNotEncryptedGroup
+      ? t('group:chat_e2e_ui.message.not_encrypted_tooltip')
+      : notEncryptedMarkLabel;
+  // Sealed with the admin key: only an envelope can be admins only.
+  const showAdminsOnlyBadge =
+    isReticulumGroupItem &&
+    e2eScope === 'a' &&
+    messagePayloadState !== null &&
+    messagePayloadState !== 'plain';
   const hasUnsafeSenderName = Boolean(
     message?.senderName && hasInvisibleCharacters(message.senderName)
   );
@@ -882,7 +1170,8 @@ export const MessageItemComponent = ({
     );
   const [resourceReloadNonce, setResourceReloadNonce] = useState(0);
   const [reticulumImageDownloadIssue, setReticulumImageDownloadIssue] =
-    useState<'unavailable' | 'error' | null>(null);
+    useState<'unavailable' | 'error' | 'disk_full' | null>(null);
+  const allowReticulumImageDiskRetryRef = useRef(false);
   const reticulumImageRequestKey =
     isReticulumResourceImage && imageResourceId
       ? isReticulumDirectResourceMessage
@@ -899,45 +1188,61 @@ export const MessageItemComponent = ({
           : ''
       : '';
   useEffect(() => {
+    allowReticulumImageDiskRetryRef.current = false;
     setReticulumImageDownloadIssue(null);
   }, [imageResourceId]);
   const retryReticulumImageDownload = useCallback(() => {
+    allowReticulumImageDiskRetryRef.current = true;
     if (reticulumImageRequestKey) {
       reticulumImageRequestGate.clear(reticulumImageRequestKey);
     }
     setReticulumImageDownloadIssue(null);
     setResourceReloadNonce((value) => value + 1);
   }, [reticulumImageRequestKey]);
+  // A resource image's URL is asked for again before it is read, as the one
+  // the message shows may no longer be served. When none comes back, the
+  // image is loaded again and nothing is read. When an edit removed or
+  // replaced the picture meanwhile, the answer is for a picture the message
+  // no longer has, so it is neither shown nor read.
+  const getFreshReticulumImageSrc = useCallback(async (): Promise<
+    string | null
+  > => {
+    let imageSrc = displayImageUrl;
+    if (
+      imageResourceId &&
+      localResourceImageUrl?.startsWith('qortal-reticulum-resource:')
+    ) {
+      const refreshed = await window.reticulumResources
+        ?.getUrl?.(imageResourceId)
+        .catch(() => null);
+      if (imageResourceManifestRef.current?.fileHash !== imageResourceId) {
+        return null;
+      }
+      if (!refreshed?.success || !refreshed.url) {
+        setLocalResourceImageUrl(null);
+        setResourceReloadNonce((value) => value + 1);
+        return null;
+      }
+      imageSrc = refreshed.url;
+      setLocalResourceImageUrl(refreshed.url);
+    }
+    return imageSrc || null;
+  }, [displayImageUrl, imageResourceId, localResourceImageUrl]);
   const openReticulumImageViewer = useCallback(
     async (containerElement: HTMLElement | null) => {
-      let viewerSrc = displayImageUrl;
-      if (
-        imageResourceId &&
-        localResourceImageUrl?.startsWith('qortal-reticulum-resource:')
-      ) {
-        const refreshed = await window.reticulumResources
-          ?.getUrl?.(imageResourceId)
-          .catch(() => null);
-        if (!refreshed?.success || !refreshed.url) {
-          setLocalResourceImageUrl(null);
-          setResourceReloadNonce((value) => value + 1);
-          return;
-        }
-        viewerSrc = refreshed.url;
-        setLocalResourceImageUrl(refreshed.url);
-      }
+      const viewerSrc = await getFreshReticulumImageSrc();
       if (!viewerSrc) return;
       setReticulumImageViewerContainer(containerElement);
       setReticulumImageViewerSrc(viewerSrc);
       setIsReticulumImageViewerOpen(true);
     },
-    [displayImageUrl, imageResourceId, localResourceImageUrl]
+    [getFreshReticulumImageSrc]
   );
   const [fileResourceStatus, setFileResourceStatus] = useState<
     'idle' | 'downloading' | 'ready' | 'saving' | 'error'
   >('idle');
   const [fileResourceFailureReason, setFileResourceFailureReason] = useState<
-    'verification_failed' | null
+    'verification_failed' | 'disk_full' | null
   >(null);
   const [fileResourceProgress, setFileResourceProgress] = useState<
     number | null
@@ -967,6 +1272,7 @@ export const MessageItemComponent = ({
     currentBytesPerSecond?: number;
     averageBytesPerSecond?: number;
     nextRequestAt?: number | null;
+    failureReason?: 'verification_failed' | 'disk_full';
   } | null>(null);
   const fileResourceFailureCheckRef = useRef(0);
   const [isFileOpenWarningOpen, setIsFileOpenWarningOpen] = useState(false);
@@ -1018,6 +1324,10 @@ export const MessageItemComponent = ({
               }
 
               const runtime = status?.runtime;
+              if (runtime?.failureReason === 'disk_full') {
+                setReticulumImageDownloadIssue('disk_full');
+                return;
+              }
               const hasActiveTransfer = Boolean(
                 (runtime?.activeTransfers ?? 0) > 0 ||
                 (runtime?.pendingTransfers ?? 0) > 0 ||
@@ -1064,6 +1374,13 @@ export const MessageItemComponent = ({
           setReticulumImageDownloadIssue(null);
           return;
         }
+        if (
+          status?.runtime?.failureReason === 'disk_full' &&
+          !allowReticulumImageDiskRetryRef.current
+        ) {
+          setReticulumImageDownloadIssue('disk_full');
+          return;
+        }
 
         const requestStartedAt = Date.now();
         if (!reticulumImageRequestGate.claim(key, requestStartedAt)) {
@@ -1083,6 +1400,7 @@ export const MessageItemComponent = ({
 
         const currentManifest = imageResourceManifestRef.current;
         if (!currentManifest || currentManifest.fileHash !== imageResourceId) {
+          allowReticulumImageDiskRetryRef.current = false;
           reticulumImageRequestGate.clear(key);
           setReticulumImageDownloadIssue('error');
           return;
@@ -1102,6 +1420,7 @@ export const MessageItemComponent = ({
               currentManifest,
               reticulumResourceEventId || undefined
             );
+        allowReticulumImageDiskRetryRef.current = false;
         if (!response?.success) {
           reticulumImageRequestGate.clear(key);
           if (cancelled) return;
@@ -1114,6 +1433,7 @@ export const MessageItemComponent = ({
           );
         }
       } catch (error) {
+        allowReticulumImageDiskRetryRef.current = false;
         reticulumImageRequestGate.clear(key);
         if (cancelled) return;
         clearAvailabilityTimer();
@@ -1347,7 +1667,7 @@ export const MessageItemComponent = ({
       progress?: number;
       complete?: boolean;
       failed?: boolean;
-      failureReason?: 'verification_failed';
+      failureReason?: 'verification_failed' | 'disk_full';
       latestRangeUpdatedAt?: number | null;
       checkedAt?: number;
       runtime?: {
@@ -1362,9 +1682,20 @@ export const MessageItemComponent = ({
         currentBytesPerSecond?: number;
         averageBytesPerSecond?: number;
         nextRequestAt?: number | null;
+        failureReason?: 'verification_failed' | 'disk_full';
       } | null;
     }) => {
       if (!payload) return;
+      if (
+        payload.failureReason === 'disk_full' ||
+        payload.runtime?.failureReason === 'disk_full'
+      ) {
+        fileResourceFailureCheckRef.current += 1;
+        setFileResourceFailureReason('disk_full');
+        setFileResourceStatus('error');
+        setFileResourceRuntime(payload.runtime ?? null);
+        return;
+      }
       const verificationFailed =
         payload.failureReason === 'verification_failed';
       if (verificationFailed) {
@@ -1490,6 +1821,10 @@ export const MessageItemComponent = ({
       applyFileResourceStatus(status);
       return;
     }
+    if (status?.runtime?.failureReason === 'disk_full') {
+      applyFileResourceStatus(status);
+      return;
+    }
     if (status?.success && status.runtime?.active) {
       applyFileResourceStatus(status);
       setFileResourceFailureReason(null);
@@ -1519,7 +1854,9 @@ export const MessageItemComponent = ({
           setReticulumImageDownloadIssue(null);
           setResourceReloadNonce((value) => value + 1);
         } else if (payload.failed === true) {
-          setReticulumImageDownloadIssue('error');
+          setReticulumImageDownloadIssue(
+            payload.failureReason === 'disk_full' ? 'disk_full' : 'error'
+          );
         }
       }
       if (payload?.fileHash === reticulumFileResourceId) {
@@ -1528,15 +1865,14 @@ export const MessageItemComponent = ({
           void markFileResourceReadyIfComplete();
         } else if (
           payload.failed &&
-          payload.failureReason !== 'verification_failed'
+          payload.failureReason !== 'verification_failed' &&
+          payload.failureReason !== 'disk_full'
         ) {
           void reconcileFileResourceFailure();
         } else if (!payload.failed && !payload.canceled) {
           fileResourceFailureCheckRef.current += 1;
           setFileResourceStatus((status) =>
-            status === 'ready' || status === 'saving'
-              ? status
-              : 'downloading'
+            status === 'ready' || status === 'saving' ? status : 'downloading'
           );
         }
       }
@@ -1700,6 +2036,11 @@ export const MessageItemComponent = ({
           return;
         if (result?.success && result.complete) {
           applyFileResourceStatus(result);
+        } else if (
+          result?.success &&
+          result.runtime?.failureReason === 'disk_full'
+        ) {
+          applyFileResourceStatus(result);
         } else if (result?.success && result.runtime?.active) {
           applyFileResourceStatus(result);
           setFileResourceStatus('downloading');
@@ -1834,6 +2175,7 @@ export const MessageItemComponent = ({
     if (
       (fileResourceStatus !== 'downloading' &&
         fileResourceStatus !== 'error') ||
+      fileResourceFailureReason === 'disk_full' ||
       !fileResourceStartedAt ||
       nowMs - fileResourceStartedAt < RETICULUM_FILE_UNAVAILABLE_TIMEOUT_MS ||
       fileResourceBytes?.received
@@ -1853,6 +2195,8 @@ export const MessageItemComponent = ({
     return providerCount === 0 && activeTransferCount === 0;
   })();
   const fileResourceStatusText = (() => {
+    if (fileResourceFailureReason === 'disk_full')
+      return t('group:message_item.attachment_disk_full');
     if (fileResourceStatus === 'ready') return 'ready';
     if (fileResourceStatus === 'saving') return 'saving';
     if (fileResourceUnavailableNoPeers) {
@@ -1883,6 +2227,8 @@ export const MessageItemComponent = ({
     return 'not downloaded';
   })();
   const fileResourceStatusLabel = (() => {
+    if (fileResourceFailureReason === 'disk_full')
+      return t('group:message_item.attachment_disk_full');
     if (fileResourceStatus === 'ready') return 'Downloaded';
     if (fileResourceStatus === 'saving') return 'Saving...';
     if (fileResourceUnavailableNoPeers)
@@ -1912,7 +2258,20 @@ export const MessageItemComponent = ({
   const fileResourceActionAriaLabel = `${fileResourceActionLabel} ${reticulumFileName}, ${formatQchatFileSize(
     reticulumFileSize
   )}`;
+  // An end-to-end encrypted message main hasn't opened (yet): from the
+  // payloadState prop, else from the item's own field.
+  const payloadPendingField =
+    messagePayloadState !== null
+      ? messagePayloadState
+      : (message as unknown as { reticulumPayloadPending?: unknown } | null)
+          ?.reticulumPayloadPending;
+  const reticulumPayloadPending =
+    payloadPendingField === 'waiting_key' ||
+    payloadPendingField === 'unreadable'
+      ? payloadPendingField
+      : null;
   const hasNoMessage =
+    !reticulumPayloadPending &&
     !qchatFileTransfer &&
     !reticulumDownloadAttachment &&
     (!message.decryptedData?.data?.message ||
@@ -1965,8 +2324,31 @@ export const MessageItemComponent = ({
       .replace(/&nbsp;/g, ' ')
       .trim();
     if (!text || !navigator.clipboard?.writeText) return;
+    noteClipboardCopy();
     await navigator.clipboard.writeText(text);
   }, [message]);
+  const copyReticulumImage = useCallback(async () => {
+    let copied = false;
+    try {
+      // False when another copy was made meanwhile: that one stays on the
+      // clipboard, and no note is shown.
+      if (!(await copyChatImageToClipboard(getFreshReticulumImageSrc, t))) {
+        return;
+      }
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    executeEvent('openGlobalSnackBar', {
+      message: t(
+        copied
+          ? 'reticulum:image_viewer.copied'
+          : 'reticulum:image_viewer.copy_failed',
+        { postProcess: 'capitalizeFirstChar' }
+      ),
+      type: copied ? 'success' : 'error',
+    });
+  }, [getFreshReticulumImageSrc, t]);
   const [isOwnReticulumMessageHovered, setIsOwnReticulumMessageHovered] =
     useState(false);
 
@@ -2175,9 +2557,13 @@ export const MessageItemComponent = ({
               ? (event) => {
                   event.preventDefault();
                   event.stopPropagation();
+                  const target = event.target as Element | null;
                   setReticulumMessageMenuPosition({
                     mouseX: event.clientX + 2,
                     mouseY: event.clientY - 6,
+                    onImage: Boolean(
+                      target?.closest?.('[data-reticulum-message-image]')
+                    ),
                   });
                 }
               : undefined
@@ -2213,11 +2599,8 @@ export const MessageItemComponent = ({
             transition: 'background-color 0.1s ease',
             width: '100%',
             ...(isOfficialGroupSystem && {
-              backgroundColor: alpha(theme.palette.primary.main, 0.085),
-              boxShadow: `inset 3px 0 0 ${alpha(
-                theme.palette.primary.main,
-                0.9
-              )}`,
+              backgroundColor: alpha(officialGroupTone, 0.085),
+              boxShadow: `inset 3px 0 0 ${alpha(officialGroupTone, 0.9)}`,
             }),
             ...(isCurrentUserMentioned && {
               backgroundColor: alpha(theme.palette.warning.main, 0.06),
@@ -2768,7 +3151,6 @@ export const MessageItemComponent = ({
                   marginLeft: '2px',
                   height:
                     !reticulumChatEnabled && isRepliedToMe ? '72px' : undefined,
-                  maxHeight: reticulumChatEnabled ? '92px' : '72px',
                   minHeight: reticulumChatEnabled ? '72px' : undefined,
                   minWidth: reticulumChatEnabled ? 'min(540px, 100%)' : 0,
                   maxWidth: '100%',
@@ -2945,7 +3327,6 @@ export const MessageItemComponent = ({
                     marginBottom: '6px',
                     marginLeft: '2px',
                     height: isRepliedToMe ? '72px' : undefined,
-                    maxHeight: '72px',
                     minWidth: 0,
                     overflow: 'hidden',
                     padding: '4px 0 4px 10px',
@@ -3178,7 +3559,9 @@ export const MessageItemComponent = ({
                 }
                 reticulumChannelLinkAccess={reticulumChannelLinkAccess}
               />
-            ) : hasNoMessage ? null : htmlText ? (
+            ) : keyUpdateSystem ? (
+              <GroupKeyUpdateNotice system={keyUpdateSystem} />
+            ) : hasNoMessage || reticulumPayloadPending ? null : htmlText ? (
               <MessageDisplay
                 htmlContent={htmlText}
                 trailingContent={
@@ -3224,6 +3607,38 @@ export const MessageItemComponent = ({
               />
             )}
 
+            {showAdminsOnlyBadge && (
+              <Box sx={{ display: 'flex', mb: '2px' }}>
+                <AdminsOnlyBadge variant="message" />
+              </Box>
+            )}
+
+            {reticulumPayloadPending && (
+              <Box
+                data-testid="reticulum-payload-pending"
+                sx={{
+                  alignItems: 'center',
+                  color: theme.palette.text.secondary,
+                  display: 'flex',
+                  gap: '8px',
+                }}
+              >
+                {reticulumPayloadPending === 'unreadable' ? (
+                  <NoEncryptionGmailerrorredRoundedIcon
+                    aria-hidden
+                    sx={{ fontSize: '18px' }}
+                  />
+                ) : (
+                  <LockClockRoundedIcon aria-hidden sx={{ fontSize: '18px' }} />
+                )}
+                <Typography sx={{ fontSize: '14px', fontStyle: 'italic' }}>
+                  {reticulumPayloadPending === 'unreadable'
+                    ? t('group:message_item.cannot_open')
+                    : t('group:message_item.waiting_for_key')}
+                </Typography>
+              </Box>
+            )}
+
             {hasNoMessage && (
               <Box
                 sx={{
@@ -3263,6 +3678,7 @@ export const MessageItemComponent = ({
                 >
                   <Box
                     component="img"
+                    data-reticulum-message-image="true"
                     src={displayImageUrl}
                     alt={reticulumImageFileName}
                     loading="lazy"
@@ -3356,7 +3772,9 @@ export const MessageItemComponent = ({
                       >
                         {reticulumImageDownloadIssue === 'unavailable'
                           ? t('group:message_item.image_unavailable_no_peers')
-                          : "Couldn't download image"}
+                          : reticulumImageDownloadIssue === 'disk_full'
+                            ? t('group:message_item.image_disk_full')
+                            : t('group:message_item.image_download_failed')}
                       </Typography>
                       <Button
                         size="small"
@@ -3381,7 +3799,7 @@ export const MessageItemComponent = ({
                           },
                         }}
                       >
-                        Retry
+                        {t('group:message_item.try_again')}
                       </Button>
                     </Box>
                   ) : (
@@ -3899,22 +4317,18 @@ export const MessageItemComponent = ({
                     marginTop: '4px',
                   }}
                 >
-                  {message?.isNotEncrypted &&
-                    isPrivate &&
-                    !reticulumChatEnabled && (
-                      <Tooltip
-                        title={t('group:message_item.unencrypted')}
-                        disableFocusListener
-                      >
-                        <KeyOffIcon
-                          sx={{
-                            color: theme.palette.text.secondary,
-                            fontSize: '16px',
-                            mr: '4px',
-                          }}
-                        />
-                      </Tooltip>
-                    )}
+                  {showNotEncryptedMark && (
+                    <Tooltip title={notEncryptedMarkText} disableFocusListener>
+                      <KeyOffIcon
+                        titleAccess={notEncryptedMarkLabel}
+                        sx={{
+                          color: theme.palette.text.secondary,
+                          fontSize: '16px',
+                          mr: '4px',
+                        }}
+                      />
+                    </Tooltip>
+                  )}
 
                   {Object.keys(reactions).map((reaction) => {
                     const numberOfReactions = reactions[reaction]?.length;
@@ -3922,77 +4336,93 @@ export const MessageItemComponent = ({
                     const isMine = !!reactions[reaction]?.find(
                       (item) => item?.sender === myAddress
                     );
+                    // Right-click opens the full list; the tooltip gives way.
+                    const isListOpen =
+                      Boolean(anchorEl) && selectedReaction === reaction;
                     return (
-                      <ButtonBase
+                      <Tooltip
                         key={reaction}
-                        sx={{
-                          background: isMine
-                            ? `${theme.palette.primary.main}22`
-                            : theme.palette.background.surface,
-                          border: '1px solid',
-                          borderColor: isMine
-                            ? theme.palette.primary.main
-                            : theme.palette.divider,
-                          borderRadius: '14px',
-                          height: '28px',
-                          minWidth: '44px',
-                          padding: '0 10px',
-                          transition:
-                            'background-color 0.1s ease, border-color 0.1s ease',
-                          '&:hover': {
-                            backgroundColor: theme.palette.action.hover,
-                          },
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleReaction(reaction, message, !isMine);
-                        }}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setAnchorEl(event.currentTarget);
-                          setSelectedReaction(reaction);
-                        }}
+                        describeChild
+                        // On touch, a long press opens the list, as before.
+                        disableTouchListener
+                        placement="top"
+                        title={
+                          isListOpen ? (
+                            ''
+                          ) : (
+                            <ReactorsOnHover
+                              myAddress={myAddress}
+                              reactors={reactions[reaction] || []}
+                            />
+                          )
+                        }
                       >
-                        <span style={{ fontSize: '14px', lineHeight: 1 }}>
-                          {reaction}
-                        </span>
-                        {numberOfReactions > 1 && (
-                          <Typography
-                            sx={{
-                              color: isMine
-                                ? theme.palette.primary.main
-                                : theme.palette.text.secondary,
-                              fontFamily: 'Inter',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              marginLeft: '4px',
-                            }}
-                          >
-                            {numberOfReactions}
-                          </Typography>
-                        )}
-                      </ButtonBase>
+                        <ButtonBase
+                          sx={{
+                            background: isMine
+                              ? `${theme.palette.primary.main}22`
+                              : theme.palette.background.surface,
+                            border: '1px solid',
+                            borderColor: isMine
+                              ? theme.palette.primary.main
+                              : theme.palette.divider,
+                            borderRadius: '14px',
+                            height: '28px',
+                            minWidth: '44px',
+                            padding: '0 10px',
+                            transition:
+                              'background-color 0.1s ease, border-color 0.1s ease',
+                            '&:hover': {
+                              backgroundColor: theme.palette.action.hover,
+                            },
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleReaction(reaction, message, !isMine);
+                          }}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setAnchorEl(event.currentTarget);
+                            setSelectedReaction(reaction);
+                          }}
+                        >
+                          <span style={{ fontSize: '14px', lineHeight: 1 }}>
+                            {reaction}
+                          </span>
+                          {numberOfReactions > 1 && (
+                            <Typography
+                              sx={{
+                                color: isMine
+                                  ? theme.palette.primary.main
+                                  : theme.palette.text.secondary,
+                                fontFamily: 'Inter',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                marginLeft: '4px',
+                              }}
+                            >
+                              {numberOfReactions}
+                            </Typography>
+                          )}
+                        </ButtonBase>
+                      </Tooltip>
                     );
                   })}
                 </Box>
               )}
 
             {/* KeyOff when no reactions to show it beside */}
-            {message?.isNotEncrypted &&
-              isPrivate &&
-              !reticulumChatEnabled &&
+            {showNotEncryptedMark &&
               !(
                 reactions &&
                 Object.keys(reactions).some(
                   (r) => (reactions[r]?.length ?? 0) > 0
                 )
               ) && (
-                <Tooltip
-                  title={t('group:message_item.unencrypted')}
-                  disableFocusListener
-                >
+                <Tooltip title={notEncryptedMarkText} disableFocusListener>
                   <KeyOffIcon
+                    titleAccess={notEncryptedMarkLabel}
                     sx={{
                       color: theme.palette.text.secondary,
                       fontSize: '16px',
@@ -4002,7 +4432,9 @@ export const MessageItemComponent = ({
                 </Tooltip>
               )}
 
-            {/* Reaction popover — zIndex 1400 so it appears above GlobalChatWidget (1300) */}
+            {/* Reaction popover — zIndex 1400 is above the support panels at
+                1300 (SupportChat, AgentSupportDashboard), as it was above the
+                floating chat widget, now removed. */}
             {selectedReaction && (
               <Popper
                 open={Boolean(anchorEl)}
@@ -4104,48 +4536,12 @@ export const MessageItemComponent = ({
                         overflow: 'auto',
                       }}
                     >
-                      {reactions[selectedReaction]?.map((reactionItem) => {
-                        const hasUnsafeReactionName = Boolean(
-                          reactionItem.senderName &&
-                          hasInvisibleCharacters(reactionItem.senderName)
-                        );
-
-                        return (
-                          <ListItem
-                            key={reactionItem.sender}
-                            disablePadding
-                            sx={{
-                              borderRadius: '8px',
-                              marginBottom: '2px',
-                              '&:last-of-type': { marginBottom: 0 },
-                              '&:hover': {
-                                backgroundColor: theme.palette.action.hover,
-                              },
-                            }}
-                          >
-                            <ListItemText
-                              primary={
-                                reactionItem.senderName || reactionItem.sender
-                              }
-                              primaryTypographyProps={{
-                                sx: {
-                                  fontSize: '14px',
-                                  fontWeight: 500,
-                                  ...(hasUnsafeReactionName
-                                    ? {
-                                        textDecorationLine: 'line-through',
-                                        textDecorationThickness: '2px',
-                                        textDecorationColor:
-                                          theme.palette.error.main,
-                                      }
-                                    : {}),
-                                },
-                              }}
-                              sx={{ py: '8px', px: '12px' }}
-                            />
-                          </ListItem>
-                        );
-                      })}
+                      {reactions[selectedReaction]?.map((reactionItem) => (
+                        <ReactorListItem
+                          key={reactionItem.sender}
+                          reaction={reactionItem}
+                        />
+                      ))}
                     </List>
                   </Box>
                 </ClickAwayListener>
@@ -4468,6 +4864,23 @@ export const MessageItemComponent = ({
             width: '100%',
           }}
         >
+          {reticulumMessageMenuPosition?.onImage && canOpenReticulumImage && (
+            <MenuItem
+              onClick={() => {
+                setReticulumMessageMenuPosition(null);
+                void copyReticulumImage();
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: '32px' }}>
+                <ImageRoundedIcon fontSize="small" />
+              </ListItemIcon>
+              <Typography variant="inherit" sx={{ fontSize: '14px' }}>
+                {t('reticulum:image_viewer.copy', {
+                  postProcess: 'capitalizeFirstChar',
+                })}
+              </Typography>
+            </MenuItem>
+          )}
           <MenuItem
             onClick={() => {
               setReticulumMessageMenuPosition(null);
@@ -4494,6 +4907,7 @@ export const MessageItemComponent = ({
               Reply Message
             </Typography>
           </MenuItem>
+
           {isOwnReticulumEditable && (
             <MenuItem
               onClick={() => {
@@ -4715,7 +5129,6 @@ export const ReplyPreview = ({
         cursor: 'pointer',
         display: 'flex',
         marginTop: '8px',
-        maxHeight: '72px',
         overflow: 'hidden',
         width: '100%',
       }}

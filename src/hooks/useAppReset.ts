@@ -2,6 +2,8 @@ import { useCallback } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useResetAtom } from 'jotai/utils';
 import { clearMemberGroupsPolling } from '../subscriptions/useInitializeMySubscriptions';
+import { forgetGroupAvatarSearches } from '../components/Group/groupAvatarName';
+import { forgetGroupPictures } from '../components/Group/groupAvatarPicture';
 import {
   addressInfoControllerAtom,
   blobControllerAtom,
@@ -10,6 +12,7 @@ import {
   fullScreenAtom,
   globalDownloadsAtom,
   groupAnnouncementsAtom,
+  groupAvatarAdminNamesAtom,
   groupChatTimestampsAtom,
   groupInvitesCacheAtom,
   groupsOwnerNamesAtom,
@@ -23,7 +26,6 @@ import {
   managedSubscriptionsAtom,
   managedSubscriptionsLoadingAtom,
   memberGroupsAtom,
-  mutedGroupsAtom,
   myGroupsWhereIAmAdminAtom,
   myMemberGroupsAtom,
   myMemberGroupsLastFetchedAtom,
@@ -37,6 +39,7 @@ import {
   quitterDashboardFeedCacheAtom,
   reticulumChatSummariesAtom,
   reticulumDirectSummariesAtom,
+  notificationSettingsCacheAtom,
   resourceDownloadControllerAtom,
   selectedGroupIdAtom,
   settingsLocalLastUpdatedAtom,
@@ -47,14 +50,12 @@ import {
   txListAtom,
   isUsingImportExportSettingsAtom,
 } from '../atoms/global';
-import { clearMemberGroupsPolling } from '../subscriptions/useInitializeMySubscriptions';
 import {
   appCategoryFilterAtom,
   appSearchQueryAtom,
   appSortAtom,
   appStatusFilterAtom,
   currentAppsTabAtom,
-  publishEditTargetAtom,
 } from '../atoms/appsAtoms';
 
 /**
@@ -91,14 +92,19 @@ export function useAppReset() {
     [setLastPaymentSeenTimestamp]
   );
   const resetGroupsOwnerNamesAtom = useResetAtom(groupsOwnerNamesAtom);
+  const resetGroupAvatarAdminNamesAtom = useResetAtom(
+    groupAvatarAdminNamesAtom
+  );
   const resetGroupAnnouncementsAtom = useResetAtom(groupAnnouncementsAtom);
-  const resetMutedGroupsAtom = useResetAtom(mutedGroupsAtom);
   const resetGroupChatTimestampsAtom = useResetAtom(groupChatTimestampsAtom);
   const resetReticulumChatSummariesAtom = useResetAtom(
     reticulumChatSummariesAtom
   );
   const resetReticulumDirectSummariesAtom = useResetAtom(
     reticulumDirectSummariesAtom
+  );
+  const resetNotificationSettingsCacheAtom = useResetAtom(
+    notificationSettingsCacheAtom
   );
   const resetTimestampEnterAtom = useResetAtom(timestampEnterDataAtom);
   const resettxListAtomAtom = useResetAtom(txListAtom);
@@ -151,7 +157,6 @@ export function useAppReset() {
   const resetAppStatusFilterAtom = useResetAtom(appStatusFilterAtom);
   const resetAppSearchQueryAtom = useResetAtom(appSearchQueryAtom);
   const resetCurrentAppsTabAtom = useResetAtom(currentAppsTabAtom);
-  const resetPublishEditTargetAtom = useResetAtom(publishEditTargetAtom);
 
   const resetAllRecoil = useCallback(() => {
     if (globalDownloadsValue && typeof globalDownloadsValue === 'object') {
@@ -174,11 +179,14 @@ export function useAppReset() {
     resetGroupPropertiesAtom();
     resetLastPaymentSeenTimestampAtom();
     resetGroupsOwnerNamesAtom();
+    resetGroupAvatarAdminNamesAtom();
+    forgetGroupAvatarSearches();
+    forgetGroupPictures();
     resetGroupAnnouncementsAtom();
-    resetMutedGroupsAtom();
     resetGroupChatTimestampsAtom();
     resetReticulumChatSummariesAtom();
     resetReticulumDirectSummariesAtom();
+    resetNotificationSettingsCacheAtom();
     resetTimestampEnterAtom();
     resettxListAtomAtom();
     resetmemberGroupsAtomAtom();
@@ -211,7 +219,6 @@ export function useAppReset() {
     resetAppStatusFilterAtom();
     resetAppSearchQueryAtom();
     resetCurrentAppsTabAtom();
-    resetPublishEditTargetAtom();
   }, [
     globalDownloadsValue,
     setGroupInvitesCache,
@@ -226,11 +233,12 @@ export function useAppReset() {
     resetGroupPropertiesAtom,
     resetLastPaymentSeenTimestampAtom,
     resetGroupsOwnerNamesAtom,
+    resetGroupAvatarAdminNamesAtom,
     resetGroupAnnouncementsAtom,
-    resetMutedGroupsAtom,
     resetGroupChatTimestampsAtom,
     resetReticulumChatSummariesAtom,
     resetReticulumDirectSummariesAtom,
+    resetNotificationSettingsCacheAtom,
     resetTimestampEnterAtom,
     resettxListAtomAtom,
     resetmemberGroupsAtomAtom,
@@ -262,7 +270,6 @@ export function useAppReset() {
     resetAppStatusFilterAtom,
     resetAppSearchQueryAtom,
     resetCurrentAppsTabAtom,
-    resetPublishEditTargetAtom,
   ]);
 
   return { resetAllRecoil };

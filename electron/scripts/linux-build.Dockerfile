@@ -24,6 +24,13 @@ RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update \
     ca-certificates \
     curl \
     git \
+    nasm \
+    pkg-config \
+    cmake \
+    meson \
+    ninja-build \
+    zlib1g-dev \
+    xz-utils \
     gnupg \
     build-essential \
     binutils \
@@ -61,5 +68,9 @@ RUN set -eu; \
     rm /tmp/go.tar.gz; \
     /usr/local/go/bin/go version
 ENV PATH="/usr/local/go/bin:${PATH}"
+
+# Bullseye ships CMake 3.18. The llama.cpp fallback needs 3.19+ and
+# current dav1d requires a newer Meson than the distro package.
+RUN python3 -m pip install --no-cache-dir --only-binary=:all: cmake==3.31.6 meson==1.7.2
 
 WORKDIR /workspace

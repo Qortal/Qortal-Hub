@@ -11,7 +11,6 @@ import {
 import type {
   HomeCustomizableCardId,
   HomeCustomizableCardsLayout,
-  HomeLayoutDebugMetric,
   MinterInfoView,
   WalletActivityDirection,
   WalletActivityTransaction,
@@ -50,10 +49,7 @@ export const isWalletActivityTimestampRecent = (timestamp: number) =>
 export function formatWalletActivityRelativeTime(
   timestamp: number,
   now: number,
-  tDashboard: (
-    key: string,
-    options?: { count?: number }
-  ) => string
+  tDashboard: (key: string, options?: { count?: number }) => string
 ) {
   const elapsedMs = Math.max(0, now - timestamp);
   const elapsedMinutes = Math.floor(elapsedMs / 60000);
@@ -166,21 +162,6 @@ export function parseHomeCustomizableCardsLayout(
       order: HOME_CUSTOMIZABLE_CARD_ORDER_DEFAULT,
     };
   }
-}
-
-export function measureHomeLayoutDebugMetric(
-  node: HTMLElement,
-  rootRect: DOMRect
-): HomeLayoutDebugMetric {
-  const rect = node.getBoundingClientRect();
-
-  return {
-    bottom: rect.bottom - rootRect.top,
-    height: rect.height,
-    left: rect.left - rootRect.left,
-    top: rect.top - rootRect.top,
-    width: rect.width,
-  };
 }
 
 export function nodeMenuItemSx(theme: Theme, selected: boolean) {

@@ -59,11 +59,15 @@ vi.mock('../../utils/decode', async () =>
   (await import('./common')).decodeFactory()
 );
 vi.mock('i18next', async () => (await import('./common')).i18nFactory());
+vi.mock('../../i18n/i18n', async () => (await import('./common')).i18nFactory());
 vi.mock('aes-js', async () => (await import('./common')).aesFactory());
 vi.mock('../../encryption/ed2curve', async () =>
   (await import('./common')).ed2curveFactory()
 );
 vi.mock('../../hooks/useQortalMessageListener', async () =>
+  (await import('./common')).messageListenerFactory()
+);
+vi.mock('../qapp-save-file', async () =>
   (await import('./common')).messageListenerFactory()
 );
 
@@ -191,6 +195,17 @@ it('does not access the private key or submit signatures after refusal', async (
   await expect(signForeignFees({}, {}, true)).rejects.toThrow(
     'foreign_fees.declined'
   );
+  expect(getKeyPair).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it('asks for "I have read this request", and signs and submits nothing when declined', async () => {
+  accepted = false;
+  await expect(
+    signForeignFees({}, { name: 'Opened-App', tabId: 42 }, true)
+  ).rejects.toThrow('foreign_fees.declined');
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0].confirmCheckbox).toBe(true);
   expect(getKeyPair).not.toHaveBeenCalled();
   expect(fetchMock).toHaveBeenCalledOnce();
 });

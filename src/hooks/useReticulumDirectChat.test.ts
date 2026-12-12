@@ -135,6 +135,71 @@ describe('Reticulum DM event projection', () => {
     ).toBeUndefined();
   });
 
+  it('keeps the name a reaction was sent as, with its sender from the event', () => {
+    const message = event({
+      eventId: 'message-1',
+      eventType: 'message',
+      senderAddress: 'alice',
+    });
+    const reaction = event({
+      eventId: 'reaction-1',
+      eventType: 'reaction_add',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 2,
+      payload: JSON.stringify({
+        otherData: {
+          asName: 'Second Name',
+          content: '👍',
+          sender: 'someone-else',
+          senderAddress: 'someone-else',
+        },
+      }),
+    });
+
+    const projected = projectReticulumDmEvents([message, reaction]);
+
+    expect(
+      projected.chatReferences[message.eventId].reactions?.['👍']?.[0]
+    ).toMatchObject({
+      asName: 'Second Name',
+      sender: 'bob',
+      senderAddress: 'bob',
+    });
+  });
+
+  it('takes back a reaction removed under another of its sender’s names', () => {
+    const message = event({
+      eventId: 'message-1',
+      eventType: 'message',
+      senderAddress: 'alice',
+    });
+    const add = event({
+      eventId: 'reaction-1',
+      eventType: 'reaction_add',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 2,
+      payload: JSON.stringify({ otherData: { content: '😂' } }),
+    });
+    const remove = event({
+      eventId: 'reaction-2',
+      eventType: 'reaction_remove',
+      senderAddress: 'bob',
+      targetEventId: message.eventId,
+      timestamp: 3,
+      payload: JSON.stringify({
+        otherData: { asName: 'Second Name', content: '😂' },
+      }),
+    });
+
+    const projected = projectReticulumDmEvents([message, add, remove]);
+
+    expect(
+      projected.chatReferences[message.eventId].reactions?.['😂']
+    ).toBeUndefined();
+  });
+
   it('allows only the original sender to delete a DM', () => {
     const message = event({
       eventId: 'message-1',
@@ -162,6 +227,71 @@ describe('Reticulum DM event projection', () => {
     const projected = projectReticulumDmEvents([message, authorizedDelete]);
     expect(projected.messages).toHaveLength(0);
     expect(projected.chatReferences[message.eventId].deleted).toBe(true);
+  });
+});
+
+describe('Reticulum DM end-to-end envelopes', () => {
+  const sealedPayload =
+    '{"e2e":1,"s":"d","n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA==","expiryDurationMs":0}';
+
+  it('shows the text main opened', () => {
+    const message = reticulumDmEventToChatMessage(
+      event({
+        eventId: 'message-1',
+        eventType: 'message',
+        senderAddress: 'alice',
+        payload: sealedPayload,
+        payloadState: 'opened',
+        openedPayload: JSON.stringify({ messageText: '<p>opened</p>' }),
+      })
+    );
+    expect(message).toMatchObject({
+      messageText: '<p>opened</p>',
+      reticulumPayloadState: 'opened',
+    });
+    expect(message.reticulumPayloadPending).toBeUndefined();
+  });
+
+  it('shows an envelope that is not open as waiting, never as text', () => {
+    for (const payloadState of ['waiting_key', 'unreadable'] as const) {
+      const message = reticulumDmEventToChatMessage(
+        event({
+          eventId: 'message-1',
+          eventType: 'message',
+          senderAddress: 'alice',
+          payload: sealedPayload,
+          payloadState,
+        })
+      );
+      expect(message).toMatchObject({
+        messageText: '',
+        text: '',
+        reticulumPayloadPending: payloadState,
+        reticulumPayloadState: payloadState,
+      });
+    }
+  });
+
+  it('leaves a message as it was while its edit waits for its key', () => {
+    const { messages, chatReferences } = projectReticulumDmEvents([
+      event({
+        eventId: 'message-1',
+        eventType: 'message',
+        senderAddress: 'alice',
+        payload: JSON.stringify({ messageText: 'first' }),
+      }),
+      event({
+        eventId: 'edit-1',
+        eventType: 'edit',
+        senderAddress: 'alice',
+        targetEventId: 'message-1',
+        timestamp: 2,
+        payload: sealedPayload,
+        payloadState: 'waiting_key',
+      }),
+    ]);
+    expect(messages[0].messageText).toBe('first');
+    expect(chatReferences['message-1']?.edit).toBeUndefined();
   });
 });
 

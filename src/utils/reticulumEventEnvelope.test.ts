@@ -27,10 +27,7 @@ describe('Reticulum renderer event envelope', () => {
       expiresAt: 100,
     };
 
-    const merged = mergeReticulumPayloadWithVerifiedEnvelope(
-      payload,
-      envelope
-    );
+    const merged = mergeReticulumPayloadWithVerifiedEnvelope(payload, envelope);
     expect(merged).toMatchObject(envelope);
     expect(merged.decryptedData).toBe(payload);
   });
@@ -53,6 +50,37 @@ describe('Reticulum renderer event envelope', () => {
     expect(merged).not.toHaveProperty('reticulumDirect');
     expect(merged).not.toHaveProperty('recipientAddress');
     expect(merged).not.toHaveProperty('groupId');
+    expect(merged.decryptedData).toBe(payload);
+  });
+
+  it('does not let a payload set the encryption fields of a chat item', () => {
+    // An opened payload is spread onto the chat item: it can't pose as an
+    // envelope, as main's payload state, or as the item's own marks.
+    const payload = {
+      messageText: 'hello',
+      e2e: 1,
+      s: 'a',
+      kn: 3,
+      kf: '0123456789abcdef',
+      n: 'nonce',
+      c: 'ciphertext',
+      expiresInMs: 1,
+      openedPayload: '{"messageText":"other"}',
+      payloadState: 'opened',
+      reticulumPayloadPending: 'waiting_key',
+      reticulumPayloadState: 'opened',
+      // Nor can it make a message look admins only.
+      e2eScope: 'a',
+    };
+
+    const merged = mergeReticulumPayloadWithVerifiedEnvelope(payload, {
+      reticulumChat: true,
+    });
+    expect(Object.keys(merged).sort()).toEqual([
+      'decryptedData',
+      'messageText',
+      'reticulumChat',
+    ]);
     expect(merged.decryptedData).toBe(payload);
   });
 });
