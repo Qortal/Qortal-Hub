@@ -357,7 +357,7 @@ export async function buildTestRelease(
     git(['ls-files', '--', 'src/hosted/bootstrap.ts', 'daemon/package.json'])
   ) {
     throw new Error(
-      'Use the regular desktop main branch. Hosted/daemon checkouts cannot produce desktop test releases.'
+      'Use the regular desktop develop branch. Hosted/daemon checkouts cannot produce desktop test releases.'
     );
   }
   const mediaTarget = `${mac ? 'darwin' : 'win'}-${options.arch}`;

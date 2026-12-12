@@ -1,6 +1,6 @@
 # Desktop builds controlled from Linux
 
-These commands use the regular desktop `main` checkout. Hosted-access and daemon
+These commands use the regular desktop `develop` checkout. Hosted-access and daemon
 branches retain their own packaging. The Windows Docker path produces
 experimental test installers. It must produce a verified completion receipt
 before an installer is shared. No command publishes a release or deploys a
@@ -46,8 +46,8 @@ allow Windows Python to extract Unicode filenames from the Reticulum archive.
 The source archive and Python filesystem functions remain unmodified.
 
 ```sh
-git switch main
-git pull --ff-only origin main
+git switch develop
+git pull --ff-only origin develop
 git status --short
 docker info
 ./build-cross-docker.sh win
@@ -110,7 +110,7 @@ implementation, so credential-backed signing remains untested.
 
 ## macOS: Docker controller and native runner
 
-The controller needs Docker, a clean `main` commit pushed to
+The controller needs Docker, a clean `develop` commit pushed to
 `crowetic/Qortal-Hub`, and a privately exported `GH_TOKEN` with Actions write
 and Contents read access to that fork. It does not reuse a host CLI login or
 copy credentials into an image. The remote workflow builds unsigned/ad-hoc
@@ -119,12 +119,8 @@ packages; Developer ID signing/notarization uses the existing
 
 GitHub must first register the controller-enabled
 `.github/workflows/desktop-test-releases.yml` on the repository's default
-branch. At the last check, this fork still defaulted to `develop`, while these
-changes were intentionally on `main`. The repository owner must either make
-`main` the GitHub default branch or explicitly authorize synchronizing this
-workflow to the chosen default branch. The scripts do not change that setting
-or write another branch. This prerequisite also applies to the manual Actions
-instructions in `test-releases.md`.
+branch. On this fork the workflow and the desktop source both live on
+`develop`. The scripts do not change the default branch.
 [GitHub's manual-workflow requirement](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
 After registration and token setup:
@@ -134,7 +130,7 @@ After registration and token setup:
 ./build-cross-docker.sh mac --arch arm64
 ```
 
-The controller checks the exact remote `main` commit, correlates its dispatch
+The controller checks the exact remote `develop` commit, correlates its dispatch
 with a unique request ID, watches that run and downloads only the matching
 architecture's artifact. It checks source/architecture/signing provenance and
 artifact sizes/hashes before writing `controller-run.json`. Files remain under

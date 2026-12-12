@@ -54,7 +54,7 @@ both npm projects, select matching native payloads, require explicit signing
 modes, disable publishing/update feeds and write a completion receipt. Use a
 matching native host; `--dry-run` is configuration inspection only. Read
 `docs/test-releases.md`. The manual `Desktop test releases` Actions workflow
-builds unsigned Windows x64 and macOS x64/arm64 artifacts from `main`; it does
+builds unsigned Windows x64 and macOS x64/arm64 artifacts from `develop`; it does
 not publish a release or deploy. Keep hosted/daemon packaging on their branches.
 
 Linux-controlled test builds use `./build-cross-docker.sh`: `win` is an

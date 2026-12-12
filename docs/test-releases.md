@@ -4,7 +4,7 @@ For Linux-controlled Windows Docker/Wine builds and the Docker controller for
 native Mac runners, see [Docker cross-builds](docker-cross-builds.md). Those
 instructions include the GitHub default-branch registration prerequisite.
 
-Use the regular desktop `main` branch. `hosted-access` and `hub-daemon` have
+Use the regular desktop `develop` branch. `hosted-access` and `hub-daemon` have
 separate packaging and are rejected by this builder. No server deployment is
 involved. The scripts never publish a GitHub Release or configure a production
 auto-update feed. The application version stays unchanged; filenames identify
@@ -51,8 +51,8 @@ Use an ordinary writable source checkout and run builds as your own user.
 From the repository root, check the branch and tools:
 
 ```sh
-git switch main
-git pull --ff-only origin main
+git switch develop
+git pull --ff-only origin develop
 git status --short
 node --version
 go version
@@ -176,14 +176,14 @@ Do not treat a partial output directory without a receipt as a completed build.
 Build from a clean committed checkout before sharing a test release.
 
 For machines you do not own, open the writable fork's **Actions → Desktop test
-releases → Run workflow**, select **main**, and choose one target or all three.
+releases → Run workflow**, select **develop**, and choose one target or all three.
 The manual workflow uses native Windows x64, Intel Mac and Apple Silicon Mac
 runners, builds unsigned/ad-hoc packages, and retains downloadable artifacts for
 14 days. It uses no signing secrets, creates no Release and does not run on
 push. Alternatively, after authenticating `gh`:
 
 ```sh
-gh workflow run desktop-test-releases.yml --repo crowetic/Qortal-Hub --ref main -f target=all
+gh workflow run desktop-test-releases.yml --repo crowetic/Qortal-Hub --ref develop -f target=all
 gh run list --repo crowetic/Qortal-Hub --workflow desktop-test-releases.yml
 gh run download RUN_ID --repo crowetic/Qortal-Hub --dir ./release-builds/RUN_ID
 ```

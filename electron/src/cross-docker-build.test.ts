@@ -46,7 +46,7 @@ describe('Docker desktop cross-build controller', () => {
         fs.readFileSync(path.join(sourceRoot, name))
       );
     write(path.join(root, '.gitignore'), 'electron/dist/\n');
-    execFileSync('git', ['init', '-q', '-b', 'main', root]);
+    execFileSync('git', ['init', '-q', '-b', 'develop', root]);
     execFileSync('git', ['add', '.'], { cwd: root });
     execFileSync(
       'git',
@@ -62,7 +62,7 @@ describe('Docker desktop cross-build controller', () => {
       { cwd: root }
     );
     source = {
-      branch: 'main',
+      branch: 'develop',
       commit: execFileSync('git', ['rev-parse', 'HEAD'], {
         cwd: root,
         encoding: 'utf8',
@@ -251,7 +251,7 @@ if(args[0]==='run' && !process.env.FIXTURE_NO_RECEIPT) {
 
   it('rejects variant branches before contacting the engine', () => {
     execFileSync('git', ['checkout', '-qb', 'hosted-access'], { cwd: root });
-    expect(run(['win']).stderr).toContain('regular desktop main');
+    expect(run(['win']).stderr).toContain('regular desktop develop');
     expect(fs.existsSync(log)).toBe(false);
   });
 

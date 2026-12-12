@@ -62,7 +62,7 @@ describe('native desktop test-release workflow', () => {
   beforeEach(() => {
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hub test release '));
     fs.mkdirSync(path.join(scratch, 'electron'), { recursive: true });
-    execFileSync('git', ['init', '-q', '-b', 'main', scratch]);
+    execFileSync('git', ['init', '-q', '-b', 'develop', scratch]);
     write(
       path.join(scratch, '.gitignore'),
       'electron/dist/\nelectron/.build/\nelectron/app/\nelectron/build/\nelectron/resources/\n'
@@ -232,15 +232,15 @@ describe('native desktop test-release workflow', () => {
     'rejects the %s branch',
     async (branch) => {
       execFileSync('git', ['checkout', '-qb', branch], { cwd: scratch });
-      await expect(build()).rejects.toThrow('desktop main');
+      await expect(build()).rejects.toThrow('desktop develop');
       expect(calls.some((call) => call.args.includes('ci'))).toBe(false);
     }
   );
 
-  it('rejects tracked hosted code even when its branch is named main', async () => {
+  it('rejects tracked hosted code even when its branch is named develop', async () => {
     write(path.join(scratch, 'src/hosted/bootstrap.ts'), '// hosted');
     execFileSync('git', ['add', 'src/hosted/bootstrap.ts'], { cwd: scratch });
-    await expect(build()).rejects.toThrow('desktop main');
+    await expect(build()).rejects.toThrow('desktop develop');
   });
 
   it('builds fresh renderer/native payloads in order and preserves earlier artifacts', async () => {
@@ -291,7 +291,7 @@ describe('native desktop test-release workflow', () => {
       config.extraResources.some((item) => item.to === 'reticulum/darwin-arm64')
     ).toBe(true);
     expect(result.receipt).toMatchObject({
-      source: { branch: 'main', dirty: false },
+      source: { branch: 'develop', dirty: false },
       publish: false,
       adHoc: true,
     });

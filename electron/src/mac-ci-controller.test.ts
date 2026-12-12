@@ -27,7 +27,7 @@ fs.appendFileSync(path.join(base,'calls'),JSON.stringify(args)+'\\n');
 if(args[0]==='api') {
  if(args[1].includes('git/ref/')) console.log(process.env.FIXTURE_WRONG_COMMIT?'b'.repeat(40):'a'.repeat(40));
  else if(args[1].includes('/contents/')) {if(process.env.FIXTURE_UNREGISTERED)process.exit(1);console.log(JSON.stringify({content:Buffer.from('request_id:').toString('base64')}))}
- else console.log('main');
+ else console.log('develop');
 } else if(args[0]==='workflow') fs.writeFileSync(path.join(base,'request'),args.find(a=>a.startsWith('request_id=')).split('=')[1]);
 else if(args[1]==='list') console.log(JSON.stringify([{databaseId:12,headSha:'a'.repeat(40),displayTitle:'unrelated build',url:'https://example.invalid/12'},{databaseId:34,headSha:'a'.repeat(40),displayTitle:fs.readFileSync(path.join(base,'request'),'utf8'),url:'https://example.invalid/34'}]));
 else if(args[1]==='watch') {if(args[2]!=='34'||process.env.FIXTURE_FAILED_RUN)process.exit(1)}
@@ -73,14 +73,16 @@ else if(args[1]==='download') {
       arch: 'arm64',
       method: 'docker-controller-native-mac-ci',
     });
-    expect(fs.readFileSync(path.join(scratch, 'calls'), 'utf8')).not.toContain(
-      'fixture-token'
-    );
+    const calls = fs.readFileSync(path.join(scratch, 'calls'), 'utf8');
+    expect(calls).not.toContain('fixture-token');
+    expect(calls).toContain('git/ref/heads/develop');
+    expect(calls).toContain('"--ref","develop"');
+    expect(calls).toContain('"--branch","develop"');
   });
-  it('rejects an unexpected remote main before dispatching', () => {
+  it('rejects an unexpected remote develop before dispatching', () => {
     const result = run({ FIXTURE_WRONG_COMMIT: '1' });
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('Push this clean desktop main commit');
+    expect(result.stderr).toContain('Push this clean desktop develop commit');
     expect(fs.existsSync(path.join(scratch, 'request'))).toBe(false);
   });
   it('explains workflow registration rather than changing repository settings', () => {

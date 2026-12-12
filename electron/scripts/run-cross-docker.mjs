@@ -178,7 +178,7 @@ export async function launchCrossBuild(options) {
       true
     )
   )
-    throw new Error('Use the regular desktop main checkout.');
+    throw new Error('Use the regular desktop develop checkout.');
   const engine = process.env.CONTAINER_CMD || 'docker';
   if (options.dryRun) {
     console.log(
@@ -207,7 +207,7 @@ export async function launchCrossBuild(options) {
               : [
                   'Docker engine',
                   'GH_TOKEN with Actions write and Contents read on crowetic/Qortal-Hub',
-                  'main pushed to origin',
+                  'develop pushed to origin',
                 ],
         },
         null,
@@ -243,7 +243,7 @@ export async function launchCrossBuild(options) {
     );
   if (options.platform === 'mac' && source.dirty)
     throw new Error(
-      'Remote Mac builds require a clean committed checkout pushed to origin/main.'
+      'Remote Mac builds require a clean committed checkout pushed to origin/develop.'
     );
   run(engine, ['info'], true);
   const file =

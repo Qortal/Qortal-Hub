@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   windows-media:
-    if: github.ref == 'refs/heads/main' && (inputs.target == 'all' || startsWith(inputs.target, 'windows-'))
+    if: github.ref == 'refs/heads/develop' && (inputs.target == 'all' || startsWith(inputs.target, 'windows-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -45,7 +45,7 @@ jobs:
   build:
     needs: windows-media
     name: ${{ matrix.target }} unsigned
-    if: ${{ !cancelled() && !failure() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && !failure() && github.ref == 'refs/heads/develop' }}
     strategy:
       fail-fast: false
       matrix:

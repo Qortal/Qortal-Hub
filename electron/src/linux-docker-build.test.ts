@@ -199,7 +199,7 @@ describe('desktop Docker build workflow', () => {
         'appimage',
       ]);
       expect(result.status).toBe(65);
-      expect(result.stderr).toContain('Switch to main');
+      expect(result.stderr).toContain('Switch to develop');
       expect(calls()).toEqual([]);
     }
   );

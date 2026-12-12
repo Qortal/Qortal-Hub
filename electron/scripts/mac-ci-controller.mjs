@@ -48,7 +48,7 @@ export async function buildMacOnCI() {
     !/^[a-f\d]{40}$/.test(expected || '')
   )
     throw new Error(
-      'Set GH_TOKEN, QORTAL_MAC_ARCH and the expected main commit.'
+      'Set GH_TOKEN, QORTAL_MAC_ARCH and the expected develop commit.'
     );
   fs.mkdirSync(process.env.HOME, { recursive: true });
   const gh = (args) => {
@@ -61,18 +61,18 @@ export async function buildMacOnCI() {
   };
   const remote = gh([
     'api',
-    `repos/${repo}/git/ref/heads/main`,
+    `repos/${repo}/git/ref/heads/develop`,
     '--jq',
     '.object.sha',
   ]);
   if (remote !== expected)
     throw new Error(
-      'Push this clean desktop main commit to origin/main before dispatching the Mac build.'
+      'Push this clean desktop develop commit to origin/develop before dispatching the Mac build.'
     );
   // GitHub only registers workflow_dispatch from the repository default branch.
   // Never change repository defaults or write another branch implicitly.
   const defaultBranch = gh(['api', `repos/${repo}`, '--jq', '.default_branch']);
-  const registrationError = `The controller-enabled workflow must be registered on the repository default branch (${defaultBranch}). Have the owner make main the default branch or explicitly synchronize this workflow to the chosen default branch.`;
+  const registrationError = `The controller-enabled workflow must be registered on the repository default branch (${defaultBranch}). Have the owner make develop the default branch or explicitly synchronize this workflow to the chosen default branch.`;
   let registered;
   try {
     registered = JSON.parse(
@@ -99,7 +99,7 @@ export async function buildMacOnCI() {
     '--repo',
     repo,
     '--ref',
-    'main',
+    'develop',
     '-f',
     `target=macos-${arch}`,
     '-f',
@@ -117,7 +117,7 @@ export async function buildMacOnCI() {
         '--workflow',
         workflow,
         '--branch',
-        'main',
+        'develop',
         '--event',
         'workflow_dispatch',
         '--limit',
