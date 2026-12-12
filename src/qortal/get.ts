@@ -2309,18 +2309,28 @@ export const publishQDNResource = async (
   }
 };
 
+const assertPirateWalletRevision = (revision: number | null) => {
+  if (revision === null || revision !== getSigningContextRevision()) {
+    throw new Error(i18n.t('question:arrr_initialization.changed'));
+  }
+};
+
 export const checkArrrSyncStatus = async (
   seed,
   isFromExtension = false,
-  appInfo?
+  appInfo?,
+  revision = getSigningContextRevision()
 ) => {
-  await ensurePirateWalletInitialization(seed, (payload) =>
-    getUserPermission(payload, isFromExtension, appInfo)
+  await ensurePirateWalletInitialization(
+    seed,
+    (payload) => getUserPermission(payload, isFromExtension, appInfo),
+    revision
   );
   const _url = await createEndpoint(`/crosschain/arrr/syncstatus`);
   let tries = 0; // Track the number of attempts
 
   while (tries < 36) {
+    assertPirateWalletRevision(revision);
     const response = await fetch(_url, {
       method: 'POST',
       headers: {
@@ -4365,10 +4375,11 @@ export const getWalletBalance = async (
   }
 };
 
-const getPirateWallet = async (
+const ensureLocalPirateWalletReady = async (
   arrrSeed58,
   isFromExtension = false,
-  appInfo?
+  appInfo?,
+  revision = getSigningContextRevision()
 ) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
@@ -4379,8 +4390,16 @@ const getPirateWallet = async (
       })
     );
   }
+  await checkArrrSyncStatus(arrrSeed58, isFromExtension, appInfo, revision);
+};
+
+const getPirateWallet = async (
+  arrrSeed58,
+  isFromExtension = false,
+  appInfo?
+) => {
+  await ensureLocalPirateWalletReady(arrrSeed58, isFromExtension, appInfo);
   const bodyToString = arrrSeed58;
-  await checkArrrSyncStatus(bodyToString, isFromExtension, appInfo);
   const url = await createEndpoint(`/crosschain/arrr/walletaddress`);
   const response = await fetch(url, {
     method: 'POST',
@@ -4594,7 +4613,6 @@ export const getUserWalletTransactions = async (
   isFromExtension,
   appInfo
 ) => {
-  const xmrRevision = data?.coin === 'XMR' ? getSigningContextRevision() : null;
   rejectUnimplementedMoneroOperation(data?.coin);
   const requiredFields = ['coin'];
   const missingFields: string[] = [];
@@ -4614,6 +4632,9 @@ export const getUserWalletTransactions = async (
   const coinPath =
     data.coin === 'XMR' ? null : foreignCoinPathSegment(data.coin);
 
+  const isPirate = coinPath === 'arrr';
+  const walletRevision =
+    isPirate || data.coin === 'XMR' ? getSigningContextRevision() : null;
   const value =
     (await getPermission(
       `getUserWalletTransactions-${appInfo?.name}-${data.coin}`
@@ -4673,22 +4694,32 @@ export const getUserWalletTransactions = async (
 
   if (accepted || skip) {
     if (data.coin === 'XMR')
-      return (await readMoneroWallet(getNodeInfo, xmrRevision)).transactions;
+      return (await readMoneroWallet(getNodeInfo, walletRevision)).transactions;
     const coin = data.coin;
-    const walletKeys = await getUserWalletFunc(coin, isFromExtension, appInfo);
-    let publicKey;
-    if (data?.coin === 'ARRR') {
-      const resKeyPair = await getKeyPair();
-      const parsedData = resKeyPair;
-      publicKey = parsedData.arrrSeed58;
+    let body: string;
+    if (isPirate) {
+      // Core reads history using entropy. No address lookup is needed.
+      const { arrrSeed58 } = await getKeyPair();
+      await ensureLocalPirateWalletReady(
+        arrrSeed58,
+        isFromExtension,
+        appInfo,
+        walletRevision
+      );
+      body = arrrSeed58;
     } else {
-      publicKey = walletKeys['publickey'];
+      const walletKeys = await getUserWalletFunc(
+        coin,
+        isFromExtension,
+        appInfo
+      );
+      body = walletKeys['publickey'];
     }
 
     const _url = await createEndpoint(
       `/crosschain/${coinPath}/wallettransactions`
     );
-    const _body = publicKey;
+    if (isPirate) assertPirateWalletRevision(walletRevision);
     try {
       const response = await fetch(_url, {
         method: 'POST',
@@ -4696,7 +4727,7 @@ export const getUserWalletTransactions = async (
           Accept: '*/*',
           'Content-Type': 'application/json',
         },
-        body: _body,
+        body,
       });
       if (!response?.ok)
         throw new Error(
@@ -4714,6 +4745,7 @@ export const getUserWalletTransactions = async (
         throw new Error(res.message);
       }
 
+      if (isPirate) assertPirateWalletRevision(walletRevision);
       return res;
     } catch (error) {
       throw new Error(
