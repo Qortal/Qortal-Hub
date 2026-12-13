@@ -427,11 +427,13 @@ export const useAuth = () => {
       });
   }, [balanceSetInterval, setBalance, setQortBalanceLoading]);
 
-  const resetApikey = useCallback(async () => {
+  /** Whether the Core on this PC has a key Hub can use again. */
+  const resetApikey = useCallback(async (): Promise<boolean> => {
     try {
-      await window.coreSetup.resetApikey();
+      return (await window.coreSetup.resetApikey()) === true;
     } catch (error) {
       console.error(error);
+      return false;
     }
   }, []);
 

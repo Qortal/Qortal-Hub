@@ -110,6 +110,7 @@
     "failed_bootstrap": "unable to bootstrap",
     "failed_bootstrap_or_clear": "could not bootstrap, clear chain data, or start Core",
     "failed_delete": "unable to delete db",
+    "failed_reset_key": "Hub couldn't reset the API key of the Core on this PC. Check that Core is running. If your Core runs from another folder, choose that folder under \"Core location\" in \"Set up Qortal Core\".",
     "failed_stop": "unable to stop the Core",
     "invalidKey": "invalid apikey",
     "noJar": "chosen directory does not contain a qortal.jar"

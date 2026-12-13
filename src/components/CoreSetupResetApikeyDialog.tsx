@@ -17,7 +17,7 @@ import {
 } from '../atoms/global';
 import { useTranslation } from 'react-i18next';
 import { getDefaultLocalNodeUrl } from '../constants/constants';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AuthInput, AuthSectionLabel } from './Auth/AuthShell';
 import {
   dialogActionsSx,
@@ -47,14 +47,34 @@ export function CoreSetupResetApikeyDialog() {
   const setOpenSnackGlobal = useSetAtom(openSnackGlobalAtom);
   const setInfoSnackCustom = useSetAtom(infoSnackGlobalAtom);
   const [open, setOpen] = useAtom(isOpenDialogResetApikey);
+  // One reset at a time: a second click would sign in twice.
+  const resettingRef = useRef(false);
+  const [resetting, setResetting] = useState(false);
   const resetApikeyFunc = async () => {
+    if (resettingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
     try {
-      await resetApikey();
+      if (!(await resetApikey())) {
+        // The dialog stays: closing it would look as if the reset worked.
+        setOpenSnackGlobal(true);
+        setInfoSnackCustom({
+          type: 'error',
+          message: t('node:error.failed_reset_key', {
+            postProcess: 'capitalizeFirstChar',
+          }),
+        });
+        return;
+      }
       await isNodeValid();
 
       await authenticate();
       setOpen(false);
-    } catch (error) {}
+    } catch (error) {
+    } finally {
+      resettingRef.current = false;
+      setResetting(false);
+    }
   };
 
   const insertApikeyFunc = async () => {
@@ -187,6 +207,7 @@ export function CoreSetupResetApikeyDialog() {
         </Button>
 
         <Button
+          disabled={resetting}
           onClick={() => {
             resetApikeyFunc();
           }}

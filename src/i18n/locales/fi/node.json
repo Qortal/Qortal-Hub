@@ -110,6 +110,7 @@
     "failed_bootstrap": "bootstrap epäonnistui",
     "failed_bootstrap_or_clear": "bootstrap, ketjun tietojen tyhjennys tai Coren käynnistys epäonnistui",
     "failed_delete": "tietokannan poistaminen epäonnistui",
+    "failed_reset_key": "Hub ei voinut nollata tämän tietokoneen Coren API-avainta. Tarkista, että Core on käynnissä. Jos Coresi toimii toisesta kansiosta, valitse se kansio kohdassa \"Core-sijainti\" näkymässä \"Määritä Qortal Core\".",
     "failed_stop": "Coren pysäyttäminen epäonnistui",
     "invalidKey": "virheellinen apikey",
     "noJar": "valittu hakemisto ei sisällä qortal.jar -tiedostoa"

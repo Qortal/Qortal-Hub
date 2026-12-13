@@ -110,6 +110,7 @@
     "failed_bootstrap": "无法引导启动",
     "failed_bootstrap_or_clear": "无法完成引导、清除链数据或启动 Core",
     "failed_delete": "无法删除数据库",
+    "failed_reset_key": "Hub无法重置这台电脑上Core的API密钥。请检查Core是否正在运行。如果你的Core从其他文件夹运行，请在“设置 Qortal Core”的“Core 位置”中选择该文件夹。",
     "failed_stop": "无法停止 Core",
     "invalidKey": "无效的 API 密钥",
     "noJar": "所选目录不包含 qortal.jar"
