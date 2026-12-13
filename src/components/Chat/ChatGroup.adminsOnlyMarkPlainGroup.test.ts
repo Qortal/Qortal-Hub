@@ -196,7 +196,7 @@ const useComposer = hookOf({
     myAddress: ME,
     Number,
     previewGroupSend,
-    // The send switch on for the test (it ships off).
+    // The send switch on for the test.
     qchatE2eGroupSend: true,
     RETICULUM_CHANNEL_READ_MODE_ADMINS: 'admins',
     reticulumChatEnabled: true,

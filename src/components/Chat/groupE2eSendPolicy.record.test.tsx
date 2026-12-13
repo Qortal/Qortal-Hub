@@ -1,7 +1,7 @@
 /**
  * Main's record of encrypting groups, as the group chat and Q-Land chat get
  * it (docs/qchat-encryption.md, "When a group encrypts"): through the real
- * key loader hook and its atom, with the send switch off as shipped. A group
+ * key loader hook and its atom, with the send switch set off here. A group
  * whose privacy isn't known yet (Core's group list not in) but whose sealed
  * events were stored here waits, in the chat and in Q-Land; main becoming
  * ready, and a sealed event arriving in the window, read the record again at
@@ -14,6 +14,10 @@ import { createStore, Provider } from 'jotai';
 
 const { load } = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock('../Group/groupKeyUnionLoader', () => ({ loadGroupKeyUnion: load }));
+vi.mock('../../constants/featureFlags', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../constants/featureFlags')>()),
+  qchatE2eGroupSend: false,
+}));
 
 import {
   bytesToBase64,

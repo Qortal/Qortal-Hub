@@ -692,7 +692,7 @@ describe('ChatGroup seal point', () => {
       expect(mock.sign).not.toHaveBeenCalled();
       expect(mock.publishReticulumChatEvent).not.toHaveBeenCalled();
     }
-    // With the switch off nothing changes: plain, as on develop.
+    // With the switch off nothing changes: plain, as before encryption.
     const off = publisher({ keyState: leftOut, sendSwitchOn: false });
     await off.publish({ payload: '{"messageText":"x"}', eventType: 'message' });
     expect(sentEvent(off).encryptedPayload).toBe('{"messageText":"x"}');

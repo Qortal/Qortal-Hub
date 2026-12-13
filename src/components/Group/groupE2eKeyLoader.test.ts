@@ -144,6 +144,19 @@ describe('key states', () => {
     expect(states['5'].g?.errorReason).toBe(reason);
   });
 
+  it("no admin names with a kept file that didn't open: couldn't check", async () => {
+    answer(5, 'g', {
+      ...result(5, 'g', 'no_admin_names'),
+      keptUnread: true,
+    });
+    makeLoader().setGroups([{ groupId: 5, isAdmin: false }]);
+    await settle();
+    expect(states['5'].g).toMatchObject({
+      state: 'error',
+      errorReason: 'network',
+    });
+  });
+
   it('is loading until the first load ends', async () => {
     answer(5, 'g', () => new Promise(() => undefined));
     makeLoader().setGroups([{ groupId: 5, isAdmin: false }]);

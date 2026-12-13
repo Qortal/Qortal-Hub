@@ -763,7 +763,8 @@ How a Hub decides whether a Reticulum DM is sent sealed
   the peer used at least one stream in it in the last 30 days and every one is
   ready (Saved Messages: your own streams); `'always'` seals at once, even
   before the peer's key is known (a message then waits for it, see "No key
-  yet"). With none of this, a DM goes plain with `e2eReady`.
+  yet"). With none of this, a DM goes plain with `e2eReady`. Hub ships
+  `'when_ready'`.
 - **When main can't answer**, nothing is sent (never "plain" by default).
 - **The peer's key**: the caller's, then the one on the peer's newest stored
   DM (checked against the address; in a conversation that encrypts but holds
@@ -824,7 +825,7 @@ How a Hub sends Reticulum Q-Chat events in a private group
   keeps encrypting. Groups with only older key files stay plain; their admins
   see "Turn on encryption" (with the switch on, a member the newest of those
   files leaves out waits all the same: below). Public groups are always
-  plain.
+  plain. Hub ships the switch on.
 - **Never plain once a group encrypts.** When a message can't be sealed yet
   (privacy not known yet, the key list loading or not checkable, no key file,
   this account not in the newest key, no admin key for an admins-only
@@ -863,7 +864,7 @@ How a Hub sends Reticulum Q-Chat events in a private group
   notice. The cost, accepted: in a group with only older key files, a member
   who joined after its last key can't send with the switch on until an admin
   makes a new key. With the switch off nothing changes there (an unrecorded
-  group stays plain, as on develop).
+  group stays plain, as before encryption).
 - **No key file found** (`no_file`, after a successful search: a failed or
   partial read is "Couldn't check", never this): an admin gets the button
   that makes the group's first key ("Turn on encryption", its fee on the
@@ -996,7 +997,7 @@ How a Hub sends Reticulum Q-Chat events in a private group
 - **When it can't be told yet** (`groupEncrypts` answers null): a private
   group with no key state yet, or whose record of encrypting groups couldn't
   be read, or (switch on) whose key list is still on its first load or
-  couldn't be checked (network, or no admin with a registered name: a failed
+  couldn't be checked (network, or a kept file that didn't open: a failed
   check is never taken as "no key") or whose newest key file leaves this
   account out (that one waits for the group key whatever the scope, "Notify
   the admins", not "Couldn't check"), or (switch off) that is recorded but
@@ -1012,7 +1013,10 @@ How a Hub sends Reticulum Q-Chat events in a private group
   switch off): main answers no read only while its chat isn't running, when
   nothing can be sent either, and the read is tried again within seconds.
   With the switch on, a private group none of whose admins has a registered
-  name can't send until one registers a name.
+  name, not recorded as encrypting, is plain, like one with no key file: no
+  admin can have published a key file (a file is published under a name). A
+  key kept here that lists recipients still turns it on, and a kept file
+  that didn't open makes it "couldn't check" (`groupE2eKeyLoader.ts`).
 - **A group that starts encrypting here** (switch off: its first sealed
   events are stored on this PC) stops sending plain as soon as the window
   sees one of them, or main asks for its key: the record is read again then,

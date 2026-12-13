@@ -794,6 +794,12 @@ export class GroupE2eKeyLoader {
         this.releaseLoad();
       }
       if (!isCurrent() || result.aborted) return;
+      // No admin has a registered name, so no admin's key file can be found,
+      // but a kept file didn't open and may hold a newer key: "couldn't
+      // check", as a network failure (an unrecorded group with no admin's
+      // name is otherwise plain: groupEncrypts).
+      if (result.status === 'no_admin_names' && result.keptUnread === true)
+        result = { ...result, status: 'network' };
 
       // A failed reload that keeps the earlier state keeps its keys too (and
       // its sending key, below): it opened only the kept files, so handing
