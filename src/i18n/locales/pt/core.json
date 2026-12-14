@@ -933,6 +933,8 @@
       "app_need_name": "seu aplicativo precisa de um nome",
       "build_app": "não foi possível construir o aplicativo privado",
       "decrypt_app": "não foi possível descriptografar o aplicativo privado",
+      "devmode_server_failed": "não foi possível abrir seu servidor de desenvolvimento pelo seu nó: {{detail}}",
+      "devmode_server_needs_api_key": "seu nó precisa da chave API dele para abrir seu servidor de desenvolvimento. Verifique a chave no Modo de conexão.",
       "dm_encrypt_failed": "Esta mensagem não pôde ser criptografada, por isso não foi enviada.",
       "dm_encrypt_locked": "O Hub está bloqueado. Desbloqueie-o para enviar esta mensagem.",
       "dm_encryption_unknown": "Não foi possível verificar se esta conversa é criptografada, por isso nada foi enviado. Tente novamente.",

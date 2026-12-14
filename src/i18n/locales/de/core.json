@@ -933,6 +933,8 @@
       "app_need_name": "Ihre App benötigt einen Namen",
       "build_app": "Private App kann nicht erstellen",
       "decrypt_app": "Private App kann nicht entschlüsseln '",
+      "devmode_server_failed": "Dein Entwicklungsserver konnte über deinen Knoten nicht geöffnet werden: {{detail}}",
+      "devmode_server_needs_api_key": "Dein Knoten braucht seinen API-Schlüssel, um deinen Entwicklungsserver zu öffnen. Prüfe den Schlüssel im Verbindungsmodus.",
       "dm_encrypt_failed": "Diese Nachricht konnte nicht verschlüsselt werden und wurde daher nicht gesendet.",
       "dm_encrypt_locked": "Hub ist gesperrt. Entsperre ihn, um diese Nachricht zu senden.",
       "dm_encryption_unknown": "Es konnte nicht geprüft werden, ob diese Unterhaltung verschlüsselt ist, daher wurde nichts gesendet. Bitte versuche es erneut.",

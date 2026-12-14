@@ -933,6 +933,8 @@
       "app_need_name": "Votre application a besoin d'un nom",
       "build_app": "Impossible de créer une application privée",
       "decrypt_app": "Impossible de décrypter l'application privée '",
+      "devmode_server_failed": "impossible d'ouvrir votre serveur de développement via votre nœud : {{detail}}",
+      "devmode_server_needs_api_key": "votre nœud a besoin de sa clé API pour ouvrir votre serveur de développement. Vérifiez la clé dans le Mode de connexion.",
       "dm_encrypt_failed": "Ce message n'a pas pu être chiffré, il n'a donc pas été envoyé.",
       "dm_encrypt_locked": "Hub est verrouillé. Déverrouillez-le pour envoyer ce message.",
       "dm_encryption_unknown": "Impossible de vérifier si cette conversation est chiffrée, rien n'a donc été envoyé. Veuillez réessayer.",

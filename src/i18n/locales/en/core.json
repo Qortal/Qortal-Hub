@@ -933,6 +933,8 @@
       "app_need_name": "your app needs a name",
       "build_app": "unable to build private app",
       "decrypt_app": "unable to decrypt private app'",
+      "devmode_server_failed": "couldn't open your dev server through your node: {{detail}}",
+      "devmode_server_needs_api_key": "your node needs its API key to open your dev server. Check the key in Connection Mode.",
       "dm_encrypt_failed": "This message couldn't be encrypted, so it wasn't sent.",
       "dm_encrypt_locked": "Hub is locked. Unlock it to send this message.",
       "dm_encryption_unknown": "Couldn't check whether this conversation is encrypted, so nothing was sent. Please try again.",
