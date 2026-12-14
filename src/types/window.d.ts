@@ -259,8 +259,12 @@ declare global {
         callback: (action: TabShortcutAction) => void
       ) => () => void;
       getPlatform?: () => Promise<string>;
-      onDisplayMediaRequest?: (callback: (request: { requestId: string; origin: string }) => void) => () => void;
-      onDisplayMediaCancel?: (callback: (requestId: string) => void) => () => void;
+      onDisplayMediaRequest?: (
+        callback: (request: { requestId: string; origin: string }) => void
+      ) => () => void;
+      onDisplayMediaCancel?: (
+        callback: (requestId: string) => void
+      ) => () => void;
       selectDisplayMedia?: (requestId: string, sourceId?: string) => void;
       authorizeDisplayMedia?: (requestId: string, accepted: boolean) => void;
       listScreenShareSources?: () => Promise<{
@@ -498,9 +502,11 @@ declare global {
         url: string,
         isDevMode: boolean
       ) => Promise<{ partition: string; preload: string }>;
-      qappGuestRelease?: (
-        owner: { tabId: string; name: string; service: string }
-      ) => Promise<boolean>;
+      qappGuestRelease?: (owner: {
+        tabId: string;
+        name: string;
+        service: string;
+      }) => Promise<boolean>;
       /** Captures the guest Hub prepared for `owner`: a PNG, at most 1600 px. */
       qappGuestShot?: (
         owner: { tabId: string; name: string; service: string },
