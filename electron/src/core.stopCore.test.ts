@@ -135,4 +135,20 @@ describe.skipIf(process.platform !== 'linux')('stopping the local Core', () => {
     expect(await stopCore()).toBe(false);
     expect(calls.executed).toEqual([path.join(coreDir, 'stop.sh')]);
   });
+
+  it('makes the stop script executable without a shell', async () => {
+    const stopScript = path.join(coreDir, 'stop.sh');
+    await fs.promises.chmod(stopScript, 0o640);
+    fakeProc({ '202': coreDir });
+    const { stopCore } = await import('./core');
+    const { exec } = await import('child_process');
+
+    await stopCore();
+    expect((await fs.promises.stat(stopScript)).mode & 0o777).toBe(0o751);
+    expect(
+      vi
+        .mocked(exec)
+        .mock.calls.some(([command]) => String(command).includes('chmod'))
+    ).toBe(false);
+  });
 });

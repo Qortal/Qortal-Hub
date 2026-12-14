@@ -998,9 +998,12 @@ export async function stopCore() {
 
   try {
     const cwd = path.dirname(stopPath);
-    // Ensure executable (no-op if already set)
+    // Ensure executable (no-op if already set). No shell: the path comes
+    // from the running Core's folder and may hold any character.
     try {
-      await execAsync(`chmod +x "${stopPath}"`);
+      const { mode } = await fs.promises.stat(stopPath);
+      if ((mode & 0o111) !== 0o111)
+        await fs.promises.chmod(stopPath, mode | 0o111);
     } catch {}
 
     await execFileAsync(stopPath, [], { cwd });

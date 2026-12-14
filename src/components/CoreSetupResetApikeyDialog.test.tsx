@@ -83,6 +83,19 @@ describe('the reset apikey dialog in the desktop app', () => {
     expect(store.get(openSnackGlobalAtom)).toBe(false);
   });
 
+  it('closes after a reset that worked even when signing in throws, and logs it', async () => {
+    const failure = new Error('sign-in failed');
+    auth.authenticate.mockRejectedValueOnce(failure);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reset = openDialog();
+    fireEvent.click(reset);
+
+    await waitFor(() => expect(store.get(isOpenDialogResetApikey)).toBe(false));
+    expect(logged).toHaveBeenCalledWith(failure);
+    expect(auth.resetApikey).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
+  });
+
   it('runs one reset at a time', async () => {
     let finish: (worked: boolean) => void = () => {};
     auth.resetApikey.mockImplementationOnce(

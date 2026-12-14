@@ -66,11 +66,18 @@ export function CoreSetupResetApikeyDialog() {
         });
         return;
       }
-      await isNodeValid();
+      try {
+        await isNodeValid();
 
-      await authenticate();
+        await authenticate();
+      } catch (error) {
+        // Neither throws for a node or wallet answer: isNodeValid answers
+        // false and authenticate shows its own error on the sign-in screen.
+        console.error(error);
+      }
+      // The key is reset whatever signing in did: another reset would only
+      // replace the key Core just made.
       setOpen(false);
-    } catch (error) {
     } finally {
       resettingRef.current = false;
       setResetting(false);
