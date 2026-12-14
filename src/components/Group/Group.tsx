@@ -94,6 +94,7 @@ import { DesktopHeader } from '../Desktop/DesktopHeader';
 import { AppsDesktop } from '../Apps/AppsDesktop';
 import { DesktopSideBar } from '../Desktop/DesktopLeftSideBar';
 import { LayoutRestoreOffer } from '../Save/LayoutRestoreOffer';
+import { PublishedWidgetOfferCard } from '../HomeWidgets/PublishedWidgetOfferCard';
 import { LayoutSavePrompt } from '../Save/LayoutSavePrompt';
 import { QdnCardDock } from '../Save/QdnSettingsCard';
 import { AppBudgetNotices } from '../AppBudgets/AppBudgetNotices';
@@ -6238,6 +6239,7 @@ export const Group = ({
         <QdnCardDock page>
           <LayoutRestoreOffer />
           <LayoutSavePrompt />
+          <PublishedWidgetOfferCard active={desktopViewMode === 'home'} />
           <AppBudgetNotices />
         </QdnCardDock>
         <DesktopSideBar
