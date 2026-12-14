@@ -14,8 +14,10 @@ import {
   nextZoomLevel,
   resetAppZoomForTests,
   resolveZoomKey,
+  screenAppTab,
   setZoomPanelPointer,
   setZoomScreen,
+  shownAppTab,
   viewMenu,
   ZOOM_STEP,
   type GuestZoomApp,
@@ -534,6 +536,22 @@ describe('each app’s own zoom', () => {
     expect(levels()).toMatchObject({ hub: 0.5, tabA1: 1, tabB: 1 });
   });
 
+  it('zooms the app on screen for a key typed in it, whatever the Hub page said of its windows', () => {
+    const { hub, levels, pointerOn, tabA1, type } = setup();
+
+    pointerOn(hub);
+    pointerOn(hub, 'mouseLeave');
+    // The Hub page last said one of its windows had the keyboard, with app
+    // A on screen behind it: it learns of the keyboard leaving them from
+    // focus events only, which a window in the background never gets.
+    setZoomScreen({ tabId: null, shownTabId: 'a1', locked: false });
+    type(tabA1);
+    expect(levels()).toMatchObject({ hub: 0, tabA1: 0.5 });
+    // Typed in the Hub page: Hub, as one of its windows has the keyboard.
+    type(hub);
+    expect(levels()).toMatchObject({ hub: 0.5, tabA1: 1 });
+  });
+
   it('zooms the app on screen, not a hidden tab that kept the keyboard', () => {
     const { levels, pointerOn, tabA1, type, widgetA } = setup();
 
@@ -699,6 +717,20 @@ describe('each app’s own zoom', () => {
     expect(levels()).toMatchObject({ tabA1: 0, tabB: 0.5, hub: 0 });
   });
 
+  it('forgets a pointer last seen on a guest when the tab behind one of Hub’s windows changes', () => {
+    const { levels, pointerOn, tabA1, type } = setup();
+
+    // The Hub page says one of its windows has the keyboard, over app A. It
+    // may be wrong: it learns of the keyboard leaving them from focus events.
+    setZoomScreen({ tabId: null, shownTabId: 'a1', locked: false });
+    pointerOn(tabA1);
+    // Ctrl+Tab typed in app A, which may keep the keyboard: app B is under
+    // the pointer now, which hasn't moved.
+    setZoomScreen({ tabId: null, shownTabId: 'b', locked: false });
+    type(tabA1);
+    expect(levels()).toMatchObject({ tabA1: 0, tabB: 0.5, hub: 0 });
+  });
+
   it('keeps a pointer on Hub’s parts when the tab on screen changes', () => {
     const { hub, levels, pointerOn, type } = setup();
 
@@ -707,6 +739,23 @@ describe('each app’s own zoom', () => {
     setZoomScreen({ tabId: 'b', locked: false });
     type(hub);
     expect(levels()).toMatchObject({ hub: 0.5, tabB: 0.5 });
+  });
+
+  it('tells the tab on screen for keys typed in an app', () => {
+    setZoomScreen({ tabId: 'a1', locked: false });
+    expect(shownAppTab()).toBe('a1');
+    // One of Hub's windows has the keyboard, over app A.
+    setZoomScreen({ tabId: null, shownTabId: 'a1', locked: false });
+    expect(screenAppTab()).toBeNull();
+    expect(shownAppTab()).toBe('a1');
+    setZoomScreen({ tabId: null, shownTabId: 'a1', locked: true });
+    expect(shownAppTab()).toBeNull();
+    // Home, or a Hub page: no app.
+    setZoomScreen({ tabId: null, locked: false });
+    expect(shownAppTab()).toBeNull();
+    // With no Hub window holding the keyboard, both are the tab on screen.
+    setZoomScreen({ tabId: 'b', shownTabId: 'a1', locked: false });
+    expect(shownAppTab()).toBe('b');
   });
 
   it('zooms only Hub while Hub is locked', () => {
