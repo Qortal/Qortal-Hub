@@ -54,7 +54,8 @@ import {
  *
  * A validated key notice (main checked that an admin of the group signed it)
  * records that the group encrypts (a first key's notice once a load finds its
- * file) and loads its list again, at most once per list every 3 minutes.
+ * file, or finds no admin with a registered name, when no file can be found)
+ * and loads its list again, at most once per list every 3 minutes.
  * When it names a key above the highest key a current admin's file holds
  * (`currentKeyNumber`, which may be above the key chat seals with),
  * the list's state says a newer key is on its way (`awaitingKey`) for 2
@@ -265,7 +266,8 @@ type Slot = {
   awaitLog: { from: number; to: number }[];
   /**
    * A validated notice said a first key was published while no key file was
-   * found: the group is recorded as encrypting once a load finds one.
+   * found: the group is recorded as encrypting once a load finds one, or
+   * finds no admin with a registered name (no file can be found then).
    */
   markWhenFileFound: boolean;
   info: GroupKeyStateInfo;

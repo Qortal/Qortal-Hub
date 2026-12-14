@@ -126,6 +126,16 @@ function awaitingOwnGroupKey(g: GroupKeyStateInfo, now?: number) {
 }
 
 /**
+ * A key notice's wait runs for the list (`awaitingKey`): it hasn't ended by
+ * `now` (when given), as for the other waits.
+ */
+function keyNoticeWaitRuns(g: GroupKeyStateInfo, now?: number) {
+  const awaiting = g.awaitingKey;
+  if (!awaiting) return false;
+  return now === undefined || awaiting.until > now;
+}
+
+/**
  * Whether the group encrypts. Switch on: recorded (for any reason), the g
  * list's newest entry has recipients, or the g list waits for a key this
  * window published (its file not found yet: messages wait for it rather
@@ -141,7 +151,7 @@ export function groupEncrypts(input: {
   sendSwitchOn: boolean;
   isPrivate: boolean | null;
   keyState: KeyStatePair;
-  /** When given, an own key's wait that ended by then no longer counts. */
+  /** When given, a key's wait that ended by then no longer counts. */
   now?: number;
 }): boolean | null {
   const switchOn = input?.sendSwitchOn === true;
@@ -172,7 +182,7 @@ export function groupEncrypts(input: {
   // and no key notice's wait runs (an admin's notice names a key; the load
   // after a first-key notice records the group: groupE2eKeyLoader.ts).
   if (g.state === 'error' && g.errorReason === 'no_admin_names')
-    return g.awaitingKey ? null : false;
+    return keyNoticeWaitRuns(g, input.now) ? null : false;
   // Not recorded as encrypting, and the first load hasn't said yet whether
   // an updated Hub published a key for it, or couldn't check.
   if (g.state === 'loading' || g.state === 'error') return null;
