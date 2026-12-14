@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { reticulumEnabledAtom } from '../../atoms/global';
 import { joinNodeEndpoint } from '../../utils/nodeEndpointPath';
+import {
+  NodeAdminError,
+  nodeAdminRequest,
+  type NodeAdminFailure,
+} from './nodeAdmin';
 import type { ConnectedPeer } from './nodeOverview';
 import { settingBoolean, settingNumber } from './nodeOverview';
 
@@ -180,12 +185,53 @@ const SETTING_NAMES = [
 ] as const;
 type SettingName = (typeof SETTING_NAMES)[number];
 
+/**
+ * `nodeAdminRequest`'s failures after which a setting is read without the
+ * key: Hub holds none for this node (`no_key`, or `node_changed`: only one
+ * for another node), or the read with it failed without the node refusing
+ * the key (`failed`: a node reached through a redirect, which the key never
+ * follows, say; nodeAdmin.test.ts pins that a redirect is `failed` and a
+ * refused key `refused`). The public node's settings aren't read at all.
+ */
+const READ_WITHOUT_KEY: ReadonlySet<NodeAdminFailure> = new Set([
+  'failed',
+  'no_key',
+  'node_changed',
+]);
+
+/**
+ * One of the node's settings, as text. A Core may answer these only with the
+ * API key (Core #393): Hub's key goes along when Hub holds one for this node,
+ * through `nodeAdminRequest` (to that node only, never through a redirect).
+ * Otherwise the read goes out without it, as before, and a Core that doesn't
+ * ask for the key answers it. When the node refuses the key, the setting
+ * stays unread: asked without it, the node would refuse too.
+ */
+const getNodeSetting = async (
+  base: string,
+  name: SettingName,
+  signal: AbortSignal
+): Promise<string> => {
+  const path = `/admin/settings/${name}`;
+  try {
+    return await nodeAdminRequest(base, path, { signal });
+  } catch (error) {
+    if (
+      error instanceof NodeAdminError &&
+      READ_WITHOUT_KEY.has(error.reason) &&
+      // Not once the window closed or the read took too long.
+      !signal.aborted
+    )
+      return getNodeText(base, path, signal);
+    throw error;
+  }
+};
+
 const readSettings = async (
   base: string,
   signal: AbortSignal
 ): Promise<NodeSettingsSubset> => {
-  const one = (name: string) =>
-    getNodeText(base, `/admin/settings/${name}`, signal);
+  const one = (name: SettingName) => getNodeSetting(base, name, signal);
   const results = await Promise.allSettled(SETTING_NAMES.map(one));
   const [whitelist, autoUpdate, listenPort, maxDataPeers, relay, uPnP] =
     results;

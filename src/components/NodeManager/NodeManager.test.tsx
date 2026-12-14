@@ -27,9 +27,11 @@ import { nodeSwitchUnderwayAtom } from '../Group/HomeDesktop/useDashboardNodeMen
 import { NodeManagerHost } from './NodeManager';
 import { nodeManagerOpenAtom, openNodeManager } from './nodeManagerEvents';
 
-// Hub holds no API key for the node here.
+const stored = vi.hoisted(() => ({ value: null as unknown }));
+
+// Hub holds no API key for the node here, unless a test gives one.
 vi.mock('../../background/background', () => ({
-  getApiKeyFromStorage: vi.fn(async () => null),
+  getApiKeyFromStorage: vi.fn(async () => stored.value),
 }));
 
 // Base58.ts has no types of its own.
@@ -57,6 +59,8 @@ const peer = (direction: string, lastHeight = 2000) => ({
 let answers: Record<string, unknown>;
 let failing: Set<string>;
 let hanging: Set<string>;
+/** The key the Core asks for with its settings (Core #393), or null. */
+let settingsKey: string | null;
 
 const respond = (body: unknown, ok = true) =>
   ({
@@ -75,6 +79,17 @@ const fetchMock = vi.fn(async (url: string) => {
   const path = pathOf(url);
   if (hanging.has(path)) return new Promise<Response>(() => undefined);
   if (failing.has(path)) return respond('unavailable', false);
+  if (
+    settingsKey !== null &&
+    path.startsWith('/admin/settings/') &&
+    new URL(url).searchParams.get('apiKey') !== settingsKey
+  )
+    return {
+      json: async () => ({ error: 4, message: 'API key invalid' }),
+      ok: false,
+      status: 403,
+      text: async () => '{"error":4,"message":"API key invalid"}',
+    } as Response;
   if (path in answers) return respond(answers[path]);
   if (path.startsWith('/blocks/')) return respond([]);
   return respond({ error: 1, message: 'unknown' });
@@ -192,6 +207,8 @@ beforeEach(() => {
   };
   failing = new Set();
   hanging = new Set();
+  settingsKey = null;
+  stored.value = null;
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
   sendMessage.mockClear();
@@ -287,6 +304,24 @@ describe('NodeManager', () => {
         "Any device that can reach this PC can call this node's API. Admin actions still need the API key."
       )
     ).toBeInTheDocument();
+  });
+
+  it("shows the settings of a Core that gives them only with Hub's key", async () => {
+    settingsKey = 'test-key-1';
+    stored.value = { apikey: 'test-key-1', url: NODE };
+    answers['/admin/settings/apiWhitelistEnabled'] = 'false';
+    renderHost();
+    await open();
+
+    expect(
+      await card('node').findByText(
+        "Any device that can reach this PC can call this node's API. Admin actions still need the API key."
+      )
+    ).toBeInTheDocument();
+    expect(await card('data_peers').findByText('64')).toBeInTheDocument();
+    expect(
+      card('node').queryByText("Couldn't read this node's settings.")
+    ).toBeNull();
   });
 
   it('never opens while Hub is locked, and closes when it locks', async () => {

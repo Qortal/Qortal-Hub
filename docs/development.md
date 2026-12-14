@@ -175,7 +175,12 @@ and from the DevTools beside an app:
   DevTools open or closed.
 - Otherwise (Home, Hub's own pages, a Hub window or dialog with the keyboard,
   or Hub locked) it opens the Hub page's own DevTools, which Electron docks at
-  the window's side as before.
+  the window's side as before. Typed inside an app or the DevTools beside it,
+  the keys act on that tab even while the Hub page counts one of its windows
+  as having the keyboard: no Hub window has it then. The page goes by focus
+  events, which a window in the background doesn't get, so a dialog that
+  closes then can leave it wrong; a click into an app brings no focus event
+  to put it right.
 
 With Dev Mode on, Inspect element in the right-click menu of an app opens that
 tab's DevTools the same way, on the element. A Home widget has no tab, so its

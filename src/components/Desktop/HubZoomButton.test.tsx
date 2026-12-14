@@ -261,17 +261,19 @@ describe('HubZoomButton', () => {
     expect(magnifier()).toHaveAccessibleName('Zoom: 110%');
   });
 
-  it('tells main the tab on screen, the lock, and a Hub window with the keyboard', async () => {
+  it('tells main the tab on screen, the lock, and a Hub window with the keyboard over it', async () => {
     const { rerender } = render(<Harness />);
     await settle();
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: 't1',
+      shownTabId: 't1',
       locked: false,
     });
 
     act(() => getDefaultStore().set(appLockedAtom, true));
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: 't1',
+      shownTabId: 't1',
       locked: true,
     });
     act(() => getDefaultStore().set(appLockedAtom, false));
@@ -284,6 +286,20 @@ describe('HubZoomButton', () => {
     act(() => field.focus());
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: null,
+      shownTabId: 't1',
+      locked: false,
+    });
+    // Another tab behind the window, and back.
+    rerender(<Harness tab={TAB2} />);
+    expect(main.api.onScreen).toHaveBeenLastCalledWith({
+      tabId: null,
+      shownTabId: 't2',
+      locked: false,
+    });
+    rerender(<Harness />);
+    expect(main.api.onScreen).toHaveBeenLastCalledWith({
+      tabId: null,
+      shownTabId: 't1',
       locked: false,
     });
     await act(async () => {
@@ -292,6 +308,7 @@ describe('HubZoomButton', () => {
     });
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: 't1',
+      shownTabId: 't1',
       locked: false,
     });
     dialog.remove();
@@ -299,11 +316,13 @@ describe('HubZoomButton', () => {
     rerender(<Harness mode="home" />);
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: null,
+      shownTabId: null,
       locked: false,
     });
     rerender(<Harness tab={{ tabId: 'l1', internal: 'launcher' } as any} />);
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: null,
+      shownTabId: null,
       locked: false,
     });
   });
@@ -352,6 +371,7 @@ describe('HubZoomButton', () => {
     expect(main.api.panelPointer).toHaveBeenLastCalledWith(undefined);
     expect(main.api.onScreen).toHaveBeenLastCalledWith({
       tabId: null,
+      shownTabId: null,
       locked: false,
     });
   });

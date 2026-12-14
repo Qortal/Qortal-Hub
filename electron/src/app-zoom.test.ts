@@ -26,6 +26,8 @@ import {
   followHubZoom,
   installZoomKeys,
   resetAppZoomForTests,
+  screenAppTab,
+  shownAppTab,
   type SavedAppZoom,
 } from './hub-zoom';
 
@@ -111,15 +113,13 @@ describe('guestZoomApp', () => {
 
   it('knows the owner tab ids Hub gives widgets and screenshot previews', () => {
     // If these change, HUB_ZOOM_TAB_PREFIXES must change with them.
+    const components = resolve(__dirname, '../../src/components');
     const widget = readFileSync(
-      resolve(process.cwd(), 'src/components/HomeWidgets/HomeWidgetView.tsx'),
+      join(components, 'HomeWidgets/HomeWidgetView.tsx'),
       'utf8'
     );
     const shots = readFileSync(
-      resolve(
-        process.cwd(),
-        'src/components/Apps/AppPage/ScreenshotCaptureDialog.tsx'
-      ),
+      join(components, 'Apps/AppPage/ScreenshotCaptureDialog.tsx'),
       'utf8'
     );
     expect(widget).toContain('tabId: `home-widget:${');
@@ -442,6 +442,34 @@ describe('registerHubZoomIpc', () => {
     key();
     expect(hub.zoomLevel).toBe(1);
     expect(tab.zoomLevel).toBe(2);
+  });
+
+  it('takes the app on screen behind one of Hub’s windows from the report, checked', () => {
+    const { fromHub, on, other } = setup();
+    on.get('hubZoom:onScreen')(fromHub, {
+      tabId: null,
+      shownTabId: 'tab-1',
+      locked: false,
+    });
+    expect(screenAppTab()).toBeNull();
+    expect(shownAppTab()).toBe('tab-1');
+    // Another page's report is ignored.
+    on.get('hubZoom:onScreen')(other, {
+      tabId: null,
+      shownTabId: 'tab-2',
+      locked: false,
+    });
+    expect(shownAppTab()).toBe('tab-1');
+    // A tab id that is none: no app.
+    on.get('hubZoom:onScreen')(fromHub, {
+      tabId: null,
+      shownTabId: 7,
+      locked: false,
+    });
+    expect(shownAppTab()).toBeNull();
+    // Left out: the tab on screen.
+    on.get('hubZoom:onScreen')(fromHub, { tabId: 'tab-1', locked: false });
+    expect(shownAppTab()).toBe('tab-1');
   });
 
   it('takes the pointer on the magnifier from the Hub page only', async () => {
