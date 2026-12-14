@@ -1302,6 +1302,10 @@ describe('pausing a conversion', () => {
     clock = 1_000_000;
     deps.now = () => clock;
     service = new VideoToolService(deps);
+    // This test's encode sets it once it waits. Called before that, it
+    // throws at once: the last test's would do nothing, and the job would
+    // wait until the test timed out.
+    letEncodeEnd = undefined;
     // An encode that reports 1 s written, then waits to be let go.
     encode = async (child) => {
       const [, ...outputs] = fileArgs(child.args);
@@ -1367,10 +1371,14 @@ describe('pausing a conversion', () => {
     const job = service.startJob(OWNER, spec(source.id));
     // Paused before its encode starts (while the file is read).
     service.pauseJob(OWNER, job.jobId);
+    // It reads the file, then comes to its encode, which the pause holds.
+    await waitFor(() => lastState(job.jobId)?.phase === 'encoding');
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(encodeChild()).toBeUndefined();
     service.resumeJob(OWNER, job.jobId);
-    await waitFor(() => encodeChild());
+    // The encode has reported its first second, so it waits to be let go: a
+    // process just started may not have written its file yet.
+    await waitFor(() => lastState(job.jobId)?.percent === 10);
     letEncodeEnd();
     expect(await finished(job.jobId)).toMatchObject({ phase: 'done' });
   });
