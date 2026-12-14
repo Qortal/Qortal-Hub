@@ -933,6 +933,8 @@
       "app_need_name": "la tua app ha bisogno di un nome.",
       "build_app": "impossibile creare app privata.",
       "decrypt_app": "impossibile decrittografare l'app privata '",
+      "devmode_server_failed": "impossibile aprire il tuo server di sviluppo tramite il tuo nodo: {{detail}}",
+      "devmode_server_needs_api_key": "il tuo nodo ha bisogno della sua chiave API per aprire il tuo server di sviluppo. Controlla la chiave in Modalità di connessione.",
       "dm_encrypt_failed": "Questo messaggio non è stato crittografato, quindi non è stato inviato.",
       "dm_encrypt_locked": "Hub è bloccato. Sbloccalo per inviare questo messaggio.",
       "dm_encryption_unknown": "Impossibile verificare se questa conversazione è crittografata, quindi non è stato inviato nulla. Riprova.",
