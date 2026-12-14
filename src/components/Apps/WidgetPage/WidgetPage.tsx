@@ -207,7 +207,7 @@ export const WidgetPage = ({
     >
       <WidgetPageHero
         accent={accent}
-        homeFull={home.full}
+        homeFull={!home.onHome && !home.canAdd}
         homeLimit={home.limit}
         iconUrl={iconUrl}
         onAdd={addToHome}

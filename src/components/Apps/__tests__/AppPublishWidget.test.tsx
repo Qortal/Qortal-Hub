@@ -84,6 +84,8 @@ vi.mock('../../HomeWidgets/fetchHomeWidgets', () => ({
 
 import { getDefaultStore } from 'jotai';
 import { AppPublish } from '../AppPublish';
+import { LauncherTabContext, LauncherTabShownContext } from '../launcherTabs';
+import { publishedWidgetOfferAtom } from '../../HomeWidgets/publishedWidgetOffer';
 import { publishedOwnWidgetsAtom } from '../AppsLibrary/ownWidgets';
 import { executeEvent } from '../../../utils/events';
 import { installPublishBridges } from '../../../test/mocks/publishBridges';
@@ -1219,6 +1221,161 @@ describe('AppPublish – publishing a widget', { timeout: 20_000 }, () => {
         await pickFromWidgetList(user, /A new widget/);
         await user.type(widgetId(), 'clock');
         expect(await screen.findByText(CLOCK_TAKEN)).toBeInTheDocument();
+      });
+    }
+  );
+  describe(
+    'in a launcher tab, with Home showing widgets',
+    { timeout: 30_000 },
+    () => {
+      beforeEach(() => {
+        getDefaultStore().set(publishedWidgetOfferAtom, null);
+        vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
+      });
+      afterEach(() => vi.unstubAllGlobals());
+
+      const renderInTab = (props = {}) =>
+        render(
+          <ThemeProvider theme={createTheme()}>
+            <I18nextProvider i18n={i18n}>
+              <LauncherTabContext.Provider value="tab-publish">
+                <AppPublish
+                  categories={[{ id: 'games', name: 'Games' }]}
+                  initialAppType="APP"
+                  initialName="TestApp"
+                  myAddress={ADDRESS}
+                  myName="TestApp"
+                  {...props}
+                />
+              </LauncherTabContext.Provider>
+            </I18nextProvider>
+          </ThemeProvider>
+        );
+
+      const startWidgetPublish = async (
+        user: ReturnType<typeof userEvent.setup>
+      ) => {
+        await pickWidgetType(user);
+        await user.type(widgetId(), 'clock');
+        await chooseFolder(user);
+        await waitFor(() => expect(publishButton()).toBeEnabled());
+        await user.click(publishButton());
+        await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+      };
+
+      it('closes its tab and shows Home, which offers to add the widget', async () => {
+        const user = userEvent.setup();
+        mockNode();
+        const onUnsavedChange = vi.fn();
+        renderInTab({ onUnsavedChange });
+        await waitFor(() => expect(title()).toHaveValue('Node title'));
+        await startWidgetPublish(user);
+        await settle();
+
+        expect(getDefaultStore().get(publishedWidgetOfferAtom)).toEqual({
+          address: ADDRESS,
+          name: 'TestApp',
+          identifier: 'go-widget-clock',
+          title: 'Node title',
+        });
+        // Saved first, so the tab closes without asking.
+        expect(onUnsavedChange).toHaveBeenLastCalledWith(false);
+        const events = vi.mocked(executeEvent).mock.calls;
+        const closed = events.findIndex(
+          ([name]) => name === 'closeDoneLauncherTab'
+        );
+        expect(events[closed]).toEqual([
+          'closeDoneLauncherTab',
+          { data: { tabId: 'tab-publish' } },
+        ]);
+        expect(events[closed + 1]).toEqual(['open-home-mode', {}]);
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'addTab',
+          expect.anything()
+        );
+      });
+
+      it('leaves the user where they went while it published: Home asks later', async () => {
+        const user = userEvent.setup();
+        mockNode();
+        const finishPublish = holdPublish(sendMessage);
+        const form = (shown: boolean) => (
+          <ThemeProvider theme={createTheme()}>
+            <I18nextProvider i18n={i18n}>
+              <LauncherTabContext.Provider value="tab-publish">
+                <LauncherTabShownContext.Provider value={shown}>
+                  <AppPublish
+                    categories={[{ id: 'games', name: 'Games' }]}
+                    initialAppType="APP"
+                    initialName="TestApp"
+                    myAddress={ADDRESS}
+                    myName="TestApp"
+                  />
+                </LauncherTabShownContext.Provider>
+              </LauncherTabContext.Provider>
+            </I18nextProvider>
+          </ThemeProvider>
+        );
+        const { rerender } = render(form(true));
+        await waitFor(() => expect(title()).toHaveValue('Node title'));
+        await startWidgetPublish(user);
+        // Another tab shows while it uploads.
+        rerender(form(false));
+        await finishPublish();
+        await settle();
+
+        expect(executeEvent).toHaveBeenCalledWith('closeDoneLauncherTab', {
+          data: { tabId: 'tab-publish' },
+        });
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'open-home-mode',
+          expect.anything()
+        );
+        expect(getDefaultStore().get(publishedWidgetOfferAtom)).toMatchObject({
+          identifier: 'go-widget-clock',
+        });
+      });
+
+      it('stays open on the widget when it was edited while publishing', async () => {
+        const user = userEvent.setup();
+        mockNode();
+        const finishPublish = holdPublish(sendMessage);
+        renderInTab();
+        await waitFor(() => expect(title()).toHaveValue('Node title'));
+        await startWidgetPublish(user);
+        await user.type(description(), ' and more');
+        await finishPublish();
+        await settle();
+
+        expect(getDefaultStore().get(publishedWidgetOfferAtom)).toBeNull();
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'closeDoneLauncherTab',
+          expect.anything()
+        );
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'open-home-mode',
+          expect.anything()
+        );
+        expect(description()).toHaveValue('Node description and more');
+      });
+
+      it('stays open where Home can’t show widgets', async () => {
+        vi.unstubAllGlobals();
+        const user = userEvent.setup();
+        mockNode();
+        renderInTab();
+        await waitFor(() => expect(title()).toHaveValue('Node title'));
+        await startWidgetPublish(user);
+        await settle();
+
+        expect(getDefaultStore().get(publishedWidgetOfferAtom)).toBeNull();
+        expect(executeEvent).not.toHaveBeenCalledWith(
+          'open-home-mode',
+          expect.anything()
+        );
+        expect(
+          await screen.findByRole('combobox', { name: 'Widget to publish' })
+        ).toHaveTextContent('Node title');
       });
     }
   );
