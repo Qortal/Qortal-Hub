@@ -1296,7 +1296,7 @@ describe('pausing a conversion', () => {
     ...overrides,
   });
   let clock: number;
-  let letEncodeEnd: () => void;
+  let letEncodeEnd: (() => void) | undefined;
 
   beforeEach(() => {
     clock = 1_000_000;
@@ -1329,10 +1329,15 @@ describe('pausing a conversion', () => {
       (child) => child.command.endsWith('ffmpeg') && child.args.includes('-c:v')
     );
 
+  // Waits until the job's encode has reported its first second: it then
+  // stays there until the test lets it go.
+  const parkedAtFirstSecond = (jobId: string) =>
+    waitFor(() => lastState(jobId)?.percent === 10);
+
   it('stops ffmpeg where it is and lets it go on, without the paused time in the time left', async () => {
     const source = await addFilm();
     const job = service.startJob(OWNER, spec(source.id));
-    await waitFor(() => lastState(job.jobId)?.percent === 10);
+    await parkedAtFirstSecond(job.jobId);
     const child = encodeChild();
 
     const paused = service.pauseJob(OWNER, job.jobId);
@@ -1362,7 +1367,7 @@ describe('pausing a conversion', () => {
     expect(after.speed).toBeCloseTo(1.25, 2);
     expect(after.etaSec).toBe(4);
 
-    letEncodeEnd();
+    letEncodeEnd!();
     expect(await finished(job.jobId)).toMatchObject({ phase: 'done' });
   });
 
@@ -1376,17 +1381,17 @@ describe('pausing a conversion', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(encodeChild()).toBeUndefined();
     service.resumeJob(OWNER, job.jobId);
-    // The encode has reported its first second, so it waits to be let go: a
-    // process just started may not have written its file yet.
-    await waitFor(() => lastState(job.jobId)?.percent === 10);
-    letEncodeEnd();
+    // Waiting for its process to start isn't enough: one just started may
+    // not have written its file yet.
+    await parkedAtFirstSecond(job.jobId);
+    letEncodeEnd!();
     expect(await finished(job.jobId)).toMatchObject({ phase: 'done' });
   });
 
   it('cancels a paused job', async () => {
     const source = await addFilm();
     const job = service.startJob(OWNER, spec(source.id));
-    await waitFor(() => lastState(job.jobId)?.percent === 10);
+    await parkedAtFirstSecond(job.jobId);
     service.pauseJob(OWNER, job.jobId);
     service.cancelJob(OWNER, job.jobId);
     expect(encodeChild().killedWith).toBe('SIGKILL');
