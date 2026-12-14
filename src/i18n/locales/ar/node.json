@@ -110,6 +110,7 @@
     "failed_bootstrap": "تعذر التمهيد",
     "failed_bootstrap_or_clear": "تعذر التمهيد أو مسح بيانات السلسلة أو تشغيل Core",
     "failed_delete": "تعذر حذف قاعدة البيانات",
+    "failed_reset_key": "تعذّر على Hub إعادة تعيين مفتاح API الخاص بـ Core على هذا الكمبيوتر. تأكّد من أن Core يعمل. إذا كان Core لديك يعمل من مجلد آخر، فاختر ذلك المجلد ضمن «موقع Core» في «إعداد Qortal Core».",
     "failed_stop": "تعذر إيقاف النواة",
     "invalidKey": "مفتاح API غير صالح",
     "noJar": "الدليل المحدد لا يحتوي على qortal.jar"
