@@ -105,14 +105,18 @@ export const AppsDevModeHome = ({
         setInfoSnackCustom({
           type: 'error',
           message:
-            proxy.kind === 'needs_api_key'
-              ? t('core:message.error.devmode_server_needs_api_key', {
+            proxy.kind === 'needs_local_node'
+              ? t('core:message.generic.devmode_local_node', {
                   postProcess: 'capitalizeFirstChar',
                 })
-              : t('core:message.error.devmode_server_failed', {
-                  detail: proxy.detail,
-                  postProcess: 'capitalizeFirstChar',
-                }),
+              : proxy.kind === 'needs_api_key'
+                ? t('core:message.error.devmode_server_needs_api_key', {
+                    postProcess: 'capitalizeFirstChar',
+                  })
+                : t('core:message.error.devmode_server_failed', {
+                    detail: proxy.detail,
+                    postProcess: 'capitalizeFirstChar',
+                  }),
         });
         return;
       }
@@ -122,6 +126,8 @@ export const AppsDevModeHome = ({
         },
       });
     } catch (error) {
+      // The dialog's Close lands here: show() rejects with { isCanceled: true }.
+      // startDevProxy never throws; its failures are shown above.
       console.log(error);
     }
   };

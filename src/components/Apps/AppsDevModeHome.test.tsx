@@ -37,6 +37,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 import { AppsDevModeHome } from './AppsDevModeHome';
 import { infoSnackGlobalAtom, openSnackGlobalAtom } from '../../atoms/global';
 import { lightTheme } from '../../styles/theme-light';
+import { createEndpoint } from '../../background/background.ts';
 
 type Answer = { status: number; body: string } | Error;
 
@@ -168,6 +169,39 @@ describe('AppsDevModeHome: Server', () => {
       type: 'error',
       message: 'core:message.error.devmode_server_failed: Failed to fetch',
     });
+    expect(openedTabs).toEqual([]);
+  });
+
+  it("opens no tab when the node's answer has no port", async () => {
+    answerWith({ status: 200, body: '<!doctype html><title>Node</title>' });
+    renderHome();
+
+    await addServer();
+
+    await waitFor(() => expect(snack().open).toBe(true));
+    expect(snack().info).toEqual({
+      type: 'error',
+      message: 'core:message.error.devmode_server_failed: HTTP 200',
+    });
+    expect(openedTabs).toEqual([]);
+  });
+
+  it('posts nothing when the endpoint falls back to the public node', async () => {
+    // What createEndpoint gives with no node stored.
+    vi.mocked(createEndpoint).mockResolvedValueOnce(
+      'https://ext-node.qortal.link/developer/proxy/start'
+    );
+    answerWith({ status: 200, body: '12393' });
+    renderHome();
+
+    await addServer();
+
+    await waitFor(() => expect(snack().open).toBe(true));
+    expect(snack().info).toEqual({
+      type: 'error',
+      message: 'core:message.generic.devmode_local_node',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(openedTabs).toEqual([]);
   });
 

@@ -1,10 +1,12 @@
 import { createEndpoint } from '../../background/background.ts';
+import { EXT_NODE_QORTAL_LINK } from '../../constants/constants';
 
 /** Core's error code for an API key it doesn't accept (ApiError.UNAUTHORIZED). */
 const CORE_UNAUTHORIZED = 4;
 
 export type DevProxyStart =
   | { kind: 'started'; port: number }
+  | { kind: 'needs_local_node' }
   | { kind: 'needs_api_key' }
   | { kind: 'failed'; detail: string };
 
@@ -45,6 +47,12 @@ export const startDevProxy = async (
 ): Promise<DevProxyStart> => {
   try {
     const endpoint = await createEndpoint('/developer/proxy/start');
+    // With no node stored, createEndpoint gives the public node. The proxy
+    // runs on the developer's own node, so the server's address never goes
+    // there, whatever the caller checked before.
+    if (new URL(endpoint).hostname === EXT_NODE_QORTAL_LINK) {
+      return { kind: 'needs_local_node' };
+    }
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
