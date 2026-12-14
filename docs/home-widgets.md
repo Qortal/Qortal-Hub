@@ -192,7 +192,8 @@ Code: `src/components/HomeWidgets/`.
 
 | File                   | What                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `homeWidgets.ts`       | Widget detection, the saved list (`home-dashboard-widgets-v1`, device-wide like the other Home preferences), its atom. |
+| `homeWidgets.ts`       | Widget detection, the saved list's helpers (add, remove, limit), whether Home can host widgets here.                   |
+| `savedHomeWidgets.ts`  | The account's saved list (`home-dashboard-widgets-v1:<address>`), its atom; carries the old device-wide list over too. |
 | `widgetGrid.ts`        | Pure grid maths: columns from the panel width, move/resize/remove/place, squeezing a saved layout into fewer columns.  |
 | `fetchHomeWidgets.ts`  | The two QDN searches for the picker, merged and cached per node for 10 minutes.                                        |
 | `widgetRequests.ts`    | The request allowlist and the bridge listener that answers a widget's requests.                                        |

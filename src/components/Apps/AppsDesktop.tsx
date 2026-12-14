@@ -162,7 +162,6 @@ import {
 
 import { useTabShortcuts } from './useTabShortcuts';
 
-
 const uid = new ShortUniqueId({ length: 8 });
 /** A launcher tab's page until it has one of its own. */
 const INITIAL_LAUNCHER_TAB_STATE = newLauncherTabState();
@@ -1639,6 +1638,16 @@ export const AppsDesktop = ({
     if (tabId) closeTabs([tabId], { direct: true });
   };
 
+  // A launcher tab whose publish form is done (a widget published from it,
+  // that Home now offers to add): it closes without asking, as nothing in it
+  // is left unpublished. Any other tab is left alone.
+  const closeDoneLauncherTabFunc = (e) => {
+    const tabId = e.detail?.data?.tabId;
+    const tab = tabId ? tabs.find((item) => item?.tabId === tabId) : null;
+    if (!isLauncherTab(tab)) return;
+    closeTabs([tabId], { confirmed: true, direct: true });
+  };
+
   const handleCloseTabDialogConfirm = () => {
     if (pendingTabToRemove) {
       closeTabs([pendingTabToRemove.tabId], { confirmed: true, direct: true });
@@ -1657,15 +1666,21 @@ export const AppsDesktop = ({
   // would still see the tab that was on screen when the list last changed.
   const removeTabFuncRef = useRef(removeTabFunc);
   removeTabFuncRef.current = removeTabFunc;
+  const closeDoneLauncherTabFuncRef = useRef(closeDoneLauncherTabFunc);
+  closeDoneLauncherTabFuncRef.current = closeDoneLauncherTabFunc;
 
   useEffect(() => {
     const onRemoveTab = (e) => removeTabFuncRef.current(e);
+    const onCloseDoneLauncherTab = (e) =>
+      closeDoneLauncherTabFuncRef.current(e);
     subscribeToEvent('removeTab', onRemoveTab);
     subscribeToEvent('removeTabDevMode', onRemoveTab);
+    subscribeToEvent('closeDoneLauncherTab', onCloseDoneLauncherTab);
 
     return () => {
       unsubscribeFromEvent('removeTab', onRemoveTab);
       unsubscribeFromEvent('removeTabDevMode', onRemoveTab);
+      unsubscribeFromEvent('closeDoneLauncherTab', onCloseDoneLauncherTab);
     };
   }, []);
 
