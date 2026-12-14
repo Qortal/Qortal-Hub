@@ -103,6 +103,8 @@ const deps = (
   runningCores: async () => running,
 });
 
+const inFolder = (dir: string) => ({ folder: dir, state: 'folder' });
+
 const runningIn = (cwd: string): RunningCore => ({
   cwd,
   jar: 'qortal.jar',
@@ -126,15 +128,36 @@ describe("Core's settings file", () => {
 
   it("keeps the key in Core's own folder by default", async () => {
     const core = await folder('core');
-    expect(await keyFolderOf({ dir: core })).toBe(core);
+    expect(await keyFolderOf({ dir: core })).toEqual(inFolder(core));
     await write(path.join(core, 'settings.json'), '{ "listenPort": 1 }');
-    expect(await keyFolderOf({ dir: core })).toBe(core);
+    expect(await keyFolderOf({ dir: core })).toEqual(inFolder(core));
+  });
+
+  it('tells settings it can’t read from no settings, and guesses no folder', async () => {
+    const core = await folder('core');
+    const settings = path.join(core, 'settings.json');
+    await write(settings, '{ "apiKeyPath": "keys" ');
+    expect(await keyFolderOf({ dir: core })).toEqual({
+      code: 'not JSON',
+      file: settings,
+      state: 'unreadable',
+    });
+    // A folder where the file should be: Hub can't read it, it isn't gone.
+    await fs.promises.rm(settings);
+    await fs.promises.mkdir(settings);
+    expect(await keyFolderOf({ dir: core })).toEqual({
+      code: 'EISDIR',
+      file: settings,
+      state: 'unreadable',
+    });
   });
 
   it("finds a relative apiKeyPath from Core's folder, not Hub's", async () => {
     const core = await folder('core');
     await write(path.join(core, 'settings.json'), '{ "apiKeyPath": "keys" }');
-    expect(await keyFolderOf({ dir: core })).toBe(path.join(core, 'keys'));
+    expect(await keyFolderOf({ dir: core })).toEqual(
+      inFolder(path.join(core, 'keys'))
+    );
   });
 
   it('reads the settings file named on the command line instead', async () => {
@@ -151,7 +174,7 @@ describe("Core's settings file", () => {
         dir: core,
         settingsFile: path.join(conf, 'custom.json'),
       })
-    ).toBe(keys);
+    ).toEqual(inFolder(keys));
   });
 
   it("follows userPath to the settings Core's Windows installer moves to AppData", async () => {
@@ -166,18 +189,20 @@ describe("Core's settings file", () => {
       path.join(appData, 'settings.json'),
       JSON.stringify({ repositoryPath: path.join(appData, 'db') })
     );
-    expect(await keyFolderOf({ dir: programFiles })).toBe(programFiles);
+    expect(await keyFolderOf({ dir: programFiles })).toEqual(
+      inFolder(programFiles)
+    );
 
     await write(
       path.join(appData, 'settings.json'),
       JSON.stringify({ apiKeyPath: path.join(appData, 'keys') })
     );
-    expect(await keyFolderOf({ dir: programFiles })).toBe(
-      path.join(appData, 'keys')
+    expect(await keyFolderOf({ dir: programFiles })).toEqual(
+      inFolder(path.join(appData, 'keys'))
     );
   });
 
-  it('stops at settings files that name each other', async () => {
+  it('stops at settings files that name each other, as settings it can’t read', async () => {
     const one = await folder('one');
     const two = await folder('two');
     await write(
@@ -188,7 +213,10 @@ describe("Core's settings file", () => {
       path.join(two, 'settings.json'),
       JSON.stringify({ userPath: one })
     );
-    expect(await keyFolderOf({ dir: one })).toBe(one);
+    expect(await keyFolderOf({ dir: one })).toMatchObject({
+      code: 'userPath loop',
+      state: 'unreadable',
+    });
   });
 });
 
@@ -506,6 +534,51 @@ describe('finding the API key of the Core on this PC', () => {
       findCoreApiKey(deps(core, { running: [runningIn(coreDir)] }))
     ).rejects.toThrow(`${keyFile(coreDir)} (unusable)`);
     expect(await read(keyFile(coreDir))).toBe(twoLines);
+  });
+
+  it('asks Core for no new key while settings Hub can’t read may name its key folder', async () => {
+    // Core runs with a custom apiKeyPath in settings Hub can't parse, with
+    // localAuthBypassEnabled, and doesn't name the folder in /admin/settings.
+    const coreDir = await folder('core');
+    const keys = await folder('keys');
+    const settings = path.join(coreDir, 'settings.json');
+    await write(settings, `{ "apiKeyPath": ${JSON.stringify(keys)} `);
+    await write(keyFile(keys), 'CoreKey9xQ2wE');
+    // A key file of another Core in the folder Hub used to guess.
+    await write(keyFile(coreDir), 'OldKey7pL4zR');
+    const core = fakeCore({
+      bypass: true,
+      key: 'CoreKey9xQ2wE',
+      keyFolder: keys,
+    });
+    const settingsLocked = (async (input, init) =>
+      new URL(String(input)).pathname === '/admin/settings'
+        ? new Response('{"error":4}', { status: 403 })
+        : core.fetch(input, init)) as typeof fetch;
+
+    await expect(
+      findCoreApiKey(
+        deps({ fetch: settingsLocked }, { running: [runningIn(coreDir)] })
+      )
+    ).rejects.toThrow(
+      `Hub can't read Core's settings in ${settings} (not JSON)`
+    );
+    expect(core.state.made).toBe(0);
+    expect(core.state.key).toBe('CoreKey9xQ2wE');
+    // The guessed folder's key wasn't tried either.
+    expect(core.state.requests.map((request) => request.path)).toEqual([]);
+  });
+
+  it('asks Core for a new key when Core names its key folder, whatever settings Hub can’t read', async () => {
+    const coreDir = await folder('core');
+    const keys = await folder('keys');
+    await write(path.join(coreDir, 'settings.json'), 'not json');
+    const core = fakeCore({ key: null, keyFolder: keys, settings: 'open' });
+
+    expect(
+      await findCoreApiKey(deps(core, { running: [runningIn(coreDir)] }))
+    ).toBe('made-key-1');
+    expect(await read(keyFile(keys))).toBe('made-key-1');
   });
 
   it.skipIf(process.getuid?.() === 0)(

@@ -102,14 +102,24 @@ export const parseCoreSettings = (
 };
 
 /**
+ * What Hub read of a Core's settings: the settings, no file (no Core starts
+ * with a settings file that isn't there), or a file Hub can't read or parse,
+ * whose settings may still be the ones a Core runs with.
+ */
+export type CoreSettingsRead =
+  | { state: 'read'; settings: Record<string, unknown> }
+  | { state: 'missing' }
+  | { state: 'unreadable'; file: string; code: string };
+
+/**
  * The settings a Core in this folder runs with, read as Core reads them: the
  * file it was started with, then, while a file names a `userPath`, the same
  * file name in that folder in its place (Core's Windows installer moves its
- * settings to the user's AppData this way). Null when Hub can't read them.
+ * settings to the user's AppData this way).
  */
 export const readCoreSettings = async (
   folder: CoreFolder
-): Promise<Record<string, unknown> | null> => {
+): Promise<CoreSettingsRead> => {
   const name = folder.settingsFile || SETTINGS_FILE;
   let file = path.resolve(folder.dir, name);
   const seen = new Set<string>();
@@ -118,28 +128,44 @@ export const readCoreSettings = async (
     let raw: string;
     try {
       raw = await fs.promises.readFile(file, 'utf8');
-    } catch {
-      return null;
+    } catch (error) {
+      if (isMissing(error)) return { state: 'missing' };
+      return { code: errorCode(error), file, state: 'unreadable' };
     }
     const settings = parseCoreSettings(raw);
-    if (!settings) return null;
+    if (!settings) return { code: 'not JSON', file, state: 'unreadable' };
     const userPath = settings.userPath;
-    if (typeof userPath !== 'string' || !userPath) return settings;
+    if (typeof userPath !== 'string' || !userPath)
+      return { settings, state: 'read' };
     // Core joins the two as they are, even when the file name is a full path.
     file = path.resolve(folder.dir, path.join(userPath, name));
   }
-  return null;
+  // Files that name each other, or too many in a row: which one Core ends
+  // with can't be told.
+  return { code: 'userPath loop', file, state: 'unreadable' };
 };
 
 /**
  * The folder a Core in this folder keeps its key in: its `apiKeyPath`
  * setting (from Core's own folder when relative), else the folder itself.
+ * Unreadable when Hub can't read the settings: the key may be anywhere.
  */
-export const keyFolderOf = async (folder: CoreFolder): Promise<string> => {
-  const setting = (await readCoreSettings(folder))?.apiKeyPath;
-  return typeof setting === 'string' && setting.trim()
-    ? path.resolve(folder.dir, setting.trim())
-    : path.resolve(folder.dir);
+export const keyFolderOf = async (
+  folder: CoreFolder
+): Promise<
+  | { state: 'folder'; folder: string }
+  | Extract<CoreSettingsRead, { state: 'unreadable' }>
+> => {
+  const read = await readCoreSettings(folder);
+  if (read.state === 'unreadable') return read;
+  const setting = read.state === 'read' ? read.settings.apiKeyPath : undefined;
+  return {
+    folder:
+      typeof setting === 'string' && setting.trim()
+        ? path.resolve(folder.dir, setting.trim())
+        : path.resolve(folder.dir),
+    state: 'folder',
+  };
 };
 
 /**
@@ -306,21 +332,31 @@ export const coreFolders = async (
     );
     if (same) continue;
     // Settings Hub can't read leave the port open: the folder stays.
-    const settings = port ? await readCoreSettings(next) : null;
-    const apiPort = settings ? coreApiPort(settings) : null;
+    const read = port ? await readCoreSettings(next) : null;
+    const apiPort = read?.state === 'read' ? coreApiPort(read.settings) : null;
     if (apiPort === null || apiPort === port) folders.push(next);
   }
   return folders;
 };
 
-/** The folders Core's key file may be in, the likeliest first. */
-export const keyFolders = async (folders: CoreFolder[]): Promise<string[]> => {
+/**
+ * The folders Core's key file may be in, the likeliest first, and the
+ * settings files Hub couldn't read: a Core running with one of those keeps
+ * its key where Hub can't tell, so its folder is left out, not guessed.
+ */
+export const keyFolders = async (
+  folders: CoreFolder[]
+): Promise<{ folders: string[]; unreadableSettings: string[] }> => {
   const found: string[] = [];
+  const unreadableSettings: string[] = [];
   for (const folder of folders) {
     const keyFolder = await keyFolderOf(folder);
-    if (!found.includes(keyFolder)) found.push(keyFolder);
+    if (keyFolder.state === 'unreadable') {
+      const what = `${keyFolder.file} (${keyFolder.code})`;
+      if (!unreadableSettings.includes(what)) unreadableSettings.push(what);
+    } else if (!found.includes(keyFolder.folder)) found.push(keyFolder.folder);
   }
-  return found;
+  return { folders: found, unreadableSettings };
 };
 
 type KeyFile =
@@ -439,8 +475,9 @@ const newKeyFromCore = async (
 /**
  * The API key of the Core on this PC: the first key file whose key Core
  * takes, from the folders Core may keep it in. When there's none, Core is
- * asked for a new key, unless a key file Hub can't read may hold Core's key.
- * Throws, saying where Hub looked, when there's no key.
+ * asked for a new key, unless a key file or a settings file Hub can't read
+ * may hide Core's key (a new key would replace it). Throws, saying where Hub
+ * looked, when there's no key.
  */
 export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
   const looked: string[] = [];
@@ -464,7 +501,9 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
     return null;
   };
 
-  const folders = await keyFolders(await coreFolders(deps));
+  const { folders, unreadableSettings } = await keyFolders(
+    await coreFolders(deps)
+  );
   for (const folder of folders) {
     const key = await keyIn(folder);
     if (key) return key;
@@ -482,6 +521,15 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
   if (unreadableFiles.length)
     throw new Error(
       `${noKey} No new key asked for: Hub can't read a key file.`
+    );
+  // A Core may run with those settings and keep its key where they say: a
+  // new key could replace one that Core holds. Not when Core named its key
+  // folder itself.
+  if (unreadableSettings.length && !fromCore)
+    throw new Error(
+      `${noKey} No new key asked for: Hub can't read Core's settings in ${unreadableSettings.join(
+        ', '
+      )}.`
     );
   // An empty key file holds no key, but Core makes no new one while it's
   // there.
@@ -513,7 +561,7 @@ export const resetCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
   const fromCore = await keyFolderFromCore(deps);
   const folders = fromCore
     ? [fromCore]
-    : await keyFolders(await coreFolders(deps));
+    : (await keyFolders(await coreFolders(deps))).folders;
   for (const folder of folders) {
     const file = path.join(folder, KEY_FILE);
     const read = await readKeyFile(file);
