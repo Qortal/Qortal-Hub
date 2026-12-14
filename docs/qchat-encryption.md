@@ -1013,10 +1013,18 @@ How a Hub sends Reticulum Q-Chat events in a private group
   switch off): main answers no read only while its chat isn't running, when
   nothing can be sent either, and the read is tried again within seconds.
   With the switch on, a private group none of whose admins has a registered
-  name, not recorded as encrypting, is plain, like one with no key file: no
-  admin can have published a key file (a file is published under a name). A
-  key kept here that lists recipients still turns it on, and a kept file
-  that didn't open makes it "couldn't check" (`groupE2eKeyLoader.ts`).
+  name, not recorded as encrypting, is plain, like one with no key file,
+  while nothing here says a key exists. No name now doesn't mean no key was
+  published: a key file stays up under a name its admin sold or gave away.
+  So a key kept here that lists recipients still turns it on, and so does
+  an admin's first-key notice: no file can be found for it, so the load
+  after it records the group as encrypting, and it waits as "couldn't
+  check" until an admin with a name makes a key (while the notice's own
+  wait runs, it waits already). A kept file that didn't open makes it
+  "couldn't check" too (`groupE2eKeyLoader.ts`). The costs, accepted: a
+  member who has seen none of these sends plain there, and one whose
+  notice's file never landed can't send until an admin with a name makes
+  a key.
 - **A group that starts encrypting here** (switch off: its first sealed
   events are stored on this PC) stops sending plain as soon as the window
   sees one of them, or main asks for its key: the record is read again then,

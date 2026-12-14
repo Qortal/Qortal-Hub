@@ -407,11 +407,25 @@ describe('decideGroupSend', () => {
     ).toEqual({ mode: 'plain' });
     expect(handedOut).toEqual([]);
     // A key kept here that lists recipients still turns it on; a group
-    // recorded as encrypting, or whose record couldn't be read, waits.
+    // recorded as encrypting, or whose record couldn't be read, waits. So
+    // does one an admin's key notice names a key for while the notice is in
+    // its state (its file may be up under a name that admin no longer
+    // holds; the loader records the group after a first-key notice:
+    // groupE2eSendPolicy.noAdminNames.test.ts).
     for (const g of [
       info({ ...noNames, marked: false, recipients: ['Qa'] }),
       info({ ...noNames, marked: true }),
       info({ ...noNames, marked: null }),
+      info({
+        ...noNames,
+        marked: false,
+        awaitingKey: { keyNumber: 4, until: NOW + 60_000 },
+      }),
+      info({
+        ...noNames,
+        marked: false,
+        awaitingKey: { keyNumber: 4, until: NOW - 1 },
+      }),
     ])
       expect(decide({ keyState: { g } })).toEqual({
         mode: 'wait',

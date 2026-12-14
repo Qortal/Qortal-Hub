@@ -857,23 +857,28 @@ export class GroupE2eKeyLoader {
         )
       )
         this.setSendingKey(slot, true);
-      // A first key a notice named: recorded once a load finds a key file.
+      // A first key a notice named: recorded once a load finds a key file,
+      // or finds no admin with a registered name. No file can be found then,
+      // though the admin's may be up under a name that admin no longer holds,
+      // and the notice (an admin signed it) says one was published.
       if (
         slot.markWhenFileFound &&
         (result.status === 'not_in_file' ||
+          result.status === 'no_admin_names' ||
           (result.status === 'ok' &&
             result.entries.some((item) => item.current === true)))
       ) {
-        slot.markWhenFileFound = false;
-        if (this.markedState(slot.groupId) !== true) {
-          if (
-            await this.deps.mark(slot.groupId, 'key_notice').catch(() => false)
-          ) {
-            if (!isCurrent()) return;
-            this.addMarked(slot.groupId);
-          }
+        if (this.markedState(slot.groupId) === true)
+          slot.markWhenFileFound = false;
+        // Tried again on the next load while recording fails: with no admin's
+        // name, the record is all that keeps the group from going plain.
+        else if (
+          await this.deps.mark(slot.groupId, 'key_notice').catch(() => false)
+        ) {
           if (!isCurrent()) return;
-        }
+          slot.markWhenFileFound = false;
+          this.addMarked(slot.groupId);
+        } else if (!isCurrent()) return;
       }
       // A key looked for is held once a current admin's file holds that
       // number or a higher one, never by a former admin's kept key above it
@@ -1043,7 +1048,8 @@ export class GroupE2eKeyLoader {
     if (notice.scope === 'g' && this.markedState(notice.groupId) !== true) {
       // A first key whose file hasn't been found yet is recorded once a load
       // finds it: a publish that never lands can't leave the group recorded
-      // as encrypting with no key file at all.
+      // as encrypting with no key file at all (or once the notice's load
+      // finds no admin with a registered name, below).
       const fileFound =
         slot.info.state === 'covered' || slot.info.state === 'not_covered';
       if (notice.kind === 'f' && !fileFound) slot.markWhenFileFound = true;

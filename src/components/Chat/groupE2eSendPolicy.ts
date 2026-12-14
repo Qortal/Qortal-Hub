@@ -15,8 +15,10 @@
  *   records it, or the wait ends). Groups with only older key files stay
  *   plain; their admins see "Turn on encryption". While
  *   a group that isn't recorded is on its first key load, or that load
- *   couldn't check the key list (network, no admin with a registered name),
- *   events wait: a check that failed is never taken as "no key".
+ *   couldn't check the key list (network), events wait: a check that failed
+ *   is never taken as "no key". A group none of whose admins has a
+ *   registered name is plain only while nothing here says a key exists
+ *   (see `groupEncrypts`).
  *   A member the newest key file leaves out waits for the key whether or not
  *   the group is recorded: that file may have turned encryption on, and only
  *   those in it can tell (nothing is sent plain). Where
@@ -132,7 +134,8 @@ function awaitingOwnGroupKey(g: GroupKeyStateInfo, now?: number) {
  * events possibly stored, no key state, the record or its flag unreadable,
  * and with the switch on an unrecorded list's first load running or failed,
  * or the newest file leaving this account out). With the switch on, an
- * unrecorded group none of whose admins has a registered name is plain.
+ * unrecorded group none of whose admins has a registered name is plain,
+ * unless a key notice's wait runs for it (null then).
  */
 export function groupEncrypts(input: {
   sendSwitchOn: boolean;
@@ -162,10 +165,14 @@ export function groupEncrypts(input: {
   if (awaitingOwnGroupKey(g, input.now)) return true;
   // The record couldn't be read: the group may encrypt.
   if (g.marked !== false) return null;
-  // No admin has a registered name, so none can have published a key file,
-  // and no key kept here lists recipients (above): like a group with no key
-  // file, it stays plain.
-  if (g.state === 'error' && g.errorReason === 'no_admin_names') return false;
+  // No admin has a registered name now. That doesn't show no key was ever
+  // published: a key file stays up under a name its admin sold. So it is
+  // plain, like a group with no key file, only while nothing here says a key
+  // exists: nothing records it, no key kept here lists recipients (above),
+  // and no key notice's wait runs (an admin's notice names a key; the load
+  // after a first-key notice records the group: groupE2eKeyLoader.ts).
+  if (g.state === 'error' && g.errorReason === 'no_admin_names')
+    return g.awaitingKey ? null : false;
   // Not recorded as encrypting, and the first load hasn't said yet whether
   // an updated Hub published a key for it, or couldn't check.
   if (g.state === 'loading' || g.state === 'error') return null;
