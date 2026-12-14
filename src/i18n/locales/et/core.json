@@ -933,6 +933,8 @@
       "app_need_name": "sinu rakendus vajab nime",
       "build_app": "privaatset rakendust ei saa koostada",
       "decrypt_app": "privaatset rakendust ei saa dekrüpteerida",
+      "devmode_server_failed": "sinu arendusserverit ei õnnestunud sinu sõlme kaudu avada: {{detail}}",
+      "devmode_server_needs_api_key": "sinu sõlm vajab arendusserveri avamiseks oma API võtit. Kontrolli võtit ühendusrežiimis.",
       "dm_encrypt_failed": "Seda sõnumit ei õnnestunud krüpteerida, seega seda ei saadetud.",
       "dm_encrypt_locked": "Hub on lukus. Ava see, et seda sõnumit saata.",
       "dm_encryption_unknown": "Ei õnnestunud kontrollida, kas see vestlus on krüpteeritud, seega midagi ei saadetud. Proovi uuesti.",

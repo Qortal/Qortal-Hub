@@ -40,6 +40,7 @@ import {
 } from '../../atoms/global.ts';
 import { useAtom } from 'jotai';
 import { Label } from '../../styles/App-styles.ts';
+import { startDevProxy } from './devProxyStart';
 
 const uid = new ShortUniqueId({ length: 8 });
 
@@ -98,20 +99,26 @@ export const AppsDevModeHome = ({
         publishFee: '',
       });
       const framework = domainVal + ':' + portVal;
-      const response = await fetch(
-        `${getBaseApiReact()}/developer/proxy/start`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain',
-          },
-          body: framework,
-        }
-      );
-      const responseData = await response.text();
+      const proxy = await startDevProxy(framework);
+      if (proxy.kind !== 'started') {
+        setOpenSnackGlobal(true);
+        setInfoSnackCustom({
+          type: 'error',
+          message:
+            proxy.kind === 'needs_api_key'
+              ? t('core:message.error.devmode_server_needs_api_key', {
+                  postProcess: 'capitalizeFirstChar',
+                })
+              : t('core:message.error.devmode_server_failed', {
+                  detail: proxy.detail,
+                  postProcess: 'capitalizeFirstChar',
+                }),
+        });
+        return;
+      }
       executeEvent('appsDevModeAddTab', {
         data: {
-          url: 'http://' + LOCALHOST + ':' + responseData,
+          url: 'http://' + LOCALHOST + ':' + proxy.port,
         },
       });
     } catch (error) {
