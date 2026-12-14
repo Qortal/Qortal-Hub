@@ -551,7 +551,8 @@ describe('finding the API key of the Core on this PC', () => {
       key: 'CoreKey9xQ2wE',
       keyFolder: hidden,
     });
-    // Core's default apiKeyPath, relative: it names no folder Hub can use.
+    // An empty apiKeyPath (Core's default before v5.0.5; since then it is
+    // Core's own folder): it names no folder Hub can use.
     const defaultKeyPath = (async (input, init) =>
       new URL(String(input)).pathname === '/admin/settings'
         ? Response.json({ apiKeyPath: '' })

@@ -582,10 +582,12 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
   // No folder Hub looked in is known to be a Core's: Core runs where Hub
   // can't see, and with localAuthBypassEnabled on a new key would replace
   // the key it holds. Not when Core named its key folder itself. On Linux
-  // and macOS the folder of any Core this user runs counts (Hub sees its
-  // process), so only a Core run by another user, or one whose process
-  // doesn't show its folder, gets here. On Windows Hub doesn't look at
-  // processes: it gets here whenever no folder it knows holds qortal.jar.
+  // and macOS a Core this user runs counts once Hub knows its process (a
+  // `java … -jar …qortal.jar` command line) and sees its folder: a Core run
+  // by another user or from a jar with another name, one in a macOS folder
+  // whose name has a space, or one whose process doesn't show its folder
+  // gets here. On Windows Hub doesn't look at processes: it gets here
+  // whenever no folder it knows holds qortal.jar.
   if (!coreKnown && !fromCore)
     throw new Error(
       `${noKey} No new key asked for: Hub found no folder a Core runs from.`
