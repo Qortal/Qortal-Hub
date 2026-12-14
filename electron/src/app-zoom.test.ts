@@ -113,15 +113,13 @@ describe('guestZoomApp', () => {
 
   it('knows the owner tab ids Hub gives widgets and screenshot previews', () => {
     // If these change, HUB_ZOOM_TAB_PREFIXES must change with them.
+    const components = resolve(__dirname, '../../src/components');
     const widget = readFileSync(
-      resolve(process.cwd(), 'src/components/HomeWidgets/HomeWidgetView.tsx'),
+      join(components, 'HomeWidgets/HomeWidgetView.tsx'),
       'utf8'
     );
     const shots = readFileSync(
-      resolve(
-        process.cwd(),
-        'src/components/Apps/AppPage/ScreenshotCaptureDialog.tsx'
-      ),
+      join(components, 'Apps/AppPage/ScreenshotCaptureDialog.tsx'),
       'utf8'
     );
     expect(widget).toContain('tabId: `home-widget:${');
