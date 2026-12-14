@@ -19,7 +19,7 @@ It takes the minting window's look, so the two read as one family. The shared pi
 - **Locking:** it never opens while Hub is locked, and it closes when Hub locks.
 - **Reads:** they don't send the API key, except these, which carry Hub's key:
   - the API key check and the node log (Node control), and the followed names list (Data), through `nodeAdminRequest`;
-  - the node's settings (Overview, `/admin/settings/{name}`), through `nodeAdminRequest` too, for a Core that gives them only with the key (Core #393). They're read without the key, as before, when Hub holds none for the node in use, and when the read with it fails without the node refusing the key (a node reached through a redirect, which the key never follows): a Core that doesn't ask for the key answers that. A key the node refuses leaves them unread;
+  - the node's settings (Overview, `/admin/settings/{name}`), through `nodeAdminRequest` too, for a Core that gives them only with the key (Core #393). They're read without the key, as before, when Hub holds none for the node in use (no key, or only one for another node), and when the read with it fails without the node refusing the key (a node reached through a redirect, which the key never follows): a Core that doesn't ask for the key answers that. A key the node refuses leaves them unread;
   - the blocked names and addresses lists (Data), through Hub's own `listActions`, which adds the key to every call to the node it was stored for (`createEndpoint`).
 - **Actions** (Peers and Node control), the API key check and the node log go through `nodeAdminRequest` (`nodeAdmin.ts`):
   - with Hub's API key as the `apiKey` parameter, the way Hub's other admin calls send it;

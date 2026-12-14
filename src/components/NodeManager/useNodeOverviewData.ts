@@ -187,15 +187,16 @@ type SettingName = (typeof SETTING_NAMES)[number];
 
 /**
  * `nodeAdminRequest`'s failures after which a setting is read without the
- * key: Hub holds none for this node, or the read with it failed without the
- * node refusing the key (a node reached through a redirect, which the key
- * never follows, say).
+ * key: Hub holds none for this node (`no_key`, or `node_changed`: only one
+ * for another node), or the read with it failed without the node refusing
+ * the key (`failed`: a node reached through a redirect, which the key never
+ * follows, say; nodeAdmin.test.ts pins that a redirect is `failed` and a
+ * refused key `refused`). The public node's settings aren't read at all.
  */
 const READ_WITHOUT_KEY: ReadonlySet<NodeAdminFailure> = new Set([
   'failed',
   'no_key',
   'node_changed',
-  'public',
 ]);
 
 /**
