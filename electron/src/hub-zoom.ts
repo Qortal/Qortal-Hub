@@ -152,8 +152,12 @@ const state = {
   levels: new Map<string, SavedAppZoom>(),
   guests: new Set<Guest>(),
   pointer: null as Pointer,
-  /** The app tab on screen, as the Hub page reports it. */
-  screen: { tabId: null as string | null, locked: false },
+  /** The app tab on screen, as the Hub page reports it (setZoomScreen). */
+  screen: {
+    tabId: null as string | null,
+    shownTabId: null as string | null,
+    locked: false,
+  },
   /** When each page last zoomed by wheel, to take one step a notch. */
   lastWheel: new WeakMap<object, number>(),
 };
@@ -171,7 +175,7 @@ export function resetAppZoomForTests(): void {
   state.levels = new Map();
   state.guests = new Set();
   state.pointer = null;
-  state.screen = { tabId: null, locked: false };
+  state.screen = { tabId: null, shownTabId: null, locked: false };
   state.lastWheel = new WeakMap();
 }
 
@@ -237,6 +241,12 @@ function zoomedOnScreen(): Zoomed {
   return (state.screen.tabId && zoomedOfTab(state.screen.tabId)) || HUB;
 }
 
+/** The app on screen for a key typed in an app (shownAppTab), or Hub. */
+function zoomedShown(): Zoomed {
+  const tabId = shownAppTab();
+  return (tabId && zoomedOfTab(tabId)) || HUB;
+}
+
 /** What a key typed in `source` zooms now. */
 function zoomedFor(source: object | null): Zoomed {
   if (state.screen.locked) return HUB;
@@ -252,12 +262,8 @@ function zoomedFor(source: object | null): Zoomed {
   // on screen: what is on screen, wherever the keyboard is. A tab another
   // one replaced (an app opening a tab, a link) can keep it. A Home widget
   // with the keyboard: Hub.
-  if (
-    source &&
-    state.guests.has(source as Guest) &&
-    appOf(source as Guest)?.kind !== 'app'
-  ) {
-    return HUB;
+  if (source && state.guests.has(source as Guest)) {
+    return appOf(source as Guest)?.kind === 'app' ? zoomedShown() : HUB;
   }
   return zoomedOnScreen();
 }
@@ -464,17 +470,24 @@ export function viewMenu(
 /**
  * The Hub page's report of what it shows: the tab of the Q-App or website on
  * screen (null for Home, Hub's own pages, or one of Hub's windows with the
- * keyboard), and whether Hub is locked. A pointer last seen on a guest may
- * be on another one now, so it counts as not known until it moves.
+ * keyboard), that tab also while one of Hub's windows has the keyboard
+ * (`shownTabId`, `tabId` when left out), and whether Hub is locked. A pointer
+ * last seen on a guest may be on another one now, so it counts as not known
+ * until it moves.
  */
 export function setZoomScreen(screen: {
   tabId: string | null;
+  shownTabId?: string | null;
   locked: boolean;
 }): void {
+  // With none of Hub's windows holding the keyboard, they are one tab.
+  const shownTabId = screen.tabId ?? screen.shownTabId ?? null;
+  // Another tab behind one of Hub's windows is a change too.
   const changed =
     screen.tabId !== state.screen.tabId ||
+    shownTabId !== state.screen.shownTabId ||
     screen.locked !== state.screen.locked;
-  state.screen = { tabId: screen.tabId, locked: screen.locked };
+  state.screen = { tabId: screen.tabId, shownTabId, locked: screen.locked };
   if (!changed) return;
   if (state.pointer?.over === 'guest') state.pointer = null;
   // The magnifier now shows another app's zoom, or Hub's; the Hub page says
@@ -485,6 +498,18 @@ export function setZoomScreen(screen: {
 /** The tab on screen as the Hub page reported it: null while Hub is locked. */
 export function screenAppTab(): string | null {
   return state.screen.locked ? null : state.screen.tabId;
+}
+
+/**
+ * The tab on screen for a key typed in an app or in its DevTools: also while
+ * the Hub page says one of its windows has the keyboard. A key typed there
+ * shows that none has it, and the page can miss the keyboard leaving them:
+ * it learns that from focus events, which no window gets in the background
+ * and the Hub page doesn't get when the keyboard goes into an app. Null
+ * while Hub is locked.
+ */
+export function shownAppTab(): string | null {
+  return state.screen.locked ? null : state.screen.shownTabId;
 }
 
 /**

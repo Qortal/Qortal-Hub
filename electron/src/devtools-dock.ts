@@ -108,6 +108,9 @@ export type DevToolsDockDeps = {
   /** The tab of the Q-App or website on screen: null for Home, Hub's own
    * pages and windows, or while Hub is locked (hub-zoom's report). */
   screenTabId: () => string | null;
+  /** The same for a key typed in an app or its DevTools: also while the Hub
+   * page says one of its windows has the keyboard (hub-zoom's shownAppTab). */
+  shownTabId: () => string | null;
   /** Every webview Hub registered as a Q-App or website. */
   guests: () => Iterable<DockGuest>;
   /** One of them by its id, else null. */
@@ -172,12 +175,16 @@ export class DevToolsDock {
 
   /**
    * Toggle Developer Tools, from the View menu or its keys anywhere: the
-   * DevTools of the app on screen, beside it, else the Hub page's own.
+   * DevTools of the app on screen, beside it, else the Hub page's own. Keys
+   * typed in an app or its DevTools (`from` 'app') show that none of Hub's
+   * windows has the keyboard, whatever the Hub page last said.
    */
-  toggle(): void {
+  toggle(from: 'hub' | 'app' = 'hub'): void {
     const hub = this.deps.hubPage();
     if (!hub || hub.isDestroyed()) return;
-    const tabId = this.appTabOnScreen();
+    const tabId = this.appTabOnScreen(
+      from === 'app' ? this.deps.shownTabId() : this.deps.screenTabId()
+    );
     if (tabId) {
       this.request(hub, { tabId, action: 'toggle' });
       return;
@@ -272,12 +279,12 @@ export class DevToolsDock {
     source.on('before-input-event', (event, input) => {
       if (!isDevToolsKey(input, platform)) return;
       event.preventDefault();
-      if (!input.isAutoRepeat) this.toggle();
+      if (!input.isAutoRepeat) this.toggle('app');
     });
   }
 
-  private appTabOnScreen(): string | null {
-    const tabId = this.deps.screenTabId();
+  /** `tabId` if a webview Hub registered shows it, else null. */
+  private appTabOnScreen(tabId: string | null): string | null {
     if (!tabId) return null;
     for (const guest of this.deps.guests()) {
       if (!guest.isDestroyed() && this.deps.tabOf(guest) === tabId) {
