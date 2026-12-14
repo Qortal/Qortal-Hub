@@ -1,7 +1,5 @@
-import { createStore } from 'jotai';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  HOME_WIDGETS_STORAGE_KEY,
   HOME_WIDGET_LIMIT,
   addSavedWidget,
   applyWidgetAskedSize,
@@ -10,7 +8,6 @@ import {
   layoutForColumns,
   normalizeSavedWidgets,
   removeSavedWidget,
-  savedHomeWidgetsAtom,
   toWidgetListing,
   widgetListingOf,
 } from './homeWidgets';
@@ -307,30 +304,5 @@ describe('saved widgets', () => {
       },
     ]);
     expect(normalizeSavedWidgets({})).toEqual([]);
-  });
-});
-
-describe('savedHomeWidgetsAtom', () => {
-  beforeEach(() => {
-    window.localStorage.removeItem(HOME_WIDGETS_STORAGE_KEY);
-  });
-
-  it('saves the list cleaned, and updates it from the current one', () => {
-    const store = createStore();
-    store.set(savedHomeWidgetsAtom, (list) =>
-      addSavedWidget(list, { name: 'Clock', identifier: null }, 4)
-    );
-    store.set(savedHomeWidgetsAtom, (list) =>
-      addSavedWidget(list, { name: 'Torq', identifier: 'go-widget-news' }, 4)
-    );
-    expect(
-      JSON.parse(window.localStorage.getItem(HOME_WIDGETS_STORAGE_KEY)!).map(
-        (w: { name: string; y: number }) => [w.name, w.y]
-      )
-    ).toEqual([
-      ['Clock', 0],
-      ['Torq', 5],
-    ]);
-    expect(store.get(savedHomeWidgetsAtom)).toHaveLength(2);
   });
 });

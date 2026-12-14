@@ -47,10 +47,8 @@ import {
 } from '../../HomeWidgets/HomeWidgetsPanel';
 import { HomeWidgetPicker } from '../../HomeWidgets/HomeWidgetPicker';
 import { HomeWidgetWindow } from '../../HomeWidgets/HomeWidgetWindow';
-import {
-  HOME_WIDGET_LIMIT,
-  savedHomeWidgetsAtom,
-} from '../../HomeWidgets/homeWidgets';
+import { HOME_WIDGET_LIMIT } from '../../HomeWidgets/homeWidgets';
+import { savedHomeWidgetsAtom } from '../../HomeWidgets/savedHomeWidgets';
 import { TORQ_APP_NAME } from '../../Widgets/quitter/torqFeed';
 import { VideoPublisher } from '../../VideoPublisher/VideoPublisher';
 import { isVideoPublisherAvailable } from '../../VideoPublisher/useVideoPublisher';
