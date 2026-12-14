@@ -33,7 +33,8 @@ interface WidgetRef {
  * it off from outside Home (the library's Widgets tab, a widget's page, the
  * offer after publishing one). It is what Home shows: the Widgets window's
  * list while that window shows, and the widgets in windows of their own, with
- * the limit counting both, as Home's Add widget does.
+ * the limit counting both, as Home's Add widget does. Where Home can't host
+ * widgets, no widget is on it.
  *
  * Adding shows Home's Widgets window when the account had hidden it:
  * otherwise the widget would be on Home but nowhere to be seen. A widget in
@@ -43,9 +44,11 @@ export const useWidgetOnHome = (widget: WidgetRef | null | undefined) => {
   const [saved, setSaved] = useAtom(savedHomeWidgetsAtom);
   const address: string | undefined = useAtomValue(userInfoAtom)?.address;
   const [layout] = useHomeLayout(address);
-  const windows = canHostHomeWidgets() ? (layout.widgetWindows ?? []) : [];
+  // Where Home can't host widgets (the browser, Android) it shows none.
+  const canHost = canHostHomeWidgets();
+  const windows = canHost ? (layout.widgetWindows ?? []) : [];
   const key = widget?.name ? homeWidgetKey(widget) : '';
-  const panelShown = isHomePanelShown(layout, 'widgets');
+  const panelShown = canHost && isHomePanelShown(layout, 'widgets');
   const inPanel = !!key && saved.some((item) => homeWidgetKey(item) === key);
   const inWindow = !!key && windows.some((item) => homeWidgetKey(item) === key);
   const onHome = (inPanel && panelShown) || inWindow;

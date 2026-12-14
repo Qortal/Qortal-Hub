@@ -74,6 +74,12 @@ const renderTab = ({
   };
 };
 
+// The desktop app, whose Home hosts widgets.
+beforeEach(() => {
+  vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
+});
+afterEach(() => vi.unstubAllGlobals());
+
 describe('WidgetsTab', () => {
   beforeEach(() => {
     localStorage.clear();

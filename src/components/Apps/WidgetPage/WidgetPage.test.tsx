@@ -170,10 +170,13 @@ beforeEach(() => {
   vi.mocked(executeEvent).mockClear();
   show.mockReset().mockResolvedValue(undefined);
   window.sendMessage = vi.fn().mockResolvedValue({ signature: 'TX' });
+  // The desktop app, whose Home hosts widgets.
+  vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('a widget’s page', () => {

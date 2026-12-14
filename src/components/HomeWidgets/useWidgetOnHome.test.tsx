@@ -26,7 +26,11 @@ const renderOnHome = (widget: typeof NOW | null = NOW, address = 'QMe') => {
 };
 
 describe('useWidgetOnHome', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it('puts the widget in Home’s list once, and takes it off', () => {
     const { result, store } = renderOnHome();
@@ -180,11 +184,6 @@ describe('useWidgetOnHome', () => {
   });
 
   describe('with widgets in windows of their own', () => {
-    beforeEach(() => {
-      vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
-    });
-    afterEach(() => vi.unstubAllGlobals());
-
     it('counts a widget in its own window as on Home, and takes it off', () => {
       saveHomeLayout('QMe', withHomeWidgetWindow(readHomeLayout('QMe'), NOW));
       const { result, store } = renderOnHome();
@@ -220,6 +219,24 @@ describe('useWidgetOnHome', () => {
       });
       expect(change).toBe('full');
     });
+  });
+
+  it('is on no Home where Home can’t host widgets', () => {
+    const OTHER = { name: 'Q-Clock', identifier: null, title: 'Clock' };
+    const { result, store } = renderOnHome();
+    act(() => {
+      result.current.add();
+    });
+    act(() =>
+      saveHomeLayout('QMe', withHomeWidgetWindow(readHomeLayout('QMe'), OTHER))
+    );
+    expect(store.get(savedHomeWidgetsAtom)).toHaveLength(1);
+    expect(result.current.onHome).toBe(true);
+    expect(renderOnHome(OTHER).result.current.onHome).toBe(true);
+
+    vi.unstubAllGlobals();
+    expect(renderOnHome().result.current.onHome).toBe(false);
+    expect(renderOnHome(OTHER).result.current.onHome).toBe(false);
   });
 
   it('does nothing without a widget', () => {
