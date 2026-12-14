@@ -843,6 +843,10 @@ export class GroupE2eKeyLoader {
             ? false
             : this.envelopeStoredState(slot.groupId);
       slot.info = this.stateFrom(result, slot.info, marked, envelopeStored);
+      // The wait for a key stays in the state while this load goes on: the
+      // record below waits for main, and states published meanwhile (another
+      // list's load) must still say the group waits.
+      this.applyAwaiting(slot);
       // The sending key: from a load whose newest current admin's file
       // opened; none when it didn't, or when the list couldn't be checked
       // (a failed reload that keeps the earlier state keeps its key too).
@@ -1050,8 +1054,9 @@ export class GroupE2eKeyLoader {
     if (notice.scope === 'g' && this.markedState(notice.groupId) !== true) {
       // A first key whose file hasn't been found yet is recorded once a load
       // finds it: a publish that never lands can't leave the group recorded
-      // as encrypting with no key file at all (or once the notice's load
-      // finds no admin with a registered name, below).
+      // as encrypting with no key file at all. Or once the notice's load
+      // finds no admin with a registered name (below): no file can be found
+      // then, so the notice alone records it.
       const fileFound =
         slot.info.state === 'covered' || slot.info.state === 'not_covered';
       if (notice.kind === 'f' && !fileFound) slot.markWhenFileFound = true;

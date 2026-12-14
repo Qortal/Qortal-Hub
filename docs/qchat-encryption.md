@@ -668,10 +668,11 @@ becomes ready.
   loaded again 30 seconds after each load ends, so a file that reaches the
   node after the first look still ends it; then every 2 minutes until a
   current admin's file holds it. A group key notice records the group as
-  encrypting; a first key's (`f`) only once a load finds a key file, so a
-  publish that never lands leaves no record, or finds no admin with a
-  registered name, when no file can be found (see the group with no admin's
-  name under "Encrypted group messages"). Notices can't keep a list
+  encrypting; a first key's (`f`) only once a load finds a key file (so a
+  publish that never lands leaves no record), or finds no admin with a
+  registered name: no file can be found then, so the notice alone records
+  it (see the group with no admin's name under "Encrypted group messages").
+  Notices can't keep a list
   waiting: each key number is acted on once, only up to 16 above the highest
   known, a list waits at most 4 minutes in any 10, and a running prompt hold
   isn't made longer. A key this window published is waited for the same way

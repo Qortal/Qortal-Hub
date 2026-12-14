@@ -26,13 +26,15 @@ afterEach(() => {
 });
 
 /**
- * A loader whose key list for group 5 answers `first` on its first load and
- * `no_admin_names` after: no current admin has a registered name, so a key
- * file published under a name its admin no longer holds can't be found.
+ * A loader for group 5 (and `otherGroups`) whose key lists answer `first`
+ * on the first load and `no_admin_names` after: no current admin has a
+ * registered name, so a key file published under a name its admin no longer
+ * holds can't be found.
  */
 const start = async (
   first: 'no_admin_names' | 'no_file',
-  recorded: () => boolean = () => true
+  recorded: () => boolean | Promise<boolean> = () => true,
+  otherGroups: number[] = []
 ) => {
   let loads = 0;
   const mark = vi.fn<GroupKeyLoaderDeps['mark']>(async () => recorded());
@@ -57,7 +59,9 @@ const start = async (
     random: () => 0,
     now: () => now,
   });
-  loader.setGroups([{ groupId: 5, isAdmin: false }]);
+  loader.setGroups(
+    [5, ...otherGroups].map((groupId) => ({ groupId, isAdmin: false }))
+  );
   await settle();
   return mark;
 };
@@ -111,6 +115,32 @@ describe('a private group none of whose admins has a registered name', () => {
     expect(states['5'].g.awaitingKey).toBeUndefined();
     expect(states['5'].g.marked).toBe(true);
     expect(decide()).toEqual({ mode: 'wait', reason: 'check_failed' });
+  });
+
+  it('keeps waiting while main writes the record of a first-key notice', async () => {
+    // Writing the record takes a while; meanwhile another group's list is
+    // loaded, and the states go out again with this list's load half done.
+    let writeRecord: (written: boolean) => void = () => {};
+    const mark = await start(
+      'no_admin_names',
+      () =>
+        new Promise<boolean>((resolve) => {
+          writeRecord = resolve;
+        }),
+      [6]
+    );
+    firstKeyNotice();
+    await settle();
+    expect(mark).toHaveBeenCalledWith(5, 'key_notice');
+    loader.reload(6);
+    await settle();
+    expect(decide()).toEqual({ mode: 'wait', reason: 'check_failed' });
+
+    // Recorded: it encrypts, and waits for the key the notice named.
+    writeRecord(true);
+    await settle();
+    expect(states['5'].g.marked).toBe(true);
+    expect(decide()).toMatchObject({ mode: 'wait', reason: 'awaiting_key' });
   });
 
   it('records a first-key notice seen before the list found no admin with a name', async () => {
