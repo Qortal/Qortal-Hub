@@ -235,15 +235,11 @@ function zoomedOfTab(tabId: string): Zoomed | null {
   return null;
 }
 
-/** The app on screen, or Hub. */
-function zoomedOnScreen(): Zoomed {
-  if (state.screen.locked) return HUB;
-  return (state.screen.tabId && zoomedOfTab(state.screen.tabId)) || HUB;
-}
-
-/** The app on screen for a key typed in an app (shownAppTab), or Hub. */
-function zoomedShown(): Zoomed {
-  const tabId = shownAppTab();
+/**
+ * The app of the tab on screen (`tabId`), or Hub. Callers rule out a locked
+ * Hub: zoomedFor first, the View menu by screenAppTab().
+ */
+function zoomedOnScreen(tabId: string | null): Zoomed {
   return (tabId && zoomedOfTab(tabId)) || HUB;
 }
 
@@ -261,11 +257,14 @@ function zoomedFor(source: object | null): Zoomed {
   // The pointer is outside the window, or not known since another tab came
   // on screen: what is on screen, wherever the keyboard is. A tab another
   // one replaced (an app opening a tab, a link) can keep it. A Home widget
-  // with the keyboard: Hub.
+  // with the keyboard: Hub. An app with it: none of Hub's windows has it,
+  // whatever the Hub page last said (shownAppTab).
   if (source && state.guests.has(source as Guest)) {
-    return appOf(source as Guest)?.kind === 'app' ? zoomedShown() : HUB;
+    return appOf(source as Guest)?.kind === 'app'
+      ? zoomedOnScreen(state.screen.shownTabId)
+      : HUB;
   }
-  return zoomedOnScreen();
+  return zoomedOnScreen(state.screen.tabId);
 }
 
 function applyZoom(
@@ -433,7 +432,7 @@ export function viewMenu(
   // Not by the pointer: it is on the menu, which on some systems the Hub
   // page sees it go to and on others not.
   const zoom = (action: ZoomAction) => () => {
-    applyZoom(zoomedOnScreen(), getHubPage(), action, 'menu');
+    applyZoom(zoomedOnScreen(screenAppTab()), getHubPage(), action, 'menu');
   };
   return {
     label: 'View',
@@ -504,9 +503,9 @@ export function screenAppTab(): string | null {
  * The tab on screen for a key typed in an app or in its DevTools: also while
  * the Hub page says one of its windows has the keyboard. A key typed there
  * shows that none has it, and the page can miss the keyboard leaving them:
- * it learns that from focus events, which no window gets in the background
- * and the Hub page doesn't get when the keyboard goes into an app. Null
- * while Hub is locked.
+ * it learns that from focus events, which no window gets in the background,
+ * and a click into an app afterwards brings none (no focusin for a webview).
+ * Null while Hub is locked.
  */
 export function shownAppTab(): string | null {
   return state.screen.locked ? null : state.screen.shownTabId;

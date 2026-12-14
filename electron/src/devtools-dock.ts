@@ -175,16 +175,15 @@ export class DevToolsDock {
 
   /**
    * Toggle Developer Tools, from the View menu or its keys anywhere: the
-   * DevTools of the app on screen, beside it, else the Hub page's own. Keys
-   * typed in an app or its DevTools (`from` 'app') show that none of Hub's
-   * windows has the keyboard, whatever the Hub page last said.
+   * DevTools of the app in the tab on screen, beside it, else the Hub page's
+   * own. That tab is `onScreen`, as the Hub page reports it when left out;
+   * keys typed in an app or its DevTools pass `shownTabId`, as they show
+   * that none of Hub's windows has the keyboard, whatever the page last said.
    */
-  toggle(from: 'hub' | 'app' = 'hub'): void {
+  toggle(onScreen: string | null = this.deps.screenTabId()): void {
     const hub = this.deps.hubPage();
     if (!hub || hub.isDestroyed()) return;
-    const tabId = this.appTabOnScreen(
-      from === 'app' ? this.deps.shownTabId() : this.deps.screenTabId()
-    );
+    const tabId = this.appTabOnScreen(onScreen);
     if (tabId) {
       this.request(hub, { tabId, action: 'toggle' });
       return;
@@ -279,7 +278,7 @@ export class DevToolsDock {
     source.on('before-input-event', (event, input) => {
       if (!isDevToolsKey(input, platform)) return;
       event.preventDefault();
-      if (!input.isAutoRepeat) this.toggle('app');
+      if (!input.isAutoRepeat) this.toggle(this.deps.shownTabId());
     });
   }
 
