@@ -86,13 +86,18 @@ import { WidgetGuideTip } from './WidgetPublish/WidgetGuideTip';
 import { WidgetGuideDialog } from './WidgetPublish/WidgetGuideDialog';
 import { GuideText } from './WidgetPublish/WidgetGuideParts';
 import { rememberPublishedWidget } from '../HomeWidgets/fetchHomeWidgets';
-import { WIDGET_TAG } from '../HomeWidgets/homeWidgets';
+import { WIDGET_TAG, canHostHomeWidgets } from '../HomeWidgets/homeWidgets';
+import { publishedWidgetOfferAtom } from '../HomeWidgets/publishedWidgetOffer';
 import {
   publishedOwnWidgetInPlace,
   publishedOwnWidgetsAtom,
   withPublishedOwnWidget,
 } from './AppsLibrary/ownWidgets';
-import { inLauncherTab, useLauncherTabId } from './launcherTabs';
+import {
+  LauncherTabShownContext,
+  inLauncherTab,
+  useLauncherTabId,
+} from './launcherTabs';
 
 const TITLE_MAX_CHARS = 80;
 const DESCRIPTION_MAX_CHARS = 240;
@@ -239,6 +244,7 @@ export const AppPublish = ({
   // What the widgets published from here show in My apps until the node
   // lists them.
   const setPublishedOwnWidgets = useSetAtom(publishedOwnWidgetsAtom);
+  const setPublishedWidgetOffer = useSetAtom(publishedWidgetOfferAtom);
   const store = useStore();
   // When the version the form is filled in from was published (0: none), or
   // when the node was asked for it and couldn't say.
@@ -288,6 +294,10 @@ export const AppPublish = ({
   const { show } = useContext(QORTAL_APP_CONTEXT);
   // In a launcher tab, the published app opens in its place.
   const launcherTabId = useLauncherTabId();
+  // Whether its launcher tab is on screen: when the publish ends, Home shows
+  // only if the user is still there.
+  const launcherTabShownRef = useRef(true);
+  launcherTabShownRef.current = useContext(LauncherTabShownContext);
   const theme = useTheme();
   // Warnings in text, readable on both themes.
   const warningTextSx = {
@@ -893,12 +903,11 @@ export const AppPublish = ({
             page: left?.extras.page ? before.page : taken.page,
             shots: left?.extras.shots ? before.shots : taken.shots,
           };
-      tellPublished(
-        leftText,
-        isWidget
-          ? 'core:publish_widget.published'
-          : 'core:message.success.published'
-      );
+      // A widget's publish is told on Home, where it can be added, unless the
+      // form stays open (below).
+      const tellWidgetPublished = () =>
+        tellPublished('', 'core:publish_widget.published');
+      if (!isWidget) tellPublished(leftText);
       if (isWidget) {
         // The widget picker asks the node again until it lists this version.
         rememberPublishedWidget(
@@ -960,7 +969,10 @@ export const AppPublish = ({
         published
       );
       // The form closed while its page parts went out: no tab opens.
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) {
+        if (isWidget) tellWidgetPublished();
+        return;
+      }
       // Some of the page didn't go out: the form keeps it, still unsaved, to
       // publish it again without the app.
       if (left) {
@@ -973,15 +985,33 @@ export const AppPublish = ({
         });
         return;
       }
-      // A widget is added from Home, not opened as an app: the form stays,
-      // now on this widget, so publishing again updates it.
+      // A widget is added from Home, not opened as an app: its tab closes and
+      // Home shows, offering to add it. The form stays, now on this widget,
+      // when it holds input given while it was publishing (the Q-App's page
+      // parts, which a widget doesn't publish, too), shows something else
+      // now, or Home can't show widgets.
       if (isWidget) {
-        // Input given while it was publishing stays unsaved, and so do the
-        // Q-App's page parts, which a widget doesn't publish.
         if (!movedOn && !hasUnpublishedInput()) {
           setHasUnsavedInput(false);
           onUnsavedChangeRef.current?.(false);
+          if (launcherTabId && myAddress && canHostHomeWidgets()) {
+            setPublishedWidgetOffer({
+              address: myAddress,
+              name,
+              identifier: widgetId,
+              title: title.trim() || name,
+            });
+            // Left for another tab or view meanwhile: the user stays there,
+            // and Home offers it the next time it shows.
+            const shown = launcherTabShownRef.current;
+            executeEvent('closeDoneLauncherTab', {
+              data: { tabId: launcherTabId },
+            });
+            if (shown) executeEvent('open-home-mode', {});
+            return;
+          }
         }
+        tellWidgetPublished();
         const publishedWidget: NameWidget = {
           identifier: widgetId,
           title,

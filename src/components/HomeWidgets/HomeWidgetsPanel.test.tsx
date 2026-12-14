@@ -29,7 +29,11 @@ vi.mock('./fetchHomeWidgets', () => ({
 }));
 
 import { HomeWidgetsPanel, canHostHomeWidgets } from './HomeWidgetsPanel';
-import { HOME_WIDGETS_STORAGE_KEY } from './homeWidgets';
+import { userInfoAtom } from '../../atoms/global';
+import { homeWidgetsStorageKey } from './savedHomeWidgets';
+
+// The signed-in account's widgets.
+const HOME_WIDGETS_STORAGE_KEY = homeWidgetsStorageKey('QMe');
 
 const clock = {
   name: 'Clock',
@@ -39,11 +43,17 @@ const clock = {
   updated: 2,
 };
 
+const signedIn = () => {
+  const store = createStore();
+  store.set(userInfoAtom, { address: 'QMe' });
+  return store;
+};
+
 const renderPanel = (
   elsewhere?: readonly { name: string; identifier: string | null }[]
 ) =>
   render(
-    <Provider store={createStore()}>
+    <Provider store={signedIn()}>
       <HomeWidgetsPanel active elsewhere={elsewhere} />
     </Provider>
   );

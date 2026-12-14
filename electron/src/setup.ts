@@ -122,6 +122,7 @@ import {
   installZoomKeys,
   menuPopupPoint,
   screenAppTab,
+  shownAppTab,
 } from './hub-zoom';
 import {
   APP_ZOOM_FILE,
@@ -3390,6 +3391,7 @@ const devToolsHubPage = () => {
 const devToolsDock = new DevToolsDock({
   hubPage: devToolsHubPage,
   screenTabId: screenAppTab,
+  shownTabId: shownAppTab,
   guests: () =>
     [...attachedQAppGuests.values()].map((attached) => attached.contents),
   guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,

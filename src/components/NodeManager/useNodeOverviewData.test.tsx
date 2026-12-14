@@ -1,5 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const stored = vi.hoisted(() => ({ value: null as unknown }));
+
+// Hub's node and API key: none unless a test gives one.
+vi.mock('../../background/background', () => ({
+  getApiKeyFromStorage: vi.fn(async () => stored.value),
+}));
+
 import {
   getNodeJson,
   useNodeOverviewData,
@@ -18,6 +26,7 @@ const answer = (body: unknown, ok = true) =>
   }) as Response;
 
 afterEach(() => {
+  stored.value = null;
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -284,5 +293,202 @@ describe('useNodeOverviewData', () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.current.info.status).toBe('ok');
+  });
+
+  describe("the settings and Hub's API key", () => {
+    const KEY = 'test-key-1';
+    const SETTINGS: Record<string, string> = {
+      apiWhitelistEnabled: 'true',
+      autoUpdateEnabled: 'false',
+      listenPort: '12400',
+      maxDataPeers: '64',
+      relayModeEnabled: 'true',
+      uPnPEnabled: 'false',
+    };
+    const READ = {
+      apiWhitelistEnabled: true,
+      autoUpdateEnabled: false,
+      listenPort: 12400,
+      maxDataPeers: 64,
+      relayModeEnabled: true,
+      uPnPEnabled: false,
+      unread: [],
+    };
+
+    /** Core's answer to a call that needs its API key, without it. */
+    const refused = (message: string) =>
+      ({
+        json: async () => ({ error: 4, message }),
+        ok: false,
+        status: 403,
+        text: async () => JSON.stringify({ error: 4, message }),
+      }) as Response;
+
+    /**
+     * A node whose Core gives its settings only with its own API key, as
+     * Core #393 has it; with `nodeKey` null, to anyone, as Cores before it.
+     * `redirected`: its answers come through a redirect, which fetch doesn't
+     * follow with `redirect: 'error'` (it fails, as Chromium does).
+     * `hanging`: its settings never come, until the read is called off.
+     */
+    const stubCore = ({
+      hanging = false,
+      nodeKey = KEY,
+      redirected = false,
+    }: {
+      hanging?: boolean;
+      nodeKey?: string | null;
+      redirected?: boolean;
+    } = {}) => {
+      const fetchMock = vi.fn<
+        (url: string, init?: RequestInit) => Promise<Response>
+      >(async (url, init) => {
+        if (redirected && init?.redirect === 'error')
+          throw new TypeError('Failed to fetch');
+        const address = new URL(url);
+        const setting = /^\/admin\/settings\/(\w+)$/.exec(
+          address.pathname
+        )?.[1];
+        if (setting === undefined) {
+          if (address.pathname in answers)
+            return answer(answers[address.pathname]);
+          if (address.pathname.startsWith('/blocks/')) return answer([]);
+          return answer({ error: 1, message: 'nope' });
+        }
+        if (hanging)
+          return new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError'))
+            )
+          );
+        const given = address.searchParams.get('apiKey');
+        if (nodeKey !== null && given === null)
+          return refused("Missing 'X-API-KEY' header");
+        if (nodeKey !== null && given !== nodeKey)
+          return refused('API key invalid');
+        return answer(SETTINGS[setting]);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    };
+
+    const settingReads = (fetchMock: ReturnType<typeof stubCore>) =>
+      fetchMock.mock.calls
+        .map(([url, init]) => ({ init, url: new URL(url) }))
+        .filter(({ url }) => url.pathname.startsWith('/admin/settings/'));
+
+    it.each([
+      ['on this PC', NODE],
+      ['elsewhere', OTHER_NODE],
+    ])(
+      "reads them with Hub's key from a Core that asks for it, %s",
+      async (_where, node) => {
+        stored.value = { apikey: KEY, url: node };
+        stubCore();
+        const { result } = renderHook(() => useNodeOverviewData(node, false));
+        await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+        expect(result.current.settings.value).toEqual(READ);
+      }
+    );
+
+    it('sends the key with the settings only, to its node, never through a redirect', async () => {
+      stored.value = { apikey: KEY, url: NODE };
+      const fetchMock = stubCore();
+      const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+      await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+      await waitFor(() => expect(result.current.info.status).toBe('ok'));
+
+      const reads = settingReads(fetchMock);
+      expect(reads).toHaveLength(6);
+      for (const { init, url } of reads) {
+        expect(url.origin).toBe(NODE);
+        expect(url.searchParams.get('apiKey')).toBe(KEY);
+        expect(init).toMatchObject({ credentials: 'omit', redirect: 'error' });
+      }
+      // The Overview's other reads go out without it, as before.
+      const others = fetchMock.mock.calls
+        .map(([url]) => new URL(url))
+        .filter((url) => !url.pathname.startsWith('/admin/settings/'));
+      expect(others.length).toBeGreaterThan(0);
+      expect(others.some((url) => url.searchParams.has('apiKey'))).toBe(false);
+    });
+
+    it.each([
+      ['no node', null],
+      ['no key', { apikey: '', url: NODE }],
+      ['a key for another node', { apikey: KEY, url: OTHER_NODE }],
+    ])(
+      'reads them without a key, as before, when Hub holds %s',
+      async (_held, value) => {
+        stored.value = value;
+        // A Core that doesn't ask for the key.
+        const fetchMock = stubCore({ nodeKey: null });
+        const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+        await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+        expect(result.current.settings.value).toEqual(READ);
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            new URL(url).searchParams.has('apiKey')
+          )
+        ).toBe(false);
+      }
+    );
+
+    it("leaves them unread when the node refuses Hub's key", async () => {
+      stored.value = { apikey: 'old-key', url: NODE };
+      const fetchMock = stubCore();
+      const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+      await waitFor(() => expect(result.current.settings.status).toBe('error'));
+      expect(result.current.settings.value).toBeNull();
+      // Not asked again without the key: the node would refuse that too.
+      const reads = settingReads(fetchMock);
+      expect(reads).toHaveLength(6);
+      expect(
+        reads.every(({ url }) => url.searchParams.get('apiKey') === 'old-key')
+      ).toBe(true);
+    });
+
+    it("reads them on Retry once Hub holds the node's key", async () => {
+      stored.value = { apikey: 'old-key', url: NODE };
+      stubCore();
+      const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+      await waitFor(() => expect(result.current.settings.status).toBe('error'));
+
+      stored.value = { apikey: KEY, url: NODE };
+      act(() => result.current.settings.retry());
+      await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+      expect(result.current.settings.value).toEqual(READ);
+    });
+
+    it('reads them without the key when the read with it fails, as through a redirect', async () => {
+      stored.value = { apikey: KEY, url: NODE };
+      const fetchMock = stubCore({ nodeKey: null, redirected: true });
+      const { result } = renderHook(() => useNodeOverviewData(NODE, false));
+      await waitFor(() => expect(result.current.settings.status).toBe('ok'));
+      expect(result.current.settings.value).toEqual(READ);
+
+      // Each asked with the key first, which never follows the redirect.
+      const reads = settingReads(fetchMock);
+      expect(reads).toHaveLength(12);
+      const keyed = reads.filter(({ url }) => url.searchParams.has('apiKey'));
+      expect(keyed).toHaveLength(6);
+      expect(keyed.every(({ init }) => init?.redirect === 'error')).toBe(true);
+    });
+
+    it('calls the settings reads off when the window closes, and asks nothing more', async () => {
+      stored.value = { apikey: KEY, url: NODE };
+      const fetchMock = stubCore({ hanging: true });
+      const { unmount } = renderHook(() => useNodeOverviewData(NODE, false));
+      await waitFor(() => expect(settingReads(fetchMock)).toHaveLength(6));
+
+      unmount();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      const reads = settingReads(fetchMock);
+      expect(reads.every(({ init }) => init?.signal?.aborted)).toBe(true);
+      // No read without the key once the window closed.
+      expect(reads).toHaveLength(6);
+    });
   });
 });

@@ -565,6 +565,27 @@ describe('AppsDesktop launcher tabs: closing', () => {
     expect(stripNames()).toEqual(['Q-Mail']);
   });
 
+  it('closes a launcher tab whose form is done without asking, and no other tab', async () => {
+    const user = userEvent.setup();
+    renderApps();
+    openApp('Q-Mail');
+    const mail = stripIds()[0];
+    await pressPlus(user);
+    const launcher = newestTabId();
+    await fillPublishForm(user, launcher);
+
+    act(() => {
+      executeEvent('closeDoneLauncherTab', { data: { tabId: mail } });
+    });
+    expect(stripNames()).toEqual(['Q-Mail', NEW_TAB]);
+
+    act(() => {
+      executeEvent('closeDoneLauncherTab', { data: { tabId: launcher } });
+    });
+    expect(dialog()).toBeNull();
+    expect(stripNames()).toEqual(['Q-Mail']);
+  });
+
   it('closes it at once again once Back left the publish form', async () => {
     const user = userEvent.setup();
     renderApps();

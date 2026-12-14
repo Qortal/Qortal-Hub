@@ -40,11 +40,12 @@ import {
   applyWidgetLayout,
   homeWidgetKey,
   layoutForColumns,
+  canHostHomeWidgets,
   removeSavedWidget,
-  savedHomeWidgetsAtom,
   type HomeWidgetListing,
   type SavedHomeWidget,
 } from './homeWidgets';
+import { savedHomeWidgetsAtom } from './savedHomeWidgets';
 import {
   WIDGET_GRID_GAP_PX,
   WIDGET_GRID_MIN_COLUMNS,
@@ -144,13 +145,7 @@ export const usePageVisible = () => {
   return visible;
 };
 
-/**
- * Widgets run in the desktop app's isolated Q-App guests; where there are
- * none (the browser dev server, Android) the panel is not shown.
- */
-export const canHostHomeWidgets = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.electronAPI?.qappGuestPrepare === 'function';
+export { canHostHomeWidgets };
 
 type HomeWidgetsPanelProps = {
   /** Home is the view showing. */

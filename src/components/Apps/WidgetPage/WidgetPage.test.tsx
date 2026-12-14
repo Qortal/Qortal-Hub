@@ -68,7 +68,7 @@ import {
 import { appKey } from '../AppPage/appHidden';
 import { userInfoAtom } from '../../../atoms/global';
 import { executeEvent } from '../../../utils/events';
-import { savedHomeWidgetsAtom } from '../../HomeWidgets/homeWidgets';
+import { savedHomeWidgetsAtom } from '../../HomeWidgets/savedHomeWidgets';
 import { appReviewKey, replyPrefixOf } from '../AppPage/appPageIds';
 import { clearReviewRecordCache } from '../AppPage/useAppReviews';
 import { toLibraryWidget } from '../AppsLibrary/widgetLibrary';
@@ -170,10 +170,13 @@ beforeEach(() => {
   vi.mocked(executeEvent).mockClear();
   show.mockReset().mockResolvedValue(undefined);
   window.sendMessage = vi.fn().mockResolvedValue({ signature: 'TX' });
+  // The desktop app, whose Home hosts widgets.
+  vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('a widget’s page', () => {
