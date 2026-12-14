@@ -124,6 +124,15 @@ export const useAuth = () => {
     }
   }, []);
 
+  /**
+   * The browser build's way to a key: a new one from the local Core, asked
+   * without a key. Core makes one then only while it has no key file, or,
+   * while its localAuthBypassEnabled is on, in place of the key it holds.
+   * The desktop asks only when no key file or settings file it can't read
+   * may hide Core's key and a folder it looked in is known to hold a Core
+   * (findCoreApiKey, electron/src/core-api-key.ts). Those rules are the
+   * desktop's: the browser can't read Core's files.
+   */
   const generateApiKey = useCallback(async () => {
     try {
       const res = await fetch(

@@ -363,37 +363,38 @@ const isCoreFolder = async (folder: CoreFolder): Promise<boolean> => {
 };
 
 /**
- * The folders Core's key file may be in, the likeliest first; those of them
- * a Core is known to keep its key in (`isCoreFolder`); and the settings
- * files Hub couldn't read: a Core running with one of those keeps its key
- * where Hub can't tell, so its folder is left out, not guessed.
+ * Where Core's key file may be, for one folder a Core may run from: the
+ * folder the key would be in, and whether a Core is known to keep its key
+ * there (`isCoreFolder`); or the settings file Hub couldn't read: a Core
+ * running with it keeps its key where Hub can't tell, so no folder is
+ * guessed.
  */
+export type KeyFolder =
+  | { state: 'folder'; folder: string; holdsCore: boolean }
+  | Extract<CoreSettingsRead, { state: 'unreadable' }>;
+
+/** Where Core's key file may be: one record per folder, the likeliest first. */
 export const keyFolders = async (
   folders: CoreFolder[]
-): Promise<{
-  folders: string[];
-  coreKeyFolders: string[];
-  unreadableSettings: string[];
-}> => {
-  const found: string[] = [];
-  const coreKeyFolders: string[] = [];
-  const unreadableSettings: string[] = [];
+): Promise<KeyFolder[]> => {
+  const found: KeyFolder[] = [];
   for (const folder of folders) {
     const keyFolder = await keyFolderOf(folder);
-    if (keyFolder.state === 'unreadable') {
-      const what = `${keyFolder.file} (${keyFolder.code})`;
-      if (!unreadableSettings.includes(what)) unreadableSettings.push(what);
-      continue;
-    }
-    if (!found.includes(keyFolder.folder)) found.push(keyFolder.folder);
-    if (
-      !coreKeyFolders.includes(keyFolder.folder) &&
-      (await isCoreFolder(folder))
-    )
-      coreKeyFolders.push(keyFolder.folder);
+    found.push(
+      keyFolder.state === 'unreadable'
+        ? keyFolder
+        : { ...keyFolder, holdsCore: await isCoreFolder(folder) }
+    );
   }
-  return { coreKeyFolders, folders: found, unreadableSettings };
+  return found;
 };
+
+/** The folders the key may be in, each once, the likeliest first. */
+const foldersIn = (found: KeyFolder[]): string[] => [
+  ...new Set(
+    found.flatMap((one) => (one.state === 'folder' ? [one.folder] : []))
+  ),
+];
 
 type KeyFile =
   | { state: 'key'; key: string }
@@ -441,6 +442,8 @@ export const askCoreAboutKey = async (
       {
         headers: { 'X-API-KEY': key },
         // The key goes to Core alone, never on to where a redirect points.
+        // A redirect, from a proxy in front of Core say, is no-answer then,
+        // and findCoreApiKey uses a key Core gave no answer about.
         redirect: 'error',
         signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
       }
@@ -537,8 +540,17 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
     return null;
   };
 
-  const { coreKeyFolders, folders, unreadableSettings } = await keyFolders(
-    await coreFolders(deps)
+  const found = await keyFolders(await coreFolders(deps));
+  const folders = foldersIn(found);
+  const unreadableSettings = [
+    ...new Set(
+      found.flatMap((one) =>
+        one.state === 'unreadable' ? [`${one.file} (${one.code})`] : []
+      )
+    ),
+  ];
+  const coreKnown = found.some(
+    (one) => one.state === 'folder' && one.holdsCore
   );
   for (const folder of folders) {
     const key = await keyIn(folder);
@@ -569,8 +581,12 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
     );
   // No folder Hub looked in is known to be a Core's: Core runs where Hub
   // can't see, and with localAuthBypassEnabled on a new key would replace
-  // the key it holds. Not when Core named its key folder itself.
-  if (!coreKeyFolders.length && !fromCore)
+  // the key it holds. Not when Core named its key folder itself. On Linux
+  // and macOS the folder of any Core this user runs counts (Hub sees its
+  // process), so only a Core run by another user, or one whose process
+  // doesn't show its folder, gets here. On Windows Hub doesn't look at
+  // processes: it gets here whenever no folder it knows holds qortal.jar.
+  if (!coreKnown && !fromCore)
     throw new Error(
       `${noKey} No new key asked for: Hub found no folder a Core runs from.`
     );
@@ -604,7 +620,7 @@ export const resetCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
   const fromCore = await keyFolderFromCore(deps);
   const folders = fromCore
     ? [fromCore]
-    : (await keyFolders(await coreFolders(deps))).folders;
+    : foldersIn(await keyFolders(await coreFolders(deps)));
   for (const folder of folders) {
     const file = path.join(folder, KEY_FILE);
     const read = await readKeyFile(file);
