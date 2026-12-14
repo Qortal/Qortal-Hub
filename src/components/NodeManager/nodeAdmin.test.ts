@@ -154,6 +154,25 @@ describe('nodeAdminRequest', () => {
     }
   });
 
+  it('fails a request that meets a redirect, unlike a refused key', async () => {
+    // The Overview reads a setting again without the key after `failed`, as
+    // a Core behind a redirect may answer that, but not after `refused`.
+    fetchMock.mockImplementationOnce(async (_url, init) => {
+      // fetch rejects a redirect it was told not to follow.
+      if (init?.redirect === 'error') throw new TypeError('Failed to fetch');
+      return respond('8080');
+    });
+    expect(
+      await outcome(nodeAdminRequest(NODE, '/admin/settings/listenPort'))
+    ).toBe('failed');
+    fetchMock.mockImplementationOnce(async () =>
+      respond('{"error":4,"message":"API call unauthorized"}', 401)
+    );
+    expect(
+      await outcome(nodeAdminRequest(NODE, '/admin/settings/listenPort'))
+    ).toBe('refused');
+  });
+
   it("fails when the node doesn't answer", async () => {
     fetchMock.mockImplementationOnce(async () => {
       throw new TypeError('Failed to fetch');
