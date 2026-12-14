@@ -1,5 +1,3 @@
-import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 import {
   WIDGET_DEFAULT_H,
   WIDGET_DEFAULT_W,
@@ -164,6 +162,14 @@ export const toWidgetListing = (
 ): HomeWidgetListing | null =>
   hasWidgetTag(resource?.metadata?.tags) ? widgetListingOf(resource) : null;
 
+/**
+ * Widgets run in the desktop app's isolated Q-App guests; where there are
+ * none (the browser dev server, Android) the panel is not shown.
+ */
+export const canHostHomeWidgets = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.electronAPI?.qappGuestPrepare === 'function';
+
 /** One key per widget: a name may publish several (by identifier). */
 export const homeWidgetKey = (widget: {
   name: string;
@@ -288,32 +294,3 @@ export const applyWidgetAskedSize = (
   );
   return withoutKeys(resized);
 };
-
-/** Device-wide, like the other Home dashboard preferences. */
-export const HOME_WIDGETS_STORAGE_KEY = 'home-dashboard-widgets-v1';
-
-// Read on init, so the first Home frame after login has the saved widgets.
-const savedWidgetsStoredAtom = atomWithStorage<unknown>(
-  HOME_WIDGETS_STORAGE_KEY,
-  [],
-  undefined,
-  { getOnInit: true }
-);
-
-/** The widgets on Home, with their places. */
-export const savedHomeWidgetsAtom = atom(
-  (get): SavedHomeWidget[] =>
-    normalizeSavedWidgets(get(savedWidgetsStoredAtom)),
-  (
-    get,
-    set,
-    update:
-      | SavedHomeWidget[]
-      | ((current: SavedHomeWidget[]) => SavedHomeWidget[])
-  ) => {
-    const current = normalizeSavedWidgets(get(savedWidgetsStoredAtom));
-    const next = typeof update === 'function' ? update(current) : update;
-    if (next === current) return;
-    set(savedWidgetsStoredAtom, normalizeSavedWidgets(next));
-  }
-);

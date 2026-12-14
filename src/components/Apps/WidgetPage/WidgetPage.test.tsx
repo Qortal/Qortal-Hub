@@ -68,7 +68,7 @@ import {
 import { appKey } from '../AppPage/appHidden';
 import { userInfoAtom } from '../../../atoms/global';
 import { executeEvent } from '../../../utils/events';
-import { savedHomeWidgetsAtom } from '../../HomeWidgets/homeWidgets';
+import { savedHomeWidgetsAtom } from '../../HomeWidgets/savedHomeWidgets';
 import { appReviewKey, replyPrefixOf } from '../AppPage/appPageIds';
 import { clearReviewRecordCache } from '../AppPage/useAppReviews';
 import { toLibraryWidget } from '../AppsLibrary/widgetLibrary';

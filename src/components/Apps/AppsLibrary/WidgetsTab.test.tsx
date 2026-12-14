@@ -28,10 +28,8 @@ import {
 import type { AppRatingData } from '../../../types/ratings';
 import { fetchHomeWidgets } from '../../HomeWidgets/fetchHomeWidgets';
 import { pendingVoteKey, pendingVotesAtom } from '../AppPage/appPageStore';
-import {
-  type HomeWidgetListing,
-  savedHomeWidgetsAtom,
-} from '../../HomeWidgets/homeWidgets';
+import { type HomeWidgetListing } from '../../HomeWidgets/homeWidgets';
+import { savedHomeWidgetsAtom } from '../../HomeWidgets/savedHomeWidgets';
 import type { SortOption } from '../Filters/SortDropdown';
 import { WidgetsTab } from './WidgetsTab';
 import { widgetRatingKey, widgetRatingName } from './widgetLibrary';
