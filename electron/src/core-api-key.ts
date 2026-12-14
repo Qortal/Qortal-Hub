@@ -17,6 +17,7 @@ import path from 'path';
  */
 
 const KEY_FILE = 'apikey.txt';
+const CORE_JAR = 'qortal.jar';
 const SETTINGS_FILE = 'settings.json';
 /** How long Hub waits for Core to answer one request about its key. */
 const ASK_TIMEOUT_MS = 10_000;
@@ -32,6 +33,8 @@ export type CoreFolder = {
   dir: string;
   /** Its settings file as Core was given it; `settings.json` when null. */
   settingsFile?: string | null;
+  /** A Core this user runs works in it (seen in its process). */
+  running?: boolean;
 };
 
 /** A Core process on this PC, as far as it tells where its files are. */
@@ -294,9 +297,14 @@ export const findRunningCores = async (): Promise<RunningCore[]> => {
  * there). Null when it shows neither.
  */
 export const runningCoreFolder = (core: RunningCore): CoreFolder | null => {
-  if (core.cwd) return { dir: core.cwd, settingsFile: core.settingsArg };
+  if (core.cwd)
+    return { dir: core.cwd, running: true, settingsFile: core.settingsArg };
   if (path.isAbsolute(core.jar))
-    return { dir: path.dirname(core.jar), settingsFile: core.settingsArg };
+    return {
+      dir: path.dirname(core.jar),
+      running: true,
+      settingsFile: core.settingsArg,
+    };
   return null;
 };
 
@@ -322,9 +330,10 @@ export const coreFolders = async (
     ...known.map((dir): CoreFolder => ({ dir })),
   ]) {
     if (!folder?.dir) continue;
-    const next = {
+    const next: CoreFolder = {
       dir: path.resolve(folder.dir),
       settingsFile: folder.settingsFile ?? null,
+      ...(folder.running ? { running: true } : {}),
     };
     const same = folders.some(
       (other) =>
@@ -340,23 +349,50 @@ export const coreFolders = async (
 };
 
 /**
- * The folders Core's key file may be in, the likeliest first, and the
- * settings files Hub couldn't read: a Core running with one of those keeps
- * its key where Hub can't tell, so its folder is left out, not guessed.
+ * Whether a Core is known to work in this folder: one this user runs does,
+ * or it holds Core's jar. A folder Hub's setup only names by default may
+ * hold no Core at all.
+ */
+const isCoreFolder = async (folder: CoreFolder): Promise<boolean> => {
+  if (folder.running) return true;
+  try {
+    return (await fs.promises.stat(path.join(folder.dir, CORE_JAR))).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The folders Core's key file may be in, the likeliest first; those of them
+ * a Core is known to keep its key in (`isCoreFolder`); and the settings
+ * files Hub couldn't read: a Core running with one of those keeps its key
+ * where Hub can't tell, so its folder is left out, not guessed.
  */
 export const keyFolders = async (
   folders: CoreFolder[]
-): Promise<{ folders: string[]; unreadableSettings: string[] }> => {
+): Promise<{
+  folders: string[];
+  coreKeyFolders: string[];
+  unreadableSettings: string[];
+}> => {
   const found: string[] = [];
+  const coreKeyFolders: string[] = [];
   const unreadableSettings: string[] = [];
   for (const folder of folders) {
     const keyFolder = await keyFolderOf(folder);
     if (keyFolder.state === 'unreadable') {
       const what = `${keyFolder.file} (${keyFolder.code})`;
       if (!unreadableSettings.includes(what)) unreadableSettings.push(what);
-    } else if (!found.includes(keyFolder.folder)) found.push(keyFolder.folder);
+      continue;
+    }
+    if (!found.includes(keyFolder.folder)) found.push(keyFolder.folder);
+    if (
+      !coreKeyFolders.includes(keyFolder.folder) &&
+      (await isCoreFolder(folder))
+    )
+      coreKeyFolders.push(keyFolder.folder);
   }
-  return { folders: found, unreadableSettings };
+  return { coreKeyFolders, folders: found, unreadableSettings };
 };
 
 type KeyFile =
@@ -501,7 +537,7 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
     return null;
   };
 
-  const { folders, unreadableSettings } = await keyFolders(
+  const { coreKeyFolders, folders, unreadableSettings } = await keyFolders(
     await coreFolders(deps)
   );
   for (const folder of folders) {
@@ -530,6 +566,13 @@ export const findCoreApiKey = async (deps: CoreKeyDeps): Promise<string> => {
       `${noKey} No new key asked for: Hub can't read Core's settings in ${unreadableSettings.join(
         ', '
       )}.`
+    );
+  // No folder Hub looked in is known to be a Core's: Core runs where Hub
+  // can't see, and with localAuthBypassEnabled on a new key would replace
+  // the key it holds. Not when Core named its key folder itself.
+  if (!coreKeyFolders.length && !fromCore)
+    throw new Error(
+      `${noKey} No new key asked for: Hub found no folder a Core runs from.`
     );
   // An empty key file holds no key, but Core makes no new one while it's
   // there.

@@ -315,8 +315,8 @@ describe("the running Core's folder", () => {
         ],
       })
     ).toEqual([
-      { dir: running, settingsFile: null },
-      { dir: jarOnly, settingsFile: null },
+      { dir: running, running: true, settingsFile: null },
+      { dir: jarOnly, running: true, settingsFile: null },
       { dir: known, settingsFile: null },
     ]);
   });
@@ -365,7 +365,7 @@ describe("the running Core's folder", () => {
         ],
       })
     ).toEqual([
-      { dir: core, settingsFile: null },
+      { dir: core, running: true, settingsFile: null },
       { dir: fresh, settingsFile: null },
     ]);
   });
@@ -515,11 +515,65 @@ describe('finding the API key of the Core on this PC', () => {
     expect(failure?.message).toContain(
       `Looked in: ${keyFile(known)} (refused by Core)`
     );
-    expect(failure?.message).toContain('Core made no new key (HTTP 403)');
+    // Neither folder is known to be a Core's: the one Hub knows holds no
+    // Core, and the Core runs where Hub can't see. No new key is asked for:
+    // it could replace the key that Core holds.
+    expect(failure?.message).toContain(
+      'No new key asked for: Hub found no folder a Core runs from.'
+    );
+    expect(core.state.made).toBe(0);
     expect(failure?.message).not.toContain('OldKey7pL4zR');
     expect(failure?.message).not.toContain('CoreKey9xQ2wE');
     expect(await read(keyFile(known))).toBe('OldKey7pL4zR');
     expect(await read(keyFile(hidden))).toBe('CoreKey9xQ2wE');
+  });
+
+  it('says why Core made no new key, in a folder that holds a Core', async () => {
+    const known = await folder('qortal');
+    await write(path.join(known, 'qortal.jar'), '');
+    await write(keyFile(known), 'OldKey7pL4zR');
+    const core = fakeCore({ key: 'CoreKey9xQ2wE', keyFolder: known });
+
+    await expect(
+      findCoreApiKey(deps(core, { known: [known] }))
+    ).rejects.toThrow('Core made no new key (HTTP 403)');
+    expect(await read(keyFile(known))).toBe('OldKey7pL4zR');
+  });
+
+  it('asks Core for no new key while no folder it looked in holds a Core', async () => {
+    // Core runs where Hub can't see (on Windows Hub looks at no processes:
+    // an install folder not chosen in Hub), with its default settings and
+    // localAuthBypassEnabled on. Hub's default folder holds no Core.
+    const hidden = await folder('custom-core');
+    await write(keyFile(hidden), 'CoreKey9xQ2wE');
+    const core = fakeCore({
+      bypass: true,
+      key: 'CoreKey9xQ2wE',
+      keyFolder: hidden,
+    });
+    // Core's default apiKeyPath, relative: it names no folder Hub can use.
+    const defaultKeyPath = (async (input, init) =>
+      new URL(String(input)).pathname === '/admin/settings'
+        ? Response.json({ apiKeyPath: '' })
+        : core.fetch(input, init)) as typeof fetch;
+
+    await expect(
+      findCoreApiKey(
+        deps({ fetch: defaultKeyPath }, { known: [path.join(root, 'qortal')] })
+      )
+    ).rejects.toThrow('Hub found no folder a Core runs from');
+    expect(core.state.made).toBe(0);
+    expect(core.state.key).toBe('CoreKey9xQ2wE');
+  });
+
+  it('has Core make a key in a folder Hub knows that holds a Core', async () => {
+    const known = await folder('qortal');
+    await write(path.join(known, 'qortal.jar'), '');
+    const core = fakeCore({ key: null, keyFolder: known });
+
+    expect(await findCoreApiKey(deps(core, { known: [known] }))).toBe(
+      'made-key-1'
+    );
   });
 
   it('skips a key file no request can carry, and leaves it', async () => {
