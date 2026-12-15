@@ -10,6 +10,7 @@ import {
   installMainWindowFileCleanup,
   registerMainWindowFileIpc,
 } from './main-window-files';
+import { installMainShellRendererGoneHandler } from './main-window-renderer-gone';
 import {
   keepMainWindowState,
   mainWindowShower,
@@ -1218,6 +1219,11 @@ export class ElectronCapacitorApp {
       mainWindowFiles.revoke(contentsId);
       videoTool.releaseOwner(contentsId);
       void qappFileSaves?.cleanup();
+    });
+    // A dead main-shell renderer must never be silent (#358): log every
+    // death with its crash reason and attempt a bounded recovery reload.
+    installMainShellRendererGoneHandler(this.MainWindow, {
+      isQuitting: () => isQuitting,
     });
     // Tab shortcuts typed in the Hub page or in a Q-App (did-attach-webview)
     // all go to the Hub page, which owns the tabs.
