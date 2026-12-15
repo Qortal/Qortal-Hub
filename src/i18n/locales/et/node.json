@@ -110,6 +110,7 @@
     "failed_bootstrap": "bootstrap ebaõnnestus",
     "failed_bootstrap_or_clear": "bootstrap, ahelaandmete tühjendamine või Core uuesti käivitamine ebaõnnestus",
     "failed_delete": "andmebaasi kustutamine ebaõnnestus",
+    "failed_reset_key": "Hub ei saanud selle arvuti Core'i API-võtit lähtestada. Kontrolli, et Core töötab. Kui sinu Core töötab teisest kaustast, vali see kaust jaotises „Core asukoht“ vaates „Qortal Core seadistamine“.",
     "failed_stop": "Core'i peatamine ebaõnnestus",
     "invalidKey": "sobimatu API-võti",
     "noJar": "valitud kaust ei sisalda qortal.jar-faili"

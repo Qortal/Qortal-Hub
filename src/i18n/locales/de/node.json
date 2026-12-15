@@ -110,6 +110,7 @@
     "failed_bootstrap": "Bootstrap konnte nicht ausgeführt werden",
     "failed_bootstrap_or_clear": "Bootstrap, Ketten­daten löschen oder Core neu starten war nicht möglich",
     "failed_delete": "Datenbank konnte nicht gelöscht werden",
+    "failed_reset_key": "Hub konnte den API-Schlüssel des Core auf diesem PC nicht zurücksetzen. Prüfe, ob Core läuft. Wenn dein Core aus einem anderen Ordner läuft, wähle diesen Ordner unter „Core-Speicherort“ in „Qortal Core einrichten“.",
     "failed_stop": "Core konnte nicht gestoppt werden",
     "invalidKey": "ungültiger API-Schlüssel",
     "noJar": "gewähltes Verzeichnis enthält keine qortal.jar"

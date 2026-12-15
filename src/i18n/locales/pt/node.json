@@ -110,6 +110,7 @@
     "failed_bootstrap": "não foi possível inicializar",
     "failed_bootstrap_or_clear": "não foi possível inicializar, limpar dados da cadeia ou iniciar o Core",
     "failed_delete": "não foi possível excluir o banco de dados",
+    "failed_reset_key": "O Hub não conseguiu redefinir a chave API do Core neste PC. Verifique se o Core está em execução. Se o seu Core é executado a partir de outra pasta, escolha essa pasta em “Localização do Core”, em “Configurar Qortal Core”.",
     "failed_stop": "não foi possível parar o Core",
     "invalidKey": "chave API inválida",
     "noJar": "o diretório escolhido não contém um qortal.jar"
