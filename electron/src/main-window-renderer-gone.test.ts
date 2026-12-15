@@ -17,17 +17,21 @@ vi.mock('./logger', () => {
   return { ...fns, default: fns };
 });
 
-import { error as loggerError, info as loggerInfo } from './logger';
+import { error as loggerError, info as loggerInfo, warn as loggerWarn } from './logger';
 
 const mockedLoggerError = vi.mocked(loggerError);
 const mockedLoggerInfo = vi.mocked(loggerInfo);
+const mockedLoggerWarn = vi.mocked(loggerWarn);
 
 type ScheduledCall = { fn: () => void; delayMs: number };
 
 type Harness = {
   scheduled: ScheduledCall[];
+  exhausted: number;
+  nowMs: number;
   emitGone: (details?: Partial<RendererGoneDetails>) => void;
   emitGoneRaw: (payload: unknown) => void;
+  emitLoaded: () => void;
   setWindowDestroyed: (destroyed: boolean) => void;
   setContentsDestroyed: (destroyed: boolean) => void;
   reload: ReturnType<typeof vi.fn>;
@@ -43,6 +47,7 @@ function createHarness(
   });
   const windowState = { destroyed: false };
   const scheduled: ScheduledCall[] = [];
+  const state = { exhausted: 0, nowMs: 1_000_000 };
   installMainShellRendererGoneHandler(
     {
       isDestroyed: () => windowState.destroyed,
@@ -52,11 +57,24 @@ function createHarness(
       schedule: (fn, delayMs) => {
         scheduled.push({ fn, delayMs });
       },
+      now: () => state.nowMs,
+      onExhausted: () => {
+        state.exhausted += 1;
+      },
       ...options,
     }
   );
   return {
     scheduled,
+    get exhausted() {
+      return state.exhausted;
+    },
+    get nowMs() {
+      return state.nowMs;
+    },
+    set nowMs(value: number) {
+      state.nowMs = value;
+    },
     reload: webContents.reload as ReturnType<typeof vi.fn>,
     emitGone: (details) =>
       webContents.emit(
@@ -70,6 +88,7 @@ function createHarness(
         { preventDefault: () => undefined },
         payload
       ),
+    emitLoaded: () => webContents.emit('did-finish-load'),
     setWindowDestroyed: (destroyed) => {
       windowState.destroyed = destroyed;
     },
@@ -113,15 +132,15 @@ describe('main-shell renderer gone handling', () => {
     expect(h.scheduled).toHaveLength(0);
   });
 
-  it('schedules a bounded recovery reload for a crashed renderer', () => {
+  it('schedules a bounded recovery reload and logs it at warn level', () => {
     const h = createHarness();
     h.emitGone({ reason: 'crashed' });
     expect(h.scheduled).toHaveLength(1);
     expect(h.scheduled[0].delayMs).toBe(1_000);
     h.runScheduled();
     expect(h.reload).toHaveBeenCalledTimes(1);
-    expect(mockedLoggerInfo).toHaveBeenCalledTimes(1);
-    const message = String(mockedLoggerInfo.mock.calls[0][0]);
+    expect(mockedLoggerWarn).toHaveBeenCalledTimes(1);
+    const message = String(mockedLoggerWarn.mock.calls[0][0]);
     expect(message).toContain('attempt 1/2');
   });
 
@@ -157,18 +176,52 @@ describe('main-shell renderer gone handling', () => {
     expect(h.reload).not.toHaveBeenCalled();
   });
 
-  it('caps recovery attempts at the maximum', () => {
+  it('skips a pending reload whose page was revived by something else', () => {
+    const h = createHarness();
+    h.emitGone({ reason: 'crashed' });
+    h.emitLoaded(); // dev watcher / allowed-domains reload got there first
+    h.runScheduled();
+    expect(h.reload).not.toHaveBeenCalled();
+    // and the skipped attempt consumed no budget: two later deaths still recover
+    h.emitGone({ reason: 'crashed' });
+    h.runScheduled();
+    expect(h.reload).toHaveBeenCalledTimes(1);
+    h.emitGone({ reason: 'crashed' });
+    h.runScheduled();
+    expect(h.reload).toHaveBeenCalledTimes(2);
+    expect(h.exhausted).toBe(0);
+  });
+
+  it('caps recovery at the maximum across interleaved crash-reload cycles', () => {
     const h = createHarness({ maxRecoveries: 2 });
     h.emitGone({ reason: 'crashed' });
+    h.runScheduled();
     h.emitGone({ reason: 'oom' });
+    h.runScheduled();
     h.emitGone({ reason: 'crashed' });
-    expect(h.scheduled).toHaveLength(2);
+    expect(h.scheduled).toHaveLength(0);
+    expect(h.reload).toHaveBeenCalledTimes(2);
     const exhausted = mockedLoggerError.mock.calls
       .map((call) => String(call[0]))
       .find((message) => message.includes('recovery exhausted'));
     expect(exhausted).toBeTruthy();
+    expect(h.exhausted).toBe(1);
+  });
+
+  it('re-arms the budget for deaths outside the recovery window', () => {
+    const h = createHarness({ maxRecoveries: 2, recoveryWindowMs: 10 * 60_000 });
+    h.emitGone({ reason: 'crashed' });
     h.runScheduled();
-    expect(h.reload).toHaveBeenCalledTimes(2);
+    h.emitGone({ reason: 'crashed' });
+    h.runScheduled();
+    h.emitGone({ reason: 'crashed' });
+    expect(h.exhausted).toBe(1); // within the window: disarmed
+    // days later (tray app, window never destroyed): budget is fresh again
+    h.nowMs += 24 * 60 * 60_000;
+    h.emitGone({ reason: 'crashed' });
+    expect(h.scheduled).toHaveLength(1);
+    h.runScheduled();
+    expect(h.reload).toHaveBeenCalledTimes(3);
   });
 
   it('falls back to reason=unknown when details are missing', () => {
