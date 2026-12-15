@@ -123,12 +123,23 @@ describe('main-shell renderer gone handling', () => {
     expect(message).toContain('exitCode=133');
   });
 
-  it('treats clean-exit as normal: info level, never recovery', () => {
-    const h = createHarness();
+  it('treats clean-exit while quitting as normal: info level, never recovery', () => {
+    const h = createHarness({ isQuitting: () => true });
     h.emitGone({ reason: 'clean-exit' });
     expect(mockedLoggerInfo).toHaveBeenCalledTimes(1);
     expect(String(mockedLoggerInfo.mock.calls[0][0])).toContain('clean-exit');
     expect(mockedLoggerError).not.toHaveBeenCalled();
+    expect(mockedLoggerWarn).not.toHaveBeenCalled();
+    expect(h.scheduled).toHaveLength(0);
+  });
+
+  it('logs an unexpected clean-exit on a live window at warn level', () => {
+    const h = createHarness();
+    h.emitGone({ reason: 'clean-exit' });
+    expect(mockedLoggerWarn).toHaveBeenCalledTimes(1);
+    const message = String(mockedLoggerWarn.mock.calls[0][0]);
+    expect(message).toContain('clean-exit');
+    expect(message).toContain('unexpected');
     expect(h.scheduled).toHaveLength(0);
   });
 
@@ -190,6 +201,22 @@ describe('main-shell renderer gone handling', () => {
     h.runScheduled();
     expect(h.reload).toHaveBeenCalledTimes(2);
     expect(h.exhausted).toBe(0);
+  });
+
+  it('coalesces deaths that arrive while a recovery is already pending', () => {
+    const h = createHarness({ maxRecoveries: 2 });
+    h.emitGone({ reason: 'crashed' });
+    h.emitGone({ reason: 'oom' });
+    expect(h.scheduled).toHaveLength(1); // one pending reload, not two
+    h.runScheduled();
+    expect(h.reload).toHaveBeenCalledTimes(1);
+    // the coalesced death consumed no extra budget
+    h.emitGone({ reason: 'crashed' });
+    h.runScheduled();
+    expect(h.reload).toHaveBeenCalledTimes(2);
+    h.emitGone({ reason: 'crashed' });
+    expect(h.exhausted).toBe(1);
+    expect(h.scheduled).toHaveLength(0);
   });
 
   it('caps recovery at the maximum across interleaved crash-reload cycles', () => {

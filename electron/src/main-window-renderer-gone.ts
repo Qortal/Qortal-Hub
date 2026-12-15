@@ -22,21 +22,21 @@ import {
 const DEFAULT_MAX_RECOVERIES = 2;
 const DEFAULT_RELOAD_DELAY_MS = 1_000;
 /**
- * Deaths older than this no longer count against the recovery budget: the
+ * The budget re-arms after this much time without a recovery reload: the
  * main window lives as long as the app (close hides to tray), so an
  * absolute cap would leave tray users permanently disarmed after two
- * unrelated crashes days apart. The window keeps the storm bound — at most
- * maxRecoveries reloads per window of time, forever.
+ * unrelated crashes days apart. The re-arm gap keeps the storm bound — at
+ * most maxRecoveries reloads per re-arm cycle, forever.
  */
 const DEFAULT_RECOVERY_WINDOW_MS = 10 * 60_000;
 
 /** The real render-process-gone details shape (reason is a typed union). */
-type RendererGoneDetails = Pick<
+export type RendererGoneDetails = Pick<
   Electron.RenderProcessGoneDetails,
   'reason' | 'exitCode'
 >;
 
-type MainShellWindowLike = Pick<BrowserWindow, 'isDestroyed'> & {
+export type MainShellWindowLike = Pick<BrowserWindow, 'isDestroyed'> & {
   webContents: Pick<WebContents, 'isDestroyed' | 'reload' | 'on'>;
 };
 
@@ -82,6 +82,7 @@ export function installMainShellRendererGoneHandler(
 
   let recoveries = 0;
   let lastRecoveryAt = 0;
+  let reloadPending = false;
   // Set when the renderer dies, cleared when any navigation completes —
   // ours or one the app makes for other reasons. A pending reload whose
   // page already came back must not clobber fresh state.
@@ -98,11 +99,23 @@ export function installMainShellRendererGoneHandler(
       const exitCode = details?.exitCode ?? -1;
 
       // An orderly renderer exit is not a crash: log it quietly so the
-      // ERROR level keeps meaning "something actually died".
+      // ERROR level keeps meaning "something actually died". A normal
+      // close emits no event at all, so a clean-exit on a live window is
+      // an anomaly — log it loudly even though no reload is attempted.
       if (reason === 'clean-exit') {
-        loggerInfo(
-          'Main-shell renderer gone: reason=clean-exit (normal close)'
-        );
+        if (
+          !isQuitting() &&
+          !window.isDestroyed() &&
+          !window.webContents.isDestroyed()
+        ) {
+          loggerWarn(
+            `Main-shell renderer gone: reason=clean-exit exitCode=${exitCode} (unexpected on a live window; not recovering)`
+          );
+        } else {
+          loggerInfo(
+            'Main-shell renderer gone: reason=clean-exit (normal close)'
+          );
+        }
         return;
       }
 
@@ -126,7 +139,12 @@ export function installMainShellRendererGoneHandler(
       }
 
       rendererDead = true;
+      // One pending recovery covers every death that lands before it
+      // fires: two timers would both reload and overshoot the budget.
+      if (reloadPending) return;
+      reloadPending = true;
       schedule(() => {
+        reloadPending = false;
         if (isQuitting()) return;
         if (window.isDestroyed()) return;
         if (window.webContents.isDestroyed()) return;

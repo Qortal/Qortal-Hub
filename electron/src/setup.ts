@@ -1227,6 +1227,10 @@ export class ElectronCapacitorApp {
     installMainShellRendererGoneHandler(this.MainWindow, {
       isQuitting: () => isQuitting,
       onExhausted: () => {
+        if (!this.MainWindow || this.MainWindow.isDestroyed()) return;
+        // The window may be hidden to the tray; a window-modal dialog on
+        // a hidden parent is not reliably visible, so surface it first.
+        if (!this.MainWindow.isVisible()) this.MainWindow.show();
         void dialog
           .showMessageBox(this.MainWindow, {
             type: 'warning',
@@ -1249,6 +1253,9 @@ export class ElectronCapacitorApp {
               return;
             }
             if (response === 0) {
+              loggerWarn(
+                'Main-shell renderer recovery dialog: user chose reload'
+              );
               this.MainWindow.webContents.reload();
             } else if (response === 1) {
               app.quit();
