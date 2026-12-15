@@ -63,7 +63,7 @@ vi.mock('./useGroupE2eKeyLoader', () => ({
     return { reload: keys.reload };
   },
 }));
-vi.mock('./GroupKeyPrompt', () => ({
+vi.mock('./GroupKeyPrompt.tsx', () => ({
   GroupKeyPrompt: (props: Record<string, unknown>) => {
     prompt.props = props;
     return null;

@@ -13,7 +13,7 @@ import {
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import '../../../i18n/i18n';
 import { lightTheme } from '../../../styles/theme-light';
-import { HomeGrid, type HomeGridWindow } from './HomeGrid';
+import { HomeGrid, type HomeGridWindow } from './HomeGrid.tsx';
 import {
   type HomeGridItem,
   type HomeWindowId,

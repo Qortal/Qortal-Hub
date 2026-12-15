@@ -79,7 +79,7 @@ import {
   type GroupKeyStates,
 } from './groupE2eKeyLoader';
 import { useGroupE2eKeyLoader } from './useGroupE2eKeyLoader';
-import { GroupKeyPrompt } from './GroupKeyPrompt';
+import { GroupKeyPrompt } from './GroupKeyPrompt.tsx';
 import { requestQueueMemberNames } from './groupQueues';
 import {
   groupSectionUsesSecretKey,
