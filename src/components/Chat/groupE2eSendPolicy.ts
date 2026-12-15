@@ -126,12 +126,12 @@ function awaitingOwnGroupKey(g: GroupKeyStateInfo, now?: number) {
 }
 
 /**
- * A key notice's wait runs for the list (`awaitingKey`): it hasn't ended by
- * `now` (when given), as for the other waits.
+ * A key notice's wait runs for the list (`awaitingKey`): its end is a
+ * number and hasn't passed by `now` (when given), as for a newer key's wait.
  */
 function keyNoticeWaitRuns(g: GroupKeyStateInfo, now?: number) {
   const awaiting = g.awaitingKey;
-  if (!awaiting) return false;
+  if (!awaiting || !Number.isFinite(awaiting.until)) return false;
   return now === undefined || awaiting.until > now;
 }
 

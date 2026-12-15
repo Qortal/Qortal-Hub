@@ -428,8 +428,9 @@ describe('decideGroupSend', () => {
       });
     // A notice whose wait has ended no longer counts, as with the other
     // waits, even while it is still in the state (the loader's timer takes
-    // it out at its end).
-    for (const until of [NOW - 1, NOW])
+    // it out at its end); nor does one whose end isn't a number, as for a
+    // newer key's wait.
+    for (const until of [NOW - 1, NOW, Number.NaN, Number.POSITIVE_INFINITY])
       expect(
         decide({
           keyState: {
