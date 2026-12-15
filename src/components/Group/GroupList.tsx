@@ -859,8 +859,9 @@ export const ReticulumChatSettingsDialog = ({
                         .map((g: { groupId: number | string }) => g.groupId)
                         .filter((id) => id != null && id !== '' && id !== '0');
                       // New model: the global defaults are the source of truth.
-                      // Applying sets them as the new defaults and wipes all
-                      // channel overrides so every channel inherits them.
+                      // Applying sets them as the new defaults, wipes all channel
+                      // overrides so every channel inherits them, and propagates
+                      // the group-only fields into every member group's store.
                       await setGlobalNotificationSettings({
                         pushLevel: draftNotifForm.pushLevel,
                         suppressEveryoneHere:
@@ -868,7 +869,11 @@ export const ReticulumChatSettingsDialog = ({
                         notifyOnReplies: draftNotifForm.notifyOnReplies,
                         notifyOnReactions: draftNotifForm.notifyOnReactions,
                       });
-                      await wipeAllChannelOverrides(groupIds);
+                      await wipeAllChannelOverrides(groupIds, {
+                        notifyOnWelcomePosts:
+                          draftNotifForm.notifyOnWelcomePosts,
+                        hideMutedChannels: draftNotifForm.hideMutedChannels,
+                      });
                       setNotifForm(draftNotifForm);
                       setApplyError('');
                       onClose();
@@ -915,7 +920,12 @@ export const ReticulumChatSettingsDialog = ({
                           notifyOnReactions:
                             DEFAULT_GLOBAL_NOTIF_FORM.notifyOnReactions,
                         });
-                        await wipeAllChannelOverrides(groupIds);
+                        await wipeAllChannelOverrides(groupIds, {
+                          notifyOnWelcomePosts:
+                            DEFAULT_GLOBAL_NOTIF_FORM.notifyOnWelcomePosts,
+                          hideMutedChannels:
+                            DEFAULT_GLOBAL_NOTIF_FORM.hideMutedChannels,
+                        });
                         setNotifForm(DEFAULT_GLOBAL_NOTIF_FORM);
                         onClose();
                       } finally {

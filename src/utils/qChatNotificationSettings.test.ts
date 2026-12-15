@@ -641,6 +641,53 @@ describe('wipeAllChannelOverrides', () => {
     const [stored] = storedChannels();
     expect(stored.globalVersion).toBe(7);
   });
+
+  it('propagates group-only fields into every group store', async () => {
+    mockSendMessage({
+      'q-chat-notif-1': {
+        notifyOnWelcomePosts: true,
+        hideMutedChannels: false,
+        channels: { general: { mutedUntil: null } },
+      },
+      'q-chat-notif-2': { channels: {} },
+    });
+    await wipeAllChannelOverrides([1, 2], {
+      notifyOnWelcomePosts: false,
+      hideMutedChannels: true,
+    });
+
+    const storedByKey = new Map<string, GroupNotificationStore>(
+      (window.sendMessage as any).mock.calls
+        .filter((c: any[]) => c[0] === 'addUserSettings')
+        .map((c: any[]) => [
+          c[1].keyValue.key,
+          c[1].keyValue.value as GroupNotificationStore,
+        ])
+    );
+    for (const key of ['q-chat-notif-1', 'q-chat-notif-2']) {
+      const stored = storedByKey.get(key);
+      expect(stored?.notifyOnWelcomePosts).toBe(false);
+      expect(stored?.hideMutedChannels).toBe(true);
+    }
+    // Channel mute state still survives alongside the propagated fields.
+    expect(
+      storedByKey.get('q-chat-notif-1')?.channels.general?.mutedUntil
+    ).toBeNull();
+  });
+
+  it('leaves group-only fields untouched when none are supplied', async () => {
+    mockSendMessage({
+      'q-chat-notif-1': {
+        notifyOnWelcomePosts: false,
+        hideMutedChannels: true,
+        channels: {},
+      },
+    });
+    await wipeAllChannelOverrides([1]);
+    const [stored] = storedChannels();
+    expect(stored.notifyOnWelcomePosts).toBe(false);
+    expect(stored.hideMutedChannels).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------

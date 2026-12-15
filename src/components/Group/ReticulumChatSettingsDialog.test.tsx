@@ -159,7 +159,10 @@ describe('ReticulumChatSettingsDialog — Notifications section', () => {
         notifyOnReactions: true,
       })
     );
-    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2]);
+    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2], {
+      notifyOnWelcomePosts: true,
+      hideMutedChannels: false,
+    });
   });
 
   it('does not update the committed atom until Apply is clicked', async () => {
