@@ -27,6 +27,7 @@ import {
   reticulumLegacyThreadsEnabledAtom,
   reticulumChatSummariesAtom,
   notificationSettingsCacheAtom,
+  globalNotificationFormAtom,
   type ReticulumChatSummaryAtomEntry,
 } from '../../atoms/global';
 import {
@@ -2089,6 +2090,7 @@ export const ChatGroup = ({
   const reticulumTypingActiveRef = useRef(false);
   const reticulumChatSummaries = useAtomValue(reticulumChatSummariesAtom);
   const notificationSettingsCache = useAtomValue(notificationSettingsCacheAtom);
+  const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const [windowSize, setWindowSize] = useState(() =>
     typeof window !== 'undefined'
       ? {
@@ -2668,7 +2670,8 @@ export const ChatGroup = ({
   const reticulumGroupSettings =
     notificationSettingsCache[String(selectedGroup)];
   const reticulumHideMutedChannels =
-    reticulumGroupSettings?.hideMutedChannels === true;
+    (reticulumGroupSettings?.hideMutedChannels ??
+      globalNotifForm.hideMutedChannels) === true;
 
   // `hideMutedChannels` is visibility-only: it hides, dims and suppresses
   // badges, and never changes the selection. An effect here used to move the
@@ -10843,9 +10846,12 @@ export const ChatGroup = ({
     const channelMuted = groupSettings
       ? isScopeMuted(groupSettings, channel.categoryId, channel.channelId)
       : false;
+    const hideMutedChannels =
+      (groupSettings?.hideMutedChannels ??
+        globalNotifForm.hideMutedChannels) === true;
     const shouldShowMutedChannel =
       channelMuted &&
-      groupSettings?.hideMutedChannels === true &&
+      hideMutedChannels &&
       (hasUnreadMention || channel.channelId === selectedReticulumChannelId);
     return (
       <ReticulumSortableChannelButton
@@ -10860,11 +10866,7 @@ export const ChatGroup = ({
         }
         hasDraft={draftChannelIds.has(channel.channelId)}
         hasUnreadMention={hasUnreadMention}
-        hideMuted={
-          channelMuted &&
-          groupSettings?.hideMutedChannels === true &&
-          !shouldShowMutedChannel
-        }
+        hideMuted={channelMuted && hideMutedChannels && !shouldShowMutedChannel}
         isAdmin={isReticulumChannelAdmin}
         isMuted={channelMuted}
         mentionCount={mentionCount}
