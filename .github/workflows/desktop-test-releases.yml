@@ -42,72 +42,78 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Select before allocating runners. An unrelated queued Mac job can
+  # otherwise fail an entire dispatch even though all its steps are skipped.
+  targets:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -ce --arg target "$TARGET" '
+            map(select($target == "all" or .target == $target))
+            | select(length > 0) | {include: .}
+          ' <<'JSON'
+          [
+            {"target":"windows-x64","os":"windows-2022","platform":"win","arch":"x64"},
+            {"target":"windows-docker-x64","os":"ubuntu-22.04","platform":"win","arch":"x64","mode":"docker"},
+            {"target":"macos-x64","os":"macos-15-intel","platform":"mac","arch":"x64"},
+            {"target":"macos-arm64","os":"macos-15","platform":"mac","arch":"arm64"}
+          ]
+          JSON
+          )
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
-    needs: windows-media
+    needs: [targets, windows-media]
     name: ${{ matrix.target }} unsigned
     if: ${{ !cancelled() && !failure() && github.ref == 'refs/heads/develop' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x64
-            os: windows-2022
-            platform: win
-            arch: x64
-          - target: windows-docker-x64
-            os: ubuntu-22.04
-            platform: win
-            arch: x64
-            mode: docker
-          - target: macos-x64
-            os: macos-15-intel
-            platform: mac
-            arch: x64
-          - target: macos-arm64
-            os: macos-15
-            platform: mac
-            arch: arm64
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        if: inputs.target == 'all' || inputs.target == matrix.target
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
-        if: inputs.target == 'all' || inputs.target == matrix.target
         with:
           node-version: '22'
       - uses: actions/setup-python@v5
-        if: matrix.mode != 'docker' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.mode != 'docker'
         with:
           python-version: '3.12'
           architecture: ${{ matrix.arch }}
       - uses: actions/setup-go@v5
-        if: matrix.mode != 'docker' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.mode != 'docker'
         with:
           go-version-file: electron/native/private-transport/go.mod
           cache: false
       - uses: actions/download-artifact@v4
-        if: matrix.platform == 'win' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.platform == 'win'
         with:
           name: windows-media
           path: electron/resources/ffmpeg/win-x64/
       - name: Build matching macOS FFmpeg
-        if: matrix.platform == 'mac' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.platform == 'mac'
         run: |
           python -m venv "$RUNNER_TEMP/meson"
           "$RUNNER_TEMP/meson/bin/python" -m pip install meson ninja
           export PATH="$RUNNER_TEMP/meson/bin:$PATH"
           npm --prefix electron run build:ffmpeg -- --target darwin-${{ matrix.arch }} --release
       - name: Build and verify native unsigned test package
-        if: matrix.mode != 'docker' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.mode != 'docker'
         run: node build-test-release.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --signing unsigned
       - name: Cross-build and verify Windows package in Docker/Wine
-        if: matrix.mode == 'docker' && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: matrix.mode == 'docker'
         run: ./build-cross-docker.sh win
       - uses: actions/upload-artifact@v4
-        if: success() && (inputs.target == 'all' || inputs.target == matrix.target)
         with:
           name: Qortal-Hub-test-${{ matrix.target }}-${{ github.sha }}
           retention-days: 14
