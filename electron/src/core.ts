@@ -4,7 +4,6 @@ import https from 'https';
 import fs from 'fs';
 import { spawn, exec, execFile } from 'child_process';
 import readline from 'readline';
-import { promises as fsPromise } from 'fs';
 import os from 'os';
 
 import {
@@ -60,6 +59,14 @@ import {
 } from './core-constants';
 import extract from 'extract-zip';
 import net from 'net';
+
+import {
+  coreFolders,
+  type CoreKeyDeps,
+  findCoreApiKey,
+  oneAtATime,
+  resetCoreApiKey,
+} from './core-api-key';
 
 import { broadcastProgress, getSharedSettingsFilePath } from './setup';
 import { promisify } from 'util';
@@ -965,15 +972,14 @@ export async function stopCore() {
     return await stopViaAdminApi(apiKey);
   }
 
-  const settings = await getSettings();
-  const apiKeyPath = (settings?.apiKeyPath ?? '').trim();
-
   const stopScriptName = 'stop.sh';
 
-  // Prefer jarDir/stop.sh; else use your configured path (which may already be stop.sh); else selectedCustomDir
+  // Core's own stop.sh, which reads apikey.txt from the folder it runs in:
+  // first where the running Core works, then the folders Hub's setup knows.
+  const folders = await coreFolders(coreKeyDeps());
   const selectedCustomDir = await customQortalInstalledDir();
   const candidates: string[] = [
-    ...(apiKeyPath ? [path.join(apiKeyPath, stopScriptName)] : []),
+    ...folders.map((folder) => path.join(folder.dir, stopScriptName)),
     qortalStopScriptLocation, // assume this may already be the absolute path to stop.sh
     ...(selectedCustomDir
       ? [path.join(selectedCustomDir, stopScriptName)]
@@ -992,9 +998,12 @@ export async function stopCore() {
 
   try {
     const cwd = path.dirname(stopPath);
-    // Ensure executable (no-op if already set)
+    // Ensure executable (no-op if already set). No shell: the path comes
+    // from the running Core's folder and may hold any character.
     try {
-      await execAsync(`chmod +x "${stopPath}"`);
+      const { mode } = await fs.promises.stat(stopPath);
+      if ((mode & 0o111) !== 0o111)
+        await fs.promises.chmod(stopPath, mode | 0o111);
     } catch {}
 
     await execFileAsync(stopPath, [], { cwd });
@@ -1830,92 +1839,48 @@ export async function startCore() {
   startQortal();
 }
 
-type SettingsResponse = {
-  apiKeyPath?: string;
-  // ...other settings fields you might have
-};
-
-async function getSettings(): Promise<SettingsResponse> {
-  const res = await fetch(`${CORE_HTTP_LOCALHOST}/admin/settings`);
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(
-      `GET /admin/settings failed: ${res.status} ${res.statusText} ${text}`
-    );
-  }
-  return res.json() as Promise<SettingsResponse>;
+/**
+ * The folders Hub's Core setup knows Core in: the one chosen in it, then
+ * the default one (on Windows, where Core's installer puts it).
+ */
+async function knownCoreFolders(): Promise<string[]> {
+  const chosen = await customQortalInstalledDir().catch(() => null);
+  const defaults =
+    process.platform === 'win32'
+      ? [
+          path.join(
+            process.env['ProgramFiles'] || 'C:\\Program Files',
+            'Qortal'
+          ),
+          qortalWindir,
+        ]
+      : [qortaldir];
+  return [...(chosen ? [chosen] : []), ...defaults];
 }
 
-async function readApiKeyFile(filePath: string): Promise<string> {
-  try {
-    const contents = await fsPromise.readFile(filePath, 'utf8');
-    return contents.trim();
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    if (e.code === 'ENOENT') return ''; // file missing
-    throw err;
-  }
+/** What Hub needs to find the key of the Core on this PC. */
+function coreKeyDeps(): CoreKeyDeps {
+  return { coreUrl: CORE_HTTP_LOCALHOST, knownFolders: knownCoreFolders };
 }
 
-async function deleteIfExists(filePath: string): Promise<void> {
-  try {
-    await fsPromise.unlink(filePath);
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    if (e.code !== 'ENOENT') throw err; // ignore "not found"
-  }
-}
-
-async function generateApiKey(): Promise<string> {
-  const res = await fetch(`${CORE_HTTP_LOCALHOST}/admin/apikey/generate`, {
-    method: 'POST',
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(
-      `POST /admin/apikey/generate failed: ${res.status} ${res.statusText} ${text}`
-    );
-  }
-  const key = (await res.text()).trim();
-  if (!key) throw new Error('Generated API key response was empty.');
-  return key;
-}
-
+/**
+ * The API key of the Core on this PC, from Core's own files (see
+ * core-api-key.ts): Hub doesn't need Core to answer `/admin/settings`
+ * without a key. Throws, saying where it looked, when there's none.
+ */
 export async function getApiKey(): Promise<string> {
-  const settings = await getSettings();
-  const apiKeyPath = (settings?.apiKeyPath ?? '').trim();
-  // If apiKeyPath is empty, default to current working directory (matches Qortal behavior)
-  const dir = apiKeyPath;
-  if (!dir) throw new Error('No apiKey path found');
-  const filePath = path.join(dir, 'apikey.txt');
-  const existing = await readApiKeyFile(filePath);
-  if (existing) {
-    return existing;
-  }
-
-  // Empty or missing: delete file if present, then generate
-  await deleteIfExists(filePath);
-
-  const newKey = await generateApiKey();
-
-  return newKey;
+  return findCoreApiKey(coreKeyDeps());
 }
 
-export async function resetApikey(): Promise<boolean> {
-  const settings = await getSettings();
-  const apiKeyPath = (settings?.apiKeyPath ?? '').trim();
-  // If apiKeyPath is empty, default to current working directory (matches Qortal behavior)
-  const dir = apiKeyPath;
-  if (!dir) throw new Error('No apiKey path found');
-  const filePath = path.join(dir, 'apikey.txt');
-
-  // Empty or missing: delete file if present, then generate
-  await deleteIfExists(filePath);
-
-  await generateApiKey();
-
+/**
+ * Has Core make a new API key when it refuses the one in its key file.
+ * A second request while one runs gets the same answer: two would each
+ * remove the key the other just had Core make.
+ */
+export const resetApikey = oneAtATime(async (): Promise<boolean> => {
+  await resetCoreApiKey(coreKeyDeps());
   return true;
-}
+});
 export async function watchForBootstrap(
   logFilePath: string,
   startTimestamp: number,

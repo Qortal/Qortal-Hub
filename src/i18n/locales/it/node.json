@@ -110,6 +110,7 @@
     "failed_bootstrap": "impossibile eseguire il bootstrap",
     "failed_bootstrap_or_clear": "bootstrap, cancellazione dati catena o avvio di Core non riusciti",
     "failed_delete": "impossibile eliminare il database",
+    "failed_reset_key": "Hub non è riuscito a reimpostare la chiave API del Core su questo PC. Verifica che Core sia in esecuzione. Se il tuo Core viene eseguito da un'altra cartella, scegli quella cartella in «Posizione di Core», in «Configura Qortal Core».",
     "failed_stop": "impossibile fermare il Core",
     "invalidKey": "apikey non valida",
     "noJar": "la directory scelta non contiene un file qortal.jar"

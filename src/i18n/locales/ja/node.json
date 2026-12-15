@@ -110,6 +110,7 @@
     "failed_bootstrap": "ブートストラップできませんでした",
     "failed_bootstrap_or_clear": "ブートストラップ、チェーンデータのクリア、または Core の起動に失敗しました",
     "failed_delete": "データベースを削除できませんでした",
+    "failed_reset_key": "HubはこのPCのCoreのAPIキーをリセットできませんでした。Coreが実行中か確認してください。Coreを別のフォルダーから実行している場合は、「Qortal Core をセットアップ」の「Core の場所」でそのフォルダーを選んでください。",
     "failed_stop": "Core を停止できませんでした",
     "invalidKey": "無効な APIキー",
     "noJar": "選択されたディレクトリに qortal.jar が存在しません"

@@ -74,6 +74,8 @@ class FakeView {
 const setup = () => {
   const state = {
     screen: 'tab-1' as string | null,
+    /** The tab on screen for keys typed in an app: `screen` when unset. */
+    shown: undefined as string | null | undefined,
     clock: 1_000,
     zoom: 1,
     window: true,
@@ -103,6 +105,7 @@ const setup = () => {
   const dock = new DevToolsDock({
     hubPage: () => hub,
     screenTabId: () => state.screen,
+    shownTabId: () => (state.shown === undefined ? state.screen : state.shown),
     guests: () => guests,
     guestById: (id) => {
       lookups.push(id);
@@ -185,6 +188,49 @@ describe('Toggle Developer Tools', () => {
     dock.toggle();
     expect(hub.send).not.toHaveBeenCalled();
     expect(hub.toggleDevTools).not.toHaveBeenCalled();
+  });
+});
+
+describe('Toggle Developer Tools from a key typed in an app', () => {
+  // The Hub page last said one of its windows had the keyboard, with app 1
+  // on screen behind it. It learns of the keyboard leaving them from focus
+  // events only, which a window in the background never gets.
+  const typedInApp = (shown: string | null) => {
+    const { dock, hub, state } = setup();
+    state.screen = null;
+    state.shown = shown;
+    const source = new EventEmitter();
+    dock.installKey(source as never, 'linux');
+    const type = () =>
+      source.emit('before-input-event', { preventDefault: vi.fn() }, key({}));
+    return { dock, hub, type };
+  };
+
+  it('shows or hides the app’s DevTools: none of Hub’s windows has the keyboard', () => {
+    const { hub, type } = typedInApp('tab-1');
+    type();
+    expect(hub.send).toHaveBeenCalledWith(DEVTOOLS_REQUEST_CHANNEL, {
+      tabId: 'tab-1',
+      action: 'toggle',
+    });
+    expect(hub.toggleDevTools).not.toHaveBeenCalled();
+  });
+
+  it('still opens the Hub page’s own from the View menu then', () => {
+    const { dock, hub } = typedInApp('tab-1');
+    dock.toggle();
+    expect(hub.toggleDevTools).toHaveBeenCalledTimes(1);
+    expect(hub.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['nothing of an app is on screen (Home, a locked Hub)', null],
+    ['the tab on screen holds no app Hub registered', 'tab-9'],
+  ])('opens the Hub page’s own when %s', (_case, shown) => {
+    const { hub, type } = typedInApp(shown);
+    type();
+    expect(hub.toggleDevTools).toHaveBeenCalledTimes(1);
+    expect(hub.send).not.toHaveBeenCalled();
   });
 });
 
