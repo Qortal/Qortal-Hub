@@ -1,8 +1,8 @@
 // Messages right after this window publishes the group key ("Turn on
 // encryption"): the real key loader (GroupE2eKeyLoader, told of the publish
 // as useGroupE2eKeyLoader tells it) and the real send policy
-// (decideGroupSend), with the send switch on (an input of the policy; it
-// ships off) unless a test says otherwise.
+// (decideGroupSend), with the send switch on (an input of the policy)
+// unless a test says otherwise.
 import {
   afterEach,
   beforeEach,

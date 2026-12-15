@@ -204,8 +204,8 @@ const decide = (sendSwitchOn: boolean) =>
 
 /**
  * Group.tsx's key loader and, below it, what the chat shows for a send that
- * waits: the composer notice for the decision's reason. The send switch is
- * off, as shipped.
+ * waits: the composer notice for the decision's reason, decided with the
+ * send switch off.
  */
 function Chat() {
   const { reload } = useGroupE2eKeyLoader({

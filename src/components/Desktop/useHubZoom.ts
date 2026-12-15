@@ -81,12 +81,14 @@ export function useHubZoom(
 
   const screenTabId = tabId && !hubWindow ? tabId : null;
   useEffect(() => {
-    api?.onScreen({ tabId: screenTabId, locked });
-  }, [api, screenTabId, locked]);
+    // The app on screen goes too: for keys typed in it, which show that none
+    // of Hub's windows has the keyboard, whatever hubWindow last said.
+    api?.onScreen({ tabId: screenTabId, shownTabId: tabId, locked });
+  }, [api, screenTabId, tabId, locked]);
   // Gone (signed out, the page reloading): nothing of this page is on screen.
   useEffect(
     () => () => {
-      api?.onScreen({ tabId: null, locked: false });
+      api?.onScreen({ tabId: null, shownTabId: null, locked: false });
     },
     [api]
   );

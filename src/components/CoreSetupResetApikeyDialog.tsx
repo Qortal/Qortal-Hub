@@ -17,7 +17,7 @@ import {
 } from '../atoms/global';
 import { useTranslation } from 'react-i18next';
 import { getDefaultLocalNodeUrl } from '../constants/constants';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AuthInput, AuthSectionLabel } from './Auth/AuthShell';
 import {
   dialogActionsSx,
@@ -47,14 +47,41 @@ export function CoreSetupResetApikeyDialog() {
   const setOpenSnackGlobal = useSetAtom(openSnackGlobalAtom);
   const setInfoSnackCustom = useSetAtom(infoSnackGlobalAtom);
   const [open, setOpen] = useAtom(isOpenDialogResetApikey);
+  // One reset at a time: a second click would sign in twice.
+  const resettingRef = useRef(false);
+  const [resetting, setResetting] = useState(false);
   const resetApikeyFunc = async () => {
+    if (resettingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
     try {
-      await resetApikey();
-      await isNodeValid();
+      if (!(await resetApikey())) {
+        // The dialog stays: closing it would look as if the reset worked.
+        setOpenSnackGlobal(true);
+        setInfoSnackCustom({
+          type: 'error',
+          message: t('node:error.failed_reset_key', {
+            postProcess: 'capitalizeFirstChar',
+          }),
+        });
+        return;
+      }
+      try {
+        await isNodeValid();
 
-      await authenticate();
+        await authenticate();
+      } catch (error) {
+        // Neither throws for a node or wallet answer: isNodeValid answers
+        // false and authenticate shows its own error on the sign-in screen.
+        console.error(error);
+      }
+      // The key is reset whatever signing in did: another reset would only
+      // replace the key Core just made.
       setOpen(false);
-    } catch (error) {}
+    } finally {
+      resettingRef.current = false;
+      setResetting(false);
+    }
   };
 
   const insertApikeyFunc = async () => {
@@ -187,6 +214,7 @@ export function CoreSetupResetApikeyDialog() {
         </Button>
 
         <Button
+          disabled={resetting}
           onClick={() => {
             resetApikeyFunc();
           }}

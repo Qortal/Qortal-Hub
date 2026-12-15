@@ -28,10 +28,8 @@ import {
 import type { AppRatingData } from '../../../types/ratings';
 import { fetchHomeWidgets } from '../../HomeWidgets/fetchHomeWidgets';
 import { pendingVoteKey, pendingVotesAtom } from '../AppPage/appPageStore';
-import {
-  type HomeWidgetListing,
-  savedHomeWidgetsAtom,
-} from '../../HomeWidgets/homeWidgets';
+import { type HomeWidgetListing } from '../../HomeWidgets/homeWidgets';
+import { savedHomeWidgetsAtom } from '../../HomeWidgets/savedHomeWidgets';
 import type { SortOption } from '../Filters/SortDropdown';
 import { WidgetsTab } from './WidgetsTab';
 import { widgetRatingKey, widgetRatingName } from './widgetLibrary';
@@ -75,6 +73,12 @@ const renderTab = ({
     refresh: (key: number) => view.rerender(ui(key)),
   };
 };
+
+// The desktop app, whose Home hosts widgets.
+beforeEach(() => {
+  vi.stubGlobal('electronAPI', { qappGuestPrepare: vi.fn() });
+});
+afterEach(() => vi.unstubAllGlobals());
 
 describe('WidgetsTab', () => {
   beforeEach(() => {

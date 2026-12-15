@@ -54,7 +54,8 @@ import {
  *
  * A validated key notice (main checked that an admin of the group signed it)
  * records that the group encrypts (a first key's notice once a load finds its
- * file) and loads its list again, at most once per list every 3 minutes.
+ * file, or finds no admin with a registered name, when no file can be found)
+ * and loads its list again, at most once per list every 3 minutes.
  * When it names a key above the highest key a current admin's file holds
  * (`currentKeyNumber`, which may be above the key chat seals with),
  * the list's state says a newer key is on its way (`awaitingKey`) for 2
@@ -265,7 +266,8 @@ type Slot = {
   awaitLog: { from: number; to: number }[];
   /**
    * A validated notice said a first key was published while no key file was
-   * found: the group is recorded as encrypting once a load finds one.
+   * found: the group is recorded as encrypting once a load finds one, or
+   * finds no admin with a registered name (no file can be found then).
    */
   markWhenFileFound: boolean;
   info: GroupKeyStateInfo;
@@ -794,6 +796,12 @@ export class GroupE2eKeyLoader {
         this.releaseLoad();
       }
       if (!isCurrent() || result.aborted) return;
+      // No admin has a registered name, so no admin's key file can be found,
+      // but a kept file didn't open and may hold a newer key: "couldn't
+      // check", as a network failure (an unrecorded group with no admin's
+      // name is otherwise plain: groupEncrypts).
+      if (result.status === 'no_admin_names' && result.keptUnread === true)
+        result = { ...result, status: 'network' };
 
       // A failed reload that keeps the earlier state keeps its keys too (and
       // its sending key, below): it opened only the kept files, so handing
@@ -835,6 +843,10 @@ export class GroupE2eKeyLoader {
             ? false
             : this.envelopeStoredState(slot.groupId);
       slot.info = this.stateFrom(result, slot.info, marked, envelopeStored);
+      // The wait for a key stays in the state while this load goes on: the
+      // record below waits for main, and states published meanwhile (another
+      // list's load) must still say the group waits.
+      this.applyAwaiting(slot);
       // The sending key: from a load whose newest current admin's file
       // opened; none when it didn't, or when the list couldn't be checked
       // (a failed reload that keeps the earlier state keeps its key too).
@@ -851,23 +863,28 @@ export class GroupE2eKeyLoader {
         )
       )
         this.setSendingKey(slot, true);
-      // A first key a notice named: recorded once a load finds a key file.
+      // A first key a notice named: recorded once a load finds a key file,
+      // or finds no admin with a registered name. No file can be found then,
+      // though the admin's may be up under a name that admin no longer holds,
+      // and the notice (an admin signed it) says one was published.
       if (
         slot.markWhenFileFound &&
         (result.status === 'not_in_file' ||
+          result.status === 'no_admin_names' ||
           (result.status === 'ok' &&
             result.entries.some((item) => item.current === true)))
       ) {
-        slot.markWhenFileFound = false;
-        if (this.markedState(slot.groupId) !== true) {
-          if (
-            await this.deps.mark(slot.groupId, 'key_notice').catch(() => false)
-          ) {
-            if (!isCurrent()) return;
-            this.addMarked(slot.groupId);
-          }
+        if (this.markedState(slot.groupId) === true)
+          slot.markWhenFileFound = false;
+        // Tried again on the next load while recording fails: with no admin's
+        // name, the record is all that keeps the group from going plain.
+        else if (
+          await this.deps.mark(slot.groupId, 'key_notice').catch(() => false)
+        ) {
           if (!isCurrent()) return;
-        }
+          slot.markWhenFileFound = false;
+          this.addMarked(slot.groupId);
+        } else if (!isCurrent()) return;
       }
       // A key looked for is held once a current admin's file holds that
       // number or a higher one, never by a former admin's kept key above it
@@ -1037,7 +1054,9 @@ export class GroupE2eKeyLoader {
     if (notice.scope === 'g' && this.markedState(notice.groupId) !== true) {
       // A first key whose file hasn't been found yet is recorded once a load
       // finds it: a publish that never lands can't leave the group recorded
-      // as encrypting with no key file at all.
+      // as encrypting with no key file at all. Or once the notice's load
+      // finds no admin with a registered name (below): no file can be found
+      // then, so the notice alone records it.
       const fileFound =
         slot.info.state === 'covered' || slot.info.state === 'not_covered';
       if (notice.kind === 'f' && !fileFound) slot.markWhenFileFound = true;

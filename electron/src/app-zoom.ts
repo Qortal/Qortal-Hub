@@ -370,6 +370,7 @@ export function registerHubZoomIpc({
     if (!fromHubPage(event) || !isRecord(report)) return;
     setZoomScreen({
       tabId: tabIdOf(report.tabId),
+      shownTabId: tabIdOf(report.shownTabId),
       locked: report.locked === true,
     });
   });

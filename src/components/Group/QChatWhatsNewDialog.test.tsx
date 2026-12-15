@@ -8,8 +8,15 @@ import {
   TIME_DAYS_1_IN_MILLISECONDS,
   TIME_MONTHS_1_IN_MILLISECONDS,
 } from '../../constants/constants';
+import {
+  qchatE2eDmSend,
+  qchatE2eGroupSend,
+} from '../../constants/featureFlags';
 import { RETICULUM_MESSAGE_EXPIRY_OPTIONS } from '../Chat/reticulumMessageExpiry';
-import { QChatWhatsNewDialog } from './QChatWhatsNewDialog';
+import {
+  encryptionHighlightDescriptionKey,
+  QChatWhatsNewDialog,
+} from './QChatWhatsNewDialog';
 
 const LANGUAGES = Object.keys(supportedLanguages);
 
@@ -25,6 +32,18 @@ const MAX_GROUP_CALL_PEOPLE = Number(
 
 const text = (lng: string, key: string) =>
   i18n.getResource(lng, 'group', `whats_new.${key}`);
+
+// The encryption card's text for the send switches this build ships (none
+// with both off).
+const shippedEncryptionDescription = (): string | null => {
+  const key = encryptionHighlightDescriptionKey({
+    dmSend: qchatE2eDmSend,
+    groupSend: qchatE2eGroupSend,
+  });
+  return key === null
+    ? null
+    : i18n.getResource('en', 'group', key.replace(/^group:/, ''));
+};
 
 const renderDialog = (onClose = vi.fn()) => {
   render(<QChatWhatsNewDialog onClose={onClose} open />);
@@ -70,6 +89,15 @@ describe('QChatWhatsNewDialog', () => {
       expect(
         within(dialog).getByText(text('en', `highlights.${id}.description`))
       ).toBeInTheDocument();
+    }
+    // The encryption card, worded for the switches this build ships.
+    const encryption = shippedEncryptionDescription();
+    const encryptionTitle = text('en', 'highlights.encryption.title');
+    if (encryption === null) {
+      expect(within(dialog).queryByText(encryptionTitle)).toBeNull();
+    } else {
+      expect(within(dialog).getByText(encryptionTitle)).toBeInTheDocument();
+      expect(within(dialog).getByText(encryption)).toBeInTheDocument();
     }
 
     const table = within(dialog).getByRole('table', {
@@ -145,6 +173,8 @@ describe('QChatWhatsNewDialog', () => {
       expect(text('en', `highlights.${id}.title`)).not.toMatch(stale);
       expect(text('en', `highlights.${id}.description`)).not.toMatch(stale);
     }
+    expect(text('en', 'highlights.encryption.title')).not.toMatch(stale);
+    expect(shippedEncryptionDescription() ?? '').not.toMatch(stale);
   });
 
   it('does not call Q-Chat new in the intro heading or closing note, in any language', () => {

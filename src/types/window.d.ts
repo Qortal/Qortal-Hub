@@ -181,7 +181,11 @@ declare global {
     /** Zoom of the Hub and of each Q-App or website (hub-zoom.ts). */
     hubZoom?: {
       /** What the Hub page shows: the app tab on screen, and the lock. */
-      onScreen: (report: { tabId: string | null; locked: boolean }) => void;
+      onScreen: (report: {
+        tabId: string | null;
+        shownTabId: string | null;
+        locked: boolean;
+      }) => void;
       /** The pointer is on the magnifier (its tab, or null: Hub), or left it. */
       panelPointer: (tabId: string | null | undefined) => void;
       get: (
@@ -255,8 +259,12 @@ declare global {
         callback: (action: TabShortcutAction) => void
       ) => () => void;
       getPlatform?: () => Promise<string>;
-      onDisplayMediaRequest?: (callback: (request: { requestId: string; origin: string }) => void) => () => void;
-      onDisplayMediaCancel?: (callback: (requestId: string) => void) => () => void;
+      onDisplayMediaRequest?: (
+        callback: (request: { requestId: string; origin: string }) => void
+      ) => () => void;
+      onDisplayMediaCancel?: (
+        callback: (requestId: string) => void
+      ) => () => void;
       selectDisplayMedia?: (requestId: string, sourceId?: string) => void;
       authorizeDisplayMedia?: (requestId: string, accepted: boolean) => void;
       listScreenShareSources?: () => Promise<{
@@ -494,9 +502,11 @@ declare global {
         url: string,
         isDevMode: boolean
       ) => Promise<{ partition: string; preload: string }>;
-      qappGuestRelease?: (
-        owner: { tabId: string; name: string; service: string }
-      ) => Promise<boolean>;
+      qappGuestRelease?: (owner: {
+        tabId: string;
+        name: string;
+        service: string;
+      }) => Promise<boolean>;
       /** Captures the guest Hub prepared for `owner`: a PNG, at most 1600 px. */
       qappGuestShot?: (
         owner: { tabId: string; name: string; service: string },

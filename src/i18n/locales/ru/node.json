@@ -110,6 +110,7 @@
     "failed_bootstrap": "не удалось выполнить bootstrap",
     "failed_bootstrap_or_clear": "не удалось выполнить bootstrap, очистить данные цепи или запустить Core",
     "failed_delete": "не удалось удалить базу данных",
+    "failed_reset_key": "Hub не смог сбросить API-ключ Core на этом ПК. Проверьте, что Core запущен. Если ваш Core работает из другой папки, выберите эту папку в разделе «Расположение Core» окна «Настроить Qortal Core».",
     "failed_stop": "не удалось остановить Core",
     "invalidKey": "недействительный API-ключ",
     "noJar": "выбранная директория не содержит qortal.jar"

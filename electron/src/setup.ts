@@ -122,6 +122,7 @@ import {
   installZoomKeys,
   menuPopupPoint,
   screenAppTab,
+  shownAppTab,
 } from './hub-zoom';
 import {
   APP_ZOOM_FILE,
@@ -2740,7 +2741,10 @@ ipcMain.handle('coreSetup:getApiKey', async () => {
   try {
     const running = await getApiKey();
     return running;
-  } catch (error) {}
+  } catch (error) {
+    // The page then checks the key it already has, and offers a reset.
+    loggerWarn('[core] no API key for the local Core:', error);
+  }
 });
 
 ipcMain.handle(
@@ -2762,7 +2766,10 @@ ipcMain.handle('coreSetup:resetApikey', async () => {
   try {
     const running = await resetApikey();
     return running;
-  } catch (error) {}
+  } catch (error) {
+    loggerWarn('[core] could not reset the API key of the local Core:', error);
+    return false;
+  }
 });
 ipcMain.handle('coreSetup:removeCustomPath', async () => {
   try {
@@ -3384,6 +3391,7 @@ const devToolsHubPage = () => {
 const devToolsDock = new DevToolsDock({
   hubPage: devToolsHubPage,
   screenTabId: screenAppTab,
+  shownTabId: shownAppTab,
   guests: () =>
     [...attachedQAppGuests.values()].map((attached) => attached.contents),
   guestById: (id) => attachedQAppGuests.get(id)?.contents ?? null,
