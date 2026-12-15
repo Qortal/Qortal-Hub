@@ -297,14 +297,14 @@ describe('groupEncrypts', () => {
   });
 
   it("is unknown when an unrecorded group's key list couldn't be checked", () => {
-    for (const errorReason of ['network', 'no_admin_names'] as const) {
-      expect(
-        groupEncrypts({
-          ...on,
-          keyState: { g: info({ state: 'error', errorReason, marked: false }) },
-        })
-      ).toBeNull();
-    }
+    expect(
+      groupEncrypts({
+        ...on,
+        keyState: {
+          g: info({ state: 'error', errorReason: 'network', marked: false }),
+        },
+      })
+    ).toBeNull();
     // With the switch off such a group never starts encrypting.
     expect(
       groupEncrypts({
@@ -389,14 +389,59 @@ describe('decideGroupSend', () => {
 
   it("waits with the switch on when an unrecorded group's first load failed", () => {
     hold('g', 3, 7);
-    for (const errorReason of ['network', 'no_admin_names'] as const) {
+    expect(
+      decide({
+        keyState: {
+          g: info({ state: 'error', errorReason: 'network', marked: false }),
+        },
+      })
+    ).toEqual({ mode: 'wait', reason: 'check_failed' });
+    expect(handedOut).toEqual([]);
+  });
+
+  it('is plain with the switch on in an unrecorded group none of whose admins has a registered name', () => {
+    hold('g', 3, 7);
+    const noNames = { state: 'error', errorReason: 'no_admin_names' } as const;
+    expect(
+      decide({ keyState: { g: info({ ...noNames, marked: false }) } })
+    ).toEqual({ mode: 'plain' });
+    expect(handedOut).toEqual([]);
+    // A key kept here that lists recipients still turns it on; a group
+    // recorded as encrypting, or whose record couldn't be read, waits. So
+    // does one an admin's key notice names a key for while the notice's
+    // wait runs (its file may be up under a name that admin no longer
+    // holds; the loader records the group after a first-key notice:
+    // groupE2eSendPolicy.noAdminNames.test.ts).
+    for (const g of [
+      info({ ...noNames, marked: false, recipients: ['Qa'] }),
+      info({ ...noNames, marked: true }),
+      info({ ...noNames, marked: null }),
+      info({
+        ...noNames,
+        marked: false,
+        awaitingKey: { keyNumber: 4, until: NOW + 60_000 },
+      }),
+    ])
+      expect(decide({ keyState: { g } })).toEqual({
+        mode: 'wait',
+        reason: 'check_failed',
+      });
+    // A notice whose wait has ended no longer counts, as with the other
+    // waits, even while it is still in the state (the loader's timer takes
+    // it out at its end); nor does one whose end isn't a number, as for a
+    // newer key's wait.
+    for (const until of [NOW - 1, NOW, Number.NaN, Number.POSITIVE_INFINITY])
       expect(
         decide({
-          keyState: { g: info({ state: 'error', errorReason, marked: false }) },
+          keyState: {
+            g: info({
+              ...noNames,
+              marked: false,
+              awaitingKey: { keyNumber: 4, until },
+            }),
+          },
         })
-      ).toEqual({ mode: 'wait', reason: 'check_failed' });
-    }
-    expect(handedOut).toEqual([]);
+      ).toEqual({ mode: 'plain' });
   });
 
   it('waits with the send switch off while the record is unknown', () => {
@@ -553,7 +598,7 @@ describe('decideGroupSend', () => {
     // Every key copy handed out for the decision is zeroed.
     expect(handedOut.length).toBeGreaterThan(0);
     expect(handedOut.every((key) => key.key.every((b) => b === 0))).toBe(true);
-    // With the switch off nothing changes: plain as on develop.
+    // With the switch off nothing changes: plain as before encryption.
     expect(decide({ sendSwitchOn: false, keyState: { g: left } })).toEqual({
       mode: 'plain',
     });

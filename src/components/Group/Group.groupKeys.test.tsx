@@ -479,7 +479,7 @@ describe("a private group's keys in Reticulum chat", () => {
       expect(chat.props?.groupKeyState).toEqual({ g: record })
     );
     expect(chat.props?.isPrivate).toBeNull();
-    // What the chat decides with it (the send switch off, as shipped).
+    // What the chat decides with it, with the send switch off.
     expect(
       decideGroupSend({
         sendSwitchOn: false,

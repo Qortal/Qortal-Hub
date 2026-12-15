@@ -13,7 +13,7 @@ export const isDisabledLegacy = true;
  */
 export type QchatE2eDmSendMode = 'off' | 'when_ready' | 'always';
 
-export const qchatE2eDmSend: QchatE2eDmSendMode = 'off';
+export const qchatE2eDmSend: QchatE2eDmSendMode = 'when_ready';
 
 /**
  * Whether Hub starts encrypting a private group's Q-Chat
@@ -23,4 +23,4 @@ export const qchatE2eDmSend: QchatE2eDmSendMode = 'off';
  * but a group whose sealed events this PC stored keeps encrypting: never
  * plain. Reading is never switched off.
  */
-export const qchatE2eGroupSend: boolean = false;
+export const qchatE2eGroupSend: boolean = true;
