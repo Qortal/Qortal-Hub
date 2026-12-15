@@ -495,9 +495,9 @@ export async function buildTestRelease(
       throw new Error(`Empty native payload: ${file}`);
     if (mac)
       call('lipo', [
+        file,
         '-verify_arch',
         options.arch === 'x64' ? 'x86_64' : 'arm64',
-        file,
       ]);
     else {
       const bytes = fs.readFileSync(file);

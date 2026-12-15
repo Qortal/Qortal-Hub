@@ -395,6 +395,24 @@ describe('native desktop test-release workflow', () => {
     ).toBeUndefined();
   });
 
+  it.each(['x64', 'arm64'] as const)(
+    'places each %s binary before the lipo architecture list',
+    async (arch) => {
+      mode.arch = arch;
+      await build();
+      const checks = calls.filter((call) => call.cmd === 'lipo');
+      expect(checks).toHaveLength(5);
+      for (const { args } of checks) {
+        expect(path.isAbsolute(args[0])).toBe(true);
+        expect(args).toEqual([
+          expect.any(String),
+          '-verify_arch',
+          arch === 'x64' ? 'x86_64' : 'arm64',
+        ]);
+      }
+    }
+  );
+
   it('builds Intel macOS without certificate discovery or notarization', async () => {
     mode.arch = 'x64';
     const result = await build();
