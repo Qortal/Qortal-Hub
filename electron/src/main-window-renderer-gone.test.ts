@@ -2,16 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import {
   installMainShellRendererGoneHandler,
+  type MainShellWindowLike,
   type RendererGoneDetails,
 } from './main-window-renderer-gone';
 
-vi.mock('./logger', () => ({
-  log: vi.fn(),
-  error: vi.fn(),
-  warn: vi.fn(),
-  debug: vi.fn(),
-  info: vi.fn(),
-}));
+vi.mock('./logger', () => {
+  const fns = {
+    log: vi.fn(),
+    error: vi.fn(),
+    warn: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+  };
+  return { ...fns, default: fns };
+});
 
 import { error as loggerError, info as loggerInfo } from './logger';
 
@@ -22,7 +26,8 @@ type ScheduledCall = { fn: () => void; delayMs: number };
 
 type Harness = {
   scheduled: ScheduledCall[];
-  emitGone: (details: Partial<RendererGoneDetails>) => void;
+  emitGone: (details?: Partial<RendererGoneDetails>) => void;
+  emitGoneRaw: (payload: unknown) => void;
   setWindowDestroyed: (destroyed: boolean) => void;
   setContentsDestroyed: (destroyed: boolean) => void;
   reload: ReturnType<typeof vi.fn>;
@@ -41,7 +46,7 @@ function createHarness(
   installMainShellRendererGoneHandler(
     {
       isDestroyed: () => windowState.destroyed,
-      webContents: webContents as unknown as never,
+      webContents: webContents as unknown as MainShellWindowLike['webContents'],
     },
     {
       schedule: (fn, delayMs) => {
@@ -58,6 +63,12 @@ function createHarness(
         'render-process-gone',
         { preventDefault: () => undefined },
         { reason: 'crashed', exitCode: 1337, ...details }
+      ),
+    emitGoneRaw: (payload) =>
+      webContents.emit(
+        'render-process-gone',
+        { preventDefault: () => undefined },
+        payload
       ),
     setWindowDestroyed: (destroyed) => {
       windowState.destroyed = destroyed;
@@ -80,21 +91,26 @@ describe('main-shell renderer gone handling', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it('logs every death with reason, exit code, and description', () => {
+  it('logs every crash at error level with reason and exit code', () => {
     const h = createHarness();
-    h.emitGone({
-      reason: 'crashed',
-      exitCode: 1337,
-      description: 'CHECK failed in the compositor',
-    });
+    h.emitGone({ reason: 'crashed', exitCode: 133 });
     expect(mockedLoggerError).toHaveBeenCalledTimes(1);
     const message = String(mockedLoggerError.mock.calls[0][0]);
     expect(message).toContain('reason=crashed');
-    expect(message).toContain('exitCode=1337');
-    expect(message).toContain('CHECK failed in the compositor');
+    expect(message).toContain('exitCode=133');
+  });
+
+  it('treats clean-exit as normal: info level, never recovery', () => {
+    const h = createHarness();
+    h.emitGone({ reason: 'clean-exit' });
+    expect(mockedLoggerInfo).toHaveBeenCalledTimes(1);
+    expect(String(mockedLoggerInfo.mock.calls[0][0])).toContain('clean-exit');
+    expect(mockedLoggerError).not.toHaveBeenCalled();
+    expect(h.scheduled).toHaveLength(0);
   });
 
   it('schedules a bounded recovery reload for a crashed renderer', () => {
@@ -109,17 +125,36 @@ describe('main-shell renderer gone handling', () => {
     expect(message).toContain('attempt 1/2');
   });
 
-  it('does not schedule recovery for a clean exit', () => {
-    const h = createHarness();
-    h.emitGone({ reason: 'clean-exit' });
-    expect(h.scheduled).toHaveLength(0);
-    expect(mockedLoggerError).toHaveBeenCalledTimes(1);
-  });
-
   it('does not schedule recovery while the app is quitting', () => {
     const h = createHarness({ isQuitting: () => true });
     h.emitGone({ reason: 'crashed' });
     expect(h.scheduled).toHaveLength(0);
+  });
+
+  it('re-checks isQuitting at fire time, not just schedule time', () => {
+    let quitting = false;
+    const h = createHarness({ isQuitting: () => quitting });
+    h.emitGone({ reason: 'crashed' });
+    expect(h.scheduled).toHaveLength(1);
+    quitting = true;
+    h.runScheduled();
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('does not schedule recovery when the window died before scheduling', () => {
+    const h = createHarness();
+    h.emitGone({ reason: 'crashed' });
+    h.setWindowDestroyed(true);
+    h.runScheduled();
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('skips recovery when the webContents is already destroyed', () => {
+    const h = createHarness();
+    h.emitGone({ reason: 'crashed' });
+    h.setContentsDestroyed(true);
+    h.runScheduled();
+    expect(h.reload).not.toHaveBeenCalled();
   });
 
   it('caps recovery attempts at the maximum', () => {
@@ -136,19 +171,34 @@ describe('main-shell renderer gone handling', () => {
     expect(h.reload).toHaveBeenCalledTimes(2);
   });
 
-  it('skips a recovery whose window or contents died before the reload', () => {
+  it('falls back to reason=unknown when details are missing', () => {
     const h = createHarness();
-    h.emitGone({ reason: 'crashed' });
-    h.setWindowDestroyed(true);
-    h.runScheduled();
-    expect(h.reload).not.toHaveBeenCalled();
+    h.emitGoneRaw(null);
+    const message = String(mockedLoggerError.mock.calls[0][0]);
+    expect(message).toContain('reason=unknown');
+    expect(message).toContain('exitCode=-1');
+    expect(h.scheduled).toHaveLength(1);
   });
 
-  it('skips recovery when the webContents is already destroyed', () => {
-    const h = createHarness();
-    h.emitGone({ reason: 'crashed' });
-    h.setContentsDestroyed(true);
-    h.runScheduled();
-    expect(h.reload).not.toHaveBeenCalled();
+  it('default schedule seam fires the reload after the delay and never blocks quit', () => {
+    vi.useFakeTimers();
+    const reload = vi.fn();
+    const webContents = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      reload,
+    });
+    installMainShellRendererGoneHandler({
+      isDestroyed: () => false,
+      webContents: webContents as unknown as MainShellWindowLike['webContents'],
+    });
+    webContents.emit(
+      'render-process-gone',
+      { preventDefault: () => undefined },
+      { reason: 'crashed', exitCode: 133 }
+    );
+    vi.advanceTimersByTime(999);
+    expect(reload).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

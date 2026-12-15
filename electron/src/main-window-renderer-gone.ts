@@ -9,20 +9,20 @@ import { error as loggerError, info as loggerInfo } from './logger';
  * bring it back — a crashed renderer (e.g. a SIGTRAP from a Chromium
  * ImmediateCrash in the Compositor thread) looked like a silent app death:
  * the window vanished, the main process lingered, and no log line explained
- * why. This handler logs every death with the fields that make crashes
- * diagnosable (reason, exitCode, description) and attempts a bounded
- * recovery by reloading the window, so a one-off renderer crash no longer
- * costs the user their session.
+ * why. This handler logs every death with the fields Electron provides
+ * (reason, exitCode — Chromium's failure text would need crashReporter) and
+ * attempts a bounded recovery by reloading the window, so a one-off renderer
+ * crash no longer costs the user their session.
  */
 
 const DEFAULT_MAX_RECOVERIES = 2;
 const DEFAULT_RELOAD_DELAY_MS = 1_000;
 
-export type RendererGoneDetails = {
-  reason: string;
-  exitCode: number;
-  description?: string;
-};
+/** The real render-process-gone details shape (reason is a typed union). */
+type RendererGoneDetails = Pick<
+  Electron.RenderProcessGoneDetails,
+  'reason' | 'exitCode'
+>;
 
 type MainShellWindowLike = Pick<BrowserWindow, 'isDestroyed'> & {
   webContents: Pick<WebContents, 'isDestroyed' | 'reload' | 'on'>;
@@ -61,15 +61,20 @@ export function installMainShellRendererGoneHandler(
     (_event, details: RendererGoneDetails) => {
       const reason = details?.reason ?? 'unknown';
       const exitCode = details?.exitCode ?? -1;
-      const description = details?.description
-        ? ` — ${details.description}`
-        : '';
+
+      // An orderly renderer exit is not a crash: log it quietly so the
+      // ERROR level keeps meaning "something actually died".
+      if (reason === 'clean-exit') {
+        loggerInfo(
+          'Main-shell renderer gone: reason=clean-exit (normal close)'
+        );
+        return;
+      }
+
       loggerError(
-        `Main-shell renderer gone: reason=${reason} exitCode=${exitCode}${description}`
+        `Main-shell renderer gone: reason=${reason} exitCode=${exitCode}`
       );
 
-      // A clean exit is the user (or the app) closing the renderer on purpose.
-      if (reason === 'clean-exit') return;
       if (isQuitting()) return;
       if (window.isDestroyed()) return;
       if (window.webContents.isDestroyed()) return;
