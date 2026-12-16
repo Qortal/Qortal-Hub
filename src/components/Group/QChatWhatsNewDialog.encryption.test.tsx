@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 // Initialises the shared i18n instance so useTranslation resolves real strings.
 import i18n, { supportedLanguages } from '../../i18n/i18n';
 
-// The send switches, as a build sets them (both off by default).
+// The send switches, as a build sets them (each test sets them).
 const switches = vi.hoisted(() => ({
   qchatE2eDmSend: 'off' as string,
   qchatE2eGroupSend: false,
