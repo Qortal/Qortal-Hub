@@ -160,6 +160,16 @@ describe('a private group none of whose admins has a registered name', () => {
     expect(decide()).toEqual({ mode: 'wait', reason: 'check_failed' });
   });
 
+  it('keeps waiting when recording the notice repeatedly fails past the deadline', async () => {
+    const mark = await start('no_admin_names', () => false);
+    firstKeyNotice();
+    await settle();
+    await endNoticeWait();
+    expect(mark.mock.calls.length).toBeGreaterThan(1);
+    expect(states['5'].g.awaitingKey).toBeUndefined();
+    expect(decide().mode).toBe('wait');
+  });
+
   it('records a first-key notice on a later load when recording fails once', async () => {
     // Main's record can't be written once (its chat busy), then can.
     let tries = 0;

@@ -672,7 +672,11 @@ becomes ready.
   finds no admin with a registered name. While an admin has a registered
   name, a publish that never lands leaves no record; with none, no file can
   be found, so the notice alone records the group (see the group with no
-  admin's name under "Encrypted group messages"). Notices can't keep a list
+  admin's name under "Encrypted group messages"). If saving that first-key
+  notice fails while no admin has a registered name, the loader retries
+  on later loads. Messages keep waiting even after the notice timer expires
+  while the loader still has that pending notice and cannot check the file.
+  Notices can't keep a list
   waiting: each key number is acted on once, only up to 16 above the highest
   known, a list waits at most 4 minutes in any 10, and a running prompt hold
   isn't made longer. A key this window published is waited for the same way
