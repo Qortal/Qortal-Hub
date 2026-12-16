@@ -159,7 +159,77 @@ describe('ReticulumChatSettingsDialog — Notifications section', () => {
         notifyOnReactions: true,
       })
     );
-    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2]);
+    // Only the group-only fields that changed travel to the groups; untouched
+    // ones keep their per-group choices.
+    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2], {});
+  });
+
+  it('propagates a changed group-only field on Apply', async () => {
+    const { wipeAllChannelOverrides } =
+      await import('../../utils/qChatNotificationSettings');
+
+    renderDialog();
+    openNotifications();
+
+    // The 4th checkbox is "Notify on Welcome Posts".
+    const welcomeCheckbox = screen.getAllByRole('checkbox')[3];
+    fireEvent.click(welcomeCheckbox);
+
+    const applyButton = screen.getByText(
+      'reticulum:settings.notifications.apply_button'
+    );
+    await act(async () => {
+      fireEvent.click(applyButton);
+    });
+
+    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2], {
+      notifyOnWelcomePosts: false,
+    });
+  });
+
+  it('propagates a changed hide-muted-channels field on Apply', async () => {
+    const { wipeAllChannelOverrides } =
+      await import('../../utils/qChatNotificationSettings');
+
+    renderDialog();
+    openNotifications();
+
+    // The 5th checkbox is "Hide Muted Channels".
+    const hideMutedCheckbox = screen.getAllByRole('checkbox')[4];
+    fireEvent.click(hideMutedCheckbox);
+
+    const applyButton = screen.getByText(
+      'reticulum:settings.notifications.apply_button'
+    );
+    await act(async () => {
+      fireEvent.click(applyButton);
+    });
+
+    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1, 2], {
+      hideMutedChannels: true,
+    });
+  });
+
+  it('propagates only fields that differ from the committed defaults on Revert', async () => {
+    const { wipeAllChannelOverrides } =
+      await import('../../utils/qChatNotificationSettings');
+
+    renderDialog([{ groupId: 1 }], {
+      ...DEFAULT_GLOBAL_NOTIF_FORM,
+      hideMutedChannels: true,
+    });
+    openNotifications();
+
+    const revertButton = screen.getByText(
+      'reticulum:settings.notifications.revert_button'
+    );
+    await act(async () => {
+      fireEvent.click(revertButton);
+    });
+
+    expect(wipeAllChannelOverrides).toHaveBeenCalledWith([1], {
+      hideMutedChannels: false,
+    });
   });
 
   it('does not update the committed atom until Apply is clicked', async () => {

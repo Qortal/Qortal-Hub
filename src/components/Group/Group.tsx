@@ -3797,6 +3797,18 @@ export const Group = ({
   getGroupsWhereIAmAMemberRef.current = getGroupsWhereIAmAMember;
 
   useEffect(() => {
+    // Timers scheduled by the message handler (e.g. the delayed timestamp
+    // refresh after SET_GROUPS). Left running, they fire after unmount and
+    // touch a torn-down window.
+    const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+    const scheduleTimer = (callback: () => void, delayMs: number) => {
+      const timer = setTimeout(() => {
+        pendingTimers.delete(timer);
+        callback();
+      }, delayMs);
+      pendingTimers.add(timer);
+    };
+
     // Handler function for incoming messages
     const messageHandler = (event) => {
       if (event.origin !== window.location.origin) {
@@ -3855,7 +3867,7 @@ export const Group = ({
             });
         }
 
-        setTimeout(() => {
+        scheduleTimer(() => {
           getTimestampEnterChat();
         }, 600);
       }
@@ -3884,7 +3896,7 @@ export const Group = ({
               );
             });
 
-          setTimeout(() => {
+          scheduleTimer(() => {
             getGroupAnnouncements();
           }, 200);
         }
@@ -3901,9 +3913,11 @@ export const Group = ({
     // Attach the event listener
     window.addEventListener('message', messageHandler);
 
-    // Clean up the event listener on component unmount
+    // Clean up the event listener and any pending handler timers on unmount.
     return () => {
       window.removeEventListener('message', messageHandler);
+      for (const timer of pendingTimers) clearTimeout(timer);
+      pendingTimers.clear();
     };
   }, []);
 
