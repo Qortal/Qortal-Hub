@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { installFakeImages } from '../../test/fakeImages';
@@ -74,6 +75,28 @@ afterEach(() => {
 });
 
 describe('a group picture', () => {
+  it('batches loaded and failed login thumbnails while Core status reads are pending', async () => {
+    const urls = Array.from({ length: 100 }, (_, id) => pictureAt('Admin', id));
+    const commits = vi.fn();
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    render(
+      <Profiler id="groups" onRender={commits}>
+        {urls.map((url) => (
+          <Shown key={url} url={url} label={url} />
+        ))}
+      </Profiler>
+    );
+    commits.mockClear();
+    urls.forEach((url, index) => {
+      if (index % 2) images.load(url);
+      else images.fail(url);
+    });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(urls.length / 2);
+    expect(screen.getAllByText('letter')).toHaveLength(urls.length / 2);
+    expect(commits).toHaveBeenCalledTimes(1);
+  });
+
   it('shows a picture that loads at once, asked for once for every view showing it', async () => {
     render(
       <>
@@ -86,6 +109,7 @@ describe('a group picture', () => {
     expect(shown('list')).toBe(FIRST);
 
     images.load(FIRST);
+    await flush();
     expect(shown('list')).toBe(FIRST);
     expect(shown('about')).toBe(FIRST);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -114,6 +138,7 @@ describe('a group picture', () => {
     expect(shown('list')).toBe('letter');
 
     images.load(tryAgain(FIRST, 1));
+    await flush();
     expect(shown('list')).toBe(tryAgain(FIRST, 1));
     expect(shown('about')).toBe(tryAgain(FIRST, 1));
     // Core was asked what the picture is only once.
@@ -169,6 +194,7 @@ describe('a group picture', () => {
     await flush();
     expect(images.asked()).toEqual([FIRST, FIRST]);
     images.load(FIRST);
+    await flush();
     expect(shown()).toBe(FIRST);
   });
 
@@ -197,6 +223,7 @@ describe('a group picture', () => {
 
     // The node serves the copy it had until the publish is confirmed.
     images.load(FIRST);
+    await flush();
     expect(shown('list')).toBe(PUBLISHED);
 
     render(<Shown url={pictureAt('Admin One')} label="about" />);
@@ -228,6 +255,7 @@ describe('a group picture', () => {
     const { rerender } = render(<Shown url={FIRST} />);
     await flush();
     images.load(FIRST);
+    await flush();
     expect(shown()).toBe(FIRST);
 
     // A newer copy under another admin's name was found.
@@ -240,6 +268,7 @@ describe('a group picture', () => {
     expect(shown()).toBe(FIRST);
     await wait(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
     images.load(tryAgain(SECOND, 1));
+    await flush();
     expect(shown()).toBe(tryAgain(SECOND, 1));
 
     // The view now shows another group: its own picture, not this one.
@@ -252,6 +281,7 @@ describe('a group picture', () => {
     const { rerender } = render(<Shown url={FIRST} />);
     await flush();
     images.load(FIRST);
+    await flush();
     rerender(<Shown url={SECOND} />);
     await flush();
     images.fail(SECOND);
@@ -272,6 +302,7 @@ describe('a group picture', () => {
     await flush();
     expect(images.asked()).toEqual([FIRST]);
     images.load(FIRST);
+    await flush();
     expect(shown('about')).toBe(FIRST);
   });
 
@@ -287,6 +318,7 @@ describe('a group picture', () => {
     await wait(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
     expect(images.asked()).toEqual([FIRST, FIRST]);
     images.load(FIRST);
+    await flush();
     expect(shown()).toBe(FIRST);
   });
 
@@ -311,6 +343,7 @@ describe('a group picture', () => {
     await wait(GROUP_PICTURE_RETRY_DELAYS_MS[0]);
     expect(images.asked()).toEqual([FIRST, FIRST, tryAgain(FIRST, 1)]);
     images.load(tryAgain(FIRST, 1));
+    await flush();
     expect(shown()).toBe(tryAgain(FIRST, 1));
   });
 
@@ -346,6 +379,7 @@ describe('a group picture', () => {
     expect(images.asked()).toHaveLength(asked + 1);
     expect(images.asked()[asked]).toBe(FIRST);
     images.load(FIRST);
+    await flush();
     expect(shown()).toBe(FIRST);
   });
 
@@ -379,6 +413,7 @@ describe('a group picture', () => {
     const { rerender } = render(<Shown url={FIRST} />);
     await flush();
     images.load(FIRST);
+    await flush();
     rerender(<Shown url={SECOND} />);
     await flush();
     images.fail(SECOND);

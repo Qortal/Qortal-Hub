@@ -109,6 +109,8 @@ export type GroupKeyStateInfo = {
   recipients?: string[];
   /** Whether this PC records the group as encrypting (null: unknown). */
   marked: boolean | null;
+  /** A validated first-key notice still needs to be recorded. */
+  firstKeyNoticePending?: true;
   /**
    * Whether sealed events of this group were stored on this PC (main's
    * record says `envelope_stored`): false for a group recorded only from a
@@ -1386,7 +1388,10 @@ export class GroupE2eKeyLoader {
     const states: GroupKeyStates = {};
     for (const slot of this.slots.values()) {
       const id = String(slot.groupId);
-      states[id] = { ...(states[id] ?? {}), [slot.scope]: slot.info };
+      const info = slot.markWhenFileFound
+        ? { ...slot.info, firstKeyNoticePending: true as const }
+        : slot.info;
+      states[id] = { ...(states[id] ?? {}), [slot.scope]: info };
     }
     for (const groupId of this.marked ?? []) {
       const id = String(groupId);

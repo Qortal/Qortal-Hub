@@ -25,7 +25,17 @@ afterEach(() => {
 });
 
 it('preserves recovery details and snapshots offers before approval', async () => {
-  const offers = [{ qortalAtAddress: 'original', expectedForeignAmount: '1' }];
+  const offers = [
+    {
+      qortalAtAddress: 'original',
+      expectedForeignAmount: '1',
+      mode: 'OFFERING',
+      qortAmount: '100',
+      qortBalance: '100.01',
+      backingValid: true,
+      atFinished: false,
+    },
+  ];
   const recovery = {
     text1: 'Recover previous payment',
     text2: 'old transaction',

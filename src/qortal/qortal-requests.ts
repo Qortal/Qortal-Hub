@@ -2858,7 +2858,7 @@ function setupMessageListenerQortalRequest() {
 
       case 'GET_ARRR_SYNC_STATUS': {
         try {
-          const res = await getArrrSyncStatus(request.payload);
+          const res = await getArrrSyncStatus(isFromExtension, appInfo);
           event.source.postMessage(
             {
               requestId: request.requestId,

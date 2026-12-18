@@ -18,9 +18,10 @@ if (!fs.existsSync(script)) {
 }
 
 /** @type {readonly (readonly string[])[]} */
-const attempts =
-  process.env.QORTAL_RETICULUM_BUILD_ARCH === 'x64' &&
-  process.platform === 'darwin'
+const attempts = process.env.QORTAL_PYTHON_BINARY
+  ? [[process.env.QORTAL_PYTHON_BINARY]]
+  : process.env.QORTAL_RETICULUM_BUILD_ARCH === 'x64' &&
+      process.platform === 'darwin'
     ? [
         [
           'arch',
