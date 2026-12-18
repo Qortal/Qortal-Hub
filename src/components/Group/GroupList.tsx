@@ -859,8 +859,11 @@ export const ReticulumChatSettingsDialog = ({
                         .map((g: { groupId: number | string }) => g.groupId)
                         .filter((id) => id != null && id !== '' && id !== '0');
                       // New model: the global defaults are the source of truth.
-                      // Applying sets them as the new defaults and wipes all
-                      // channel overrides so every channel inherits them.
+                      // Applying sets them as the new defaults, wipes all channel
+                      // overrides so every channel inherits them, and propagates
+                      // group-only fields that actually changed into every member
+                      // group's store. Unchanged group-only fields keep their
+                      // per-group choices.
                       await setGlobalNotificationSettings({
                         pushLevel: draftNotifForm.pushLevel,
                         suppressEveryoneHere:
@@ -868,7 +871,25 @@ export const ReticulumChatSettingsDialog = ({
                         notifyOnReplies: draftNotifForm.notifyOnReplies,
                         notifyOnReactions: draftNotifForm.notifyOnReactions,
                       });
-                      await wipeAllChannelOverrides(groupIds);
+                      const appliedGroupOnly: {
+                        notifyOnWelcomePosts?: boolean;
+                        hideMutedChannels?: boolean;
+                      } = {};
+                      if (
+                        draftNotifForm.notifyOnWelcomePosts !==
+                        committedNotifForm.notifyOnWelcomePosts
+                      ) {
+                        appliedGroupOnly.notifyOnWelcomePosts =
+                          draftNotifForm.notifyOnWelcomePosts;
+                      }
+                      if (
+                        draftNotifForm.hideMutedChannels !==
+                        committedNotifForm.hideMutedChannels
+                      ) {
+                        appliedGroupOnly.hideMutedChannels =
+                          draftNotifForm.hideMutedChannels;
+                      }
+                      await wipeAllChannelOverrides(groupIds, appliedGroupOnly);
                       setNotifForm(draftNotifForm);
                       setApplyError('');
                       onClose();
@@ -915,7 +936,28 @@ export const ReticulumChatSettingsDialog = ({
                           notifyOnReactions:
                             DEFAULT_GLOBAL_NOTIF_FORM.notifyOnReactions,
                         });
-                        await wipeAllChannelOverrides(groupIds);
+                        const revertedGroupOnly: {
+                          notifyOnWelcomePosts?: boolean;
+                          hideMutedChannels?: boolean;
+                        } = {};
+                        if (
+                          committedNotifForm.notifyOnWelcomePosts !==
+                          DEFAULT_GLOBAL_NOTIF_FORM.notifyOnWelcomePosts
+                        ) {
+                          revertedGroupOnly.notifyOnWelcomePosts =
+                            DEFAULT_GLOBAL_NOTIF_FORM.notifyOnWelcomePosts;
+                        }
+                        if (
+                          committedNotifForm.hideMutedChannels !==
+                          DEFAULT_GLOBAL_NOTIF_FORM.hideMutedChannels
+                        ) {
+                          revertedGroupOnly.hideMutedChannels =
+                            DEFAULT_GLOBAL_NOTIF_FORM.hideMutedChannels;
+                        }
+                        await wipeAllChannelOverrides(
+                          groupIds,
+                          revertedGroupOnly
+                        );
                         setNotifForm(DEFAULT_GLOBAL_NOTIF_FORM);
                         onClose();
                       } finally {

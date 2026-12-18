@@ -23,7 +23,11 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import UploadRoundedIcon from '@mui/icons-material/UploadRounded';
 import { useTranslation } from 'react-i18next';
 import { executeEvent } from '../utils/events';
-import { txListAtom, notificationSettingsCacheAtom } from '../atoms/global';
+import {
+  txListAtom,
+  notificationSettingsCacheAtom,
+  globalNotificationFormAtom,
+} from '../atoms/global';
 import { useSetAtom, useAtomValue } from 'jotai';
 import { getBaseApiReact, QORTAL_APP_CONTEXT } from '../App';
 import { getFee } from '../background/background.ts';
@@ -94,8 +98,11 @@ const itemTextSx = { fontSize: '14px', fontWeight: 600 } as const;
 function HideMutedChannelsItem({ groupId }: { groupId: string | number }) {
   const { t } = useTranslation(['group']);
   const cache = useAtomValue(notificationSettingsCacheAtom);
+  const globalNotifForm = useAtomValue(globalNotificationFormAtom);
   const groupSettings = cache[String(groupId)];
-  const hideMuted = groupSettings?.hideMutedChannels === true;
+  const hideMuted =
+    (groupSettings?.hideMutedChannels ?? globalNotifForm.hideMutedChannels) ===
+    true;
 
   const toggle = () => {
     void setHideMutedChannels(groupId, !hideMuted);

@@ -571,6 +571,11 @@ export async function applyNotificationSettingsToAllGroups(
   );
 }
 
+export interface GroupOnlyNotificationSettings {
+  notifyOnWelcomePosts?: boolean;
+  hideMutedChannels?: boolean;
+}
+
 /**
  * Clears the per-channel *diff* overrides in every provided group's store so
  * all channels inherit the new global defaults. Used when global defaults
@@ -582,11 +587,18 @@ export async function applyNotificationSettingsToAllGroups(
  * `suppressEveryoneHere`, `notifyOnReplies` and `notifyOnReactions`, which are
  * exactly the fields that are now redundant with the new defaults.
  *
+ * Group-only fields (`notifyOnWelcomePosts`, `hideMutedChannels`) do not
+ * participate in per-channel inheritance, so they are propagated into every
+ * group's store when supplied. Leaving them alone left each group's stored
+ * value winning over the committed global form, so changing "Notify on Welcome
+ * Posts" in the global dialog did not reach groups that already had a value.
+ *
  * Previously this assigned `store.channels = {}`, silently unmuting every
  * channel whenever the global notification settings were changed.
  */
 export async function wipeAllChannelOverrides(
-  groupIds: Array<string | number>
+  groupIds: Array<string | number>,
+  groupOnlySettings: GroupOnlyNotificationSettings = {}
 ): Promise<void> {
   const global = await getGlobalNotificationSettings();
   await Promise.all(
@@ -599,6 +611,12 @@ export async function wipeAllChannelOverrides(
       }
       store.channels = nextChannels;
       store.globalVersion = global.version;
+      if (groupOnlySettings.notifyOnWelcomePosts !== undefined) {
+        store.notifyOnWelcomePosts = groupOnlySettings.notifyOnWelcomePosts;
+      }
+      if (groupOnlySettings.hideMutedChannels !== undefined) {
+        store.hideMutedChannels = groupOnlySettings.hideMutedChannels;
+      }
       await setGroupNotificationStore(groupId, store);
     })
   );
