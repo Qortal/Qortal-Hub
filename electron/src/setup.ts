@@ -10,6 +10,7 @@ import {
   installMainWindowFileCleanup,
   registerMainWindowFileIpc,
 } from './main-window-files';
+import { installMainShellRendererGoneHandler } from './main-window-renderer-gone';
 import {
   keepMainWindowState,
   mainWindowShower,
@@ -1218,6 +1219,50 @@ export class ElectronCapacitorApp {
       mainWindowFiles.revoke(contentsId);
       videoTool.releaseOwner(contentsId);
       void qappFileSaves?.cleanup();
+    });
+    // A dead main-shell renderer must never be silent (#358): log every
+    // death with its crash reason and attempt a bounded recovery reload.
+    // The window is frameless, so when the recovery budget is exhausted a
+    // blank window would strand the user — offer a native Reload/Quit.
+    installMainShellRendererGoneHandler(this.MainWindow, {
+      isQuitting: () => isQuitting,
+      onExhausted: () => {
+        if (!this.MainWindow || this.MainWindow.isDestroyed()) return;
+        // The window may be hidden to the tray; a window-modal dialog on
+        // a hidden parent is not reliably visible, so surface it first.
+        if (!this.MainWindow.isVisible()) this.MainWindow.show();
+        void dialog
+          .showMessageBox(this.MainWindow, {
+            type: 'warning',
+            buttons: ['Reload Qortal Hub', 'Quit'],
+            defaultId: 0,
+            cancelId: 1,
+            title: 'Qortal Hub crashed',
+            message: 'The Qortal Hub interface stopped repeatedly.',
+            detail:
+              'Automatic recovery did not succeed. Reload the interface or quit the app.',
+          })
+          .then(({ response }) => {
+            if (
+              isQuitting ||
+              !this.MainWindow ||
+              this.MainWindow.isDestroyed() ||
+              this.MainWindow.webContents.isDestroyed()
+            ) {
+              if (response === 1 && !isQuitting) app.quit();
+              return;
+            }
+            if (response === 0) {
+              loggerWarn(
+                'Main-shell renderer recovery dialog: user chose reload'
+              );
+              this.MainWindow.webContents.reload();
+            } else if (response === 1) {
+              app.quit();
+            }
+          })
+          .catch(() => undefined);
+      },
     });
     // Tab shortcuts typed in the Hub page or in a Q-App (did-attach-webview)
     // all go to the Hub page, which owns the tabs.
