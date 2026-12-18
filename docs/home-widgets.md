@@ -144,7 +144,9 @@ them before drawing, and give them a timeout.
 
 Pause timers, animations and polling while `visible` is `false`. Read `theme`
 and `lang` from the address when you start and treat these messages as
-changes: the first ones can arrive before your script runs.
+changes: the first ones can arrive before your script runs. When the user
+switches language, the Hub also loads the widget again with the new `lang`, so
+one that only reads the address follows too.
 
 ### What a widget may ask for
 
