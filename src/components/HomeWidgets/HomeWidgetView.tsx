@@ -136,8 +136,8 @@ const HomeWidgetViewInner = ({
     [widget.name, widget.identifier]
   );
 
-  // The address is fixed for the view's life: theme and language changes are
-  // posted to the widget, as to any Q-App.
+  // The address the guest is prepared for, fixed for the view's life. What it
+  // loads is this address with the theme and language of that moment (loadGuest).
   const initialUrl = useMemo(
     () => widgetUrl(baseUrl, widget, { theme: themeMode, language: language }),
     [baseUrl, widget.name, widget.identifier]
@@ -156,6 +156,8 @@ const HomeWidgetViewInner = ({
   const bridgeRef = useRef<null | (() => void)>(null);
   const helloTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sentVisibleRef = useRef<boolean | null>(null);
+  /** The language in the address the guest last loaded. */
+  const loadedLanguageRef = useRef<string | null>(null);
   // Off while Home's <Activity> hides the view: the widget is not visible
   // then, even before the props catch up.
   const effectsOnRef = useRef(false);
@@ -182,6 +184,23 @@ const HomeWidgetViewInner = ({
     isOnScreen,
     onAskSize,
   };
+
+  /** Loads the widget in the current theme and language. */
+  const loadGuest = useCallback(
+    (view: any, time?: number) => {
+      const current = live.current;
+      loadedLanguageRef.current = current.language;
+      const url = widgetUrl(baseUrl, current.widget, {
+        theme: current.themeMode,
+        language: current.language,
+      });
+      view.setAttribute(
+        'src',
+        time === undefined ? url : `${url}&time=${time}`
+      );
+    },
+    [baseUrl]
+  );
 
   const post = useCallback((message: Record<string, unknown>) => {
     const view = viewRef.current;
@@ -377,9 +396,9 @@ const HomeWidgetViewInner = ({
       helloTimerRef.current = setTimeout(() => {
         if (!documentRef.current) handlers.current.fail();
       }, GUEST_HELLO_TIMEOUT_MS);
-      view.setAttribute('src', initialUrl);
+      loadGuest(view);
     },
-    [initialUrl]
+    [loadGuest]
   );
 
   // Load it again when asked (a fresh address makes the node serve it anew).
@@ -391,7 +410,7 @@ const HomeWidgetViewInner = ({
     const view = viewRef.current;
     if (!view?.isConnected || status === 'failed') return;
     setShown(false);
-    view.setAttribute('src', `${initialUrl}&time=${reloadKey}`);
+    loadGuest(view, reloadKey);
   }, [reloadKey]);
 
   // The account panel reloads it after a name switch, like a Q-App tab: it
@@ -400,15 +419,22 @@ const HomeWidgetViewInner = ({
     const view = viewRef.current;
     if (!view?.isConnected || status === 'failed') return;
     setShown(false);
-    view.setAttribute('src', `${initialUrl}&time=${Date.now()}`);
+    loadGuest(view, Date.now());
   });
 
   useEffect(() => {
     post({ action: 'THEME_CHANGED', theme: themeMode });
   }, [themeMode, post]);
+  // Loaded again in a new language: some widgets (GO Clock) only read it from
+  // their address and ignore LANGUAGE_CHANGED. Compared with what was loaded,
+  // since Home's <Activity> runs this again on every show.
   useEffect(() => {
-    post({ action: 'LANGUAGE_CHANGED', language });
-  }, [language, post]);
+    const view = viewRef.current;
+    if (!view?.isConnected || status === 'failed') return;
+    if (loadedLanguageRef.current === language) return;
+    setShown(false);
+    loadGuest(view, Date.now());
+  }, [language]);
   // Lets a widget pause while nobody sees it. The cleanup covers Home's
   // <Activity> hiding it, when no later effect runs until it shows again.
   useEffect(() => {
