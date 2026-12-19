@@ -1060,7 +1060,7 @@ describe("a group card's avatar", () => {
 
     // Core answers 404 while it builds the picture: the initial meanwhile.
     images.fail(first);
-    expect(picture()).toBeNull();
+    await waitFor(() => expect(picture()).toBeNull());
     expect(avatar()).toHaveAttribute('data-avatar', 'initial');
     await waitFor(() =>
       expect(

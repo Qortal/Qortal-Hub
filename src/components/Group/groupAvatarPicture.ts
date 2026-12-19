@@ -114,6 +114,23 @@ const notify = (entry: Entry) => {
   for (const listener of [...(listeners.get(entry.key) ?? [])]) listener();
 };
 
+// Each image completion can otherwise force a separate synchronous React commit
+// while login updates are pending (React #185). Keep status reads immediate,
+// but publish the latest picture state for all affected views in one task.
+const pendingPictures = new Set<Entry>();
+let pictureTimer: ReturnType<typeof setTimeout> | null = null;
+
+const queueNotification = (entry: Entry) => {
+  pendingPictures.add(entry);
+  if (pictureTimer !== null) return;
+  pictureTimer = setTimeout(() => {
+    pictureTimer = null;
+    const batch = [...pendingPictures];
+    pendingPictures.clear();
+    for (const picture of batch) notify(picture);
+  }, 0);
+};
+
 const isShown = (entry: Entry) => Boolean(listeners.get(entry.key)?.size);
 
 const clearTimer = (entry: Entry) => {
@@ -144,7 +161,7 @@ const setNone = (entry: Entry, gaveUp: boolean) => {
   entry.state = 'none';
   entry.noneAt = Date.now();
   entry.gaveUp = gaveUp;
-  notify(entry);
+  queueNotification(entry);
   if (!gaveUp) return;
   // On its way, but slower than every try: asked again while still shown.
   const run = entry.run;
@@ -159,13 +176,12 @@ const setLoaded = (entry: Entry, src: string) => {
   clearTimer(entry);
   entry.state = 'loaded';
   entry.loadedSrc = src;
-  notify(entry);
+  queueNotification(entry);
 };
 
 const probe = (entry: Entry, src: string) => {
   const run = entry.run;
   entry.state = 'probing';
-  notify(entry);
   const image = new Image();
   image.onload = () => {
     if (entry.run === run && entry.state === 'probing') setLoaded(entry, src);
@@ -194,8 +210,8 @@ function scheduleRetry(entry: Entry) {
     return;
   }
   const run = entry.run;
+  // Waiting and retrying both keep the same fallback.
   entry.state = 'waiting';
-  notify(entry);
   entry.timer = setTimeout(() => {
     entry.timer = null;
     if (entry.run !== run || entry.state !== 'waiting') return;
@@ -214,7 +230,7 @@ function scheduleRetry(entry: Entry) {
 async function check(entry: Entry) {
   const run = entry.run;
   entry.state = 'checking';
-  notify(entry);
+  queueNotification(entry);
   const statusUrl = statusUrlOf(entry.url);
   let status: string | null = null;
   if (statusUrl) {
@@ -255,6 +271,7 @@ function startLoading(url: string) {
     entry.state = 'idle';
     entry.attempt = 0;
     entry.gaveUp = false;
+    notify(entry);
   }
   if (entry.state === 'idle') probe(entry, entry.url);
 }
@@ -273,6 +290,7 @@ export const noteGroupPicturePublished = (
   const entry = entryFor(url);
   entry.run += 1;
   clearTimer(entry);
+  pendingPictures.delete(entry);
   entry.preview = dataUrl;
   entry.loadedSrc = null;
   entry.state = 'loaded';
@@ -282,6 +300,9 @@ export const noteGroupPicturePublished = (
 
 /** Forgets every picture (sign-out, tests). */
 export const forgetGroupPictures = () => {
+  if (pictureTimer !== null) clearTimeout(pictureTimer);
+  pictureTimer = null;
+  pendingPictures.clear();
   for (const entry of entries.values()) {
     entry.run += 1;
     clearTimer(entry);
