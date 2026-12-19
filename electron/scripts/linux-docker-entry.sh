@@ -68,7 +68,9 @@ cd /workspace
 npm ci
 
 cd electron
-npm ci
+# Use the prebuilt Qortino engine. On Bullseye the postinstall would compile
+# llama.cpp for the build machine's CPU and ship that binary to other users.
+NODE_LLAMA_CPP_POSTINSTALL=skip npm ci
 
 npm run build
 

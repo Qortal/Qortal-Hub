@@ -86,6 +86,9 @@ Model process
   processor on Windows and Linux. CUDA builds are left out of the packages
   (several hundred MB); Vulkan runs on NVIDIA cards too. The `.so`/`.node`
   files are unpacked from the asar (`electron-builder.config*.json`).
+  On Linux, the bundled Qortino model engine requires glibc 2.34 or newer
+  and libstdc++ with `GLIBCXX_3.4.30`. The stock system libraries on
+  Debian 11 and Ubuntu 20.04 are too old to load this engine.
 - **Prompt reuse:** each reply is given the whole conversation; llama.cpp
   keeps what it read last time, so only the new part is read. The system
   prompt is read ahead while the user types (`warmup`).
