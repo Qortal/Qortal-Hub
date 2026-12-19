@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# FPM replaces XZ_OPT; set the thread count on xz itself during packaging.
+set -euo pipefail
+if [[ ! "${QORTAL_LINUX_XZ_JOBS:-}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "QORTAL_LINUX_XZ_JOBS must be a positive integer" >&2
+  exit 64
+fi
+exec /usr/bin/xz --threads="${QORTAL_LINUX_XZ_JOBS}" "$@"

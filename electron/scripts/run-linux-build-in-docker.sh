@@ -9,6 +9,9 @@
 #   ./electron/scripts/run-linux-build-in-docker.sh arm64 appimage
 #
 # Requires Docker or Podman. Defaults to linux/amd64; arm64 builds use linux/arm64.
+# QORTAL_LINUX_BUILD_JOBS overrides the container's detected CPU quota.
+# Debian-package xz uses the detected job count, capped at eight for memory.
+# A native ARM64 host avoids the much slower x64-to-ARM emulation path.
 set -euo pipefail
 
 BUILD_ARCH="x64"
@@ -141,6 +144,7 @@ echo "Running ${BUILD_ARCH} ${PROFILE_LABEL} build in container…"
   --platform "${CONTAINER_PLATFORM}" \
   -e "QORTAL_LINUX_DOCKER_ARCH=${BUILD_ARCH}" \
   -e "QORTAL_LINUX_DOCKER_PROFILE=${BUILD_PROFILE}" \
+  -e "QORTAL_LINUX_BUILD_JOBS=${QORTAL_LINUX_BUILD_JOBS:-}" \
   -v "${REPO_ROOT}:/workspace" \
   -v "${ROOT_NODE_MODULES_VOLUME}:/workspace/node_modules" \
   -v "${ELECTRON_NODE_MODULES_VOLUME}:/workspace/electron/node_modules" \
