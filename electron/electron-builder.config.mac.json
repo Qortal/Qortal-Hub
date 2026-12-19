@@ -12,6 +12,11 @@
 
   "extraResources": [
     {
+      "from": "resources/private-transport",
+      "to": "private-transport",
+      "filter": ["**/qortal-private-transport"]
+    },
+    {
       "from": "resources/presence_bridge.py",
       "to": "reticulum/presence_bridge.py"
     },
@@ -38,6 +43,11 @@
     {
       "from": "resources/mesh-network.passphrase",
       "to": "reticulum/mesh-network.passphrase"
+    },
+    {
+      "from": "resources/ffmpeg",
+      "to": "ffmpeg",
+      "filter": ["darwin-*/**/*"]
     },
     {
       "from": "resources/reticulum",
@@ -69,7 +79,10 @@
     "build/**/*",
     "capacitor.config.*",
     "app/**/*",
-    "scripts/**/*"
+    "scripts/**/*",
+    "!node_modules/@node-llama-cpp/*cuda*/**",
+    "!node_modules/node-llama-cpp/llama/gitRelease.bundle",
+    "!node_modules/node-llama-cpp/templates/**"
   ],
 
   "asarUnpack": [
@@ -80,7 +93,8 @@
     "build/src/ed25519-verify.worker.js",
     "build/src/reticulum-chat.worker.js",
     "build/src/reticulum-resource.worker.js",
-    "build/src/reticulum-media.worker.js"
+    "build/src/reticulum-media.worker.js",
+    "node_modules/@node-llama-cpp/**/*"
   ],
 
   "mac": {
@@ -90,7 +104,7 @@
     "entitlements": "buildmac/entitlements.mac.plist",
     "entitlementsInherit": "buildmac/entitlements.mac.plist",
     "category": "public.app-category.utilities",
-    "x64ArchFiles": "Contents/Resources/reticulum/**/*",
+    "x64ArchFiles": "Contents/Resources/{reticulum,ffmpeg}/**/*",
     "target": ["dmg", "pkg"]
   },
 

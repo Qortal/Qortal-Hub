@@ -1,7 +1,7 @@
 import { Box, Typography } from '@mui/material';
 import { styled } from '@mui/system';
 import { AuthenticatedContainerInnerRight } from '../../styles/App-styles';
-import { appChromeOffset } from '../Desktop/CustomTitleBar';
+import { appChromeOffsetPx } from '../Desktop/CustomTitleBar';
 
 /**
  * Group layout styled components using MUI's styled API.
@@ -20,6 +20,8 @@ export const RootBox = styled(Box)({
 export const MainContentBox = styled(Box)({
   width: '100%',
   height: '100%',
+  // Shrinks beside a side panel that stays open.
+  minWidth: 0,
   position: 'relative',
 });
 
@@ -47,19 +49,6 @@ export const InnerChatBox = styled(Box)({
   position: 'relative',
 });
 
-export const AdminRowBox = styled(Box)(({ theme }) => ({
-  alignItems: 'center',
-  borderRadius: theme.shape.borderRadius,
-  display: 'flex',
-  gap: theme.spacing(2),
-  justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  transition: 'background-color 0.2s ease',
-  '&:hover': {
-    backgroundColor: theme.palette.action.hover,
-  },
-}));
-
 export const ChatContentBox = styled(Box)({
   display: 'flex',
   flexDirection: 'column',
@@ -83,7 +72,7 @@ export const NotPartGroupDiv = styled('div')(({ theme }) => ({
   alignItems: 'center',
   display: 'flex',
   flexDirection: 'column',
-  height: `calc(100vh - ${70 + appChromeOffset}px)`,
+  height: `calc(100vh - 70px - ${appChromeOffsetPx})`,
   overflow: 'auto',
   padding: theme.spacing(3),
   width: '100%',
@@ -153,18 +142,4 @@ export const GroupRightSidebar = styled(AuthenticatedContainerInnerRight, {
   width: '31px',
   padding: '5px',
   display: hide ? 'none' : 'flex',
-}));
-
-export const NotPartAdminListBox = styled(Box)(({ theme }) => ({
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: theme.shape.borderRadius * 2,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: theme.spacing(0.5),
-  maxHeight: 'min(420px, calc(100vh - 340px))',
-  maxWidth: 420,
-  minHeight: 0,
-  overflowX: 'hidden',
-  overflowY: 'auto',
-  width: '100%',
 }));

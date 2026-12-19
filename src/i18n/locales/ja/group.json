@@ -3,6 +3,30 @@
   "2_overview": "2. 概要",
   "3_groups": "3. Qortal グループ",
   "4_obtain_qort": "4. QORT の入手方法",
+  "access_requests": {
+    "accepted_your_request": "{{name}}さんが{{group}}への参加申請を承認しました",
+    "asked_while_away": "不在中に{{name}}さんが{{group}}への参加を申請しました",
+    "asks_to_join": "{{name}}さんが{{group}}への参加を申請しています",
+    "invite_title": "グループへの招待",
+    "invited_you": "{{name}}さんから{{group}}への招待が届きました",
+    "join_request_title": "参加申請",
+    "key_request_title": "グループ鍵のリクエスト",
+    "key_waiting_name_and_others_one": "{{name}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_name_and_others_other": "{{name}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_one_name": "{{name}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_three_names": "{{first}}さん、{{second}}さん、{{third}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names": "{{first}}さんと{{second}}さんが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names_and_others_one": "{{first}}さん、{{second}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_two_names_and_others_other": "{{first}}さん、{{second}}さんとほか{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_unnamed_one": "{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "key_waiting_unnamed_other": "{{count}}人のメンバーが{{group}}のグループ鍵を待っています",
+    "many_ask_to_join_one": "{{count}}人が{{group}}への参加を申請しています",
+    "many_ask_to_join_other": "{{count}}人が{{group}}への参加を申請しています",
+    "many_asked_while_away_one": "不在中に{{count}}人が{{group}}への参加を申請しました",
+    "many_asked_while_away_other": "不在中に{{count}}人が{{group}}への参加を申請しました",
+    "request_accepted_title": "参加申請が承認されました",
+    "waiting_for_key": "{{name}}さんが{{group}}のグループ鍵を待っています。グループの管理パネルで新しい鍵を作成できます。"
+  },
   "action": {
     "add_promotion": "プロモーションを追加",
     "ban": "グループからメンバーを禁止する",
@@ -31,6 +55,7 @@
     "scroll_bottom": "一番下までスクロール",
     "scroll_unread_messages": "未読メッセージへスクロール",
     "select_group": "グループを選択",
+    "update_group": "update group",
     "visit_q_mintership": "Q-Mintership を訪問"
   },
   "activity_dashboard": {
@@ -61,23 +86,47 @@
     "approval_single": "1人",
     "approval_threshold_description": "グループの決定を承認するために必要な管理者の割合です。",
     "approval_threshold_label": "承認しきい値",
+    "avatar_hint": "任意。チェーンがグループを承認するとすぐに、あなたの名前で公開されます。",
+    "avatar_label": "グループアバター",
+    "avatar_publish_failed": "グループ {{group_name}} の準備ができましたが、アバターを公開できませんでした（{{error}}）。チャンネル一覧の上部にあるグループ名をクリックし、「{{menu_item}}」から設定できます。",
+    "avatar_publish_failed_no_update_group": "グループ {{group_name}} の準備ができましたが、アバターを公開できませんでした（{{error}}）。",
+    "button_update": "Update Group",
+    "confirm_with_avatar": "グループ {{group_name}} を作成し、アバターを公開しますか？グループは {{group_fee}} QORT、アバターは {{avatar_fee}} QORT かかります。アバターはチェーンがグループを承認するとすぐに自動で公開されます。",
+    "created_pending": "{{group_name}} を作成中です。すでにグループ一覧に表示されており、チェーンが承認すると使えるようになります（通常1〜2分以内）。",
     "creating": "作成中...",
     "description_create": "名前を選び、グループを説明して始めましょう。",
     "description_invites": "受け取った招待を確認しましょう。",
     "description_placeholder": "このグループはどのようなグループですか？",
     "description_too_long": "説明は{{max}}文字以内にしてください",
+    "description_update": "Modify group settings and update configuration.",
+    "failed_maybe_message": "グループ {{group_name}} は作成されていない可能性があります：ネットワークがトランザクションを破棄しました。実際に作成されていれば、リストに表示されます。",
+    "failed_tooltip": "{{group_name}} は作成されませんでした：ネットワークがトランザクションを破棄しました。",
     "max_delay_label": "承認の最大待ち時間",
     "min_delay_label": "承認の最小待ち時間",
     "modes_aria": "グループ管理モード",
     "name_hint": "分かりやすく覚えやすい名前を使いましょう。",
-    "name_placeholder": "例: Qortal開発者"
+    "name_placeholder": "例: Qortal開発者",
+    "pending_status": "作成中… チェーンの承認待ち",
+    "pending_tooltip": "{{group_name}}：作成中… チェーンが承認すると使えるようになります（通常1〜2分以内）。",
+    "ready_message": "グループ {{group_name}} の準備ができました。",
+    "remove_failed": "一覧から削除",
+    "updating": "Updating..."
   },
   "admin_space": {
-    "ask_description": "This key encrypts content visible only to admins.",
-    "gsk_description": "This key encrypts group content visible to all group members. It is currently the only key used for group chat and shared data.",
-    "gsk_description_compact": "This key encrypts group content visible to all group members. It is currently the only key used in this UI.",
-    "publish_ask": "Publish ASK",
-    "publish_gsk": "Publish GSK"
+    "ask_description": "この鍵は、管理者専用チャンネルなど、管理者だけが読める内容を暗号化します。",
+    "ask_title": "管理者の鍵",
+    "create_ask": "管理者の鍵を作成",
+    "create_gsk": "グループの鍵を作成",
+    "create_gsk_confirm": "最初のグループの鍵を作成して公開しますか？鍵はグループのメンバー向けに暗号化されます。QDNの公開手数料がかかります。",
+    "gsk_description": "この鍵は、グループチャットや共有データなど、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_description_compact": "この鍵は、グループの全メンバーが読める内容を暗号化します。",
+    "gsk_title": "グループの鍵",
+    "public_group_note": "このグループは公開グループのため、メッセージは暗号化されず、Q-Chatにはグループ秘密鍵も管理者秘密鍵も必要ありません。Q-Appは引き続き独自のデータにこれらを使用できます。",
+    "publish_ask": "管理者の鍵を公開",
+    "publish_gsk": "グループの鍵を公開",
+    "publish_gsk_confirm": "現在のメンバー向けに新しいグループの鍵を公開しますか？以前の鍵はファイルに残るため、以前のメッセージも読めます。QDNの公開手数料がかかります。",
+    "published": "秘密鍵を公開しました。表示されるまで数分かかる場合があります。",
+    "qapp_keys_toggle": "Q-App用の鍵"
   },
   "advanced_options": "高度なオプション",
   "announcement_placeholder": "Write an announcement...",
@@ -85,9 +134,73 @@
     "dashboard": "1. アプリ ダッシュボード",
     "navigation": "2. アプリ ナビゲーション"
   },
+  "avatar_admin": {
+    "check_failed": "グループの管理者を確認できなかったため、何も公開されませんでした。もう一度お試しください。",
+    "not_allowed": "所有者のいないグループのアバターを変更できるのは、そのグループの管理者だけです。",
+    "note": "このグループには所有者がいないため、管理者がアバターを設定します。Hub は現在の管理者が公開した最新のアバターを表示します。"
+  },
   "block_delay": {
     "maximum": "最大ブロック遅延",
     "minimum": "最小ブロック遅延"
+  },
+  "chat_e2e": {
+    "admin_channel_needs_admin_key": "管理者だけが読めるチャンネルには、先に管理者鍵が必要です。",
+    "admins_only_off": "このメッセージをグループの管理者だけに送る",
+    "admins_only_on": "管理者のみ：このメッセージはグループの管理者だけに表示されます。クリックすると全員に送ります。",
+    "admins_only_toggle": "管理者のみ",
+    "channel_unavailable": "このチャンネルはもう利用できないため、何も送信されませんでした。",
+    "composer_admins_only": "管理者へのメッセージ（管理者だけに表示されます）",
+    "seal_failed": "暗号化できなかったため、送信されませんでした。",
+    "send_wait": {
+      "awaiting_admin_key": "新しい管理者鍵が間に合わなかったため、何も送信されませんでした。",
+      "awaiting_key": "新しいグループ鍵が間に合わなかったため、何も送信されませんでした。",
+      "check_failed": "グループ鍵を確認できなかったため、何も送信されませんでした。",
+      "checking": "Hub はまだグループ鍵を取得中のため、何も送信されませんでした。少ししてからもう一度お試しください。",
+      "locked": "Hub はロックされています。送信するにはロックを解除してください。",
+      "newest_key_not_current": "最新の鍵は現在の管理者によって公開されなくなったため、何も送信されませんでした。現在の管理者がグループの管理パネルで新しい鍵を作成する必要があります。",
+      "no_admin_key": "まだ管理者鍵を持っていないため、何も送信されませんでした。",
+      "no_file": "グループ鍵が見つからなかったため、何も送信されませんでした。",
+      "not_covered": "管理者があなたをグループ鍵に追加すると、ここで送信できるようになります。何も送信されませんでした。",
+      "privacy_unknown": "Hub はこのグループが非公開かどうかをまだ確認中のため、何も送信されませんでした。"
+    }
+  },
+  "chat_e2e_ui": {
+    "admins_only": "管理者のみ",
+    "admins_only_tooltip": "グループの管理者だけが読めます",
+    "find_groups_encrypted": "非公開グループ、エンドツーエンド暗号化",
+    "header": {
+      "encrypted": "エンドツーエンド暗号化",
+      "encrypted_tooltip": "このグループのメッセージはあなたのデバイスで暗号化されます。読めるのはメンバーだけです。写真とファイルはまだ暗号化されません。",
+      "no_file": "グループ鍵はまだありません",
+      "no_file_tooltip": "このグループの鍵が見つからないため、管理者が作成するまでここではメッセージを送信できません。",
+      "not_covered": "グループ鍵を待っています",
+      "not_covered_tooltip": "最新のグループ鍵にはまだあなたが含まれていないため、管理者があなたを追加するまで、ここでメッセージを送信できません。",
+      "not_encrypted_yet": "まだ暗号化されていません",
+      "not_encrypted_yet_tooltip": "このグループのメッセージはまだ暗号化されていません。管理者が暗号化をオンにできます。"
+    },
+    "message": {
+      "not_encrypted_tooltip": "このメッセージは暗号化されずに送信されました。"
+    },
+    "not_covered": "管理者があなたをグループ鍵に追加すると、ここで読み書きできるようになります。",
+    "notice": {
+      "awaiting_admin_key": "新しい管理者鍵を取得しています…",
+      "awaiting_key": "新しいグループ鍵を取得しています…",
+      "check_failed": "グループ鍵を確認できなかったため、ここではまだメッセージを送信できません。",
+      "checking": "グループ鍵を確認しています…",
+      "locked": "Hub はロックされています。ここでメッセージを送るにはロックを解除してください。",
+      "newest_key_not_current_admin": "最新のグループ鍵は現在の管理者によって公開されなくなりました。ここでメッセージを送信するには、新しいグループ鍵を作成してください。",
+      "newest_key_not_current_admin_key": "最新の管理者鍵は現在の管理者によって公開されなくなりました。管理者のみのメッセージを送信するには、新しい管理者鍵を作成してください。",
+      "newest_key_not_current_member": "最新のグループ鍵は現在の管理者によって公開されなくなったため、現在の管理者がグループの管理パネルで新しい鍵を作成するまで、ここではメッセージを送信できません。",
+      "no_admin_key_ask": "管理者のみのメッセージには管理者鍵が必要です。ほかの管理者があなたを追加できます。",
+      "no_admin_key_create": "管理者のみのメッセージには管理者鍵が必要ですが、このグループにはまだありません。",
+      "no_admin_key_member": "管理者のみのメッセージを送れるのはグループの管理者だけです。",
+      "no_file": "このグループの鍵が見つからないため、ここではまだメッセージを送信できません。グループ鍵を作成するか、もう一度探すことができます。",
+      "no_file_member": "このグループの鍵が見つからないため、ここではまだメッセージを送信できません。管理者が鍵を作成する必要があります。",
+      "not_covered": "管理者があなたをグループ鍵に追加すると、ここで書き込めるようになります。",
+      "not_encrypted_admins_only": "このグループは暗号化されていないため、ここでは管理者のみのメッセージを送信できません。",
+      "not_encrypted_target": "このグループは現在暗号化されていないため、ここでは暗号化されたメッセージへの返信や編集を送信できません。",
+      "privacy_unknown": "このグループが非公開かどうかを確認しています…"
+    }
   },
   "chat_group": {
     "admins_area_only": "この領域はグループ管理者が利用できます。",
@@ -167,6 +280,7 @@
     "leave_call": "通話から退出",
     "load_channels_failed": "Reticulum チャットチャンネルの読み込みを完了できませんでした",
     "message_placeholder": "チャンネルにメッセージ...",
+    "no_longer_member": "このグループのメンバーではなくなったため、ここではメッセージを送信できません。",
     "no_results": "結果がありません",
     "no_users_hidden": "非表示のユーザーはいません",
     "not_specified": "未指定",
@@ -197,19 +311,33 @@
     "unread_reply": "未読の返信",
     "write_not_allowed": "このチャンネルには書き込めません"
   },
+  "chat_keys": {
+    "check_failed": "グループの鍵を確認できませんでした。",
+    "getting_new_admin_key": "新しい管理者鍵を取得しています…",
+    "getting_new_key": "新しいグループの鍵を取得しています…"
+  },
   "context_menu": {
     "about_group": "グループについて",
     "change_group_avatar": "グループのアバターを変更",
     "create_category": "カテゴリを作成",
     "create_channel": "チャンネルを作成",
     "hidden_users": "非表示のユーザー",
+    "hide_muted_channels": "Hide Muted Channels",
     "invite_link_copied": "招待リンクをコピーしました",
     "invite_link_copy_failed": "招待リンクをコピーできませんでした",
     "leave_group": "グループを退出",
+    "mark_all_groups_read": "mark all groups as read",
     "mark_all_read": "すべて既読にする",
     "mark_as_read": "既読にする",
+    "mute_channel": "Mute Channel",
+    "mute_group": "Mute Group",
     "mute_push_notifications": "プッシュ通知をオフ",
-    "unmute_push_notifications": "プッシュ通知をオン"
+    "mute_section": "Mute Section",
+    "muted_for": "Muted for {{hours}}",
+    "notification_settings": "notification settings",
+    "unmute": "Unmute",
+    "unmute_push_notifications": "プッシュ通知をオン",
+    "update_group": "Update group"
   },
   "dashboard": {
     "account_overview": "アカウント概要",
@@ -219,8 +347,11 @@
     "account_status_invisible": "非表示",
     "account_status_offline": "オフライン",
     "account_status_online": "オンライン",
+    "add_widget_window_desc": "Q-App のウィジェットを専用のウィンドウに置き、ほかのウィンドウと同じように移動やサイズ変更ができます。",
     "addresses": "アドレス",
     "apply": "適用",
+    "arrange_home": "ホームを並べ替え",
+    "arrange_home_desc": "ホーム上で直接、ホームのウィンドウを移動したりサイズを変更したりできます。",
     "attention_needed": "要対応",
     "block_list": "ブロック一覧",
     "block_list_desc": "ブロックした名前とアドレスを確認し、準備ができたらブロックを解除します。",
@@ -247,10 +378,18 @@
     "disable_startup_sound": "起動音を無効化",
     "disable_startup_sound_desc": "オンにすると、Hub 起動時に再生されるイントロ音声をミュートします。",
     "download_qr": "QR をダウンロード",
+    "duplicate_window": "{{window}} を複製",
+    "edit_home": "ホームを編集",
+    "edit_home_hint": "ウィンドウをドラッグすると移動、端をドラッグするとサイズを変更できます。",
+    "edit_home_wider": "ホームを編集するには Hub のウィンドウを広げてください。",
+    "edit_window": "{{window}}：ドラッグで移動します。矢印キーで移動、Shift と矢印キーでサイズ変更、Delete で非表示にします。",
+    "edit_window_no_hide": "{{window}}：ドラッグで移動します。矢印キーで移動、Shift と矢印キーでサイズ変更します。",
+    "edit_window_removable": "{{window}}：ドラッグで移動します。矢印キーで移動、Shift と矢印キーでサイズ変更、Delete で削除します。",
     "enable_dev_mode": "開発者モードを有効化",
     "enable_dev_mode_desc": "Hub 全体でローカル開発画面、診断、テストツールを利用できます。",
     "explore_all_q_apps": "すべての Q-Apps を見る",
     "featured_q_apps": "おすすめの Q-Apps",
+    "featured_q_apps_module_desc": "ホームにおすすめの Q-Apps を表示します。",
     "featured_q_apps_subtitle": "ダッシュボードから信頼できるコミュニティアプリを直接起動します。",
     "featured_q_chat_eyebrow": "NATIVE",
     "featured_q_chat_keyword_connect": "つながる。",
@@ -258,9 +397,9 @@
     "featured_q_chat_keyword_talk": "話す。",
     "featured_q_chat_subtitle": "あなたの会話、あなたのグループ、あなたのネットワーク。\nReticulumを搭載\nQortalブロックチェーンで検証",
     "featured_q_tube_eyebrow": "いつでも楽しめる",
-    "featured_q_tube_keyword_cat_videos": "猫動画。",
     "featured_q_tube_keyword_decentralized": "分散型。",
     "featured_q_tube_keyword_platform": "プラットフォーム。",
+    "featured_q_tube_keyword_video_sharing": "動画共有。",
     "featured_q_tube_subtitle": "ネットワークでホストされた動画、風変わりなクリップ、クリエイター作品を巡る尽きない探索。",
     "fully_operational": "完全稼働",
     "group_activity_module": "グループアクティビティ",
@@ -268,6 +407,8 @@
     "help": "ヘルプ",
     "help_settings": "ヘルプ",
     "help_settings_description": "HubとQ-Chatのガイド付き紹介をもう一度開始します。",
+    "hide_window": "{{window}} を非表示",
+    "home_layout_saved_per_account": "このアカウントに保存されます。",
     "hub": "Hub",
     "hub_tutorial": "Hubチュートリアル",
     "hub_tutorial_description": "Hub、Q-Chat、グループ、ダイレクトメッセージ、Q-Appsのガイドツアーをもう一度確認します。",
@@ -285,7 +426,7 @@
     "minter_pin_save_progress_default": "レベルバーをデフォルトの表示として保存",
     "modules": "モジュール",
     "modules_settings": "モジュール設定",
-    "modules_settings_description": "ホームに表示するダッシュボードモジュールを選択します。",
+    "modules_settings_description": "ホームに表示する内容を選択します。「ホームを編集」でウィンドウを移動したりサイズを変更したりできます。",
     "name_availability_available": "この名前は利用できます。",
     "name_availability_checking": "名前の利用可否を確認しています…",
     "name_availability_same_as_current": "すでに使っている名前とは別の名前を選んでください。",
@@ -313,6 +454,7 @@
     "node_menu_local": "ローカルノード",
     "node_menu_public": "パブリックノード",
     "node_status": "ノード状態",
+    "node_status_module_desc": "ホームにノードの状態を表示します。",
     "node_switch_error": "現在ノードを切り替えられませんでした。",
     "node_type": "ノードの種類",
     "node_unavailable": "ノードは利用できません",
@@ -342,11 +484,12 @@
     "qort_balance": "QORT 残高",
     "qortal_address_or_name": "Qortalアドレスまたは登録済みの名前",
     "qortal_name_address": "QORTAL 名とアドレス",
+    "qortino_module": "Qortino",
+    "qortino_module_desc": "ホームに Qortino を表示します。新しいアカウントでは「はじめに」も表示します。",
     "qortino_runtime_body": "ダッシュボードの他の部分は安全です。Hub を更新し、繰り返す場合はチームに報告してください。",
     "qortino_runtime_title": "QORTINO カードシェルでランタイムエラーが発生しました。",
-    "quitter_feed": "Quitter フィード",
-    "quitter_feed_module": "Quitter フィード",
-    "quitter_feed_module_desc": "ホームに Quitter フィードモジュールを表示します。オフにするとレンダリングされません。",
+    "quick_tools_module": "クイックツール",
+    "quick_tools_module_desc": "ユーザー検索、ウォレット、ミンティング、Q-Chat、Q-Apps などへのショートカットを表示します。",
     "quitter_show_less": "表示を減らす",
     "quitter_show_more": "もっと見る",
     "quitter_video_attachment": "動画の添付",
@@ -362,7 +505,12 @@
     "reduce_ui_animations": "UI アニメーションを減らす",
     "reduce_ui_animations_desc": "オンにすると Hub の動きを抑えます。通常のアニメーション UI にはオフにしてください。",
     "reload": "再読み込み",
+    "remove_window": "{{window}} を削除",
+    "reset_home_layout": "デフォルトに戻す",
+    "reset_layout": "レイアウトをリセット",
     "reset_reticulum_default": "Hub の既定値にリセット",
+    "resize_window": "{{window}} のサイズを変更",
+    "resize_window_width": "{{window}} の幅を変更します。高さは内容に合わせて変わります。",
     "restart_hub_tutorial": "チュートリアルを再開",
     "reticulum": "Reticulum",
     "reticulum_chat_update_error": "Reticulum グループチャットを今は更新できませんでした。",
@@ -400,6 +548,7 @@
     "send_qort_subtitle": "登録名またはアドレスへ QORT を送金します。",
     "sent_to": "送信先 ",
     "show_receive_qr": "受取用 QR を表示",
+    "show_window": "ウィンドウを表示",
     "startup_sound_update_error": "起動音を今は更新できませんでした。",
     "sync_percent": "{{percent}}% 同期済み",
     "synchronizing": "同期中",
@@ -407,10 +556,16 @@
     "system_settings": "システム設定",
     "system_settings_description": "通知、モーション、ピン留めアプリ、ブロック済みアカウントを制御します。",
     "toggle_privacy_mode": "プライバシーモードの切替",
+    "torq_feed": "Torq フィード",
+    "torq_feed_module_desc": "ホームに Torq フィードモジュールを表示します。オフにするとレンダリングされません。",
     "unavailable": "利用不可",
     "unblock": "ブロック解除",
     "using_node": "使用中のノード",
+    "video_publisher_module": "動画パブリッシャー",
+    "video_publisher_module_desc": "動画をどの Q-App でも再生できる MP4 に変換し、Q-Tube、Subscreen、Torq、Q-Share にまとめて公開するか、保存します。",
+    "video_publisher_module_subtitle": "動画をどの Q-App でも再生できるよう変換し、まとめて公開します。",
     "wallet_activity": "ウォレットの活動",
+    "wallet_activity_module_desc": "ホームにアカウントの最近の支払いを表示します。",
     "wallet_activity_relative_days_ago_one": "{{count}}日前",
     "wallet_activity_relative_days_ago_other": "{{count}}日前",
     "wallet_activity_relative_hours_ago_one": "{{count}}時間前",
@@ -423,10 +578,24 @@
     "wallet_address": "ウォレットアドレス",
     "wallet_decrypt_error": "そのパスワードではウォレットを復号できませんでした。",
     "wallet_decrypt_error_with_message": "ウォレットを復号できませんでした: {{message}}",
+    "wallet_history": "取引履歴",
+    "wallet_history_empty": "まだ支払いはありません。",
+    "wallet_history_error": "履歴を読み込めませんでした。",
+    "wallet_history_load_more": "さらに表示",
+    "wallet_history_loading": "履歴を読み込み中…",
+    "wallet_history_received": "受け取り",
+    "wallet_history_retry": "再試行",
+    "wallet_history_sent": "送金",
+    "wallet_history_show": "履歴",
     "wallet_password": "ウォレットのパスワード",
     "wallet_password_placeholder": "ウォレットのパスワードを入力",
     "wallet_password_required": "秘密鍵を復号するにはウォレットのパスワードを入力してください。",
-    "wallet_unavailable_error": "ウォレットデータは現在利用できません。"
+    "wallet_unavailable_error": "ウォレットデータは現在利用できません。",
+    "widgets_module": "ウィジェット",
+    "widgets_module_desc": "ホームにウィジェットを表示します。時計や天気などの小さな Q-App です。オフにすると実行されなくなります。",
+    "workspace_module": "ワークスペース",
+    "workspace_module_desc": "アプリのホットキー、またはミュージックプレーヤー。「ホームを編集」で複製できます。",
+    "workspace_numbered": "ワークスペース {{n}}"
   },
   "dm": {
     "add_friend_before_calling": "通話する前にこのユーザーを友だちに追加してください",
@@ -474,7 +643,6 @@
     "close_preview": "グループのプレビューを閉じる",
     "copied": "コピーしました",
     "copy_owner_address": "オーナーのアドレスをコピー",
-    "encrypted_group": "Reticulum暗号化グループ",
     "filter_open": "オープン",
     "filter_private": "プライベート",
     "join_error": "このグループに参加できませんでした。もう一度お試しください。",
@@ -521,7 +689,6 @@
     "member": "メンバー",
     "member_number": "メンバー数",
     "member_other": "メンバー",
-    "messaging": "メッセージ",
     "name": "グループ名",
     "no_groups_found": "グループが見つかりません",
     "open": "公開（誰でも参加可）",
@@ -660,12 +827,41 @@
     "persistent_guide_get_qorts": "まずは2 QORTから。上の選択肢から選んでください。",
     "persistent_guide_load_avatar": "最後にアバターを設定しましょう。",
     "persistent_guide_register_name": "次に名前を登録しましょう。",
-    "post_onboarding_workspace_ready": "準備完了です。上のワークスペースを組み立て始められます。",
+    "post_onboarding_workspace_ready": "準備完了です。ワークスペースを組み立て始められます。",
     "qorts_acquired": "QORT を取得しました",
     "qorts_acquired_hint": "最難関は終わりました。名前を登録する準備ができたら「次へ」を押してください。",
     "register_name": "名前を登録する",
     "register_name_pending_hint": "名前をオンチェーンで保存しています。しばらくかかることがあります。",
     "register_name_workspace_hint": "名前を登録すると、このアカウントが識別しやすい身元になります。"
+  },
+  "home_widgets": {
+    "add": "追加",
+    "add_widget": "ウィジェットを追加",
+    "added": "追加済み",
+    "arrange": "並べ替え",
+    "arrange_hint": "ウィジェットをドラッグすると移動、角をドラッグするとサイズを変更できます。",
+    "arrange_widget": "{{title}}：矢印キーで移動、Shift と矢印キーでサイズ変更、Delete で削除します。",
+    "by": "作成者: {{name}}",
+    "done": "完了",
+    "empty": "ホームに小さな Q-App を置きましょう。時計、天気、お気に入りアプリの最新の投稿など。",
+    "error": {
+      "not_allowed": "ウィジェットではこの操作はできません。アプリを開いて行ってください (OPEN_NEW_TAB)。",
+      "not_on_screen": "ホームが表示されていないため、ウィジェットはこれを要求できません。"
+    },
+    "limit": "ホームに置けるウィジェットは最大 {{max}} 個です。",
+    "load_failed": "{{title}} を読み込めませんでした。",
+    "loading": "{{title}} を読み込み中",
+    "open_app": "{{name}} を開く",
+    "picker_developers": "Q-App 開発者の方へ：ウィジェットは APP として、タグ go-widget を付けて公開してください（go-widget で始まる識別子がおすすめです）。",
+    "picker_empty": "公開されているウィジェットはまだありません。",
+    "picker_error": "ウィジェットを読み込めませんでした。ノードへの接続を確認してください。",
+    "picker_none_found": "一致するウィジェットはありません。",
+    "picker_note": "ウィジェットはホームに置く小さな Q-App です。情報を表示したりアプリを開いたりできますが、支払い、公開、署名は一切できません。",
+    "picker_search": "ウィジェットを検索",
+    "picker_title": "ウィジェットを追加",
+    "reload": "ウィジェットを再読み込み",
+    "remove": "ウィジェットを削除",
+    "title": "ウィジェット"
   },
   "important_info": "重要な情報",
   "initial": {
@@ -676,10 +872,64 @@
   "invitees_list": "招待者リスト",
   "join_link": "グループ参加リンク",
   "join_requests": "参加リクエスト",
+  "key_prompt": {
+    "admin_removed_admin": "管理者が外されました。新しい管理者の鍵を作成してください。",
+    "admin_removed_group": "管理者が外されました。新しいグループの鍵を作成してください。",
+    "admins_waiting": "新しい管理者が管理者の鍵を待っています。",
+    "ask_admin_with_name": "新しい鍵を作成するには登録済みの名前が必要です。名前を持つ管理者に依頼してください。",
+    "ask_another_admin_admin_key": "あなたはまだ最新の管理者の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "ask_another_admin_group_key": "あなたはまだ最新のグループの鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+    "members_waiting": "新しいメンバーがグループの鍵を待っています。",
+    "newest_key_not_current_admin": "最新の管理者の鍵は、現在の管理者によって公開されなくなりました。新しい管理者の鍵を作成してください。",
+    "newest_key_not_current_group": "最新のグループの鍵は、現在の管理者によって公開されなくなりました。新しいグループの鍵を作成してください。",
+    "no_key_yet": "このグループは暗号化するように設定されていますが、まだグループの鍵がありません。グループの鍵を作成してください。",
+    "someone_left": "誰かがグループを退出しました。新しいグループの鍵を作成してください。",
+    "title": "グループの暗号化",
+    "waiting_members": "グループ鍵を待っているメンバー",
+    "waiting_more": "ほか{{count}}人"
+  },
+  "key_publish": {
+    "admin_key_failed": "暗号化はオンになりましたが、管理者の鍵を作成できませんでした。「管理者の鍵を作成」からもう一度お試しください。",
+    "create_admin_key": "管理者の鍵を作成",
+    "create_admin_key_fee": "管理者の鍵を作成（{{fee}} QORT）",
+    "turn_on": "暗号化をオンにする",
+    "turn_on_fee": "暗号化をオンにする（{{fee}} QORT）",
+    "turn_on_with_admin_key_fee": "暗号化をオンにする（{{groupFee}} QORT + {{adminFee}} QORT）",
+    "turn_on_with_admin_key_hint": "グループ鍵と管理者の鍵を作成します。それぞれに手数料がかかります。",
+    "update_admin_key": "管理者の鍵を更新",
+    "update_admin_key_fee": "管理者の鍵を更新（{{fee}} QORT）",
+    "update_group_key": "グループの鍵を更新",
+    "update_group_key_fee": "グループの鍵を更新（{{fee}} QORT）"
+  },
+  "key_update": {
+    "added_admins": "新しい管理者",
+    "added_members": "追加",
+    "key_number": "鍵 {{number}}",
+    "reason": {
+      "admins_added": "新しい管理者が管理者限定のメッセージを読めるようになりました。",
+      "admins_removed": "元管理者は新しい管理者限定のメッセージを読めません。",
+      "first_key_admin": "管理者限定のメッセージを送れるようになりました。",
+      "first_key_group": "このグループのメッセージはエンドツーエンドで暗号化されるようになりました。",
+      "members_joined": "新しいメンバーがチャットを読めるようになりました。",
+      "members_left": "グループを離れた人は新しいメッセージを読めません。",
+      "not_current": "最新の鍵は、もう管理者ではない人が作成したものでした。",
+      "refresh": "新しいメッセージ用の新しい鍵です。"
+    },
+    "removed_admins": "管理者鍵から外れた人",
+    "removed_members": "削除",
+    "title_first_admin": "{{name}}さんが管理者鍵を作成しました",
+    "title_first_group": "{{name}}さんがグループ鍵を作成しました",
+    "title_updated_admin": "{{name}}さんが管理者鍵を更新しました",
+    "title_updated_group": "{{name}}さんがグループ鍵を更新しました",
+    "why": {
+      "banned": "追放",
+      "demoted": "管理者ではなくなりました",
+      "kicked": "管理者により削除",
+      "left": "グループを退出"
+    }
+  },
   "last_message": "最後のメッセージ",
   "last_message_date": "最後のメッセージ: {{date}}",
-  "last_message_from": "{{sender}} • {{date}}",
-  "last_message_you": "あなた",
   "latest_mails": "最新のQメール",
   "member_category": {
     "admins": "管理者",
@@ -690,6 +940,15 @@
     "offline": "オフライン",
     "park": "パーク"
   },
+  "member_name": {
+    "primary_in_brackets": "（{{name}}）"
+  },
+  "members_panel": {
+    "hide": "メンバーを隠す",
+    "show": "メンバー",
+    "with_join_requests_one": "メンバー、保留中の参加申請 {{count}}件",
+    "with_join_requests_other": "メンバー、保留中の参加申請 {{count}}件"
+  },
   "message": {
     "error": {
       "access_name": "名前にアクセスできないため、メッセージを送信できません",
@@ -699,8 +958,12 @@
       "group_join": "グループへの参加に失敗しました",
       "group_promotion": "プロモーションの投稿中にエラーが発生しました。もう一度お試しください",
       "group_secret_key": "グループの秘密鍵を取得できません",
+      "key_not_covered": "あなたはまだ最新の鍵に含まれていません。別の管理者に新しい鍵の作成を依頼してください。",
+      "key_number_limit": "新しい鍵を追加できません。このグループの鍵は最大の鍵番号に達しています。",
+      "key_publish_busy": "この鍵はすでに更新中です。終わるまでお待ちください。",
       "name_required": "名前を入力してください",
-      "notify_admins": "以下の管理者に通知してみてください：",
+      "no_admin_names": "このグループの管理者は誰も登録済みの名前を持っていないため、鍵ファイルがありません",
+      "not_group_admin": "この操作はこのグループの管理者だけが行えます。",
       "qortals_required": "メッセージを送信するには少なくとも {{ quantity }} QORT が必要です",
       "thread_id": "スレッドIDを特定できません",
       "timeout_reward": "報酬共有の確認待ちのタイムアウト",
@@ -709,8 +972,6 @@
     },
     "generic": {
       "accept_join_request_confirm": "このリクエストを受け入れてグループに追加します。",
-      "add_new_key_option": "新しい鍵を追加",
-      "add_new_key_sparingly": "グループ鍵が大きくなりすぎないよう、新しい鍵は必要なときに限って追加してください。",
       "admin_only": "あなたが管理者のグループのみ表示されます",
       "already_in_group": "すでにこのグループに参加しています！",
       "avatar_publish_fee": "アバターの公開には {{ fee }} が必要です",
@@ -727,7 +988,6 @@
       "group_key_created": "最初のグループ鍵が作成されました。",
       "group_member_list_changed": "メンバーリストが変更されました。秘密鍵を再暗号化してください。",
       "group_no_secret_key": "グループの秘密鍵が存在しません。最初の管理者として公開してください！",
-      "group_secret_key_no_owner": "最後の鍵は所有者以外により公開されました。安全のため再暗号化してください。",
       "invalid_content": "リアクションデータ内の内容、送信者、またはタイムスタンプが無効です",
       "invalid_data": "無効なデータ：コンテンツの読み込みエラー",
       "invited_you": "があなたを招待しました",
@@ -759,7 +1019,6 @@
     },
     "success": {
       "group_ban": "メンバーをグループから禁止しました。反映には数分かかる場合があります",
-      "group_creation": "グループを作成しました。反映には数分かかる場合があります",
       "group_creation_label": "グループ {{group_name}} を作成：成功！",
       "group_creation_name": "グループ {{group_name}} を作成：確認待ち",
       "group_invite": "{{invitee}} を招待しました。反映には数分かかる場合があります",
@@ -775,6 +1034,9 @@
       "group_member_admin": "メンバーを管理者に昇格しました。反映には数分かかる場合があります",
       "group_promotion": "プロモーションを公開しました。反映までに数分かかる場合があります",
       "group_remove_member": "管理者権限を削除しました。反映には数分かかる場合があります",
+      "group_update_label": "updated group {{group_name}}: success!",
+      "group_update_name": "updated group {{group_name}}: awaiting confirmation",
+      "group_updated": "successfully updated group. It may take a couple of minutes for the changes to propagate",
       "invitation_cancellation": "招待をキャンセルしました。反映には数分かかる場合があります",
       "invitation_request": "参加リクエストを承認しました：確認待ち",
       "loading_threads": "スレッドを読み込み中...お待ちください",
@@ -796,12 +1058,16 @@
     }
   },
   "message_item": {
+    "attachment_disk_full": "この添付ファイルを保存するためのディスク空き容量が不足しています",
+    "cannot_open": "このメッセージは開けません",
     "delete_shortcut": "削除 (Shift+Del)",
     "download_failed": "ダウンロードに失敗しました",
     "file_attachment": "ファイル添付",
     "file_transfer": "ファイル転送",
     "file_unavailable": "ファイルを利用できません",
     "image_attachment": "画像添付",
+    "image_disk_full": "この画像を保存するためのディスク空き容量が不足しています",
+    "image_download_failed": "画像をダウンロードできませんでした",
     "image_unavailable_no_peers": "現在この画像は利用できません（ピアなし）",
     "invalid_attachment": "無効なリソース添付",
     "new_messages": "新着メッセージ",
@@ -809,11 +1075,47 @@
     "open_failed": "オペレーティングシステムがこのファイルを開けませんでした。",
     "open_file": "ファイルを開く",
     "quick_reactions": "クイックリアクション",
+    "reactors": {
+      "more": "ほか {{number}} 人",
+      "you": "あなた"
+    },
     "replied_to_deleted": "削除されたメッセージに返信しました",
     "replying_to_you": "あなたに返信しています",
     "try_again": "再試行",
     "unencrypted": "暗号化されていません",
-    "verification_failed": "検証に失敗しました"
+    "verification_failed": "検証に失敗しました",
+    "waiting_for_key": "このメッセージを表示するための鍵を待っています"
+  },
+  "mute": {
+    "for_15_minutes": "For 15 Minutes",
+    "for_1_hour": "For 1 Hour",
+    "for_24_hours": "For 24 Hours",
+    "for_3_hours": "For 3 Hours",
+    "for_8_hours": "For 8 Hours",
+    "until_i_turn_it_back_on": "Until I turn it back on"
+  },
+  "notification_settings": {
+    "all_messages": "all messages",
+    "all_messages_body": "New message in #{{channelName}}",
+    "all_messages_title": "New message in {{groupName}}",
+    "hide_muted_channels": "Hide Muted Channels",
+    "none": "none",
+    "notify_on_access_requests": "参加申請とグループ鍵のリクエストを通知",
+    "notify_on_reactions": "Notify on Reactions",
+    "notify_on_replies": "notify on replies",
+    "notify_on_welcome_posts": "notify on welcome posts",
+    "only_mentions": "only @mentions",
+    "suppress_everyone_here": "suppress @everyone and @here"
+  },
+  "notify_admins": {
+    "action": "管理者に通知",
+    "cooldown": "数分前に管理者に通知しました。少し後でもう一度通知できます。",
+    "failed": "管理者に通知できませんでした。もう一度お試しください。",
+    "join_waiting": "参加申請は管理者の承認を待っています。",
+    "key_hint": "管理者があなたをグループ鍵に追加できます。",
+    "offline": "現在オンラインの管理者はいません。管理者がHubを開いたときに申請が表示されます。",
+    "sent_one": "{{count}}人の管理者に送信しました",
+    "sent_other": "{{count}}人の管理者に送信しました"
   },
   "onboarding": {
     "action": {
@@ -918,6 +1220,26 @@
       "title": "Qortal Hubへようこそ"
     }
   },
+  "qland_e2e": {
+    "error": {
+      "encrypt_failed": "このメッセージを暗号化できなかったため、送信されませんでした。",
+      "send_failed": "このメッセージを送信できませんでした。もう一度お試しください。",
+      "too_large": "このメッセージは長すぎます。"
+    },
+    "waiting": {
+      "awaiting_key": "新しいグループの鍵を取得しています…",
+      "check_failed": "グループの鍵を確認できなかったため、まだ送信できません。",
+      "checking": "グループの鍵を取得しています…",
+      "locked": "Hubはロックされています。メッセージを送信するにはロックを解除してください。",
+      "newest_key_not_current": "最新のグループの鍵は現在の管理者によって公開されなくなったため、現在の管理者がグループの管理パネルで新しい鍵を作成するまで送信できません。",
+      "newest_key_not_current_admin": "最新のグループの鍵は現在の管理者によって公開されなくなりました。ここで送信するには、新しいグループの鍵を作成してください。",
+      "no_admin_key": "管理者の鍵がまだ利用できないため、送信できません。",
+      "no_file": "グループの鍵が見つからないため、まだ送信できません。グループの鍵を作成できます。",
+      "no_file_member": "グループの鍵が見つからないため、まだ送信できません。管理者が鍵を作成する必要があります。",
+      "not_covered": "管理者があなたをグループの鍵に追加すると、ここでチャットできるようになります。",
+      "privacy_unknown": "このグループが非公開かどうかを確認しています…"
+    }
+  },
   "subscription": {
     "actions_badge_one": "{{count}} 件",
     "actions_badge_other": "{{count}} 件",
@@ -1003,7 +1325,7 @@
   "thread_posts": "新しいスレッド投稿",
   "whats_new": {
     "close": "新着情報を閉じる",
-    "closing_note": "これは新しいQ-Chatの始まりです。さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
+    "closing_note": "さらなるソーシャル体験、コミュニティ向けツール、改善がすでに進行中です。",
     "comparison": {
       "aria_label": "旧Q-ChatとReticulum Q-Chatの比較",
       "body": "旧Q-ChatはQortal内で分散型のソーシャルコミュニケーションを確立しました。Reticulum版はその成果の上に、より速く対話的な日常の会話のために設計されたネットワークとインターフェースを築いています。",
@@ -1012,17 +1334,17 @@
       "column_reticulum": "Reticulum Q-Chat",
       "discovery": {
         "area": "コミュニティの発見",
-        "legacy": "メンバー数と確立されたグループ情報",
-        "reticulum": "検索、実用的なフィルター、プレビュー、Group Score"
+        "legacy": "名前での検索、メンバー数、グループの詳細",
+        "reticulum": "名前と説明での検索、オープン/プライベートのフィルター、並べ替え、Group Score"
       },
       "live": {
         "area": "リアルタイムのやり取り",
-        "legacy": "永続的なテキストチャットが中心",
-        "reticulum": "テキスト、メンション、ダイレクトチャット、通話、近接ボイス"
+        "legacy": "返信、リアクション、画像に対応したテキストチャット",
+        "reticulum": "テキスト、@hereと@everyoneのメンション、通話、QortalLandの近接ボイス"
       },
       "organization": {
         "area": "構成",
-        "legacy": "1つの会話を中心とすることが多いグループ",
+        "legacy": "グループごとに1つのチャットと、お知らせ、フォーラムのスレッド",
         "reticulum": "同じグループ内のチャンネルとカテゴリー"
       },
       "title": "旧Q-ChatからReticulum Q-Chatへ",
@@ -1032,18 +1354,9 @@
         "reticulum": "高速でリアルタイムなReticulumの会話"
       }
     },
-    "gallery": {
-      "legacy_caption": "旧Q-Chat（2022年）",
-      "legacy_heart_aria": "旧Q-Chatを称えて",
-      "legacy_placeholder_aria": "旧Q-Chat画像のプレースホルダー",
-      "legacy_placeholder_text": "旧インターフェースの画像は近日公開",
-      "reticulum_alt": "2026年のReticulum Q-Chatのインターフェース",
-      "reticulum_caption": "Reticulum Q-Chat（2026年）",
-      "reticulum_star_aria": "Reticulum Q-Chatを称えて"
-    },
     "highlights": {
       "calls": {
-        "description": "Q-Chatを離れずに1対1通話やグループ通話を始められます。グループ通話は最大7人まで対応し、必要に応じて広げられるコンパクトな表示で始まります。",
+        "description": "Q-Chatを離れずに1対1通話やグループ通話を始められます。グループ通話には最大15人まで参加でき、必要に応じて広げられるコンパクトな表示で始まります。",
         "title": "邪魔にならない通話"
       },
       "channels": {
@@ -1051,25 +1364,33 @@
         "title": "1つのコミュニティに、たくさんの会話"
       },
       "discovery": {
-        "description": "新しいGroup Scoreは、保有量、活動、履歴、コミュニティの規模を0〜100の分かりやすいスコアにまとめ、活発な公開グループがグループ検索や招待で目立つようにします。",
+        "description": "Group Scoreは、メンバーのQORT保有量、活動、履歴、コミュニティの規模を0〜100のスコアにまとめたものです。グループのメンバーがどれだけQORTを保有しているか、どのグループが活発で歴史があり規模が大きいかがひと目で分かります。「グループを探す」、チャット内のグループ招待リンク、「グループについて」に表示されます。",
         "title": "背景の分かるコミュニティ探し"
       },
+      "encryption": {
+        "description": "DMとプライベートグループをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。DMは相手のHubが暗号化されたメッセージを読めるようになった時点で、プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_dm_always": "DMはエンドツーエンドで暗号化して送信されるようになり、プライベートグループも暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_dm_always_only": "DMはエンドツーエンドで暗号化して送信されるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。写真とファイルはまだ暗号化されません。",
+        "description_dm_only": "DMをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。DMは相手のHubが暗号化されたメッセージを読めるようになった時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "description_group_only": "プライベートグループをエンドツーエンドで暗号化できるようになりました。メッセージはあなたのデバイス上で暗号化され、会話の参加者だけが読むことができます。プライベートグループは管理者が暗号化を有効にした時点で切り替わります。写真とファイルはまだ暗号化されません。",
+        "title": "プライベートな会話を暗号化"
+      },
       "expiry": {
-        "description": "メッセージを残す期間を24時間から1週間まで選ぶか、有効期限なしで保持できます。返信、メンション、添付、編集、より充実したメッセージ機能で毎日のチャットが快適になります。",
+        "description": "メッセージを残す期間を1日から1か月まで選ぶか、有効期限なしで保持できます。返信、メンション、添付、編集、より充実したメッセージ機能で毎日のチャットが快適になります。",
         "title": "自分の条件で扱えるメッセージ"
       },
       "network": {
-        "description": "Q-ChatはリアルタイムのやりとりにReticulumを使いながら、Qortalのアイデンティティとグループメンバーシップを中心に据えています。メッセージは即時で信頼でき、Hubの中に自然に馴染みます。",
+        "description": "Q-ChatはリアルタイムのやりとりにReticulumを使いながら、Qortalのアイデンティティとグループメンバーシップを中心に据えています。メッセージは署名され、まず自分の端末に保存されます。見逃した分は、再接続したときにオンラインの他のメンバーから届きます。",
         "title": "より速いチャットネットワーク"
       },
       "qortalland": {
-        "description": "新しい共有ソーシャル空間に入り、他のメンバーと出会い、ムードや近接ボイスを使い、チェス、チェッカー、Qonnect Fourで勝負を挑めます。すべてコミュニティの中から行えます。",
-        "title": "QortalLandのご紹介"
+        "description": "共有ソーシャル空間に入り、他のメンバーと出会い、ムードや近接ボイスを使い、チェス、チェッカー、Qonnect Fourで勝負を挑めます。すべてコミュニティの中から行えます。",
+        "title": "QortalLand"
       }
     },
     "highlights_title": "ハイライト",
-    "intro_body": "このリリースはQortalのコミュニティとしてのアイデンティティとReticulumの速さを組み合わせています。Q-Chatの大きな進化であり、使うのが速く、整理しやすく、より豊かな時間の過ごし方のために作られています。",
-    "intro_title": "Qortalでの会話の新しい基盤",
+    "intro_body": "Q-ChatはQortalのコミュニティとしてのアイデンティティと、Reticulumのピアツーピアネットワークを組み合わせています。メッセージはHubからHubへ届き、1件ごとにプルーフ・オブ・ワークやブロックチェーンのトランザクションを必要としません。使うのが速く、整理しやすく、仲間と一緒に過ごす、より豊かな時間のために作られています。",
+    "intro_title": "Qortalでの会話の基盤",
     "title": "Q-Chatの新着情報",
     "version": "バージョン {{version}}"
   }

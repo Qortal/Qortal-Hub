@@ -1,10 +1,38 @@
 // @ts-nocheck
+import { mergeChatPayloadUnderTransaction } from '../utils/chatPayloadMerge';
 import '../qortal/qortal-requests.ts';
 import { getNotificationOsPushDisabled } from '../qortal/qortal-requests';
+import { NOTIFICATION_DISPLAY_DURATION_MS } from '../constants/notificationConstants';
 import { isArray } from 'lodash';
 import { uint8ArrayToObject } from '../encryption/encryption.ts';
 import Base58 from '../encryption/Base58';
-import axios from 'axios';
+import {
+  assertPublicKeyForAddress,
+  isAddressShaped,
+  isValidQortalAddress,
+  publicKeyBelongsToAddress,
+  PublicKeyMismatchError,
+} from '../encryption/addressKeyCheck';
+import {
+  BalanceReadFailedError,
+  checkValueTransferFee,
+  InvalidRecipientError,
+  isLookupSafeName,
+  isValidPaymentAddress,
+  parseAssetId,
+  parseDecimalAmount,
+  qortBalanceToAtomic,
+  RecipientInvisibleCharactersError,
+  RecipientLookupFailedError,
+  RecipientNameNotFoundError,
+  recipientFromNameRecord,
+  type ResolvedRecipient,
+} from '../transactions/paymentSafety';
+import {
+  type PaymentResult,
+  readPaymentAnswer,
+} from '../transactions/paymentAnswer';
+import i18n from 'i18next';
 import {
   base64ToUint8Array,
   decryptSingle,
@@ -21,17 +49,26 @@ import { getWalletErrorMessage } from '../utils/walletErrorMessages';
 import PhraseWallet from '../utils/generateWallet/phrase-wallet';
 import { RequestQueueWithPromise } from '../utils/queue/queue';
 import { validateAddress } from '../utils/validateAddress';
+import {
+  invalidateNotificationSession,
+  notificationQueue,
+} from '../utils/notificationSession';
+import type { NotificationSessionToken } from '../utils/notificationQueue';
+import {
+  GENERAL_NOTIFICATION_TYPE_MARKER,
+  notificationClickRoute,
+  qchatNotificationIdForEvent,
+} from '../utils/notificationClickRoute';
 import { hasInvisibleCharacters } from '../utils/hasInvisibleCharacters';
+import { ownerFromNameAnswer } from '../utils/chosenName';
+import { joinNodeEndpoint, nodePathSegment } from '../utils/nodeEndpointPath';
 import { Sha256 } from 'asmcrypto.js';
 import { TradeBotRespondMultipleRequest } from '../transactions/TradeBotRespondMultipleRequest';
 import {
   API_ENDPOINTS,
   EXT_NODE_QORTAL_LINK,
   getDefaultLocalNodeUrl,
-  HTTPS_QORT_TRADE,
-  HTTPS_TRADE_NODE,
   LOCALHOST_12391,
-  MIN_REQUIRED_QORTS,
   RESOURCE_TYPE_NUMBER_GROUP_CHAT_REACTIONS,
   TIME_MINUTES_10_IN_MILLISECONDS,
   TIME_WEEKS_1_IN_MILLISECONDS,
@@ -64,11 +101,12 @@ import {
   getCustomNodesFromStorageCase,
   getDataPublishesCase,
   getEnteredQmailTimestampCase,
-  getGroupDataSingleCase,
   getGroupNotificationTimestampCase,
   getRewardSharePrivateKeyCase,
   signPresenceMessageCase,
   signReticulumChatEventCase,
+  deriveReticulumDmKeyCase,
+  getRelayGroupHintsCase,
   decryptBoxWithMyKeyCase,
   encryptSupportMessageCase,
   decryptSupportMessageCase,
@@ -106,11 +144,13 @@ import {
   setCustomNodesCase,
   setGroupDataCase,
   setupGroupWebsocketCase,
+  updateGroupCase,
   updateThreadActivityCase,
   updateNameCase,
   userInfoCase,
   validApiCase,
   validateGroupAdminsCase,
+  validateGroupJoinRequestsCase,
   validateGroupMembersCase,
   versionCase,
   voteOnPollCase,
@@ -121,6 +161,7 @@ import {
   storeData,
 } from '../utils/chromeStorage';
 import TradeBotRespondRequest from '../transactions/TradeBotRespondRequest';
+import { noteSentTransaction } from '../transactions/sentTransactions';
 
 export let groupSecretkeys = {};
 
@@ -150,23 +191,24 @@ const requestQueueAnnouncements = new RequestQueueWithPromise(1);
 
 const generalNotificationPayloadById = new Map();
 
-function handleNotificationClick(notificationId) {
+export function handleNotificationClick(notificationId) {
   if (typeof window?.electronAPI?.focusWindow === 'function') {
     window.electronAPI.focusWindow();
   }
   // Decode the notificationId if it was encoded
   const decodedNotificationId = decodeURIComponent(notificationId);
 
-  // Determine the type of notification by parsing decodedNotificationId
-  const isDirect = decodedNotificationId.includes('_type=direct_');
-  const isGroup = decodedNotificationId.includes('_type=group_');
-  const isGroupAnnouncement = decodedNotificationId.includes(
-    '_type=group-announcement_'
-  );
-  const isNewThreadPost = decodedNotificationId.includes('_type=thread-post_');
-  const isGeneralNotification = decodedNotificationId.includes(
-    '_type=general-notification'
-  );
+  // Determine the type of notification by parsing decodedNotificationId.
+  // The classification lives in an import-free module so it can be tested
+  // without the Electron shell: a mis-routed id means a click that lands
+  // nowhere, and that is exactly what shipping the event-keyed id without this
+  // branch did.
+  const route = notificationClickRoute(decodedNotificationId);
+  const isGeneralNotification = route === 'general';
+  const isDirect = route === 'direct';
+  const isGroup = route === 'group';
+  const isGroupAnnouncement = route === 'group-announcement';
+  const isNewThreadPost = route === 'thread-post';
 
   // Helper function to extract parameter values safely
   function getParameterValue(id, key) {
@@ -255,20 +297,18 @@ export const clearAllQueues = () => {
 };
 
 export const getForeignKey = async (foreignBlockchain) => {
+  if (
+    ['BITCOIN', 'LITECOIN', 'DOGECOIN', 'DIGIBYTE', 'RAVENCOIN'].includes(
+      foreignBlockchain
+    )
+  ) {
+    throw new Error(i18n.t('question:local_send.upgrade'));
+  }
+
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
 
   switch (foreignBlockchain) {
-    case 'LITECOIN':
-      return parsedData.ltcPrivateKey;
-    case 'DOGECOIN':
-      return parsedData.dogePrivateKey;
-    case 'BITCOIN':
-      return parsedData.btcPrivateKey;
-    case 'DIGIBYTE':
-      return parsedData.dgbPrivateKey;
-    case 'RAVENCOIN':
-      return parsedData.rvnPrivateKey;
     case 'PIRATECHAIN':
       return parsedData.arrrSeed58;
     default:
@@ -333,26 +373,32 @@ export const isUsingLocal = async () => {
   }
 };
 
+/**
+ * The full node URL for `endpoint`, a path starting with "/", with the node API
+ * key when one is set. Throws for a path the URL parser could rewrite (a "." or
+ * ".." segment, raw or percent-encoded, a control character, or a "#" in the
+ * path) and for one that would leave the node, so text from a Q-App can't
+ * steer the key to another endpoint (see utils/nodeEndpointPath.ts).
+ */
 export const createEndpoint = async (endpoint, customApi?: string) => {
   if (customApi) {
-    return `${customApi}${endpoint}`;
+    return joinNodeEndpoint(customApi, endpoint);
   }
 
   const apiKey = await getApiKeyFromStorage(); // Retrieve apiKey asynchronously
 
   if (apiKey?.url) {
+    const url = joinNodeEndpoint(apiKey.url, endpoint);
     // Check if the endpoint already contains a query string
     const separator = endpoint.includes('?') ? '&' : '?';
-    return `${apiKey?.url}${endpoint}${separator}apiKey=${apiKey?.apikey}`;
+    return `${url}${separator}apiKey=${apiKey?.apikey}`;
   } else {
-    return `${groupApi}${endpoint}`;
+    return joinNodeEndpoint(groupApi, endpoint);
   }
 };
 
 export const walletVersion = 2;
 
-const proxyAccountAddress = 'QXPejUe5Za1KD3zCMViWCX35AreMQ9H7ku';
-const proxyAccountPublicKey = '5hP6stDWybojoDw5t8z9D51nV945oMPX7qBd29rhX1G7';
 const pendingResponses = new Map();
 
 let groups = null;
@@ -575,6 +621,24 @@ export async function getNameInfoForOthers(address) {
   }
 }
 
+/**
+ * Who owns `name`, as the node says: the owner's address, null when there is
+ * no such name, undefined when the node couldn't say.
+ */
+export async function getNameOwner(
+  name: string
+): Promise<string | null | undefined> {
+  try {
+    const validApi = await getBaseApi();
+    const response = await fetch(
+      `${validApi}/names/${encodeURIComponent(name)}`
+    );
+    return await ownerFromNameAnswer(response);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function getAddressInfo(address) {
   const validApi = await getBaseApi();
   const response = await fetch(validApi + '/addresses/' + address);
@@ -657,36 +721,37 @@ async function connection(hostname: string) {
   return isConnected;
 }
 
-async function getTradeInfo(qortalAtAddress) {
-  const response = await fetch(
-    HTTPS_TRADE_NODE + '/crosschain/trade/' + qortalAtAddress
-  );
-  if (!response?.ok) throw new Error('Cannot crosschain trade information');
-  const data = await response.json();
-  return data;
-}
-
-async function getTradesInfo(qortalAtAddresses) {
-  // Use Promise.all to fetch data for all addresses concurrently
-  const trades = await Promise.all(
-    qortalAtAddresses.map((address) => getTradeInfo(address))
-  );
-  return trades; // Return the array of trade info objects
-}
-
+/**
+ * The account's QORT balance as the node answers it: a JSON number, 0 for an
+ * address that never held QORT. When the node gives no balance (no answer, an
+ * error answer, or one that isn't a balance) it throws BalanceReadFailedError:
+ * no caller takes a failed read for an empty wallet, or lets a payment go
+ * ahead on it.
+ */
 export async function getBalanceInfo() {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
 
-  const response = await fetch(validApi + '/addresses/balance/' + address);
+  const response = await fetch(
+    validApi + '/addresses/balance/' + address
+  ).catch(() => null);
 
-  if (!response?.ok) throw new Error('0 QORT in your balance');
-  const data = await response.json();
+  if (!response?.ok) throw new BalanceReadFailedError();
+  const data = await response.json().catch(() => undefined);
+  // Throws BalanceReadFailedError for anything that isn't a balance.
+  qortBalanceToAtomic(data);
   return data;
 }
 
-export async function getAssetBalanceInfo(assetId: number) {
+/**
+ * The account's balance of an asset, as Core writes it: decimal text such as
+ * "12.50000000". `undefined` when the account never held the asset. Compare it
+ * with `balanceToAtomic`, which reads it without rounding.
+ */
+export async function getAssetBalanceInfo(
+  assetId: number
+): Promise<string | undefined> {
   const wallet = await getSaveWallet();
   const address = wallet.address0;
   const validApi = await getBaseApi();
@@ -697,7 +762,7 @@ export async function getAssetBalanceInfo(assetId: number) {
 
   if (!response?.ok) throw new Error('Cannot fetch asset balance');
   const data = await response.json();
-  return +data?.[0]?.balance;
+  return data?.[0]?.balance;
 }
 
 export async function getAssetInfo(assetId: number) {
@@ -795,9 +860,9 @@ export const processTransactionVersion2 = async (body: any) => {
     //   throw new Error(`HTTP error! Status: ${response.status}`);
     // }
 
+    let json;
     try {
-      const json = await response.clone().json();
-      return json;
+      json = await response.clone().json();
     } catch (jsonError) {
       try {
         const text = await response.text();
@@ -806,30 +871,43 @@ export const processTransactionVersion2 = async (body: any) => {
         throw new Error(`Failed to parse response as both JSON and text.`);
       }
     }
+    // Taken by the node: into the ongoing transactions window.
+    noteSentTransaction(json);
+    return json;
   } catch (error) {
     console.error('Error processing transaction:', error);
     throw error; // Re-throw the error after logging it
   }
 };
 
+/**
+ * Signs and posts a QORT payment (sendCoin's `res`). `success` is true only
+ * when the node's answer carries the payment's signature; `outcome` tells a
+ * refusal from an answer that doesn't say whether the payment went through
+ * (see transactions/paymentAnswer.ts).
+ */
 const transaction = async (
   { type, params, apiVersion, keyPair }: any,
   validApi
-) => {
+): Promise<PaymentResult> => {
   const tx = createTransaction(type, keyPair, params);
   let res;
+  // A signed transaction ends with its 64-byte signature.
+  const signature = Base58.encode(tx.signedBytes.slice(-64));
 
   if (apiVersion && apiVersion === 2) {
     const signedBytes = Base58.encode(tx.signedBytes);
-    res = await processTransactionVersion2(signedBytes, validApi);
+    try {
+      res = await processTransactionVersion2(signedBytes, validApi);
+    } catch {
+      // No answer was read, yet the payment may have reached the node.
+    }
   }
-  let success = true;
-  if (res?.error) {
-    success = false;
-  }
+  const outcome = readPaymentAnswer(res, signature);
 
   return {
-    success,
+    success: outcome === 'sent',
+    outcome,
     data: res,
   };
 };
@@ -873,7 +951,15 @@ export const getLastRef = async () => {
   return data;
 };
 
-export const sendQortFee = async (): Promise<number> => {
+/**
+ * The PAYMENT fee the node quotes, as decimal text ("0.01000000").
+ *
+ * The declaration said `Promise<number>` while the body returned `.toFixed(8)`,
+ * a string. Nothing broke, because both callers parse the value, but the lie is
+ * why a correct `const fee: string = ...` at the call site looked like a type
+ * error. Declared for what it actually returns.
+ */
+export const sendQortFee = async (): Promise<string> => {
   const validApi = await getBaseApi();
   const response = await fetch(
     validApi + '/transactions/unitfee?txType=PAYMENT'
@@ -887,6 +973,55 @@ export const sendQortFee = async (): Promise<number> => {
   const qortFee = (Number(data) / 1e8).toFixed(8);
   return qortFee;
 };
+
+/**
+ * Address and registered name for a payment recipient given as an address or
+ * a name. An account ("Q…") or AT ("A…") address with a valid checksum is
+ * returned without asking the node; text that decodes like an address but
+ * fails the checksum is a mistyped address and is refused, also without asking
+ * the node. A name with characters hasInvisibleCharacters flags is refused
+ * before any lookup. A name is checked before it goes into the /names/<name>
+ * path (encoded), and the owner the node returns must be a valid Qortal
+ * address. Only the node's answer for an unknown name (HTTP 404, or JSON
+ * error 401) is reported as a name that does not exist; any other failed
+ * lookup is reported as a lookup that failed. Payments call this before their
+ * confirmation, show the result, and pay the returned address, so nothing is
+ * looked up again after approval.
+ */
+export async function resolveRecipient(
+  receiver: unknown
+): Promise<ResolvedRecipient> {
+  const value = typeof receiver === 'string' ? receiver.trim() : '';
+  if (isValidPaymentAddress(value)) return { address: value, name: '' };
+  if (isAddressShaped(value)) throw new InvalidRecipientError();
+  if (hasInvisibleCharacters(value)) {
+    throw new RecipientInvisibleCharactersError();
+  }
+  if (!isLookupSafeName(value)) throw new InvalidRecipientError();
+
+  const validApi = await getBaseApi();
+  const url = `${validApi}/names/${nodePathSegment(value)}`;
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new RecipientLookupFailedError(value);
+  }
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  const error = (data as { error?: unknown } | null)?.error;
+  if (response?.status === 404 || error === 401) {
+    throw new RecipientNameNotFoundError();
+  }
+  if (!response?.ok || !data || error) {
+    throw new RecipientLookupFailedError(value);
+  }
+  return recipientFromNameRecord(value, data);
+}
 
 export async function getNameOrAddress(receiver) {
   try {
@@ -909,19 +1044,36 @@ export async function getNameOrAddress(receiver) {
   }
 }
 
+/**
+ * The public key of `receiver` (an account address) from the node, checked to
+ * derive that address. Throws for anything that is not an account address, for
+ * no key, and for another account's key.
+ */
 export async function getPublicKey(receiver) {
   try {
+    if (!isValidQortalAddress(receiver)) {
+      throw new PublicKeyMismatchError(receiver);
+    }
     const validApi = await getBaseApi();
 
     const response = await fetch(validApi + '/addresses/publickey/' + receiver);
-    if (!response?.ok) throw new Error("Cannot fetch recipient's public key");
-
-    const data = await response.text();
-    if (!data?.error && data !== 'false') return data;
-    if (data?.error) {
-      throw new Error("Cannot fetch recipient's public key");
+    if (!response?.ok) {
+      throw new Error(
+        i18n.t('question:message.error.fetch_recipient_public_key', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
     }
-    throw new Error("Cannot fetch recipient's public key");
+
+    const data = (await response.text()).trim();
+    if (!data || data === 'false') {
+      throw new Error(
+        i18n.t('question:message.error.fetch_recipient_public_key', {
+          postProcess: 'capitalizeFirstChar',
+        })
+      );
+    }
+    return assertPublicKeyForAddress(data, receiver);
   } catch (error) {
     throw new Error(error?.message || 'cannot validate address or name');
   }
@@ -1240,121 +1392,6 @@ export async function handleActiveGroupDataFromSocket({ groups, directs }) {
   }
 }
 
-async function sendChatForBuyOrder({
-  qortAddress,
-  recipientPublicKey,
-  message,
-  atAddresses,
-  isSingle,
-}) {
-  let _reference = new Uint8Array(64);
-  self.crypto.getRandomValues(_reference);
-
-  let sendTimestamp = Date.now();
-  const wallet = await getSaveWallet();
-  const address = wallet.address0;
-  let reference = Base58.encode(_reference);
-  const resKeyPair = await getKeyPair();
-  const parsedData = resKeyPair;
-  const uint8PrivateKey = Base58.decode(parsedData.privateKey);
-  const uint8PublicKey = Base58.decode(parsedData.publicKey);
-  const keyPair = {
-    privateKey: uint8PrivateKey,
-    publicKey: uint8PublicKey,
-  };
-  const balance = await getBalanceInfo();
-  const hasEnoughBalance = +balance < MIN_REQUIRED_QORTS ? false : true;
-  const jsonData = {
-    addresses: message.addresses,
-    foreignKey: message.foreignKey,
-    receivingAddress: message.receivingAddress,
-  };
-  const finalJson = {
-    callRequest: jsonData,
-    extra: {
-      type: isSingle ? 'single' : 'multiple',
-    },
-  };
-  const messageStringified = JSON.stringify(finalJson);
-
-  const tx = await createTransaction(18, keyPair, {
-    timestamp: sendTimestamp,
-    recipient: qortAddress,
-    recipientPublicKey: recipientPublicKey,
-    hasChatReference: 0,
-    message: messageStringified,
-    lastReference: reference,
-    proofOfWorkNonce: 0,
-    isEncrypted: 1,
-    isText: 1,
-  });
-  //TODO
-  // if (!hasEnoughBalance) {
-  if (!hasEnoughBalance) {
-    const _encryptedMessage = tx._encryptedMessage;
-    const encryptedMessageToBase58 = Base58.encode(_encryptedMessage);
-    const signature =
-      'id-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
-    const checkGatewayStatusRes = await fetch(
-      `${HTTPS_TRADE_NODE}/admin/status`
-    );
-    const checkGatewayStatusData = await checkGatewayStatusRes.json();
-    if (
-      +checkGatewayStatusData?.syncPercent !== 100 ||
-      checkGatewayStatusData?.isSynchronizing !== false
-    ) {
-      throw new Error('Cannot make trade. Gateway node is synchronizing');
-    }
-    const healthCheckRes = await fetch(
-      HTTPS_QORT_TRADE + '/api/transaction/healthcheck'
-    );
-    const healthcheckData = await healthCheckRes.json();
-    if (healthcheckData?.dbConnection !== 'healthy') {
-      throw new Error('Could not connect to db. Try again later.');
-    }
-    const res = await axios.post(
-      HTTPS_QORT_TRADE + `/api/transaction/updatetxgateway`,
-      {
-        qortalAtAddresses: atAddresses,
-        qortAddress: address,
-        node: HTTPS_TRADE_NODE,
-        status: 'message-sent',
-        encryptedMessageToBase58,
-        signature,
-        reference,
-        senderPublicKey: parsedData.publicKey,
-        sender: address,
-      },
-      {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    return {
-      encryptedMessageToBase58,
-      status: 'message-sent',
-      signature,
-    };
-  }
-
-  const chatBytes = tx.chatBytes;
-  const difficulty = 8;
-  const { nonce, chatBytesArray } = await performPowTask(chatBytes, difficulty);
-
-  let _response = await signChatFunc(
-    chatBytesArray,
-    nonce,
-    HTTPS_TRADE_NODE,
-    keyPair
-  );
-  if (_response?.error) {
-    throw new Error(_response?.message);
-  }
-  return _response;
-}
-
 export async function sendChatGroup({
   groupId,
   typeMessage,
@@ -1425,6 +1462,14 @@ export async function sendChatDirect({
   }
 
   if (!recipientPublicKey) throw new Error('Cannot retrieve publickey');
+  // A key handed in by the caller is used only when it belongs to the
+  // recipient; otherwise the key is fetched again, and getPublicKey checks it.
+  recipientPublicKey = publicKeyBelongsToAddress(
+    recipientPublicKey,
+    recipientAddress
+  )
+    ? recipientPublicKey.trim()
+    : await getPublicKey(recipientAddress);
 
   let _reference = new Uint8Array(64);
   self.crypto.getRandomValues(_reference);
@@ -1538,8 +1583,6 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     );
     return [];
   }
-  let holdMessages = [];
-
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
   const uint8PrivateKey = Base58.decode(parsedData.privateKey);
@@ -1548,6 +1591,11 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
     privateKey: uint8PrivateKey,
     publicKey: uint8PublicKey,
   };
+  return decryptDirectMessages(messages, keyPair, senderPublicKey);
+}
+
+export function decryptDirectMessages(messages, keyPair, senderPublicKey) {
+  const holdMessages = [];
   for (const message of messages) {
     try {
       const decodedMessage = decryptChatMessage(
@@ -1557,7 +1605,10 @@ export async function decryptDirectFunc({ messages, involvingAddress }) {
         message.reference
       );
       const parsedMessage = JSON.parse(decodedMessage);
-      holdMessages.push({ ...message, ...parsedMessage });
+      // The transaction's own sender, name, time and signature always win.
+      holdMessages.push(
+        mergeChatPayloadUnderTransaction(message, parsedMessage)
+      );
     } catch (error) {
       console.error(error);
     }
@@ -1570,143 +1621,62 @@ export async function createBuyOrderTx({
   isGateway,
   foreignBlockchain,
 }) {
-  try {
-    if (!isGateway) {
-      const wallet = await getSaveWallet();
-
-      const address = wallet.address0;
-      let message;
-      if (foreignBlockchain === 'PIRATECHAIN') {
-        message = {
-          atAddress: crosschainAtInfo[0].qortalAtAddress,
-          foreignKey: await getForeignKey(foreignBlockchain),
-          receivingAddress: address,
-        };
-      } else {
-        message = {
-          addresses: crosschainAtInfo.map((order) => order.qortalAtAddress),
-          foreignKey: await getForeignKey(foreignBlockchain),
-          receivingAddress: address,
-        };
-      }
-
-      let responseVar;
-      let txn;
-      let url;
-      if (foreignBlockchain === 'PIRATECHAIN') {
-        txn = new TradeBotRespondRequest().createTransaction(message);
-
-        url = await createEndpoint('/crosschain/tradebot/respond');
-      } else {
-        txn = new TradeBotRespondMultipleRequest().createTransaction(message);
-
-        url = await createEndpoint('/crosschain/tradebot/respondmultiple');
-      }
-
-      const responseFetch = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(txn),
-      });
-
-      const res = await responseFetch.json();
-      if (res?.error && res?.message) {
-        throw new Error(res?.message);
-      }
-      if (!responseFetch?.ok) throw new Error('Failed to submit buy order');
-
-      if (res === false) {
-        responseVar = {
-          response: 'Unable to execute buy order',
-          success: false,
-        };
-      } else {
-        responseVar = { response: res, success: true };
-      }
-      const { response, success } = responseVar;
-      let responseMessage;
-      if (success) {
-        responseMessage = {
-          callResponse: response,
-          extra: {
-            message: 'Transaction processed successfully!',
-            atAddresses:
-              foreignBlockchain === 'PIRATECHAIN'
-                ? [crosschainAtInfo[0].qortalAtAddress]
-                : crosschainAtInfo.map((order) => order.qortalAtAddress),
-            senderAddress: address,
-            node: url,
-          },
-        };
-      } else {
-        responseMessage = {
-          callResponse: 'ERROR',
-          extra: {
-            message: response,
-            atAddresses:
-              foreignBlockchain === 'PIRATECHAIN'
-                ? [crosschainAtInfo[0].qortalAtAddress]
-                : crosschainAtInfo.map((order) => order.qortalAtAddress),
-            senderAddress: address,
-            node: url,
-          },
-        };
-      }
-
-      return responseMessage;
-    }
-    const wallet = await getSaveWallet();
-    const address = wallet.address0;
-
-    const message = {
-      addresses:
-        foreignBlockchain === 'PIRATECHAIN'
-          ? [crosschainAtInfo[0].qortalAtAddress]
-          : crosschainAtInfo.map((order) => order.qortalAtAddress),
-      foreignKey: await getForeignKey(foreignBlockchain),
-      receivingAddress: address,
-    };
-    const res = await sendChatForBuyOrder({
-      qortAddress: proxyAccountAddress,
-      recipientPublicKey: proxyAccountPublicKey,
-      message,
-      atAddresses:
-        foreignBlockchain === 'PIRATECHAIN'
-          ? [crosschainAtInfo[0].qortalAtAddress]
-          : crosschainAtInfo.map((order) => order.qortalAtAddress),
-      isSingle: foreignBlockchain === 'PIRATECHAIN',
-    });
-
-    if (res?.signature) {
-      const message = await listenForChatMessageForBuyOrder({
-        nodeBaseUrl: HTTPS_TRADE_NODE,
-        senderAddress: proxyAccountAddress,
-        senderPublicKey: proxyAccountPublicKey,
-        signature: res?.signature,
-      });
-
-      const responseMessage = {
-        callResponse: message.callResponse,
-        extra: {
-          message: message?.extra?.message,
-          senderAddress: address,
-          node: HTTPS_TRADE_NODE,
-          atAddresses:
-            foreignBlockchain === 'PIRATECHAIN'
-              ? [crosschainAtInfo[0].qortalAtAddress]
-              : crosschainAtInfo.map((order) => order.qortalAtAddress),
-        },
-      };
-
-      return responseMessage;
-    } else {
-      throw new Error('Unable to send buy order message');
-    }
-  } catch (error) {
-    throw new Error(error.message);
+  if (isGateway) {
+    throw new Error(
+      i18n.t('question:message.generic.no_action_public_node', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
   }
+
+  const wallet = await getSaveWallet();
+  const address = wallet.address0;
+  const isPirateChain = foreignBlockchain === 'PIRATECHAIN';
+  const atAddresses = crosschainAtInfo.map((order) => order.qortalAtAddress);
+  const message = isPirateChain
+    ? {
+        atAddress: atAddresses[0],
+        foreignKey: await getForeignKey(foreignBlockchain),
+        receivingAddress: address,
+      }
+    : {
+        addresses: atAddresses,
+        foreignKey: await getForeignKey(foreignBlockchain),
+        receivingAddress: address,
+      };
+  const txn = isPirateChain
+    ? new TradeBotRespondRequest().createTransaction(message)
+    : new TradeBotRespondMultipleRequest().createTransaction(message);
+  const url = await createEndpoint(
+    isPirateChain
+      ? '/crosschain/tradebot/respond'
+      : '/crosschain/tradebot/respondmultiple'
+  );
+  const responseFetch = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(txn),
+  });
+  const response = await responseFetch.json();
+  if (response?.error && response?.message) {
+    throw new Error(response.message);
+  }
+  if (!responseFetch.ok) throw new Error('Failed to submit buy order');
+
+  const success = response !== false;
+  return {
+    callResponse: success ? response : 'ERROR',
+    extra: {
+      message: success
+        ? 'Transaction processed successfully!'
+        : 'Unable to execute buy order',
+      atAddresses: isPirateChain ? [atAddresses[0]] : atAddresses,
+      senderAddress: address,
+      // Without the query: it holds the node API key. Same as the local
+      // trade path (local-trade-funding.ts).
+      node: url.split('?')[0],
+    },
+  };
 }
 
 export async function sendChatNotification(
@@ -2064,7 +2034,27 @@ export async function kickFromGroup({
   return res;
 }
 
-export async function transferAsset({ amount, recipient, assetId }) {
+/**
+ * Builds, signs and sends one TRANSFER_ASSET to `recipient`, an address.
+ * `approvedFee` is the fee the user saw in the confirmation: a higher fee from
+ * the node is refused before signing, as is any fee above the fixed ceiling
+ * (see checkValueTransferFee). The transfer is signed once; a failure is
+ * thrown to the caller, never retried here.
+ */
+export async function transferAsset({
+  amount,
+  recipient,
+  assetId,
+  approvedFee,
+}: {
+  amount: unknown;
+  recipient: string;
+  assetId: unknown;
+  approvedFee?: unknown;
+}) {
+  if (!isValidPaymentAddress(recipient)) throw new InvalidRecipientError();
+  const parsedAmount = parseDecimalAmount(amount);
+  const parsedAssetId = parseAssetId(assetId);
   const lastReference = await getLastRef();
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
@@ -2075,12 +2065,13 @@ export async function transferAsset({ amount, recipient, assetId }) {
     publicKey: uint8PublicKey,
   };
   const feeres = await getFee('TRANSFER_ASSET');
+  const fee = checkValueTransferFee(feeres.fee, approvedFee);
 
   const tx = await createTransaction(12, keyPair, {
-    fee: feeres.fee,
+    fee,
     recipient: recipient,
-    amount: amount,
-    assetId: assetId,
+    amount: parsedAmount.value,
+    assetId: parsedAssetId,
     lastReference: lastReference,
   });
 
@@ -2302,18 +2293,45 @@ export async function inviteToGroup({
   return res;
 }
 
+/**
+ * Signs and sends a QORT PAYMENT.
+ *
+ * `receiver` may be an address (including an AT) or a registered name; a name is
+ * resolved here, and that resolution is the address paid.
+ *
+ * The guarantee this range adds is about the *fee*, not the recipient: a caller
+ * that showed the user a fee passes it as `approvedFee`, and a higher fee from
+ * the node is then refused before anything is signed. Without `approvedFee` only
+ * the fixed fee ceiling applies.
+ *
+ * Callers that have already resolved the name should pass the address, so the
+ * address the confirmation displayed is the address paid. `get.ts` and the Send
+ * QORT dialog both do; passing a name means this function resolves it a second
+ * time, after the confirmation, and a name whose owner changed in between would
+ * pay the new owner. The previous wording claimed every caller resolves first,
+ * which the message-channel caller does not.
+ */
 export async function sendCoin(
-  { password, amount, receiver },
+  {
+    password,
+    amount,
+    receiver,
+    approvedFee,
+  }: {
+    password?: string | null;
+    amount: unknown;
+    receiver: string;
+    approvedFee?: unknown;
+  },
   skipConfirmPassword
 ) {
   try {
     if (!validateAddress(receiver) && hasInvisibleCharacters(receiver)) {
-      throw new Error('Recipient name contains invisible characters');
+      throw new RecipientInvisibleCharactersError();
     }
+    const parsedAmount = parseDecimalAmount(amount);
 
-    const confirmReceiver = await getNameOrAddress(receiver);
-    if (confirmReceiver.error)
-      throw new Error('Invalid receiver address or name');
+    const { address: confirmReceiver } = await resolveRecipient(receiver);
     const wallet = await getSaveWallet();
     let keyPair = '';
     if (skipConfirmPassword) {
@@ -2337,13 +2355,13 @@ export async function sendCoin(
     }
 
     const lastRef = await getLastRef();
-    const fee = await sendQortFee();
+    const fee = checkValueTransferFee(await sendQortFee(), approvedFee);
     const validApi = null;
 
     const res = await makeTransactionRequest(
       confirmReceiver,
       lastRef,
-      amount,
+      parsedAmount.value,
       fee,
       keyPair,
       validApi
@@ -2372,69 +2390,6 @@ function fetchMessages(apiCall) {
         const data = await response.json();
         if (data && data.length > 0) {
           resolve(data[0]); // Resolve the promise when data is found
-        } else {
-          setTimeout(attemptFetch, retryDelay);
-          retryDelay = Math.min(retryDelay * 2, 360000); // Ensure delay does not exceed 6 minutes
-        }
-      } catch (error) {
-        reject(error); // Reject the promise on error
-      }
-    };
-
-    attemptFetch(); // Initial call to start the polling
-  });
-}
-
-async function fetchMessagesForBuyOrders(apiCall, signature, senderPublicKey) {
-  let retryDelay = 2000; // Start with a 2-second delay
-  const maxDuration = 360000 * 2; // Maximum duration set to 12 minutes
-  const startTime = Date.now(); // Record the start time
-  let triedChatMessage = [];
-  // Promise to handle polling logic
-  await new Promise((res) => {
-    setTimeout(() => {
-      res();
-    }, 40000);
-  });
-  return new Promise((resolve, reject) => {
-    const attemptFetch = async () => {
-      if (Date.now() - startTime > maxDuration) {
-        return reject(new Error('Maximum polling time exceeded'));
-      }
-
-      try {
-        const response = await fetch(apiCall);
-        let data = await response.json();
-
-        data = data.filter(
-          (item) => !triedChatMessage.includes(item.signature)
-        );
-        if (data && data.length > 0) {
-          const encodedMessageObj = data[0];
-          const resKeyPair = await getKeyPair();
-          const parsedData = resKeyPair;
-          const uint8PrivateKey = Base58.decode(parsedData.privateKey);
-          const uint8PublicKey = Base58.decode(parsedData.publicKey);
-          const keyPair = {
-            privateKey: uint8PrivateKey,
-            publicKey: uint8PublicKey,
-          };
-
-          const decodedMessage = decryptChatMessage(
-            encodedMessageObj.data,
-            keyPair.privateKey,
-            senderPublicKey,
-            encodedMessageObj.reference
-          );
-          const parsedMessage = JSON.parse(decodedMessage);
-          if (parsedMessage?.extra?.chatRequestSignature === signature) {
-            resolve(parsedMessage);
-          } else {
-            triedChatMessage.push(encodedMessageObj.signature);
-            setTimeout(attemptFetch, retryDelay);
-            retryDelay = Math.min(retryDelay * 2, 360000); // Ensure delay does not exceed 6 minutes
-          }
-          // Resolve the promise when data is found
         } else {
           setTimeout(attemptFetch, retryDelay);
           retryDelay = Math.min(retryDelay * 2, 360000); // Ensure delay does not exceed 6 minutes
@@ -2487,49 +2442,6 @@ async function listenForChatMessage({
       encodedMessageObj.reference
     );
     return { secretCode: decodedMessage };
-  } catch (error) {
-    console.error(error);
-    throw new Error(error.message);
-  }
-}
-
-async function listenForChatMessageForBuyOrder({
-  nodeBaseUrl,
-  senderAddress,
-  senderPublicKey,
-  signature,
-}) {
-  try {
-    let validApi = '';
-    const checkIfNodeBaseUrlIsAcceptable = API_ENDPOINTS.find(
-      (item) => item === nodeBaseUrl
-    );
-    if (checkIfNodeBaseUrlIsAcceptable) {
-      validApi = checkIfNodeBaseUrlIsAcceptable;
-    } else {
-      validApi = await findUsableApi();
-    }
-    const wallet = await getSaveWallet();
-    const address = wallet.address0;
-    const before = Date.now() + 1200000;
-    const after = Date.now();
-    const apiCall = `${validApi}/chat/messages?involving=${senderAddress}&involving=${address}&reverse=true&limit=1&before=${before}&after=${after}&encoding=BASE64`;
-    const parsedMessageObj = await fetchMessagesForBuyOrders(
-      apiCall,
-      signature,
-      senderPublicKey
-    );
-
-    return parsedMessageObj;
-
-    // chrome.tabs.query({}, function (tabs) {
-    //   tabs.forEach((tab) => {
-    //     chrome.tabs.sendMessage(tab.id, {
-    //       type: "RESPONSE_FOR_TRADES",
-    //       message: parsedMessageObj,
-    //     });
-    //   });
-    // });
   } catch (error) {
     console.error(error);
     throw new Error(error.message);
@@ -2758,19 +2670,6 @@ async function getGroupData() {
   }
 }
 
-export async function getGroupDataSingle(groupId) {
-  const wallet = await getSaveWallet();
-  const address = wallet.address0;
-  const key = `group-data-${address}`;
-  const res = await getData<any>(key).catch(() => null);
-  if (res) {
-    const parsedData = res;
-    return parsedData[groupId] || null;
-  } else {
-    return null;
-  }
-}
-
 export async function setGroupData({
   groupId,
   secretKeyData,
@@ -2910,6 +2809,9 @@ function setupMessageListener() {
       case 'validateGroupAdmins':
         validateGroupAdminsCase(request, event);
         break;
+      case 'validateGroupJoinRequests':
+        validateGroupJoinRequestsCase(request, event);
+        break;
       case 'name':
         nameCase(request, event);
         break;
@@ -2942,6 +2844,9 @@ function setupMessageListener() {
         break;
       case 'createGroup':
         createGroupCase(request, event);
+        break;
+      case 'updateGroup':
+        updateGroupCase(request, event);
         break;
       case 'cancelInvitationToGroup':
         cancelInvitationToGroupCase(request, event);
@@ -3014,9 +2919,6 @@ function setupMessageListener() {
         break;
       case 'setGroupData':
         setGroupDataCase(request, event);
-        break;
-      case 'getGroupDataSingle':
-        getGroupDataSingleCase(request, event);
         break;
       case 'getTimestampEnterChat':
         getTimestampEnterChatCase(request, event);
@@ -3102,6 +3004,12 @@ function setupMessageListener() {
       case 'signReticulumChatEvent':
         signReticulumChatEventCase(request, event);
         break;
+      case 'deriveReticulumDmKey':
+        deriveReticulumDmKeyCase(request, event);
+        break;
+      case 'getRelayGroupHints':
+        getRelayGroupHintsCase(request, event);
+        break;
       case 'decryptBoxWithMyKey':
         decryptBoxWithMyKeyCase(request, event);
         break;
@@ -3132,6 +3040,13 @@ function setupMessageListener() {
             const logoutFunc = async () => {
               forceCloseWebSocket();
               clearAllQueues();
+              // Ends the notification session, so anything still queued for the
+              // account being logged out is skipped rather than presented under
+              // the next one. The array clear inside it is not enough on its
+              // own: a drain already past its shift re-checks the epoch, and a
+              // Q-Chat handler still awaiting its settings finds its captured
+              // token stale when it finally tries to enqueue.
+              invalidateNotificationSession();
               if (interval) {
                 // for announcement notification
                 clearInterval(interval);
@@ -3218,6 +3133,10 @@ const checkGroupList = async () => {
 };
 
 export const checkNewMessages = async () => {
+  // This check awaits settings before it presents, exactly as the notification
+  // queue does, so it needs the same ownership check: logout can end the session
+  // while a lookup here is in flight.
+  const session = notificationQueue.captureSession();
   try {
     let mutedGroups = (await getUserSettings({ key: 'mutedGroups' })) || [];
     if (!isArray(mutedGroups)) mutedGroups = [];
@@ -3284,6 +3203,8 @@ export const checkNewMessages = async () => {
 
     const isDisableNotifications =
       (await getUserSettings({ key: 'disable-push-notifications' })) || false;
+    // Awaited above; logout may have ended the session while it was in flight.
+    if (!notificationQueue.isSessionCurrent(session)) return;
 
     if (
       newAnnouncements.length > 0 &&
@@ -3334,57 +3255,184 @@ export const checkNewMessages = async () => {
   }
 };
 
+// The queue itself lives in src/utils/notificationSession.ts, because the
+// Q-Chat handlers that submit to it need the same session epoch to prove which
+// account their work belongs to. They capture it before their first await and
+// pass it here, so an item that resumes after an account switch is dropped.
+// See src/utils/notificationQueue.ts for the ownership rules.
+
 export const fireOsNotificationPayment = async (
   notificationPayload,
   title,
   messageBody,
   icon,
   qortalLink,
-  internalPayload
+  internalPayload,
+  deliveryMethod: 'native' | 'ephemeral' = 'native',
+  groupContext?: { groupId: number; channelId: string },
+  eventId?: string,
+  /**
+   * Queue identity, independent of `eventId`.
+   *
+   * `eventId` also drives the notification id the OS routes a click by, and a
+   * Q-Chat event id routes to `general`. A direct message must keep its own
+   * routing id, so it passes a key here instead of an event id: the queue still
+   * deduplicates and can cancel it, and the click still opens the DM.
+   */
+  queueKey?: string,
+  /**
+   * The session the work that produced this notification was started under.
+   *
+   * Callers that await before calling this — every Q-Chat handler looks its
+   * settings up, and some fetch channel metadata — capture the token at the top
+   * of the handler and pass it here. Without it the item would be stamped with
+   * the *current* epoch, which after a logout/login is the new account's, and
+   * the queue's ownership guards would read it as that account's notification:
+   * the previous account's sender name, group name and preview would be shown.
+   */
+  session?: NotificationSessionToken
 ) => {
-  try {
-    const isDisableNotifications =
-      (await getUserSettings({ key: 'disable-push-notifications' })) || false;
-    if (isDisableNotifications) return;
+  // Record which account queues this item, resolved from the wallet read that
+  // starts here rather than at presentation time. The settings lookup below
+  // reads whichever account is authenticated when it runs, so this is the only
+  // way to tell whether that is still the account the notification belongs to.
+  //
+  // Started before the enqueue so the submission is stamped synchronously: the
+  // queue's session epoch is captured at that moment, not after the read settles.
+  const queuedForAddress = getSaveWallet()
+    .then((wallet) => String(wallet?.address0 || ''))
+    .catch(() => '');
 
-    if (
-      notificationPayload?.event === 'RESOURCE_PUBLISHED' &&
-      notificationPayload?.appName
-    ) {
-      const osPushDisabled = await getNotificationOsPushDisabled(
-        notificationPayload.appName
+  // Keyed on the event when one is supplied. A post that reaches two handlers
+  // calls this twice, and the queue drains one item every few seconds, so
+  // without a key both items survive the drain and the user gets two desktop
+  // notifications for one message. The id is also the cancel key, so a DM
+  // deleted while its notification waits can drop it.
+  const effectiveQueueKey =
+    queueKey ?? (eventId ? qchatNotificationIdForEvent(eventId) : null);
+
+  const presentNotification = async (isSessionCurrent: () => boolean) => {
+    try {
+      const isDisableNotifications =
+        (await getUserSettings({ key: 'disable-push-notifications' })) || false;
+      // Awaited above, so the session may have ended while it was in flight.
+      if (!isSessionCurrent()) return;
+      if (isDisableNotifications) return;
+
+      if (
+        notificationPayload?.event === 'RESOURCE_PUBLISHED' &&
+        notificationPayload?.appName
+      ) {
+        const osPushDisabled = await getNotificationOsPushDisabled(
+          notificationPayload.appName
+        );
+        if (!isSessionCurrent()) return;
+        if (osPushDisabled) return;
+      }
+
+      // A queued item outlives the account that produced it. Presenting it under
+      // a different account would show the previous account's sender name and
+      // message body, decided by the new account's settings. Compared by address
+      // as well as by session, because a session can end and a new one begin
+      // without the queue noticing if the epoch was already captured.
+      const [ownedByAddress, currentAddress] = await Promise.all([
+        queuedForAddress,
+        getSaveWallet()
+          .then((wallet) => String(wallet?.address0 || ''))
+          .catch(() => ''),
+      ]);
+      if (!isSessionCurrent()) return;
+      // An item queued while nobody was signed in has no owner. Presenting it
+      // would show it under whichever account signs in next, which is the same
+      // leak as a cross-account item — the narrow gap left when the address
+      // check only fired for a non-empty owner. Work started for an account
+      // that logged out before the wallet read settled cannot be attributed, so
+      // it is dropped rather than guessed at.
+      if (!ownedByAddress) return;
+      if (currentAddress !== ownedByAddress) return;
+
+      // Keyed on the event when one is supplied, so the main-process sink can
+      // dedupe: it replaces an entry with the same id rather than adding a
+      // second one. `Date.now()` here meant every call looked like a new
+      // notification, so a post that reached two handlers produced two desktop
+      // notifications no matter what the renderer decided.
+      //
+      // Non-Q-Chat notifications (payments, app resources) have no eventId and
+      // keep the clock-derived id.
+      const notificationId = encodeURIComponent(
+        // Event-keyed when we have an event, so the sink can replace an entry
+        // rather than stack a second notification for the same post. Otherwise
+        // a clock-derived id, which carries the type marker the router needs.
+        qchatNotificationIdForEvent(eventId) ??
+          'general_notification_' + Date.now() + GENERAL_NOTIFICATION_TYPE_MARKER
       );
-      if (osPushDisabled) return;
+
+      generalNotificationPayloadById.set(
+        notificationId,
+        internalPayload ||
+          (qortalLink ? { link: qortalLink } : { openWallets: true })
+      );
+
+      if (
+        deliveryMethod === 'native' &&
+        window.reticulumChat?.showNotification
+      ) {
+        await window.reticulumChat.showNotification({
+          title,
+          body: messageBody,
+          icon: typeof icon === 'string' ? icon : undefined,
+          notificationId,
+          data: internalPayload || {},
+          groupContext,
+          eventId,
+        });
+      } else {
+        const notification = new window.Notification(title, {
+          body: messageBody,
+          icon,
+          data: { id: notificationId },
+        });
+
+        notification.onclick = () => {
+          handleNotificationClick(notificationId);
+          notification.close();
+        };
+
+        setTimeout(() => {
+          generalNotificationPayloadById.delete(notificationId);
+          notification.close();
+        }, NOTIFICATION_DISPLAY_DURATION_MS);
+      }
+    } catch (error) {
+      console.error(error);
     }
+  };
 
-    const notificationId = encodeURIComponent(
-      'general_notification_' + Date.now() + '_type=general-notification'
-    );
+  // `session`, when supplied, is checked at submission: if the session that
+  // produced this notification has ended, the queue drops the item outright. A
+  // handler that resumed after a logout/login therefore cannot present the
+  // previous account's sender, group name and preview — it never gets queued.
+  notificationQueue.enqueue(
+    presentNotification,
+    effectiveQueueKey ?? undefined,
+    session
+  );
+};
 
-    generalNotificationPayloadById.set(
-      notificationId,
-      internalPayload ||
-        (qortalLink ? { link: qortalLink } : { openWallets: true })
-    );
-
-    const notification = new window.Notification(title, {
-      body: messageBody,
-      icon,
-      data: { id: notificationId },
-    });
-
-    notification.onclick = () => {
-      handleNotificationClick(notificationId);
-      notification.close();
-    };
-
-    setTimeout(() => {
-      generalNotificationPayloadById.delete(notificationId);
-      notification.close();
-    }, 10000);
-  } catch (error) {
-    console.error(error);
-  }
+/**
+ * Drops a queued notification that is no longer wanted.
+ *
+ * A direct message can be deleted while its notification is still waiting in the
+ * drain queue several seconds out. Without this the message pops up after the
+ * user has already removed it.
+ *
+ * Takes the queue key, not an event id: a DM is queued under
+ * `dmNotificationQueueKey`, because using its event id as the notification id
+ * would re-route a click away from the conversation.
+ */
+export const cancelQueuedNotification = (queueKey: string | null) => {
+  const key = String(queueKey ?? '').trim();
+  if (key) notificationQueue.cancel(key);
 };
 
 const checkActiveChatsForNotifications = async () => {
@@ -3396,6 +3444,8 @@ const checkActiveChatsForNotifications = async () => {
 };
 
 export const checkThreads = async (bringBack) => {
+  // See checkNewMessages: awaited lookups below can outlive the session.
+  const session = notificationQueue.captureSession();
   try {
     let myName = '';
     const userData = await getUserInfo();
@@ -3508,11 +3558,15 @@ export const checkThreads = async (bringBack) => {
       );
       const isDisableNotifications =
         (await getUserSettings({ key: 'disable-push-notifications' })) || false;
+      // `null`, not bare `return`: this function's result is posted back to the
+      // caller by getThreadActivityCase, so it must not resolve to undefined.
+      if (!notificationQueue.isSessionCurrent(session)) return null;
       if (!isDisableNotifications) {
         // Check user settings to see if notifications are disabled
         const isDisableNotifications =
           (await getUserSettings({ key: 'disable-push-notifications' })) ||
           false;
+        if (!notificationQueue.isSessionCurrent(session)) return null;
 
         if (!isDisableNotifications) {
           const title = 'New thread post!';

@@ -8,6 +8,8 @@ import wasm from 'vite-plugin-wasm';
 import topLevelAwait from 'vite-plugin-top-level-await';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const rendererProfiling = process.env.QORTAL_RENDERER_PROFILE_SOURCEMAP === '1';
+
 export default defineConfig({
   resolve: {
     alias:
@@ -43,13 +45,60 @@ export default defineConfig({
         : {},
   },
   build: {
+    // Include source maps so profiling samples can be traced back to the
+    // original TypeScript and React sources. Normal builds omit these maps.
+    sourcemap: rendererProfiling,
+    // Explicit runtime baseline for the PSBT dependencies (Object.hasOwn).
+    // Also prevents the TLA plugin from reverting to its obsolete Safari 14 target.
+    // The Electron-only profiling build supports native top-level await.
+    target: rendererProfiling
+      ? 'es2022'
+      : ['es2020', 'chrome94', 'edge94', 'firefox93', 'safari15.4'],
     rollupOptions: {
+      onwarn(warning, warn) {
+        const id = warning.id?.replace(/\\/g, '/');
+        // Scure's documentation comment contains an example PURE annotation.
+        // Keep warnings about actual misplaced annotations everywhere else.
+        if (
+          warning.code === 'INVALID_ANNOTATION' &&
+          id?.endsWith('/node_modules/@scure/base/index.js') &&
+          warning.message.includes('// Freeze the result of a thunk.')
+        )
+          return;
+        // This Babel-only directive has no runtime effect.
+        if (
+          warning.code === 'MODULE_LEVEL_DIRECTIVE' &&
+          id?.endsWith(
+            '/node_modules/react-virtualized/dist/es/WindowScroller/utils/onScroll.js'
+          ) &&
+          warning.message.includes('no babel-plugin-flow-react-proptypes')
+        )
+          return;
+        // bcrypt 2.4.3 catches its optional Node import and uses Web Crypto.
+        // Do not hide other modules accidentally importing Node APIs.
+        if (
+          warning.code === 'PLUGIN_WARNING' &&
+          warning.plugin === 'vite:resolve' &&
+          /^(?:\[plugin vite:resolve\] )?Module "crypto" has been externalized for browser compatibility, imported by "[^"]*\/node_modules\/bcryptjs\/dist\/bcrypt\.js"\./.test(
+            warning.message.replace(/\\/g, '/')
+          )
+        )
+          return;
+        warn(warning);
+      },
       input: {
         main: resolve(__dirname, 'index.html'),
         audioSurface: resolve(__dirname, 'audio-surface.html'),
       },
       output: {
         manualChunks(id) {
+          // Rollup puts its CommonJS helpers in the chunk of their first user,
+          // which is Phaser. The main chunk then imports that chunk for the
+          // helpers, so Phaser (1.7 MB, only used by QortalLand) would load
+          // and run at every start. A chunk of their own avoids that.
+          if (id === '\0commonjsHelpers.js') {
+            return 'commonjsHelpers';
+          }
           if (id.includes('node_modules')) {
             if (id.includes('/node_modules/phaser/')) {
               return 'phaser';
@@ -79,14 +128,24 @@ export default defineConfig({
     ],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}', 'electron/src/**/*.test.ts'],
+    include: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'electron/src/**/*.test.ts',
+      'electron/scenarios/**/*.test.ts',
+    ],
     environmentMatchGlobs: [['electron/**', 'node']],
+    // Leave Vitest's 5s default in place. A suite that genuinely needs longer
+    // should say so on its own `describe`, as AppPublishWidget already does,
+    // so the allowance is tied to the file that needs it rather than lifting
+    // the limit for every test in the repo.
   } as any,
   assetsInclude: ['**/*.wasm'],
   plugins: [
     react(),
     wasm(),
-    topLevelAwait(),
+    // This plugin rewrites chunks in generateBundle without updating their
+    // source maps. Keep it for compatibility builds; use native TLA when profiling.
+    ...(!rendererProfiling ? [topLevelAwait()] : []),
     VitePWA({
       registerType: 'prompt',
       manifest: {

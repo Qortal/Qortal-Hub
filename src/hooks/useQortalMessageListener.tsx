@@ -1,5 +1,8 @@
+import { attachQAppRequestBridge } from '../qortal/qapp-guest-request-bridge';
 import { useCallback, useEffect, useState } from 'react';
 import { executeEvent } from '../utils/events';
+import { isHubLocked } from '../atoms/presence';
+import { hubLockedError } from '../qortal/hubLocked';
 import {
   infoSnackGlobalAtom,
   navigationControllerAtom,
@@ -8,15 +11,39 @@ import {
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { saveFile } from '../qortal/get';
 import { mimeToExtensionMap } from '../utils/memeTypes';
-import FileSaver from 'file-saver';
+import i18n from '../i18n/i18n';
 import { useAtomValue, useSetAtom } from 'jotai';
-import {
-  QORTAL_PROTOCOL,
-  TIME_HOURS_1_IN_MILLISECONDS,
-  TIME_MINUTES_30_IN_MILLISECONDS,
-  TIME_SECONDS_30_IN_MILLISECONDS,
-} from '../constants/constants';
+import { QORTAL_PROTOCOL } from '../constants/constants';
 import { buildQortalResourceLink } from '../utils/qortalLink';
+import {
+  dispatchQAppReticulumRequest,
+  isQAppReticulumAction,
+} from '../qortal/qapp-reticulum-request';
+import {
+  dispatchQAppPrivateChannelRequest,
+  isQAppPrivateChannelAction,
+} from '../qortal/qapp-private-channel-request';
+import {
+  dispatchQAppMoqRequest,
+  isQAppMoqAction,
+} from '../qortal/qapp-moq-request';
+import { normalizeQappIdentityContext } from '../qortal/qapp-identity';
+import { dispatchQAppScreenCaptureRequest } from '../qortal/qapp-screen-capture-request';
+import {
+  isQortPaymentRequest,
+  paymentOutcomeUnknownError,
+} from '../transactions/paymentAnswer';
+import {
+  dispatchQAppFileSaveRequest,
+  isQAppFileSaveAction,
+} from '../qortal/qapp-file-save-request';
+import { serializeQortalRequestError } from '../qortal/qortal-request-errors';
+import {
+  invalidSetTabError,
+  tabFromSetTabRequest,
+} from '../qortal/qapp-set-tab';
+import { qappRequestTimeoutMs } from '../qortal/qappRequestTimeout';
+import { trackTabRequest } from '../components/Apps/tabActivity';
 
 export const saveFileInChunks = async (
   blob: Blob,
@@ -127,12 +154,14 @@ class Semaphore {
 let semaphore = new Semaphore(1);
 let reader = new FileReader();
 
-const fileToBase64 = (file) =>
-  new Promise(async (resolve, reject) => {
-    if (!reader) {
-      reader = new FileReader();
-    }
-    await semaphore.acquire();
+const fileToBase64 = async (file) => {
+  // The semaphore is awaited before the promise is built: an async executor
+  // would strand this promise if the acquire threw.
+  if (!reader) {
+    reader = new FileReader();
+  }
+  await semaphore.acquire();
+  return new Promise((resolve, reject) => {
     reader.readAsDataURL(file);
     reader.onload = () => {
       const dataUrl = reader.result;
@@ -155,6 +184,7 @@ const fileToBase64 = (file) =>
       semaphore.release();
     };
   });
+};
 
 export function openIndexedDB() {
   return new Promise((resolve, reject) => {
@@ -178,6 +208,24 @@ export function openIndexedDB() {
 }
 
 export const listOfAllQortalRequests = [
+  'FILE_SAVE_OPEN',
+  'FILE_SAVE_WRITE',
+  'FILE_SAVE_FINISH',
+  'FILE_SAVE_ABORT',
+  'SCREEN_CAPTURE_SELECT',
+  'RNS_CLOSE',
+  'RNS_CONNECT',
+  'RNS_REQUEST',
+  'RNS_SEND',
+  'PRIVATE_CHANNEL_CLOSE',
+  'PRIVATE_CHANNEL_OPEN',
+  'PRIVATE_CHANNEL_SEND',
+  'PRIVATE_CHANNEL_STATUS',
+  'MOQ_OBJECT_PUBLISH',
+  'MOQ_SESSION_CLOSE',
+  'MOQ_SESSION_METRICS',
+  'MOQ_SESSION_OPEN',
+  'MOQ_TRACK_SUBSCRIBE',
   'ADD_FOREIGN_SERVER',
   'ADD_GROUP_ADMIN',
   'ADD_LIST_ITEMS',
@@ -272,6 +320,7 @@ export const listOfAllQortalRequests = [
   'SHOW_ACTIONS',
   'SHOW_PDF_READER',
   'SIGN_FOREIGN_FEES',
+  'SIGN_QAPP_IDENTITY',
   'SIGN_TRANSACTION',
   'START_CROSSCHAIN_SERVER',
   'TRANSFER_ASSET',
@@ -285,6 +334,24 @@ export const listOfAllQortalRequests = [
 ];
 
 export const UIQortalRequests = [
+  'FILE_SAVE_OPEN',
+  'FILE_SAVE_WRITE',
+  'FILE_SAVE_FINISH',
+  'FILE_SAVE_ABORT',
+  'SCREEN_CAPTURE_SELECT',
+  'RNS_CLOSE',
+  'RNS_CONNECT',
+  'RNS_REQUEST',
+  'RNS_SEND',
+  'PRIVATE_CHANNEL_CLOSE',
+  'PRIVATE_CHANNEL_OPEN',
+  'PRIVATE_CHANNEL_SEND',
+  'PRIVATE_CHANNEL_STATUS',
+  'MOQ_OBJECT_PUBLISH',
+  'MOQ_SESSION_CLOSE',
+  'MOQ_SESSION_METRICS',
+  'MOQ_SESSION_OPEN',
+  'MOQ_TRACK_SUBSCRIBE',
   'ADD_FOREIGN_SERVER',
   'ADD_GROUP_ADMIN',
   'ADD_LIST_ITEMS',
@@ -351,6 +418,7 @@ export const UIQortalRequests = [
   'SHOW_ACTIONS',
   'SHOW_PDF_READER',
   'SIGN_FOREIGN_FEES',
+  'SIGN_QAPP_IDENTITY',
   'SIGN_TRANSACTION',
   'START_CROSSCHAIN_SERVER',
   'TRANSFER_ASSET',
@@ -436,41 +504,6 @@ async function deleteQortalFilesFromIndexedDB() {
   }
 }
 
-export const showSaveFilePicker = async (
-  data,
-  { openSnackGlobal, setOpenSnackGlobal, infoSnackCustom, setInfoSnackCustom }
-) => {
-  try {
-    const { filename, mimeType, blob, fileHandleOptions } = data;
-
-    setInfoSnackCustom({
-      type: 'info',
-      message: 'Saving file...',
-    });
-
-    setOpenSnackGlobal(true);
-
-    FileSaver.saveAs(blob, filename);
-
-    setInfoSnackCustom({
-      type: 'success',
-      message: 'Saving file success!',
-    });
-
-    setOpenSnackGlobal(true);
-  } catch (error) {
-    setInfoSnackCustom({
-      type: 'error',
-      message: error?.message
-        ? `Error saving file: ${error?.message}`
-        : 'Error saving file',
-    });
-
-    setOpenSnackGlobal(true);
-    console.error('Error saving file:', error);
-  }
-};
-
 declare var cordova: any;
 
 async function storeFilesInIndexedDB(obj) {
@@ -547,14 +580,20 @@ async function storeFilesInIndexedDB(obj) {
 }
 
 export const useQortalMessageListener = (
-  frameWindow,
-  iframeRef,
   tabId,
   isDevMode,
   appName,
   appService,
-  appIdentifier
+  appIdentifier,
+  nativeViewRef,
+  nativeGuestActive,
+  guestDocumentId,
+  // What the tab is, for app budgets: a private app and a preview of an
+  // unpublished app never use one.
+  tabKind: { isPrivate?: boolean; isPreview?: boolean } = {}
 ) => {
+  const isPrivateApp = !!tabKind.isPrivate;
+  const isPreviewApp = !!tabKind.isPreview;
   const [path, setPath] = useState('');
   const [history, setHistory] = useState({
     customQDNHistoryPaths: [],
@@ -673,38 +712,20 @@ export const useQortalMessageListener = (
     const listener = async (event) => {
       if (event?.data?.requestedHandler !== 'UI') return;
 
-      const appWindow = iframeRef.current?.contentWindow;
-      if (!appWindow || event.source !== appWindow) return;
-
-      let appOrigin = null;
-      try {
-        appOrigin = iframeRef.current?.src
-          ? new URL(iframeRef.current.src).origin
-          : null;
-      } catch {
-        return;
-      }
-      if (appOrigin && event.origin !== appOrigin) return;
-
       const eventPort = event.ports?.[0];
 
       const sendMessageToRuntime = (message, eventPort) => {
         if (!eventPort) return;
 
-        let timeout: number = TIME_SECONDS_30_IN_MILLISECONDS;
-        if (
-          message?.action === 'PUBLISH_MULTIPLE_QDN_RESOURCES' &&
-          message?.payload?.resources?.length > 0
-        ) {
-          timeout =
-            message?.payload?.resources?.length *
-            TIME_MINUTES_30_IN_MILLISECONDS;
-        } else if (message?.action === 'PUBLISH_QDN_RESOURCE') {
-          timeout = TIME_HOURS_1_IN_MILLISECONDS;
-        }
-
         // Build deduplication key for read-only actions
         const isDeduplicable = deduplicableActions.has(message?.action);
+        // Long enough for an approval and the work after it, and never less
+        // than the app itself waits.
+        const timeout = qappRequestTimeoutMs(
+          message?.action,
+          message?.payload,
+          isDeduplicable
+        );
         let requestKey = '';
         if (isDeduplicable) {
           requestKey = `${message.action}-${JSON.stringify(message.payload || {})}`;
@@ -720,12 +741,18 @@ export const useQortalMessageListener = (
                   result: null,
                   error: {
                     error: response?.error,
+                    ...(typeof response?.code === 'string'
+                      ? { code: response.code }
+                      : {}),
                     message:
-                      typeof response?.error === 'string'
-                        ? response?.error
-                        : typeof response?.message === 'string'
-                          ? response?.message
-                          : 'An error has occurred',
+                      typeof response?.code === 'string' &&
+                      typeof response?.message === 'string'
+                        ? response?.message
+                        : typeof response?.error === 'string'
+                          ? response?.error
+                          : typeof response?.message === 'string'
+                            ? response?.message
+                            : 'An error has occurred',
                   },
                 });
               } else {
@@ -747,24 +774,53 @@ export const useQortalMessageListener = (
           return;
         }
 
-        const requestPromise = window.sendMessage(
-          message.action,
-          message.payload,
-          timeout,
-          message.isExtension,
-          {
-            name: appName,
-            service: appService,
-            tabId,
-          }
-        );
+        const requestContext = {
+          appName,
+          appService,
+          isFromExtension: message.isExtension,
+          tabId,
+        };
+        const requestPromise = isQAppFileSaveAction(message?.action)
+          ? dispatchQAppFileSaveRequest(message.payload, requestContext)
+          : isQAppReticulumAction(message?.action)
+            ? dispatchQAppReticulumRequest(message.payload, requestContext)
+            : isQAppPrivateChannelAction(message?.action)
+              ? dispatchQAppPrivateChannelRequest(
+                  message.payload,
+                  requestContext
+                )
+              : isQAppMoqAction(message?.action)
+                ? dispatchQAppMoqRequest(message.payload, requestContext)
+                : message?.action === 'SCREEN_CAPTURE_SELECT'
+                  ? dispatchQAppScreenCaptureRequest(message.payload)
+                  : window.sendMessage(
+                      message.action,
+                      message.payload,
+                      timeout,
+                      message.isExtension,
+                      {
+                        name: appName,
+                        service: appService,
+                        tabId,
+                        // A private app, a preview or an app in Dev Mode
+                        // never uses an app budget.
+                        ...(isPrivateApp ? { isPrivate: true } : {}),
+                        ...(isPreviewApp ? { isPreview: true } : {}),
+                        ...(isDevMode ? { isDevMode: true } : {}),
+                      }
+                    );
+
+        // The tab stays awake until Hub answers (tabSleep.ts): an approval
+        // window, a publish or a payment is never cut short by a sleep.
+        trackTabRequest(tabId, requestPromise);
 
         // Store the promise for deduplication
         if (isDeduplicable) {
           pendingRequests.set(requestKey, requestPromise);
-          requestPromise.finally(() => {
-            pendingRequests.delete(requestKey);
-          });
+          // Forget it once settled. A failure reaches the app below, so the
+          // cleanup must not leave a rejected promise of its own behind.
+          const forget = () => pendingRequests.delete(requestKey);
+          requestPromise.then(forget, forget);
         }
 
         requestPromise
@@ -774,12 +830,18 @@ export const useQortalMessageListener = (
                 result: null,
                 error: {
                   error: response?.error,
+                  ...(typeof response?.code === 'string'
+                    ? { code: response.code }
+                    : {}),
                   message:
-                    typeof response?.error === 'string'
-                      ? response?.error
-                      : typeof response?.message === 'string'
-                        ? response?.message
-                        : 'An error has occurred',
+                    typeof response?.code === 'string' &&
+                    typeof response?.message === 'string'
+                      ? response?.message
+                      : typeof response?.error === 'string'
+                        ? response?.error
+                        : typeof response?.message === 'string'
+                          ? response?.message
+                          : 'An error has occurred',
                 },
               });
             } else {
@@ -793,10 +855,12 @@ export const useQortalMessageListener = (
             console.error('Failed qortalRequest', error);
             eventPort.postMessage({
               result: null,
-              error: {
-                error: error?.message || 'Request failed',
-                message: error?.message || 'An error has occurred',
-              },
+              error: serializeQortalRequestError(
+                // Hub stopped waiting, yet the payment may still go through.
+                isQortPaymentRequest(message?.payload)
+                  ? paymentOutcomeUnknownError()
+                  : error
+              ),
             });
           });
       };
@@ -816,12 +880,21 @@ export const useQortalMessageListener = (
         if (!eventPort) return;
 
         try {
-          await saveFile(event.data, null, true, {
-            openSnackGlobal,
-            setOpenSnackGlobal,
-            infoSnackCustom,
-            setInfoSnackCustom,
-          });
+          await trackTabRequest(
+            tabId,
+            saveFile(
+              event.data,
+              null,
+              true,
+              {
+                openSnackGlobal,
+                setOpenSnackGlobal,
+                infoSnackCustom,
+                setInfoSnackCustom,
+              },
+              { name: appName, service: appService, tabId }
+            )
+          );
           eventPort.postMessage({
             result: true,
             error: null,
@@ -829,7 +902,7 @@ export const useQortalMessageListener = (
         } catch (error) {
           eventPort.postMessage({
             result: null,
-            error: error?.message || 'Failed to save file',
+            error: error?.message || i18n.t('question:stream_save.failed'),
           });
         }
       } else if (
@@ -914,23 +987,30 @@ export const useQortalMessageListener = (
         if (event.ports[0]) {
           event.ports[0].postMessage({ result: true, error: null });
         }
-      } else if (event?.data?.action === 'SET_TAB' && !isDevMode) {
-        executeEvent('addTab', {
-          data: event?.data?.payload,
+      } else if (event?.data?.action === 'SET_TAB' && isHubLocked()) {
+        // No tab opens behind the lock screen.
+        event.ports[0]?.postMessage({
+          result: null,
+          error: serializeQortalRequestError(hubLockedError()),
         });
-        const targetOrigin = iframeRef.current
-          ? new URL(iframeRef.current.src).origin
-          : '*';
-        iframeRef.current.contentWindow.postMessage(
-          {
-            action: 'SET_TAB_SUCCESS',
-            requestedHandler: 'UI',
-            payload: {
-              name: event?.data?.payload?.name,
-            },
-          },
-          targetOrigin
-        );
+      } else if (event?.data?.action === 'SET_TAB' && !isDevMode) {
+        const tab = tabFromSetTabRequest(event?.data?.payload);
+        if (!tab) {
+          event.ports[0]?.postMessage({
+            result: null,
+            error: serializeQortalRequestError(invalidSetTabError()),
+          });
+          return;
+        }
+        executeEvent('addTab', {
+          data: tab,
+        });
+        const reply = {
+          action: 'SET_TAB_SUCCESS',
+          requestedHandler: 'UI',
+          payload: { name: event?.data?.payload?.name },
+        };
+        nativeViewRef.current?.send('qapp:event', reply);
         // Respond to close the MessageChannel and prevent pending connections
         if (event.ports[0]) {
           event.ports[0].postMessage({ result: true, error: null });
@@ -938,14 +1018,98 @@ export const useQortalMessageListener = (
       }
     };
 
-    // Add the listener for messages coming from the frameWindow
-    frameWindow.addEventListener('message', listener);
+    const nativeView = nativeGuestActive ? nativeViewRef?.current : null;
+    if (!nativeView || !guestDocumentId) return;
+    return attachQAppRequestBridge(nativeView, guestDocumentId, listener);
+  }, [
+    isDevMode,
+    isPrivateApp,
+    isPreviewApp,
+    appName,
+    appService,
+    tabId,
+    nativeGuestActive,
+    guestDocumentId,
+  ]);
 
-    // Cleanup function to remove the event listener when the component is unmounted
-    return () => {
-      frameWindow.removeEventListener('message', listener);
+  useEffect(() => {
+    const api = window.electronAPI;
+    const nativeView = nativeGuestActive ? nativeViewRef?.current : null;
+    if (!api || !nativeView || tabId == null || !appName) return;
+    let identity;
+    try {
+      identity = normalizeQappIdentityContext({
+        name: appName,
+        service: appService,
+      });
+    } catch {
+      return;
+    }
+    const owner = {
+      tabId: String(tabId),
+      name: identity.name,
+      service: identity.service,
     };
-  }, [isDevMode, appName, appService, tabId]); // Empty dependency array to run once when the component mounts
+    const expectedOwnerKey = `${owner.tabId}\u0000${owner.service}\u0000${owner.name}`;
+    const postToApp = (payload) => {
+      if (nativeView.isConnected) nativeView.send('qapp:event', payload);
+    };
+    const unsubscribe = api.onQAppReticulumEvent?.((payload) => {
+      if (payload?.ownerKey !== expectedOwnerKey) return;
+      postToApp({
+        action: payload.action,
+        connectionId: payload.connectionId,
+        ...(payload.action === 'RNS_MESSAGE'
+          ? { payload: payload.payload }
+          : { state: payload.state, reason: payload.reason }),
+        requestedHandler: 'UI',
+      });
+    });
+    const unsubscribePrivateChannel = api.onPrivateChannelEvent?.((payload) => {
+      if (payload?.ownerKey !== expectedOwnerKey) return;
+      const eventPayload =
+        payload.action === 'PRIVATE_CHANNEL_MESSAGE'
+          ? {
+              lane: payload.lane,
+              messageId: payload.messageId,
+              data: payload.data,
+            }
+          : payload.action === 'PRIVATE_CHANNEL_ERROR'
+            ? { code: payload.code, message: payload.message }
+            : { state: payload.state };
+      postToApp({
+        action: payload.action,
+        channelId: payload.channelId,
+        ...eventPayload,
+        requestedHandler: 'UI',
+      });
+    });
+    const unsubscribeMoq = api.onQAppMoqEvent?.((payload) => {
+      if (payload?.ownerKey !== expectedOwnerKey) return;
+      postToApp({
+        action: payload.action,
+        sessionId: payload.sessionId,
+        ...(payload.action === 'MOQ_OBJECT'
+          ? {
+              subscriptionId: payload.subscriptionId,
+              namespace: payload.namespace,
+              trackName: payload.trackName,
+              groupId: payload.groupId,
+              objectId: payload.objectId,
+              payload: payload.payload,
+            }
+          : payload.action === 'MOQ_ERROR'
+            ? { subscriptionId: payload.subscriptionId, code: payload.code }
+            : { state: payload.state }),
+        requestedHandler: 'UI',
+      });
+    });
+    return () => {
+      unsubscribe?.();
+      unsubscribePrivateChannel?.();
+      unsubscribeMoq?.();
+    };
+  }, [appName, appService, tabId, nativeGuestActive]);
 
   return { path, history, resetHistory, changeCurrentIndex };
 };

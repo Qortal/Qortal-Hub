@@ -2,8 +2,11 @@ import {
   gateways,
   getApiKeyFromStorage,
   getNameInfoForOthers,
+  getNameOwner,
 } from '../background/background.ts';
 import { listOfAllQortalRequests } from '../hooks/useQortalMessageListener.tsx';
+import { isQAppFileReference } from './qapp-file-reference';
+import { isPdfReaderPayload } from './pdf-reader';
 import {
   addForeignServer,
   addGroupAdminRequest,
@@ -19,7 +22,7 @@ import {
   createPoll,
   createSellOrder,
   decryptAESGCMRequest,
-  decryptData,
+  decryptDataForQapp,
   decryptDataWithSharingKey,
   decryptQortalGroupData,
   deleteHostedData,
@@ -71,6 +74,7 @@ import {
   sellNameRequest,
   cancelSellNameRequest,
   signForeignFees,
+  signQappIdentityProof,
   multiPaymentWithPrivateData,
   transferAssetRequest,
   reEncryptQortalKeys,
@@ -83,11 +87,14 @@ import {
   markNotificationSeenInApp,
   notificationHasPermission,
   removeNotificationSubscriptions,
+  clearRnsDestinationPermissionsByTabId,
 } from './get.ts';
+import { serializeQortalRequestError } from './qortal-request-errors.ts';
+import { refuseWhileHubLocked } from './hubLocked';
 import { triggerMemberGroupsFetch } from '../subscriptions/useInitializeMySubscriptions.ts';
 import { getData, storeData } from '../utils/chromeStorage.ts';
 import { executeEvent } from '../utils/events.ts';
-import { triggerMemberGroupsFetch } from '../subscriptions/useInitializeMySubscriptions.ts';
+import { nameForApp } from '../utils/chosenName';
 
 function getLocalStorage(key) {
   return getData(key).catch((error) => {
@@ -137,6 +144,13 @@ function normalizeNotificationPermissionAppName(appName: unknown): string {
   return String(appName ?? '')
     .trim()
     .toLowerCase();
+}
+
+/** The account signed in to Hub, or null. */
+function getSignedInAddress(): string | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as Window & { __qortalCurrentAddress?: string | null };
+  return w.__qortalCurrentAddress || null;
 }
 
 function getCurrentAddress(): string {
@@ -232,16 +246,59 @@ function toPermissionRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export async function setPermission(key, value) {
+// Every choice in the record but the notification ones (the "always allow"
+// boxes) belongs to the account that made it: one made while an account is
+// signed in never counts for another account on this Hub.
+const ACCOUNT_PERMISSION_PREFIX = 'account:';
+
+/** The key a choice is kept under, or null when no account is signed in. */
+function storedPermissionKey(key: unknown): string | null {
+  if (isNotificationPermissionKey(key)) return normalizePermissionKey(key);
+  const address = getCurrentAddress();
+  if (address === NOTIFICATION_PERMISSION_NO_ADDRESS) return null;
+  return `${ACCOUNT_PERMISSION_PREFIX}${address}:${String(key ?? '')}`;
+}
+
+/** Choices made before they were kept per account no longer count. */
+function withoutSharedChoices(
+  permissions: Record<string, unknown>
+): Record<string, unknown> {
+  const next = { ...permissions };
+  for (const key of Object.keys(next)) {
+    const kept =
+      key.startsWith(ACCOUNT_PERMISSION_PREFIX) ||
+      isNotificationPermissionKey(key);
+    if (!kept) delete next[key];
+  }
+  return next;
+}
+
+// One choice is saved at a time: each save reads the record the one before
+// it wrote, so two saved at once (two boxes turned off quickly) can't undo
+// each other.
+let permissionSaves: Promise<void> = Promise.resolve();
+
+export function setPermission(key, value): Promise<void> {
+  // The key names the account signed in when the choice is made, not when
+  // its turn to be saved comes.
+  const normalizedKey = storedPermissionKey(key);
+  if (!normalizedKey) return Promise.resolve();
+  const saved = permissionSaves.then(() =>
+    savePermission(normalizedKey, value)
+  );
+  permissionSaves = saved;
+  return saved;
+}
+
+async function savePermission(normalizedKey: string, value: unknown) {
   try {
-    const normalizedKey = normalizePermissionKey(key);
     const appStorage = getAppStorage();
     if (appStorage) {
       const rawPermissions = toPermissionRecord(
         await appStorage.get('qortalRequestPermissions')
       );
       const qortalRequestPermissions = migrateNotificationPermissionKeys(
-        rawPermissions,
+        withoutSharedChoices(rawPermissions),
         normalizedKey
       );
       qortalRequestPermissions[normalizedKey] = value;
@@ -259,7 +316,7 @@ export async function setPermission(key, value) {
       await getLocalStorage('qortalRequestPermissions')
     );
     const qortalRequestPermissions = migrateNotificationPermissionKeys(
-      rawPermissions,
+      withoutSharedChoices(rawPermissions),
       normalizedKey
     );
     qortalRequestPermissions[normalizedKey] = value;
@@ -275,7 +332,8 @@ export async function setPermission(key, value) {
 
 export async function getPermission(key) {
   try {
-    const normalizedKey = normalizePermissionKey(key);
+    const normalizedKey = storedPermissionKey(key);
+    if (!normalizedKey) return null;
     const appStorage = getAppStorage();
     if (appStorage) {
       const qortalRequestPermissions = toPermissionRecord(
@@ -325,6 +383,93 @@ export async function getAppsWithNotificationPermission(
     }
   }
   return apps;
+}
+
+/**
+ * The choices stored for one account ("always allow" boxes), by the key their
+ * callers use, for listing them and turning them off.
+ */
+export async function accountChoices(
+  address: string
+): Promise<{ key: string; value: unknown }[]> {
+  if (!address) return [];
+  const prefix = `${ACCOUNT_PERMISSION_PREFIX}${address}:`;
+  const permissions = toPermissionRecord(await getQortalRequestPermissions());
+  return Object.keys(permissions)
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => ({ key: key.slice(prefix.length), value: permissions[key] }));
+}
+
+/**
+ * Turns one of an account's stored choices off. Choices are stored under the
+ * account signed in, so only while that is `address`. True when done.
+ */
+export async function turnOffAccountChoice(
+  address: string,
+  key: string
+): Promise<boolean> {
+  if (!address || getCurrentAddress() !== address) return false;
+  await setPermission(key, false);
+  return true;
+}
+
+/**
+ * Turns one of an account's stored choices back on, as ticking its box in the
+ * approval window does. Only while that account is signed in. True when done.
+ */
+export async function turnOnAccountChoice(
+  address: string,
+  key: string
+): Promise<boolean> {
+  if (!address || getCurrentAddress() !== address) return false;
+  await setPermission(key, true);
+  return true;
+}
+
+/**
+ * Turns the app's notifications off for the account, as the notification
+ * settings do: its rules leave the websocket at the reconnect. Only while
+ * that account is signed in. True when done.
+ */
+export async function turnOffNotifications(
+  address: string,
+  appName: string
+): Promise<boolean> {
+  if (!address || !appName || getCurrentAddress() !== address) return false;
+  await setPermission(getNotificationPermissionKey(appName, address), false);
+  executeEvent('notifications-websocket-reconnect', undefined);
+  return true;
+}
+
+/**
+ * The account's answer about the app's notifications: allowed (`on`), turned
+ * off or declined (`off`), or never given (`none`).
+ */
+export async function notificationsChoice(
+  address: string,
+  appName: string
+): Promise<'on' | 'off' | 'none'> {
+  if (!address || !appName) return 'none';
+  const value = await getPermission(
+    getNotificationPermissionKey(appName, address)
+  );
+  if (value === true) return 'on';
+  return value === false ? 'off' : 'none';
+}
+
+/**
+ * Turns the app's notifications back on for the account, as allowing them in
+ * the prompt does: its rules join the websocket at the reconnect. Only while
+ * that account is signed in. True when done.
+ */
+export async function turnOnNotifications(
+  address: string,
+  appName: string
+): Promise<boolean> {
+  if (!address || !appName || getCurrentAddress() !== address) return false;
+  await setPermission(getNotificationPermissionKey(appName, address), true);
+  executeEvent('notifications-websocket-reconnect', undefined);
+  return true;
 }
 
 const QORTAL_NOTIFICATION_OS_PUSH_DISABLED_KEY =
@@ -383,6 +528,104 @@ function getAddressScopedSessionPermissionKey(tabId, qapName) {
   return `${tabId}-${getCurrentAddress()}-${qapName}`;
 }
 
+// What the user took back from a tab in the budget panel, until the tab
+// closes: the panel offers it again, and a sign-in doesn't hand it back.
+// Kept under the same keys as the permissions themselves.
+const takenBackSessionPermissions = new Map<string, Set<string>>();
+
+function takenBackKey(tabId, qapName, permission) {
+  return permission === 'NOTIFICATION_PERMISSION'
+    ? getAddressScopedSessionPermissionKey(tabId, qapName)
+    : getSessionPermissionKey(tabId, qapName);
+}
+
+/** What the user took back from the tab and hasn't allowed again. */
+export function getTakenBackSessionPermissions(tabId, qapName): string[] {
+  return [
+    ...new Set([
+      ...(takenBackSessionPermissions.get(
+        getSessionPermissionKey(tabId, qapName)
+      ) ?? []),
+      ...(takenBackSessionPermissions.get(
+        getAddressScopedSessionPermissionKey(tabId, qapName)
+      ) ?? []),
+    ]),
+  ];
+}
+
+export function isSessionPermissionTakenBack(tabId, qapName, permission) {
+  return !!takenBackSessionPermissions
+    .get(takenBackKey(tabId, qapName, permission))
+    ?.has(permission);
+}
+
+function forgetTakenBack(tabId, qapName, permission) {
+  const key = takenBackKey(tabId, qapName, permission);
+  const taken = takenBackSessionPermissions.get(key);
+  if (!taken?.delete(permission)) return;
+  if (!taken.size) takenBackSessionPermissions.delete(key);
+}
+
+const sessionPermissionListeners = new Set<() => void>();
+
+/** Calls `listener` whenever a tab's session permissions change. */
+export function subscribeSessionPermissions(listener: () => void) {
+  sessionPermissionListeners.add(listener);
+  return () => {
+    sessionPermissionListeners.delete(listener);
+  };
+}
+
+function sessionPermissionsChanged() {
+  for (const listener of [...sessionPermissionListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      console.error('Error in a session permissions listener:', error);
+    }
+  }
+}
+
+/**
+ * Takes one permission out of a tab's session: the next such request asks.
+ * The private data channel takes the tab's approved Reticulum destinations
+ * with it, as reaching one of them would give it back without asking.
+ *
+ * `takeBack`: the user took this one back in the panel. It is remembered
+ * until the tab closes, so the panel can offer it again and a sign-in doesn't
+ * hand it back.
+ */
+export function revokeSessionPermission(
+  tabId,
+  qapName,
+  permission,
+  { takeBack = false }: { takeBack?: boolean } = {}
+) {
+  if (permission === 'PRIVATE_DATA_CHANNEL') {
+    clearRnsDestinationPermissionsByTabId(tabId);
+  }
+  for (const key of [
+    getSessionPermissionKey(tabId, qapName),
+    getAddressScopedSessionPermissionKey(tabId, qapName),
+  ]) {
+    const entry = sessionPermissionsStore.get(key);
+    if (!entry) continue;
+    const permissions = entry.permissions.filter((p) => p !== permission);
+    if (permissions.length) {
+      sessionPermissionsStore.set(key, { ...entry, permissions });
+    } else {
+      sessionPermissionsStore.delete(key);
+    }
+  }
+  if (takeBack) {
+    const key = takenBackKey(tabId, qapName, permission);
+    const taken = takenBackSessionPermissions.get(key) ?? new Set<string>();
+    taken.add(permission);
+    takenBackSessionPermissions.set(key, taken);
+  }
+  sessionPermissionsChanged();
+}
+
 // Valid permissions that can be granted in a session
 export const VALID_SESSION_PERMISSIONS = [
   'JOIN_GROUP',
@@ -407,22 +650,23 @@ export const VALID_SESSION_PERMISSIONS = [
   'PUBLISH_MULTIPLE_QDN_RESOURCES',
   'GET_USER_ACCOUNT',
   'GET_LIST_ITEMS',
-  'SIGN_FOREIGN_FEES',
   'REENCRYPT_GROUP_KEYS',
   'START_CROSSCHAIN_SERVER',
   'NOTIFICATION_PERMISSION',
+  'PRIVATE_DATA_CHANNEL',
 ];
 
-// Permissions automatically granted for the session when GET_USER_ACCOUNT is accepted
-// These are read-only, low-risk permissions
+// Permissions automatically granted for the same Q-App tab session when
+// GET_USER_ACCOUNT is accepted. LOCK_TAB is a reversible, tab-scoped UI
+// safeguard and therefore does not need a second prompt after authentication.
 export const AUTO_GRANTED_PERMISSIONS_ON_AUTH = [
   'GET_USER_ACCOUNT',
+  'LOCK_TAB',
   'GET_USER_WALLET',
   'GET_WALLET_BALANCE',
   'GET_USER_WALLET_INFO',
   'GET_USER_WALLET_TRANSACTIONS',
   'GET_LIST_ITEMS',
-  'SIGN_FOREIGN_FEES',
   'START_CROSSCHAIN_SERVER',
 ];
 
@@ -436,6 +680,11 @@ export function setSessionPermissions(tabId, qapName, permissions) {
     );
     const generalPermissions = validPermissions.filter(
       (permission) => permission !== 'NOTIFICATION_PERMISSION'
+    );
+
+    // Allowed again: no longer taken back.
+    validPermissions.forEach((permission) =>
+      forgetTakenBack(tabId, qapName, permission)
     );
 
     const savePermissions = (key, permissionsToSave) => {
@@ -460,6 +709,7 @@ export function setSessionPermissions(tabId, qapName, permissions) {
       getAddressScopedSessionPermissionKey(tabId, qapName),
       notificationPermissions
     );
+    sessionPermissionsChanged();
 
     return [
       ...new Set([
@@ -471,6 +721,14 @@ export function setSessionPermissions(tabId, qapName, permissions) {
     console.error('Error setting session permissions:', error);
     throw error;
   }
+}
+
+/**
+ * The user allowed again, in the panel, something taken back from the tab: it
+ * is the tab's again until the tab closes.
+ */
+export function allowSessionPermissionAgain(tabId, qapName, permission) {
+  setSessionPermissions(tabId, qapName, [permission]);
 }
 
 export function getSessionPermissions(tabId, qapName) {
@@ -510,6 +768,11 @@ export function clearSessionPermissions(tabId, qapName) {
     sessionPermissionsStore.delete(
       getAddressScopedSessionPermissionKey(tabId, qapName)
     );
+    takenBackSessionPermissions.delete(getSessionPermissionKey(tabId, qapName));
+    takenBackSessionPermissions.delete(
+      getAddressScopedSessionPermissionKey(tabId, qapName)
+    );
+    sessionPermissionsChanged();
   } catch (error) {
     console.error('Error clearing session permissions:', error);
     throw error;
@@ -519,6 +782,8 @@ export function clearSessionPermissions(tabId, qapName) {
 export function clearAllSessionPermissions() {
   try {
     sessionPermissionsStore.clear();
+    takenBackSessionPermissions.clear();
+    sessionPermissionsChanged();
   } catch (error) {
     console.error('Error clearing all session permissions:', error);
     throw error;
@@ -535,6 +800,11 @@ export function clearSessionPermissionsByTabId(tabId) {
       }
     }
     keysToDelete.forEach((key) => sessionPermissionsStore.delete(key));
+    for (const key of [...takenBackSessionPermissions.keys()]) {
+      if (key.startsWith(`${tabId}-`)) takenBackSessionPermissions.delete(key);
+    }
+    sessionPermissionsChanged();
+    clearRnsDestinationPermissionsByTabId(tabId);
 
     // Also cleanup any encrypted media associated with this tab
     cleanupEncryptedMediaByTabId(tabId).catch((error) => {
@@ -589,6 +859,35 @@ function setupMessageListenerQortalRequest() {
               requestId: request.requestId,
               action: request.action,
               error: 'Unable to get user account',
+              type: 'backgroundMessageResponse',
+            },
+            event.origin
+          );
+        }
+        break;
+      }
+      case 'SIGN_QAPP_IDENTITY': {
+        try {
+          const res = await signQappIdentityProof(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
+          event.source!.postMessage(
+            {
+              requestId: request.requestId,
+              action: request.action,
+              payload: res,
+              type: 'backgroundMessageResponse',
+            },
+            event.origin
+          );
+        } catch (error) {
+          event.source!.postMessage(
+            {
+              requestId: request.requestId,
+              action: request.action,
+              error: error?.message || 'Unable to sign Q-App identity proof',
               type: 'backgroundMessageResponse',
             },
             event.origin
@@ -766,7 +1065,7 @@ function setupMessageListenerQortalRequest() {
 
       case 'DECRYPT_DATA': {
         try {
-          const res = await decryptData(request.payload);
+          const res = await decryptDataForQapp(request.payload);
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -822,7 +1121,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'ADD_LIST_ITEMS': {
         try {
-          const res = await addListItems(request.payload, isFromExtension);
+          const res = await addListItems(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -848,7 +1151,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'DELETE_LIST_ITEM': {
         try {
-          const res = await deleteListItems(request.payload, isFromExtension);
+          const res = await deleteListItems(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -936,7 +1243,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'VOTE_ON_POLL': {
         try {
-          const res = await voteOnPoll(request.payload, isFromExtension);
+          const res = await voteOnPoll(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -962,7 +1273,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'CREATE_POLL': {
         try {
-          const res = await createPoll(request.payload, isFromExtension);
+          const res = await createPoll(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1048,7 +1363,7 @@ function setupMessageListenerQortalRequest() {
 
       case 'DEPLOY_AT': {
         try {
-          const res = await deployAt(request.payload, isFromExtension);
+          const res = await deployAt(request.payload, isFromExtension, appInfo);
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1527,7 +1842,7 @@ function setupMessageListenerQortalRequest() {
 
       case 'SEND_COIN': {
         try {
-          const res = await sendCoin(request.payload, isFromExtension);
+          const res = await sendCoin(request.payload, isFromExtension, appInfo);
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1538,11 +1853,12 @@ function setupMessageListenerQortalRequest() {
             event.origin
           );
         } catch (error) {
+          const serializedError = serializeQortalRequestError(error);
           event.source.postMessage(
             {
               requestId: request.requestId,
               action: request.action,
-              error: error.message,
+              ...serializedError,
               type: 'backgroundMessageResponse',
             },
             event.origin
@@ -1553,7 +1869,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'CREATE_TRADE_BUY_ORDER': {
         try {
-          const res = await createBuyOrder(request.payload, isFromExtension);
+          const res = await createBuyOrder(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1579,7 +1899,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'CREATE_TRADE_SELL_ORDER': {
         try {
-          const res = await createSellOrder(request.payload, isFromExtension);
+          const res = await createSellOrder(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1605,7 +1929,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'CANCEL_TRADE_SELL_ORDER': {
         try {
-          const res = await cancelSellOrder(request.payload, isFromExtension);
+          const res = await cancelSellOrder(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1657,7 +1985,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'ADMIN_ACTION': {
         try {
-          const res = await adminAction(request.payload, isFromExtension);
+          const res = await adminAction(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1683,7 +2015,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'SIGN_TRANSACTION': {
         try {
-          const res = await signTransaction(request.payload, isFromExtension);
+          const res = await signTransaction(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1724,7 +2060,7 @@ function setupMessageListenerQortalRequest() {
             {
               requestId: request.requestId,
               action: request.action,
-              error: error?.message,
+              ...serializeQortalRequestError(error),
               type: 'backgroundMessageResponse',
             },
             event.origin
@@ -1750,7 +2086,7 @@ function setupMessageListenerQortalRequest() {
             {
               requestId: request.requestId,
               action: request.action,
-              error: error?.message,
+              ...serializeQortalRequestError(error),
               type: 'backgroundMessageResponse',
             },
             event.origin
@@ -1904,7 +2240,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'DELETE_HOSTED_DATA': {
         try {
-          const res = await deleteHostedData(request.payload, isFromExtension);
+          const res = await deleteHostedData(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -1930,7 +2270,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'GET_HOSTED_DATA': {
         try {
-          const res = await getHostedData(request.payload, isFromExtension);
+          const res = await getHostedData(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2096,7 +2440,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await registerNameRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2123,7 +2468,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'UPDATE_NAME': {
         try {
-          const res = await updateNameRequest(request.payload, isFromExtension);
+          const res = await updateNameRequest(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2149,7 +2498,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'LEAVE_GROUP': {
         try {
-          const res = await leaveGroupRequest(request.payload, isFromExtension);
+          const res = await leaveGroupRequest(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2177,7 +2530,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await inviteToGroupRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2206,7 +2560,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await kickFromGroupRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2235,7 +2590,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await banFromGroupRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2264,7 +2620,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await cancelGroupBanRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2293,7 +2650,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await addGroupAdminRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2351,7 +2709,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await removeGroupAdminRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2380,7 +2739,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await cancelGroupInviteRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2409,7 +2769,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await createGroupRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2438,7 +2799,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await updateGroupRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2522,12 +2884,26 @@ function setupMessageListenerQortalRequest() {
 
       case 'SHOW_PDF_READER': {
         try {
-          if (!request.payload?.blob) {
+          refuseWhileHubLocked();
+          const file = request.payload?.blob;
+          if (!file) {
             throw new Error('Missing blob');
           }
-          if (request.payload?.blob?.type !== 'application/pdf')
+          // Q-Apps frequently hand over a Blob whose declared type is empty or
+          // generic (QDN responses, `new Blob([bytes])`, file pickers). Only a
+          // declaration that rules PDF out is rejected; PDF.js validates the
+          // actual bytes.
+          if (
+            !isPdfReaderPayload(
+              [file.type, request.payload?.mimeType],
+              request.payload?.filename ?? file.name
+            )
+          )
             throw new Error('blob type must be application/pdf');
-          executeEvent('openPdf', { blob: request.payload?.blob });
+          const blob = isQAppFileReference(file)
+            ? await file.readableBlob()
+            : file;
+          executeEvent('openPdf', { blob });
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2542,7 +2918,7 @@ function setupMessageListenerQortalRequest() {
             {
               requestId: request.requestId,
               action: request.action,
-              error: error?.message,
+              ...serializeQortalRequestError(error),
               type: 'backgroundMessageResponse',
             },
             event.origin
@@ -2555,7 +2931,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await multiPaymentWithPrivateData(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2584,7 +2961,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await transferAssetRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2611,7 +2989,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'BUY_NAME': {
         try {
-          const res = await buyNameRequest(request.payload, isFromExtension);
+          const res = await buyNameRequest(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2637,7 +3019,11 @@ function setupMessageListenerQortalRequest() {
 
       case 'SELL_NAME': {
         try {
-          const res = await sellNameRequest(request.payload, isFromExtension);
+          const res = await sellNameRequest(
+            request.payload,
+            isFromExtension,
+            appInfo
+          );
           event.source.postMessage(
             {
               requestId: request.requestId,
@@ -2665,7 +3051,8 @@ function setupMessageListenerQortalRequest() {
         try {
           const res = await cancelSellNameRequest(
             request.payload,
-            isFromExtension
+            isFromExtension,
+            appInfo
           );
           event.source.postMessage(
             {
@@ -2722,7 +3109,24 @@ function setupMessageListenerQortalRequest() {
 
       case 'GET_PRIMARY_NAME': {
         try {
-          const res = await getNameInfoForOthers(request.payload?.address);
+          // A Q-App the account was given to (GET_USER_ACCOUNT) gets the name
+          // chosen in the account panel for it: the name it signs in and
+          // publishes with. Any other app gets the node's answer for every
+          // address, so the signed-in one doesn't stand out.
+          const accountGiven =
+            appInfo?.tabId != null &&
+            Boolean(appInfo?.name) &&
+            hasSessionPermission(
+              appInfo.tabId,
+              appInfo.name,
+              'GET_USER_ACCOUNT'
+            );
+          const res = await nameForApp(request.payload?.address, {
+            ownAddress: accountGiven ? getSignedInAddress() : null,
+            primaryNameOf: getNameInfoForOthers,
+            nameOwnerOf: getNameOwner,
+            tabId: appInfo?.tabId,
+          });
           const resData = res ? res : '';
           event.source.postMessage(
             {

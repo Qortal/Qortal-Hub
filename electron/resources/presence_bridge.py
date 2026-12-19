@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import statistics
+import struct
 import sys
 import threading
 import time
@@ -38,6 +39,7 @@ if str(os.environ.get("QORTAL_PYTHON_DIAGNOSTICS", "")).strip().lower() in {
         pass
 
 import RNS
+from RNS.Buffer import RawChannelWriter
 from RNS.vendor import umsgpack
 
 _BRIDGE_RESOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +60,8 @@ COMMUNITY_STUN_IDENTITY_FILENAME = (
 )
 COMMUNITY_STUN_IDENTITY_MAX_AGE_SECONDS = 24 * 60 * 60
 COMMUNITY_STUN_PORT = 47321
+COMMUNITY_MASQUE_ASPECT = "community-masque-relay"
+COMMUNITY_MASQUE_VERSION = "v1"
 disable_bootstrap = False
 _developer_logs_filtered = (
     str(os.environ.get("QORTAL_FILTER_DEVELOPER_LOGS", "1")).strip().lower()
@@ -100,6 +104,13 @@ _community_stun_event_times: "deque[float]" = deque()
 _community_stun_local_hashes: "deque[bytes]" = deque(maxlen=8)
 _community_stun_local_endpoint: Optional[Dict[str, Any]] = None
 _community_stun_last_query_response_at = 0.0
+_community_masque_identity = None
+_community_masque_destination = None
+_community_masque_announce_handler = None
+_community_masque_seen_endpoints: Dict[str, float] = {}
+_community_masque_recent_endpoints: Dict[str, Dict[str, Any]] = {}
+_community_masque_event_times: "deque[float]" = deque()
+_community_masque_local_hashes: "deque[bytes]" = deque(maxlen=8)
 _reticulum_config_dir = ""
 # A shared-instance client does not own the authoritative Transport.path_table.
 # Keep a very short cache for the uncommon local-miss/RPC-fallback path so
@@ -872,6 +883,9 @@ _SCHEDULER_PRESENCE_FANOUT_SHARDS = 8
 _SCHEDULER_LAND_STATE_SHARDS = 4
 _SCHEDULER_RESOURCE_OPEN_SHARDS = 4
 _SCHEDULER_OVERLAY_MIGRATION_SHARDS = 2
+_SCHEDULER_QAPP_RPC_SHARDS = 4
+_SCHEDULER_QAPP_REALTIME_SHARDS = 4
+_SCHEDULER_QAPP_LIFECYCLE_SHARDS = 2
 _SCHEDULER_RNS_OVERLAY_CALLBACK_SHARDS = 4
 _SCHEDULER_RNS_REALTIME_CALLBACK_SHARDS = 4
 _SCHEDULER_RNS_RESOURCE_CALLBACK_SHARDS = 4
@@ -903,6 +917,12 @@ for _resource_open_shard in range(_SCHEDULER_RESOURCE_OPEN_SHARDS):
     _SCHEDULER_QUEUE_MAX_BY_LANE[f"resource-open-{_resource_open_shard}"] = 32
 for _overlay_migration_shard in range(_SCHEDULER_OVERLAY_MIGRATION_SHARDS):
     _SCHEDULER_QUEUE_MAX_BY_LANE[f"overlay-migration-{_overlay_migration_shard}"] = 2
+for _qapp_rpc_shard in range(_SCHEDULER_QAPP_RPC_SHARDS):
+    _SCHEDULER_QUEUE_MAX_BY_LANE[f"qapp-rpc-{_qapp_rpc_shard}"] = 32
+for _qapp_realtime_shard in range(_SCHEDULER_QAPP_REALTIME_SHARDS):
+    _SCHEDULER_QUEUE_MAX_BY_LANE[f"qapp-realtime-{_qapp_realtime_shard}"] = 64
+for _qapp_lifecycle_shard in range(_SCHEDULER_QAPP_LIFECYCLE_SHARDS):
+    _SCHEDULER_QUEUE_MAX_BY_LANE[f"qapp-lifecycle-{_qapp_lifecycle_shard}"] = 16
 for _callback_shard in range(_SCHEDULER_RNS_OVERLAY_CALLBACK_SHARDS):
     _SCHEDULER_QUEUE_MAX_BY_LANE[f"rns-overlay-callback-{_callback_shard}"] = 1024
 for _callback_shard in range(_SCHEDULER_RNS_REALTIME_CALLBACK_SHARDS):
@@ -925,6 +945,7 @@ _json_event_queue: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue(
 _json_priority_event_queue: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue(
     maxsize=_JSON_PRIORITY_EVENT_OUT_QUEUE_MAX
 )
+_json_output_ready = threading.Event()
 _json_event_coalesce_lock = threading.Lock()
 _json_event_coalesced_by_key: Dict[str, Dict[str, Any]] = {}
 _audio_binary_out_queue: "queue.Queue[Optional[bytes]]" = queue.Queue(
@@ -1127,6 +1148,9 @@ _CONTROL_PACKET_SEND_MAX_QUEUE_WAIT_SECONDS = 0.25
 _REALTIME_PACKET_SEND_WORKERS = 4
 _REALTIME_PACKET_SEND_MAX_PENDING = 128
 _REALTIME_PACKET_SEND_MAX_QUEUE_WAIT_SECONDS = 0.05
+_QAPP_CLOSE_WRITE_WORKERS = 4
+_QAPP_CLOSE_WRITE_MAX_PENDING = 64
+_QAPP_CLOSE_WRITE_MAX_QUEUE_WAIT_SECONDS = 0.25
 _control_packet_send_dispatcher = _BoundedKeyedSendDispatcher(
     "control-packet",
     _CONTROL_PACKET_SEND_WORKERS,
@@ -1138,6 +1162,18 @@ _realtime_packet_send_dispatcher = _BoundedKeyedSendDispatcher(
     _REALTIME_PACKET_SEND_WORKERS,
     _REALTIME_PACKET_SEND_MAX_PENDING,
     _REALTIME_PACKET_SEND_MAX_QUEUE_WAIT_SECONDS,
+)
+_qapp_close_write_dispatcher = _BoundedKeyedSendDispatcher(
+    "qapp-close",
+    _QAPP_CLOSE_WRITE_WORKERS,
+    _QAPP_CLOSE_WRITE_MAX_PENDING,
+    _QAPP_CLOSE_WRITE_MAX_QUEUE_WAIT_SECONDS,
+)
+_qapp_close_coordinator_slots = threading.BoundedSemaphore(
+    _QAPP_CLOSE_WRITE_MAX_PENDING
+)
+_qapp_stream_write_dispatcher = _BoundedKeyedSendDispatcher(
+    "qapp-stream", 8, 64, 0.25
 )
 _rns_overlay_callback_pending_keys: set[str] = set()
 _rns_packet_dispatcher_missing_logged = False
@@ -1469,6 +1505,7 @@ def _queue_coalesced_json_event_line(frame: Dict[str, Any], key: str) -> None:
                 _json_event_coalesced_evictions += 1
         _json_event_coalesced_by_key[key] = frame
         _json_event_coalesced_updates += 1
+    _json_output_ready.set()
 
 
 def _pop_coalesced_json_event_line() -> Optional[Dict[str, Any]]:
@@ -1506,6 +1543,7 @@ def _queue_json_event_line(frame: Dict[str, Any]) -> None:
                     _queue_coalesced_json_event_line(frame, coalesce_key)
                     return
         target_queue.put_nowait(frame)
+        _json_output_ready.set()
     except queue.Full:
         if isinstance(frame, dict):
             coalesce_key = _coalesce_key_for_event(frame)
@@ -1524,6 +1562,7 @@ def _queue_json_resp_line(frame: Dict[str, Any]) -> None:
     while not _shutdown.is_set():
         try:
             _json_resp_queue.put(frame, timeout=0.05)
+            _json_output_ready.set()
             return
         except queue.Full:
             continue
@@ -2209,16 +2248,21 @@ def _start_scheduler_workers() -> None:
 def _start_packet_send_dispatchers() -> None:
     _control_packet_send_dispatcher.start()
     _realtime_packet_send_dispatcher.start()
+    _qapp_close_write_dispatcher.start()
+    _qapp_stream_write_dispatcher.start()
     log(
         "[presence_bridge] target=reticulum-packet-send-dispatcher started "
         f"control_workers={_CONTROL_PACKET_SEND_WORKERS} "
-        f"realtime_workers={_REALTIME_PACKET_SEND_WORKERS}"
+        f"realtime_workers={_REALTIME_PACKET_SEND_WORKERS} "
+        f"qapp_close_workers={_QAPP_CLOSE_WRITE_WORKERS}"
     )
 
 
 def _stop_packet_send_dispatchers() -> None:
     _control_packet_send_dispatcher.stop()
     _realtime_packet_send_dispatcher.stop()
+    _qapp_close_write_dispatcher.stop()
+    _qapp_stream_write_dispatcher.stop()
 
 
 def _stop_scheduler_workers() -> None:
@@ -5091,9 +5135,30 @@ def _process_audio_batch(frames: list) -> None:
     _note_process_audio_batch_duration(process_start, len(frames))
 
 
-def _stdout_writer_loop() -> None:
+def _json_output_has_pending(resp_closed: bool, event_closed: bool) -> bool:
+    if not resp_closed and not _json_resp_queue.empty():
+        return True
+    if event_closed:
+        return False
+    if not _json_priority_event_queue.empty() or not _json_event_queue.empty():
+        return True
+    with _json_event_coalesce_lock:
+        return bool(_json_event_coalesced_by_key)
+
+
+def _wait_for_json_output(resp_closed: bool, event_closed: bool) -> None:
+    # Clear before checking the queues so a producer cannot signal between the
+    # final empty check and wait without leaving the event set.
+    _json_output_ready.clear()
+    if _json_output_has_pending(resp_closed, event_closed):
+        return
+    _json_output_ready.wait()
+
+
+def _stdout_writer_loop(output_stream: Optional[IO[str]] = None) -> None:
     resp_closed = False
     event_closed = False
+    output = output_stream if output_stream is not None else sys.stdout
 
     def encode_resp_frame(frame: Dict[str, Any]) -> str:
         return json.dumps(frame, separators=(",", ":")) + "\n"
@@ -5124,8 +5189,8 @@ def _stdout_writer_loop() -> None:
     def write_lines(lines: list[str]) -> None:
         if not lines:
             return
-        sys.stdout.write("".join(lines))
-        sys.stdout.flush()
+        output.write("".join(lines))
+        output.flush()
 
     def append_line(lines: list[str], line: str, bytes_so_far: int) -> int:
         lines.append(line)
@@ -5201,40 +5266,10 @@ def _stdout_writer_loop() -> None:
             write_lines(event_lines)
             continue
 
-        if not resp_closed:
-            try:
-                frame = _json_resp_queue.get(timeout=0.01)
-            except queue.Empty:
-                frame = None
-            else:
-                if frame is None:
-                    resp_closed = True
-                else:
-                    write_lines([encode_resp_frame(frame)])
-                    continue
+        if resp_closed and event_closed:
+            break
 
-        if event_closed:
-            continue
-        try:
-            try:
-                frame = _json_priority_event_queue.get_nowait()
-            except queue.Empty:
-                frame = _pop_coalesced_json_event_line()
-                if frame is None:
-                    frame = _json_event_queue.get(timeout=0.05)
-        except queue.Empty:
-            continue
-        if frame is None:
-            event_closed = True
-            continue
-        lines = [encode_event_frame(frame)]
-        lines.extend(
-            drain_event_lines(
-                max(0, _STDOUT_EVENT_BATCH_MAX - 1),
-                max(0, _STDOUT_BATCH_MAX_BYTES - len(lines[0])),
-            )
-        )
-        write_lines(lines)
+        _wait_for_json_output(resp_closed, event_closed)
 
 
 def _audio_binary_out_writer_loop() -> None:
@@ -5506,6 +5541,20 @@ def _resource_open_scheduler_lane(peer_hash: str) -> str:
     return f"resource-open-{shard}"
 
 
+def _qapp_scheduler_lane(prefix: str, message: Optional[Dict[str, Any]], shards: int) -> str:
+    payload = message.get("payload") if isinstance(message, dict) else None
+    route_key = "unknown"
+    if isinstance(payload, dict):
+        route_key = str(
+            payload.get("managerKey")
+            or payload.get("destination")
+            or payload.get("connectionId")
+            or "unknown"
+        )
+    digest = hashlib.blake2s(route_key.encode("utf-8"), digest_size=2).digest()
+    return f"{prefix}-{int.from_bytes(digest, 'big') % max(1, shards)}"
+
+
 def _rns_callback_lane(kind: str, link_id: str) -> str:
     normalized_kind = str(kind or "overlay").strip().lower()
     route_key = str(link_id or "unknown")
@@ -5736,6 +5785,16 @@ def _scheduler_lane_for_command(
     message: Optional[Dict[str, Any]] = None,
 ) -> str:
     action_name = str(action or "")
+    if action_name == "qapp_rns_request":
+        return _qapp_scheduler_lane("qapp-rpc", message, _SCHEDULER_QAPP_RPC_SHARDS)
+    if action_name == "qapp_rns_send":
+        return _qapp_scheduler_lane(
+            "qapp-realtime", message, _SCHEDULER_QAPP_REALTIME_SHARDS
+        )
+    if action_name in {"qapp_rns_connect", "qapp_rns_close"}:
+        return _qapp_scheduler_lane(
+            "qapp-lifecycle", message, _SCHEDULER_QAPP_LIFECYCLE_SHARDS
+        )
     if action_name in {"clear_group_audio_diagnostics"}:
         return "control-send"
     if action_name == "send_group_audio_link_control":
@@ -9278,6 +9337,201 @@ def handle_get_community_stun_endpoints(req_id: str) -> None:
         # cannot be sent during a transient bridge/transport transition.
         pass
     emit_resp(req_id, True, payload={"endpoints": endpoints})
+
+
+def _community_masque_host_allowed(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if not isinstance(address, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        return False
+    if address.is_global:
+        return True
+    return (
+        str(os.environ.get("QORTAL_PRIVATE_TRANSPORT_ALLOW_LOCAL_RELAY", ""))
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on"}
+        and address.is_loopback
+    )
+
+
+class CommunityMasqueRelayAnnounceHandler:
+    """Receive anonymous, short-lived MASQUE relay advertisements.
+
+    The Reticulum announce authenticates the advertised metadata as one
+    internally consistent lease. The relay's advertised TLS leaf pin then
+    authenticates the QUIC endpoint without HTTPS, DNS, or public Web PKI.
+    """
+
+    def __init__(self):
+        self.aspect_filter = (
+            f"{APP_NAMESPACE}.{COMMUNITY_MASQUE_ASPECT}.{COMMUNITY_MASQUE_VERSION}"
+        )
+
+    def received_announce(self, destination_hash, announced_identity, app_data):
+        if destination_hash in _community_masque_local_hashes:
+            return
+        self.received_payload(app_data)
+
+    def received_packet(self, data, packet):
+        self.received_payload(data)
+
+    def received_payload(self, app_data):
+        try:
+            raw = bytes(app_data or b"")
+            if not raw or len(raw) > 512:
+                return
+            if raw[0] in (2, 3):
+                from masque_discovery_codec import decode
+                value = decode(raw)
+            else:
+                value = json.loads(raw.decode("utf-8"))
+                # V2 is accepted only through the signature-verifying codec.
+                if not isinstance(value, dict) or value.get("v") != 1:
+                    return
+            if not isinstance(value, dict) or int(value.get("v") or 0) not in (1, 2, 3):
+                return
+            if value.get("q") is True:
+                return
+            host = str(value.get("h") or "").strip()
+            port = int(value.get("p") or 0)
+            server_name = str(value.get("s") or "").strip()
+            cert_sha256 = str(value.get("c") or "").strip().lower()
+            expires_at = int(value.get("x") or 0)
+            now = int(time.time())
+            if (
+                not _community_masque_host_allowed(host)
+                or port < 1
+                or port > 65535
+                or not server_name
+                or len(server_name) > 128
+                or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-" for ch in server_name)
+                or len(cert_sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in cert_sha256)
+                or expires_at <= now
+                or expires_at > now + 60 * 60
+            ):
+                return
+            endpoint_key = f"{host}:{port}:{cert_sha256}"
+            received_at = time.time()
+            with _state_lock:
+                while (
+                    _community_masque_event_times
+                    and received_at - _community_masque_event_times[0] >= 60.0
+                ):
+                    _community_masque_event_times.popleft()
+                if len(_community_masque_event_times) >= 60:
+                    return
+                seen_at = _community_masque_seen_endpoints.get(endpoint_key, 0.0)
+                previous = _community_masque_recent_endpoints.get(endpoint_key)
+                if previous and previous.get("protocolVersion", 1) >= 2:
+                    if value.get("v", 1) < previous.get("protocolVersion") or value.get("relayIdentity") != previous.get("relayIdentity"):
+                        return
+                    if value.get("v") == previous.get("protocolVersion") and expires_at * 1000 <= previous.get("expiresAt", 0):
+                        return
+                policy_changed = previous and (
+                    previous.get("protocolVersion") != value.get("v") or
+                    previous.get("ticketKeyId") != value.get("ticketKeyId") or
+                    previous.get("accessMode") != value.get("accessMode", "public") or
+                    previous.get("allowedGroupIds") != value.get("allowedGroupIds", [])
+                )
+                if received_at - seen_at < 30.0 and not policy_changed:
+                    return
+                endpoint = {
+                    "host": host,
+                    "port": port,
+                    "serverName": server_name,
+                    "certSha256": cert_sha256,
+                    "expiresAt": expires_at * 1000,
+                    "protocolVersion": value.get("v", 1),
+                    "relayIdentity": value.get("relayIdentity"),
+                    "ticketIdentity": value.get("ticketIdentity"),
+                    "ticketKeyId": value.get("ticketKeyId"),
+                    "accessMode": value.get("accessMode", "public"),
+                    "allowedGroupIds": value.get("allowedGroupIds", []),
+                }
+                _community_masque_seen_endpoints[endpoint_key] = received_at
+                _community_masque_recent_endpoints[endpoint_key] = endpoint
+                _community_masque_event_times.append(received_at)
+                if len(_community_masque_seen_endpoints) > 256:
+                    oldest = sorted(
+                        _community_masque_seen_endpoints.items(),
+                        key=lambda item: item[1],
+                    )[:64]
+                    for key, _ in oldest:
+                        _community_masque_seen_endpoints.pop(key, None)
+                        _community_masque_recent_endpoints.pop(key, None)
+            emit_event("community_masque_relay", endpoint)
+        except Exception:
+            return
+
+
+def _replace_community_masque_destination() -> None:
+    global _community_masque_identity, _community_masque_destination
+    previous_destination = _community_masque_destination
+    identity = RNS.Identity()
+    destination = RNS.Destination(
+        identity,
+        RNS.Destination.IN,
+        RNS.Destination.SINGLE,
+        APP_NAMESPACE,
+        COMMUNITY_MASQUE_ASPECT,
+        COMMUNITY_MASQUE_VERSION,
+    )
+    destination.set_packet_callback(
+        _community_masque_announce_handler.received_packet
+    )
+    _community_masque_identity = identity
+    _community_masque_destination = destination
+    _community_masque_local_hashes.append(destination.hash)
+    if previous_destination is not None:
+        try:
+            RNS.Transport.deregister_destination(previous_destination)
+        except Exception:
+            pass
+
+
+def _ensure_community_masque_discovery(config_dir: str) -> None:
+    global _community_masque_identity, _community_masque_destination
+    global _community_masque_announce_handler
+    if _community_masque_announce_handler is None:
+        _community_masque_announce_handler = CommunityMasqueRelayAnnounceHandler()
+        RNS.Transport.register_announce_handler(_community_masque_announce_handler)
+    if _community_masque_destination is None:
+        _replace_community_masque_destination()
+
+
+def handle_get_community_masque_relays(
+    req_id: str, payload: Dict[str, Any]
+) -> None:
+    now_ms = int(time.time() * 1000)
+    with _state_lock:
+        expired = [
+            key
+            for key, value in _community_masque_recent_endpoints.items()
+            if int(value.get("expiresAt") or 0) <= now_ms
+        ]
+        for key in expired:
+            _community_masque_recent_endpoints.pop(key, None)
+            _community_masque_seen_endpoints.pop(key, None)
+        endpoints = list(_community_masque_recent_endpoints.values())[:128]
+    try:
+        _ensure_community_masque_discovery(_reticulum_config_dir)
+        if payload.get("announce") is True:
+            # Each bounded discovery operation gets one fresh anonymous return
+            # destination. Reusing a prior destination causes Reticulum nodes
+            # to suppress the query as a repeated announce.
+            _replace_community_masque_destination()
+            query_data = json.dumps(
+                {"v": 1, "q": True}, separators=(",", ":")
+            ).encode("utf-8")
+            _community_masque_destination.announce(app_data=query_data)
+            log("MASQUE relay discovery query announced")
+    except Exception:
+        pass
+    emit_resp(req_id, True, payload={"relays": endpoints})
 
 
 def handle_configure_developer_log_filter(
@@ -21503,6 +21757,7 @@ def ensure_started(config_dir: str):
         _announce_handler = PresenceAnnounceHandler(_destination.hash)
         RNS.Transport.register_announce_handler(_announce_handler)
         _ensure_community_stun_discovery(config_dir)
+        _ensure_community_masque_discovery(config_dir)
         ensure_transport_monitor_started()
         ensure_rns_callback_scheduler_monitor_started()
         ensure_audio_rtt_monitor_started()
@@ -26743,6 +26998,843 @@ def handle_send_group_audio_link_heartbeat(req_id: str, payload: Dict[str, Any])
         )
 
 
+_QAPP_RNS_VERSION = 1
+_QAPP_RNS_DATA = 1
+_QAPP_RNS_ACK = 2
+_QAPP_RNS_CONTROL = 3
+_QAPP_RNS_HEADER = struct.Struct(">BBQI")
+_QAPP_RNS_STREAM_ID = 7
+_QAPP_RNS_MAX_FRAME = int(os.environ.get("QORTAL_QAPP_RNS_MAX_FRAME_BYTES", 256 * 1024))
+_QAPP_RNS_MAX_QUEUE = int(os.environ.get("QORTAL_QAPP_RNS_MAX_UNACKED", 64))
+_QAPP_RNS_MAX_QUEUE_BYTES = int(os.environ.get("QORTAL_QAPP_RNS_MAX_QUEUE_BYTES", 2 * 1024 * 1024))
+_QAPP_RNS_IDLE_SECONDS = float(os.environ.get("QORTAL_QAPP_RNS_IDLE_SECONDS", 300))
+_QAPP_RNS_ACK_TIMEOUT_SECONDS = float(os.environ.get("QORTAL_QAPP_RNS_ACK_TIMEOUT_SECONDS", 120))
+_QAPP_RNS_WRITE_TIMEOUT_SECONDS = 10.0
+_QAPP_RNS_EVENT_ADMISSION_SECONDS = 5.0
+_QAPP_RNS_MAX_ENTRIES = 128
+_QAPP_RNS_CLOSE_WRITE_TIMEOUT_SECONDS = max(
+    0.1,
+    float(os.environ.get("QORTAL_QAPP_RNS_CLOSE_WRITE_TIMEOUT_SECONDS", 10.0)),
+)
+_QAPP_RNS_KEEPALIVE_SECONDS = max(
+    15.0,
+    float(os.environ.get("QORTAL_QAPP_RNS_KEEPALIVE_SECONDS", 60)),
+)
+_qapp_rns_entries: Dict[str, Dict[str, Any]] = {}
+
+
+def _qapp_rns_error(req_id: str, code: str) -> None:
+    emit_resp(req_id, False, payload={"code": code}, error=code)
+
+
+def _qapp_rns_frame(frame_type: int, message_id: int, payload: bytes = b"") -> bytes:
+    if len(payload) > _QAPP_RNS_MAX_FRAME:
+        raise ValueError("RNS_MESSAGE_TOO_LARGE")
+    return _QAPP_RNS_HEADER.pack(_QAPP_RNS_VERSION, frame_type, message_id, len(payload)) + payload
+
+
+def _qapp_rns_write(entry: Dict[str, Any], frame: bytes, *, expected_link: Any = None) -> bool:
+    # Capture the physical stream before dispatch. A delayed old write must
+    # never acquire the writer (or lock) of a replacement Link.
+    with _state_lock:
+        writer = entry.get("writer")
+        link = entry.get("link")
+        if expected_link is not None and link is not expected_link:
+            return False
+        generation = entry.get("generation")
+        write_lock = entry.get("write_lock")
+        if writer is None or entry.get("established") is not True:
+            return False
+    cancelled = threading.Event()
+
+    def current() -> bool:
+        return (
+            not cancelled.is_set()
+            and entry.get("writer") is writer
+            and entry.get("generation") == generation
+            and entry.get("established") is True
+        )
+
+    def write() -> bool:
+        deadline = time.monotonic() + _QAPP_RNS_WRITE_TIMEOUT_SECONDS
+        if not write_lock.acquire(timeout=_QAPP_RNS_WRITE_TIMEOUT_SECONDS):
+            return False
+        try:
+            offset = 0
+            while offset < len(frame):
+                if not current() or time.monotonic() >= deadline:
+                    return False
+                written = int(writer.write(frame[offset:]) or 0)
+                if written <= 0:
+                    cancelled.wait(0.01)
+                    continue
+                offset += written
+            if not current():
+                return False
+            # RawChannelWriter has no buffered bytes: flush is a no-op. The
+            # outer deadline also bounds unexpected blocking in RNS itself.
+            writer.flush()
+            return current()
+        finally:
+            write_lock.release()
+
+    status, result, error = _qapp_stream_write_dispatcher.submit_and_wait(
+        f"{id(entry)}:{id(writer)}:{generation}",
+        _QAPP_RNS_WRITE_TIMEOUT_SECONDS,
+        write,
+    )
+    cancelled.set()
+    if status == "completed" and result is True and not error:
+        entry["last_used"] = time.time()
+        return True
+    log(
+        "[presence_bridge] target=qapp-rns stream_write_failed "
+        f"destination={entry.get('destination')} reason={status}"
+    )
+    # No bytes were attempted for a rejected queued job. Do not reset a
+    # healthy connection merely because the bounded pool is busy.
+    if status in ("completed", "exception", "send_timeout"):
+        with _state_lock:
+            if entry.get("writer") is writer and entry.get("generation") == generation:
+                if link is not None and entry.get("link") is link:
+                    _qapp_rns_closed(entry["managerKey"], generation, link)
+        if link is not None:
+            _teardown_reticulum_link_bounded(link, "target=qapp-rns stream_write_failed")
+    return False
+
+
+def _qapp_rns_teardown_failed_close(
+    entry: Dict[str, Any],
+    link: Any,
+    reason: str,
+) -> None:
+    if link is None:
+        return
+    with _state_lock:
+        if entry.get("link") is not link:
+            return
+    _teardown_reticulum_link_bounded(
+        link,
+        f"target=qapp-rns close_write_failed reason={reason}",
+    )
+
+
+def _qapp_rns_schedule_close_write(entry: Dict[str, Any], frame: bytes) -> None:
+    manager_key = str(entry.get("managerKey") or "unknown")
+    link = entry.get("link")
+    if link is None:
+        return
+    if not _qapp_close_coordinator_slots.acquire(blocking=False):
+        log(
+            "[presence_bridge] target=qapp-rns close_write_rejected "
+            f"manager={manager_key} reason=coordinator_full"
+        )
+        _qapp_rns_teardown_failed_close(entry, link, "coordinator_full")
+        return
+
+    def coordinate() -> None:
+        try:
+            status, result, error = _qapp_close_write_dispatcher.submit_and_wait(
+                manager_key,
+                _QAPP_RNS_CLOSE_WRITE_TIMEOUT_SECONDS,
+                lambda: _qapp_rns_write(entry, frame, expected_link=link),
+            )
+            if status == "completed" and result is True and not error:
+                return
+            log(
+                "[presence_bridge] target=qapp-rns close_write_failed "
+                f"manager={manager_key} reason={status} "
+                f"timeout_ms={int(_QAPP_RNS_CLOSE_WRITE_TIMEOUT_SECONDS * 1000)}"
+                f"{f' err={error}' if error else ''}"
+            )
+            _qapp_rns_teardown_failed_close(entry, link, status)
+        finally:
+            _qapp_close_coordinator_slots.release()
+
+    thread = threading.Thread(
+        target=coordinate,
+        name=f"qapp-rns-close-{manager_key[-12:]}",
+        daemon=True,
+    )
+    try:
+        thread.start()
+    except Exception:
+        _qapp_close_coordinator_slots.release()
+        _qapp_rns_teardown_failed_close(
+            entry,
+            link,
+            "coordinator_start_failed",
+        )
+
+
+def _qapp_rns_emit_state(entry: Dict[str, Any], state: str, reason: str = "") -> None:
+    for connection_id in list(entry.get("connections") or []):
+        emit_event("qapp_rns", {
+            "managerKey": entry["managerKey"],
+            "connectionId": connection_id,
+            "kind": "state",
+            "state": state,
+            **({"reason": reason} if reason else {}),
+        })
+
+
+def _qapp_rns_cancel_keepalive(entry: Dict[str, Any]) -> None:
+    with _state_lock:
+        entry["keepalive_generation"] = int(entry.get("keepalive_generation") or 0) + 1
+        timer = entry.get("keepalive_timer")
+        entry["keepalive_timer"] = None
+    if timer is not None:
+        timer.cancel()
+
+
+def _qapp_rns_schedule_keepalive(entry: Dict[str, Any]) -> None:
+    """Keep an actively-owned realtime Link alive without involving the Q-App."""
+    with _state_lock:
+        previous_timer = entry.get("keepalive_timer")
+        if previous_timer is not None:
+            previous_timer.cancel()
+        generation = int(entry.get("keepalive_generation") or 0) + 1
+        entry["keepalive_generation"] = generation
+        entry["keepalive_timer"] = None
+        if entry.get("established") is not True or not entry.get("connections"):
+            return
+
+        def keepalive() -> None:
+            with _state_lock:
+                current = _qapp_rns_entries.get(entry["managerKey"])
+                if (
+                    current is not entry
+                    or entry.get("keepalive_generation") != generation
+                    or entry.get("established") is not True
+                    or not entry.get("connections")
+                ):
+                    return
+                entry["keepalive_timer"] = None
+                message_id = int(entry["next_message_id"])
+                entry["next_message_id"] = (message_id + 1) & 0xffffffffffffffff
+            payload = json.dumps({"type": "PING"}, separators=(",", ":")).encode("utf-8")
+            _qapp_rns_write(
+                entry,
+                _qapp_rns_frame(_QAPP_RNS_CONTROL, message_id, payload),
+            )
+            # A busy pool can reject a keepalive before any bytes are sent.
+            # Retry at the next interval if the Link is still established.
+            _qapp_rns_schedule_keepalive(entry)
+
+        timer = threading.Timer(_QAPP_RNS_KEEPALIVE_SECONDS, keepalive)
+        timer.daemon = True
+        entry["keepalive_timer"] = timer
+    try:
+        timer.start()
+    except Exception as exc:
+        with _state_lock:
+            if entry.get("keepalive_timer") is timer:
+                entry["keepalive_timer"] = None
+        log(
+            "[presence_bridge] target=qapp-rns keepalive_timer_start_failed "
+            f"destination={entry.get('destination')} error={type(exc).__name__}"
+        )
+
+
+def _qapp_rns_admit_event(payload: Dict[str, Any]) -> None:
+    # Reliable data must never use the best-effort event queue's drop policy.
+    # Bound the wait; the reader tears down its Link on failure without ACKing,
+    # so the peer can retry the complete frame on the replacement Link.
+    frame = {"type": "event", "event": "qapp_rns", "payload": payload,
+             "_queuedAtMs": _now_wall_ms(), "_queuedAtMono": time.monotonic()}
+    deadline = time.monotonic() + _QAPP_RNS_EVENT_ADMISSION_SECONDS
+    while not _shutdown.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            _json_event_queue.put(frame, timeout=min(0.05, remaining))
+            _json_output_ready.set()
+            return
+        except queue.Full:
+            continue
+    raise RuntimeError("RNS_RECEIVE_QUEUE_FULL")
+
+
+def _qapp_rns_remove_logical(entry: Dict[str, Any], connection_id: str) -> None:
+    with _state_lock:
+        entry["connections"].discard(connection_id)
+        for message_id, pending in list(entry.get("unacked", {}).items()):
+            if pending.get("connectionId") == connection_id:
+                entry["unacked"].pop(message_id)
+                pending["timer"].cancel()
+                entry["queued_bytes"] = max(0, entry["queued_bytes"] - len(pending["frame"]))
+        entry["last_used"] = time.time()
+        if not entry["connections"]:
+            _qapp_rns_cancel_keepalive(entry)
+            timer = entry.pop("reconnect_timer", None)
+            if timer is not None:
+                timer.cancel()
+        _qapp_rns_schedule_idle(entry)
+
+
+def _qapp_rns_handle_frame(entry: Dict[str, Any], frame_type: int, message_id: int, payload: bytes) -> None:
+    if frame_type == _QAPP_RNS_ACK:
+        if payload:
+            raise ValueError("ACK payload must be empty")
+        with _state_lock:
+            removed = entry["unacked"].pop(message_id, None)
+            if removed is not None:
+                timer = removed.get("timer")
+                if timer is not None:
+                    timer.cancel()
+                entry["queued_bytes"] = max(
+                    0, int(entry.get("queued_bytes") or 0) - len(removed["frame"])
+                )
+                _qapp_rns_schedule_idle(entry)
+        return
+    if frame_type == _QAPP_RNS_CONTROL:
+        control = json.loads(payload.decode("utf-8"))
+        if not isinstance(control, dict):
+            raise ValueError("invalid control frame")
+        control_type = control.get("type")
+        if control_type == "CLOSE":
+            connection_id = control.get("connectionId")
+            if set(control) != {"type", "connectionId"} or not isinstance(connection_id, str) or not connection_id:
+                raise ValueError("invalid close frame")
+            if connection_id in entry.get("connections", set()):
+                _qapp_rns_admit_event({
+                    "managerKey": entry["managerKey"], "connectionId": connection_id,
+                    "kind": "state", "state": "CLOSED", "reason": "RNS_PEER_CLOSED",
+                })
+                _qapp_rns_remove_logical(entry, connection_id)
+            return
+        if set(control) != {"type"}:
+            raise ValueError("invalid control frame")
+        if control_type == "PING":
+            response = json.dumps({"type": "PONG"}, separators=(",", ":")).encode("utf-8")
+            _qapp_rns_write(entry, _qapp_rns_frame(_QAPP_RNS_CONTROL, message_id, response))
+            return
+        if control_type == "PONG":
+            return
+        raise ValueError("unsupported control frame")
+    if frame_type != _QAPP_RNS_DATA:
+        raise ValueError("unsupported frame type")
+    # Replacement readers may overlap briefly. Serialize admission and dedup
+    # across generations without holding the bridge-wide state lock during I/O.
+    with entry.setdefault("receive_lock", threading.Lock()):
+        if message_id not in entry["received_set"]:
+            envelope = json.loads(payload.decode("utf-8"))
+            if not isinstance(envelope, dict):
+                raise ValueError("invalid DATA envelope")
+            connection_id = str(envelope.get("connectionId") or "")
+            if connection_id in entry.get("connections", set()):
+                raw = envelope.get("payloadBase64")
+                encoding = envelope.get("encoding")
+                if not isinstance(raw, str) or encoding not in ("base64", "json"):
+                    raise ValueError("invalid DATA encoding")
+                decoded = base64.b64decode(raw, validate=True)
+                if encoding == "json":
+                    json.loads(decoded.decode("utf-8"))
+                _qapp_rns_admit_event({
+                    "managerKey": entry["managerKey"], "connectionId": connection_id,
+                    "kind": "message", "payloadBase64": raw, "encoding": encoding,
+                })
+            if len(entry["received_ids"]) >= 512:
+                expired = entry["received_ids"].popleft()
+                entry["received_set"].discard(expired)
+            entry["received_ids"].append(message_id)
+            entry["received_set"].add(message_id)
+    _qapp_rns_write(entry, _qapp_rns_frame(_QAPP_RNS_ACK, message_id))
+
+
+def _qapp_rns_reader(entry: Dict[str, Any], generation: int) -> None:
+    reader = entry.get("reader")
+    link = entry.get("link")
+    buffered = bytearray()
+    try:
+        while entry.get("generation") == generation and entry.get("established") is True:
+            chunk = reader.read(64 * 1024)
+            if chunk is None:
+                time.sleep(0.01)
+                continue
+            if chunk == b"":
+                return
+            buffered.extend(chunk)
+            if len(buffered) > _QAPP_RNS_MAX_FRAME * 2:
+                raise ValueError("receive buffer exceeded")
+            while len(buffered) >= _QAPP_RNS_HEADER.size:
+                if entry.get("generation") != generation or entry.get("reader") is not reader:
+                    return
+                version, frame_type, message_id, payload_len = _QAPP_RNS_HEADER.unpack_from(buffered)
+                if (
+                    version != _QAPP_RNS_VERSION
+                    or frame_type not in (_QAPP_RNS_DATA, _QAPP_RNS_ACK, _QAPP_RNS_CONTROL)
+                    or payload_len > _QAPP_RNS_MAX_FRAME
+                ):
+                    raise ValueError("invalid frame header")
+                total = _QAPP_RNS_HEADER.size + payload_len
+                if len(buffered) < total:
+                    break
+                payload = bytes(buffered[_QAPP_RNS_HEADER.size:total])
+                del buffered[:total]
+                _qapp_rns_handle_frame(entry, frame_type, message_id, payload)
+    except Exception as exc:
+        log(f"[presence_bridge] target=qapp-rns protocol_error destination={entry.get('destination')} error={type(exc).__name__}")
+        if link is not None:
+            _teardown_reticulum_link_bounded(link, "target=qapp-rns reader_failed")
+
+
+def _qapp_rns_established(manager_key: str, generation: int, link) -> None:
+    with _state_lock:
+        entry = _qapp_rns_entries.get(manager_key)
+        if entry is None or entry.get("generation") != generation or entry.get("link") is not link:
+            try:
+                link.teardown()
+            except Exception:
+                pass
+            return
+        entry["established"] = True
+        entry["establishing"] = False
+        entry["reconnect_attempt"] = 0
+        channel = link.get_channel()
+        # BufferedWriter.flush spins indefinitely when RawChannelWriter.write
+        # returns zero for a full RNS channel window. Drive raw partial writes
+        # ourselves so congestion and failures remain bounded.
+        entry["writer"] = RawChannelWriter(_QAPP_RNS_STREAM_ID, channel)
+        entry["write_lock"] = threading.Lock()
+        entry["reader"] = RNS.Buffer.create_reader(_QAPP_RNS_STREAM_ID, channel)
+        entry["established_event"].set()
+        unacked = [value["frame"] for _, value in sorted(entry["unacked"].items())]
+    threading.Thread(target=_qapp_rns_reader, args=(entry, generation), daemon=True, name="qapp-rns-reader").start()
+    _qapp_rns_schedule_keepalive(entry)
+    for frame in unacked:
+        if not _qapp_rns_write(entry, frame, expected_link=link):
+            return
+    with _state_lock:
+        if entry.get("link") is link and entry.get("generation") == generation and entry.get("established") is True:
+            _qapp_rns_emit_state(entry, "CONNECTED")
+
+
+def _qapp_rns_schedule_reconnect(entry: Dict[str, Any]) -> None:
+    if not entry.get("connections"):
+        return
+    attempt = int(entry.get("reconnect_attempt") or 0) + 1
+    entry["reconnect_attempt"] = attempt
+    delay = min(30.0, 0.5 * (2 ** min(attempt - 1, 6))) * (0.8 + secrets.randbelow(41) / 100.0)
+
+    def reconnect() -> None:
+        with _state_lock:
+            current = _qapp_rns_entries.get(entry["managerKey"])
+            if current is not entry or not entry.get("connections") or entry.get("established") is True:
+                return
+        _qapp_rns_open_link(entry, wait=False)
+
+    timer = threading.Timer(delay, reconnect)
+    timer.daemon = True
+    entry["reconnect_timer"] = timer
+    timer.start()
+
+
+def _qapp_rns_schedule_idle(entry: Dict[str, Any]) -> None:
+    def cleanup() -> None:
+        link = None
+        with _state_lock:
+            current = _qapp_rns_entries.get(entry["managerKey"])
+            if (
+                current is not entry
+                or entry.get("idle_generation") != generation
+                or entry.get("connections")
+                or int(entry.get("active_requests") or 0) > 0
+                or entry.get("unacked")
+                or time.time() - float(entry.get("last_used") or 0) < _QAPP_RNS_IDLE_SECONDS
+            ):
+                return
+            entry["idle_timer"] = None
+            _qapp_rns_entries.pop(entry["managerKey"], None)
+            link = entry.get("link")
+            entry["generation"] = int(entry.get("generation") or 0) + 1
+        if link is not None:
+            try:
+                link.teardown()
+            except Exception:
+                pass
+        log(f"[presence_bridge] target=qapp-rns idle_teardown destination={entry.get('destination')}")
+
+    with _state_lock:
+        previous_timer = entry.get("idle_timer")
+        if previous_timer is not None:
+            previous_timer.cancel()
+        generation = int(entry.get("idle_generation") or 0) + 1
+        entry["idle_generation"] = generation
+        timer = threading.Timer(_QAPP_RNS_IDLE_SECONDS, cleanup)
+        timer.daemon = True
+        entry["idle_timer"] = timer
+        try:
+            timer.start()
+        except Exception as exc:
+            entry["idle_timer"] = None
+            log(
+                "[presence_bridge] target=qapp-rns idle_timer_start_failed "
+                f"destination={entry.get('destination')} error={type(exc).__name__}"
+            )
+
+
+def _qapp_rns_closed(manager_key: str, generation: int, link) -> None:
+    with _state_lock:
+        entry = _qapp_rns_entries.get(manager_key)
+        if entry is None or entry.get("generation") != generation or entry.get("link") is not link:
+            return
+        entry["established"] = False
+        entry["establishing"] = False
+        entry["link"] = None
+        entry["writer"] = None
+        entry["reader"] = None
+        has_connections = bool(entry.get("connections"))
+    _qapp_rns_cancel_keepalive(entry)
+    _qapp_rns_emit_state(entry, "RECONNECTING" if has_connections else "DISCONNECTED")
+    if has_connections:
+        _qapp_rns_schedule_reconnect(entry)
+
+
+def _qapp_rns_open_link(entry: Dict[str, Any], wait: bool = True) -> bool:
+    with _state_lock:
+        if entry.get("established") is True:
+            return True
+        pending = entry.get("establishing") is True or entry.get("link") is not None
+        established_event = entry["established_event"]
+        if not pending:
+            entry["establishing"] = True
+            established_event.clear()
+            entry["generation"] = int(entry.get("generation") or 0) + 1
+            generation = entry["generation"]
+    if pending:
+        return established_event.wait(20.0) if wait else False
+    destination = entry["destination"]
+    try:
+        destination_hash = bytes.fromhex(destination)
+        if not _reticulum_local_has_path(destination_hash):
+            _request_and_await_destination_path(destination_hash, 12.0, log_context=f"qapp-rns destination={destination}")
+        identity = RNS.Identity.recall(destination_hash)
+        if identity is None:
+            raise RuntimeError("identity unavailable")
+        outbound = RNS.Destination(
+            identity,
+            RNS.Destination.OUT,
+            RNS.Destination.SINGLE,
+            APP_NAMESPACE,
+            "qapp-backend",
+            "v1",
+        )
+        if destination_hash_hex(outbound.hash) != destination:
+            raise RuntimeError("destination identity mismatch")
+        link = RNS.Link(
+            outbound,
+            established_callback=lambda value: _qapp_rns_established(entry["managerKey"], generation, value),
+            closed_callback=lambda value: _qapp_rns_closed(entry["managerKey"], generation, value),
+        )
+        with _state_lock:
+            if entry.get("generation") != generation:
+                link.teardown()
+                return False
+            entry["link"] = link
+    except Exception:
+        with _state_lock:
+            entry["link"] = None
+            entry["establishing"] = False
+        if entry.get("connections"):
+            _qapp_rns_schedule_reconnect(entry)
+        return False
+    return established_event.wait(20.0) if wait else False
+
+
+def _qapp_rns_entry(manager_key: str, destination: str) -> Dict[str, Any]:
+    with _state_lock:
+        entry = _qapp_rns_entries.get(manager_key)
+        if entry is not None:
+            if entry.get("destination") != destination:
+                raise ValueError("RNS_PERMISSION_DENIED")
+            return entry
+        if len(_qapp_rns_entries) >= _QAPP_RNS_MAX_ENTRIES:
+            raise ValueError("RNS_SEND_QUEUE_FULL")
+        entry = {
+            "managerKey": manager_key,
+            "destination": destination,
+            "link": None,
+            "writer": None,
+            "reader": None,
+            "established": False,
+            "establishing": False,
+            "established_event": threading.Event(),
+            "generation": 0,
+            "connections": set(),
+            "active_requests": 0,
+            "unacked": {},
+            "queued_bytes": 0,
+            "next_message_id": secrets.randbits(63) or 1,
+            "received_ids": deque(),
+            "received_set": set(),
+            "write_lock": threading.Lock(),
+            "last_used": time.time(),
+            "reconnect_attempt": 0,
+            "idle_generation": 0,
+            "idle_timer": None,
+            "keepalive_generation": 0,
+            "keepalive_timer": None,
+        }
+        _qapp_rns_entries[manager_key] = entry
+        return entry
+
+
+def handle_qapp_rns_connect(req_id: str, payload: Dict[str, Any]) -> None:
+    try:
+        manager_key = str(payload.get("managerKey") or "")
+        destination = str(payload.get("destination") or "").lower()
+        connection_id = str(payload.get("connectionId") or "")
+        if not manager_key or not connection_id or len(destination) != 32:
+            return _qapp_rns_error(req_id, "RNS_DESTINATION_UNREACHABLE")
+        entry = _qapp_rns_entry(manager_key, destination)
+        with _state_lock:
+            entry["connections"].add(connection_id)
+        if not _qapp_rns_open_link(entry):
+            with _state_lock:
+                entry["connections"].discard(connection_id)
+            _qapp_rns_schedule_idle(entry)
+            return _qapp_rns_error(req_id, "RNS_LINK_TIMEOUT")
+        _qapp_rns_schedule_keepalive(entry)
+        emit_resp(req_id, True, payload={"state": "CONNECTED"})
+    except Exception as exc:
+        code = str(exc) if str(exc) in ("RNS_SEND_QUEUE_FULL", "RNS_PERMISSION_DENIED") else "RNS_DESTINATION_UNREACHABLE"
+        _qapp_rns_error(req_id, code)
+
+
+def handle_qapp_rns_send(req_id: str, payload: Dict[str, Any]) -> None:
+    manager_key = str(payload.get("managerKey") or "")
+    connection_id = str(payload.get("connectionId") or "")
+    with _state_lock:
+        entry = _qapp_rns_entries.get(manager_key)
+        if entry is None or connection_id not in entry.get("connections", set()):
+            return _qapp_rns_error(req_id, "RNS_INVALID_CONNECTION")
+        raw = str(payload.get("payloadBase64") or "")
+        envelope = json.dumps({
+            "connectionId": connection_id,
+            "payloadBase64": raw,
+            "encoding": "base64" if payload.get("encoding") == "base64" else "json",
+        }, separators=(",", ":")).encode("utf-8")
+        if len(envelope) > _QAPP_RNS_MAX_FRAME:
+            return _qapp_rns_error(req_id, "RNS_MESSAGE_TOO_LARGE")
+        message_id = int(entry["next_message_id"])
+        entry["next_message_id"] = (message_id + 1) & 0xffffffffffffffff
+        frame = _qapp_rns_frame(_QAPP_RNS_DATA, message_id, envelope)
+        if len(entry["unacked"]) >= _QAPP_RNS_MAX_QUEUE or entry["queued_bytes"] + len(frame) > _QAPP_RNS_MAX_QUEUE_BYTES:
+            return _qapp_rns_error(req_id, "RNS_SEND_QUEUE_FULL")
+        def expire_unacked() -> None:
+            expired = None
+            with _state_lock:
+                expired = entry["unacked"].pop(message_id, None)
+                if expired is not None:
+                    entry["queued_bytes"] = max(0, int(entry.get("queued_bytes") or 0) - len(frame))
+            if expired is not None:
+                emit_event("qapp_rns", {
+                    "managerKey": manager_key,
+                    "connectionId": connection_id,
+                    "kind": "state",
+                    "state": "ERROR",
+                    "reason": "RNS_REQUEST_TIMEOUT",
+                })
+
+        timer = threading.Timer(_QAPP_RNS_ACK_TIMEOUT_SECONDS, expire_unacked)
+        timer.daemon = True
+        entry["unacked"][message_id] = {"frame": frame, "created": time.time(), "timer": timer, "connectionId": connection_id}
+        entry["queued_bytes"] += len(frame)
+        timer.start()
+    if not _qapp_rns_write(entry, frame):
+        with _state_lock:
+            removed = entry["unacked"].pop(message_id, None)
+            if removed is not None:
+                removed["timer"].cancel()
+                entry["queued_bytes"] = max(0, entry["queued_bytes"] - len(frame))
+        return _qapp_rns_error(req_id, "RNS_SEND_QUEUE_FULL")
+    emit_resp(req_id, True, payload={"messageId": str(message_id)})
+
+
+def handle_qapp_rns_close(req_id: str, payload: Dict[str, Any]) -> None:
+    manager_key = str(payload.get("managerKey") or "")
+    connection_id = str(payload.get("connectionId") or "")
+    entry = None
+    close_frame = None
+    with _state_lock:
+        entry = _qapp_rns_entries.get(manager_key)
+        if entry is not None and connection_id in entry.get("connections", set()):
+            message_id = int(entry["next_message_id"])
+            entry["next_message_id"] = (message_id + 1) & 0xffffffffffffffff
+            control = json.dumps({
+                "type": "CLOSE",
+                "connectionId": connection_id,
+            }, separators=(",", ":")).encode("utf-8")
+            close_frame = _qapp_rns_frame(_QAPP_RNS_CONTROL, message_id, control)
+    with _state_lock:
+        current = _qapp_rns_entries.get(manager_key)
+        if current is entry and entry is not None:
+            _qapp_rns_remove_logical(entry, connection_id)
+    try:
+        emit_resp(req_id, True, payload={"state": "CLOSED"})
+    finally:
+        if close_frame is not None and entry is not None:
+            # Local ownership is already closed. Deliver the remote CLOSE in a
+            # bounded worker so a wedged Reticulum stream can never hold the
+            # lifecycle scheduler. Failure tears down only the same physical
+            # Link; a replacement Link created meanwhile is left untouched.
+            _qapp_rns_schedule_close_write(entry, close_frame)
+
+
+def handle_qapp_rns_request(req_id: str, payload: Dict[str, Any]) -> None:
+    entry = None
+    try:
+        manager_key = str(payload.get("managerKey") or "")
+        destination = str(payload.get("destination") or "").lower()
+        entry = _qapp_rns_entry(manager_key, destination)
+        logical_connection_id = str(payload.get("logicalConnectionId") or "")
+        if logical_connection_id:
+            with _state_lock:
+                if logical_connection_id not in entry.get("connections", set()):
+                    return _qapp_rns_error(req_id, "RNS_INVALID_CONNECTION")
+        if not _qapp_rns_open_link(entry):
+            return _qapp_rns_error(req_id, "RNS_LINK_TIMEOUT")
+        timeout = min(120.0, max(1.0, float(payload.get("timeoutMs") or 30000) / 1000.0))
+        max_response = min(1024 * 1024, max(1, int(payload.get("maxResponseBytes") or 1024 * 1024)))
+
+        with _state_lock:
+            if int(entry.get("active_requests") or 0) >= 16:
+                return _qapp_rns_error(req_id, "RNS_SEND_QUEUE_FULL")
+            entry["active_requests"] += 1
+
+        completion_lock = threading.Lock()
+        completed = False
+        timeout_timer: Optional[threading.Timer] = None
+
+        def finish(
+            response_payload: Optional[Dict[str, Any]] = None,
+            code: str = "",
+        ) -> None:
+            nonlocal completed
+            with completion_lock:
+                if completed:
+                    return
+                completed = True
+            if timeout_timer is not None:
+                timeout_timer.cancel()
+            with _state_lock:
+                entry["active_requests"] = max(
+                    0, int(entry.get("active_requests") or 0) - 1
+                )
+                entry["last_used"] = time.time()
+                _qapp_rns_schedule_idle(entry)
+            if response_payload is not None:
+                emit_resp(req_id, True, payload=response_payload)
+            else:
+                _qapp_rns_error(req_id, code or "RNS_REQUEST_TIMEOUT")
+
+        def response_received(receipt) -> None:
+            try:
+                value = receipt.get_response()
+                if isinstance(value, bytes):
+                    response_bytes = value
+                    encoding = "base64"
+                else:
+                    response_bytes = json.dumps(value, separators=(",", ":")).encode("utf-8")
+                    encoding = "json"
+                if len(response_bytes) > max_response:
+                    finish(code="RNS_RESPONSE_TOO_LARGE")
+                else:
+                    finish(
+                        {
+                            "payloadBase64": base64.b64encode(response_bytes).decode("ascii"),
+                            "encoding": encoding,
+                        }
+                    )
+            except Exception:
+                finish(code="RNS_PROTOCOL_ERROR")
+
+        def request_failed(_value=None) -> None:
+            finish(code="RNS_REQUEST_TIMEOUT")
+
+        request_data = {
+            "version": 1,
+            "requestId": str(payload.get("requestId") or ""),
+            "encoding": "base64" if payload.get("encoding") == "base64" else "json",
+            "payloadBase64": str(payload.get("payloadBase64") or ""),
+        }
+        if logical_connection_id:
+            request_data["logicalConnectionId"] = logical_connection_id
+        try:
+            timeout_timer = threading.Timer(timeout + 1.0, request_failed)
+            timeout_timer.daemon = True
+            timeout_timer.start()
+            receipt = entry["link"].request(
+                str(payload.get("path") or "/"),
+                data=request_data,
+                response_callback=response_received,
+                failed_callback=request_failed,
+                timeout=timeout,
+                # RNS measures the encoded response, including its request-ID
+                # envelope. Keep this bounded before Resource acceptance, then
+                # enforce the application JSON/bytes bound in response_received.
+                max_response_size=max_response + 1024,
+            )
+            if receipt is False:
+                request_failed()
+        except Exception:
+            finish(code="RNS_REQUEST_TIMEOUT")
+    except Exception as exc:
+        code = str(exc) if str(exc) in ("RNS_SEND_QUEUE_FULL", "RNS_PERMISSION_DENIED") else "RNS_REQUEST_TIMEOUT"
+        _qapp_rns_error(req_id, code)
+    finally:
+        if entry is not None:
+            _qapp_rns_schedule_idle(entry)
+
+
+_relay_ticket_slots = threading.BoundedSemaphore(4)
+
+def handle_relay_ticket_request(req_id, payload):
+    # Dedicated bounded worker: never block QApp/media or control schedulers.
+    if not _relay_ticket_slots.acquire(blocking=False):
+        emit_resp(req_id, False, error="RELAY_BUSY")
+        return
+    def run():
+        link = None
+        try:
+            key = bytes.fromhex(str(payload.get("identity") or ""))
+            path = payload.get("path")
+            data = json.dumps(payload.get("data"), separators=(",", ":")).encode()
+            if len(key) != 64 or path not in ("/catalog", "/challenge", "/issue") or len(data) > 8192:
+                raise ValueError("RELAY_PROOF_INVALID")
+            identity = RNS.Identity(create_keys=False)
+            identity.load_public_key(key)
+            destination = RNS.Destination(identity, RNS.Destination.OUT, RNS.Destination.SINGLE, APP_NAMESPACE, COMMUNITY_MASQUE_ASPECT, COMMUNITY_MASQUE_VERSION)
+            deadline = time.monotonic() + 15
+            if not RNS.Transport.has_path(destination.hash):
+                RNS.Transport.request_path(destination.hash)
+                while not RNS.Transport.has_path(destination.hash) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+            established = threading.Event()
+            link = RNS.Link(destination, established_callback=lambda _: established.set())
+            if not established.wait(max(0, deadline-time.monotonic())):
+                raise ValueError("RELAY_AUTH_UNAVAILABLE")
+            done = threading.Event()
+            result = []
+            def response(receipt):
+                result.append(receipt.get_response())
+                done.set()
+            link.request(path, data=data, response_callback=response, failed_callback=lambda _: done.set(), timeout=10, max_response_size=8192)
+            if not done.wait(11) or not result or not isinstance(result[0], dict) or len(json.dumps(result[0])) > 8192:
+                raise ValueError("RELAY_AUTH_UNAVAILABLE")
+            emit_resp(req_id, True, payload=result[0])
+        except Exception as exc:
+            code = str(exc)
+            emit_resp(req_id, False, error=code if code.startswith("RELAY_") else "RELAY_AUTH_UNAVAILABLE")
+        finally:
+            if link is not None:
+                try: link.teardown()
+                except Exception: pass
+            _relay_ticket_slots.release()
+    threading.Thread(target=run, daemon=True, name="relay-ticket").start()
+
 def handle_command(message: Dict[str, Any]) -> None:
     req_id = str(message.get("id") or "")
     action = message.get("action")
@@ -26760,6 +27852,8 @@ def handle_command(message: Dict[str, Any]) -> None:
 
     if action == "start":
         handle_start(req_id, payload)
+    elif action == "relay_ticket_request":
+        handle_relay_ticket_request(req_id, payload)
     elif action == "publish_presence":
         handle_publish_presence(req_id, payload)
     elif action == "clear_presence_cache":
@@ -26776,6 +27870,8 @@ def handle_command(message: Dict[str, Any]) -> None:
         handle_configure_community_stun(req_id, payload)
     elif action == "get_community_stun_endpoints":
         handle_get_community_stun_endpoints(req_id)
+    elif action == "get_community_masque_relays":
+        handle_get_community_masque_relays(req_id, payload)
     elif action == "configure_developer_log_filter":
         handle_configure_developer_log_filter(req_id, payload)
     elif action == "stop":
@@ -26882,6 +27978,14 @@ def handle_command(message: Dict[str, Any]) -> None:
         handle_ensure_peer_identity(req_id, payload)
     elif action == "register_peer_identity":
         handle_register_peer_identity(req_id, payload)
+    elif action == "qapp_rns_request":
+        handle_qapp_rns_request(req_id, payload)
+    elif action == "qapp_rns_connect":
+        handle_qapp_rns_connect(req_id, payload)
+    elif action == "qapp_rns_send":
+        handle_qapp_rns_send(req_id, payload)
+    elif action == "qapp_rns_close":
+        handle_qapp_rns_close(req_id, payload)
     else:
         emit_resp(req_id, False, error=f"Unknown action: {action}")
 
@@ -27246,6 +28350,7 @@ def main() -> None:
         _json_priority_event_queue.put_nowait(None)
     except queue.Full:
         pass
+    _json_output_ready.set()
     stdout_thread.join(timeout=10.0)
     try:
         _audio_binary_out_queue.put_nowait(None)

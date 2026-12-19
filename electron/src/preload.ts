@@ -14,6 +14,42 @@ import {
   invokeGroupCallJoin,
   type GroupCallJoinIpcArguments,
 } from './group-call-ipc-contract';
+import { isMainWindowUrl } from './main-window-policy';
+import { VIDEO_TOOL_CHANNELS, VIDEO_TOOL_PAGE_ARG } from './video-tool-types';
+import type { VideoJobEvent, VideoToolBridge } from './video-tool-types';
+import { openExternalHttp } from './desktop-shell';
+import { subscribeTabShortcuts, type TabShortcutAction } from './tab-shortcuts';
+import { subscribeDevToolsRequests } from './devtools-dock';
+import {
+  DEVTOOLS_DOCK_CHANNEL,
+  DEVTOOLS_PLACE_CHANNEL,
+  DEVTOOLS_UNDOCK_CHANNEL,
+  type DevToolsRequest,
+} from './devtools-dock-types';
+import {
+  QAPP_MENU_CHANNELS,
+  type QAppMenuOpen,
+  type QAppMenuSettings,
+  type QAppSaveUpdate,
+} from './qapp-context-menu-types';
+
+// A preload runs again after navigation. Never expose shell capabilities to
+// remote pages, opaque documents, or subframes, even if navigation is forced
+// through a main-process loadURL call (which bypasses will-navigate).
+const shellUrlArg = process.argv.find((arg) =>
+  arg.startsWith('--hub-shell-url=')
+);
+const shellUrl = shellUrlArg?.slice('--hub-shell-url='.length) ?? '';
+if (!process.isMainFrame || !isMainWindowUrl(window.location.href, shellUrl)) {
+  throw new Error('Hub preload is restricted to the main application document');
+}
+
+// Transfer only the capability port from main. File bytes remain in the worker's
+// Q-App session; this window receives metadata and authorized operation replies.
+ipcRenderer.on('qappFiles:control', (event, metadata) => {
+  window.postMessage({ type: 'qappFiles:control', ...metadata },
+    window.location.origin, event.ports);
+});
 
 // Sandbox-safe minimal Capacitor bridge. The repo's electron-plugins module is
 // currently empty, so we only need to preserve the platform marker here.
@@ -67,6 +103,46 @@ function parseWindowRoleFromArgv(): string {
     }
   }
   return 'main-shell';
+}
+
+async function invokePrivateChannel(
+  ipcChannel: string,
+  ...args: unknown[]
+): Promise<unknown> {
+  const result = (await ipcRenderer.invoke(ipcChannel, ...args)) as
+    | { ok: true; value: unknown }
+    | { ok: false; error: { code?: string; message?: string } };
+  if (result.ok === true) return result.value;
+  const failure = result as {
+    ok: false;
+    error: { code?: string; message?: string };
+  };
+  const code = failure.error?.code || 'PRIVATE_CHANNEL_ERROR';
+  const error = new Error(failure.error?.message || code) as Error & {
+    code?: string;
+  };
+  error.code = code;
+  throw error;
+}
+
+async function invokeMoqTransport(
+  ipcChannel: string,
+  ...args: unknown[]
+): Promise<unknown> {
+  const result = (await ipcRenderer.invoke(ipcChannel, ...args)) as
+    | { ok: true; value: unknown }
+    | { ok: false; error: { code?: string; message?: string } };
+  if (result.ok === true) return result.value;
+  const failure = result as {
+    ok: false;
+    error: { code?: string; message?: string };
+  };
+  const code = failure.error?.code || 'MOQ_ERROR';
+  const error = new Error(failure.error?.message || code) as Error & {
+    code?: string;
+  };
+  error.code = code;
+  throw error;
 }
 
 const hubP2pBootstrapIceServers = isDisabledLegacy
@@ -350,6 +426,16 @@ function addChatScopedSubscriber<T>(
   };
 }
 
+type ReticulumDirectE2eStateResult =
+  | {
+      success: true;
+      conversationId: string;
+      encrypted: boolean;
+      streams: Array<{ streamId: string; lastSeenAt: number; ready: boolean }>;
+      peerPublicKey: string | null;
+    }
+  | { success: false; error?: string };
+
 type ReticulumChatReadinessPayload = {
   state: 'idle' | 'starting' | 'ready' | 'failed';
   revision: number;
@@ -402,21 +488,9 @@ try {
   // Expose Electron API
   contextBridge.exposeInMainWorld('electronAPI', {
     openExternal: (url: string) => {
-      if (typeof url !== 'string') {
-        return;
-      }
-      try {
-        const parsed = new URL(url.trim());
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return;
-        }
-        if (!parsed.hostname) {
-          return;
-        }
-        void shell.openExternal(parsed.toString());
-      } catch {
-        // Invalid URL
-      }
+      void openExternalHttp(url, shell, (error) => {
+        loggerError('Failed to open external website', error);
+      });
     },
     setAllowedDomains: (domains) => {
       ipcRenderer.send('set-allowed-domains', domains);
@@ -448,7 +522,22 @@ try {
       ipcRenderer.on('system:lock-requested', handler);
       return () => ipcRenderer.removeListener('system:lock-requested', handler);
     },
+    // Tab shortcuts, from the Hub page or a Q-App (see tab-shortcuts.ts).
+    onTabShortcut: (callback: (action: TabShortcutAction) => void) =>
+      subscribeTabShortcuts(ipcRenderer, callback),
     getPlatform: () => ipcRenderer.invoke('window:getPlatform'),
+    onDisplayMediaRequest: (callback: (request: { requestId: string; origin: string }) => void) => {
+      const handler = (_event, request) => callback(request);
+      ipcRenderer.on('display-media:request', handler);
+      return () => ipcRenderer.removeListener('display-media:request', handler);
+    },
+    onDisplayMediaCancel: (callback: (requestId: string) => void) => {
+      const handler = (_event, requestId) => callback(requestId);
+      ipcRenderer.on('display-media:cancel', handler);
+      return () => ipcRenderer.removeListener('display-media:cancel', handler);
+    },
+    selectDisplayMedia: (requestId: string, sourceId?: string) => ipcRenderer.send('display-media:select', { requestId, sourceId }),
+    authorizeDisplayMedia: (requestId: string, accepted: boolean) => ipcRenderer.send('display-media:authorize', { requestId, accepted }),
     listScreenShareSources: () =>
       ipcRenderer.invoke('screenShare:listSources') as Promise<{
         success: boolean;
@@ -460,6 +549,28 @@ try {
           appIcon: string;
         }>;
       }>,
+    spellCheck: {
+      getSuggestions: (word: string): Promise<string[]> => {
+        // webFrame is available in preload/renderer context
+        // This calls Electron's built-in Hunspell spellcheck directly
+        const webFrame = require('electron').webFrame;
+        if (webFrame && typeof webFrame.getWordSuggestions === 'function') {
+          try {
+            const suggestions = webFrame.getWordSuggestions(word);
+            console.log(
+              '[Preload] webFrame.getWordSuggestions returned:',
+              suggestions
+            );
+            return Promise.resolve(suggestions ?? []);
+          } catch (e) {
+            console.warn('[Preload] webFrame.getWordSuggestions error:', e);
+            return Promise.resolve([]);
+          }
+        }
+        console.log('[Preload] webFrame.getWordSuggestions not available');
+        return Promise.resolve([]);
+      },
+    },
     getSystemCallReadiness: () =>
       ipcRenderer.invoke('systemCallReadiness:getSnapshot') as Promise<{
         status: 'good' | 'warning' | 'blocked' | 'unknown';
@@ -668,6 +779,150 @@ try {
       ) as Promise<{
         publicKeyBase64: string | null;
       }>,
+    qappReticulumRequest: (owner, options) =>
+      ipcRenderer.invoke('qappReticulum:request', owner, options),
+    qappReticulumConnect: (owner, destination: string) =>
+      ipcRenderer.invoke('qappReticulum:connect', owner, destination),
+    qappReticulumSend: (owner, connectionId: string, payload) =>
+      ipcRenderer.invoke('qappReticulum:send', owner, connectionId, payload),
+    qappReticulumClose: (owner, connectionId: string) =>
+      ipcRenderer.invoke('qappReticulum:close', owner, connectionId),
+    qappReticulumCleanupOwner: (owner) =>
+      ipcRenderer.invoke('qappReticulum:cleanupOwner', owner),
+    qappGuestPrepare: (owner, url: string, isDevMode: boolean) =>
+      ipcRenderer.invoke('qappGuest:prepare', owner, url, isDevMode),
+    qappGuestRelease: (owner) =>
+      ipcRenderer.invoke('qappGuest:release', owner),
+    qappGuestShot: (owner, request) =>
+      ipcRenderer.invoke('qappGuest:shot', owner, request),
+    onQAppMenuOpen: (callback: (menu: QAppMenuOpen) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        menu: QAppMenuOpen
+      ) => callback(menu);
+      ipcRenderer.on(QAPP_MENU_CHANNELS.open, listener);
+      return () =>
+        ipcRenderer.removeListener(QAPP_MENU_CHANNELS.open, listener);
+    },
+    onQAppSaveUpdate: (callback: (update: QAppSaveUpdate) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        update: QAppSaveUpdate
+      ) => callback(update);
+      ipcRenderer.on(QAPP_MENU_CHANNELS.save, listener);
+      return () =>
+        ipcRenderer.removeListener(QAPP_MENU_CHANNELS.save, listener);
+    },
+    qappMenuAct: (menuId: string, action: string, index?: number) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.act, menuId, action, index),
+    qappMenuDismiss: (menuId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.dismiss, menuId),
+    qappSaveCancel: (saveId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.cancelSave, saveId),
+    qappSaveShow: (saveId: string) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.showSaved, saveId),
+    qappMenuHubLocked: (locked: boolean) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.hubLocked, locked),
+    qappMenuRightClick: (
+      guestId: number,
+      x: number,
+      y: number,
+      shift?: boolean
+    ) =>
+      ipcRenderer.invoke(
+        QAPP_MENU_CHANNELS.rightClick,
+        guestId,
+        x,
+        y,
+        shift === true
+      ),
+    qappMenuSettings: (settings: QAppMenuSettings) =>
+      ipcRenderer.invoke(QAPP_MENU_CHANNELS.settings, settings),
+    onQAppReticulumEvent: (callback: (payload: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) =>
+        callback(payload);
+      ipcRenderer.on('qappReticulum:event', listener);
+      return () => ipcRenderer.removeListener('qappReticulum:event', listener);
+    },
+    qappFileSave: (owner, request) => ipcRenderer.invoke('qappFileSave:request', owner, request),
+    privateChannelOpen: (owner, rnsConnectionId, purpose) =>
+      invokePrivateChannel(
+        'privateChannel:open',
+        owner,
+        rnsConnectionId,
+        purpose
+      ),
+    privateChannelSend: (
+      owner,
+      channelId,
+      lane,
+      messageId,
+      data,
+      streamOptions
+    ) =>
+      invokePrivateChannel(
+        'privateChannel:send',
+        owner,
+        channelId,
+        lane,
+        messageId,
+        data,
+        streamOptions
+      ),
+    privateChannelStatus: (owner, channelId) =>
+      invokePrivateChannel('privateChannel:status', owner, channelId),
+    privateChannelClose: (owner, channelId) =>
+      invokePrivateChannel('privateChannel:close', owner, channelId),
+    privateChannelCleanupOwner: (owner) =>
+      invokePrivateChannel('privateChannel:cleanupOwner', owner),
+    onPrivateChannelEvent: (callback: (payload: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) =>
+        callback(payload);
+      ipcRenderer.on('privateChannel:event', listener);
+      return () => ipcRenderer.removeListener('privateChannel:event', listener);
+    },
+    qappMoqOpen: (
+      owner,
+      rnsConnectionId,
+      publicationNamespace,
+      publicationTrack
+    ) =>
+      invokeMoqTransport(
+        'qappMoq:open',
+        owner,
+        rnsConnectionId,
+        publicationNamespace,
+        publicationTrack
+      ),
+    qappMoqSubscribe: (
+      owner,
+      sessionId,
+      subscriptionId,
+      namespace,
+      trackName
+    ) =>
+      invokeMoqTransport(
+        'qappMoq:subscribe',
+        owner,
+        sessionId,
+        subscriptionId,
+        namespace,
+        trackName
+      ),
+    qappMoqPublish: (owner, sessionId, payload) =>
+      invokeMoqTransport('qappMoq:publish', owner, sessionId, payload),
+    qappMoqMetrics: (owner, sessionId) =>
+      invokeMoqTransport('qappMoq:metrics', owner, sessionId),
+    qappMoqClose: (owner, sessionId) =>
+      invokeMoqTransport('qappMoq:close', owner, sessionId),
+    qappMoqCleanupOwner: (owner) =>
+      invokeMoqTransport('qappMoq:cleanupOwner', owner),
+    onQAppMoqEvent: (callback: (payload: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) =>
+        callback(payload);
+      ipcRenderer.on('qappMoq:event', listener);
+      return () => ipcRenderer.removeListener('qappMoq:event', listener);
+    },
     qchatFileSelect: () =>
       ipcRenderer.invoke('reticulum:qchatFileSelect') as Promise<{
         ok: boolean;
@@ -862,10 +1117,20 @@ try {
     onUpdateDownloaded: (callback) =>
       ipcRenderer.on('update_downloaded', callback),
     restartApp: () => ipcRenderer.send('restart_app'),
-    selectFile: async () => ipcRenderer.invoke('dialog:openFile'),
+    selectFile: async (options?: { defaultPath?: string }) =>
+      ipcRenderer.invoke('dialog:openFile', options),
     readFile: async (filePath) => ipcRenderer.invoke('fs:readFile', filePath),
-    selectAndZipDirectory: async (filePath) =>
-      ipcRenderer.invoke('fs:selectAndZip', filePath),
+    selectAndZipDirectory: async (
+      filePath?: string,
+      options?: { defaultPath?: string; changedSince?: number }
+    ) => ipcRenderer.invoke('fs:selectAndZip', filePath, options),
+    getPathForFile: (file: File) => {
+      try {
+        return webUtils.getPathForFile(file);
+      } catch {
+        return '';
+      }
+    },
     // Streaming file save methods
     startStreamSave: async (options: { filename: string; mimeType?: string }) =>
       ipcRenderer.invoke('file:startStreamSave', options),
@@ -875,7 +1140,139 @@ try {
       ipcRenderer.invoke('file:deleteFile', filePath),
   });
 
+  // Home's Video publisher. Files cross as paths to main only: the page gets
+  // ids back, and no path but the one the user picked in saveOutput's Save
+  // dialog, which the card shows.
+  const videoTool: VideoToolBridge = {
+    status: () => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.status),
+    addFiles: (files: File[], relativePaths?: (string | undefined)[]) => {
+      const picked = Array.from(files ?? []).flatMap((file, index) => {
+        let filePath = '';
+        try {
+          filePath = webUtils.getPathForFile(file);
+        } catch {
+          // Not a file from the disk (made in the page): skipped.
+        }
+        return filePath
+          ? [
+              {
+                path: filePath,
+                name: file.name,
+                size: file.size,
+                relativePath:
+                  relativePaths?.[index] ||
+                  file.webkitRelativePath ||
+                  undefined,
+              },
+            ]
+          : [];
+      });
+      return ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.addFiles, picked);
+    },
+    forgetSource: (sourceId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.forgetSource, sourceId),
+    probe: (sourceId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.probe, sourceId),
+    frames: (target, options) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.frames, target, options),
+    readSubtitleFile: (sourceId, encoding) =>
+      ipcRenderer.invoke(
+        VIDEO_TOOL_CHANNELS.readSubtitleFile,
+        sourceId,
+        encoding
+      ),
+    startJob: (spec) => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.startJob, spec),
+    cancelJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.cancelJob, jobId),
+    pauseJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.pauseJob, jobId),
+    resumeJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.resumeJob, jobId),
+    remakeSubtitles: (jobId, subtitles) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.remakeSubtitles, jobId, subtitles),
+    listJobs: () => ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.listJobs),
+    releaseJob: (jobId) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.releaseJob, jobId),
+    readText: (jobId, file) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.readText, jobId, file),
+    uploadChunk: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.uploadChunk, request),
+    buildOnNode: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.buildOnNode, request),
+    saveOutput: (jobId, suggestedName) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.saveOutput, jobId, suggestedName),
+    openSaved: (savedId, how) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.openSaved, savedId, how),
+    pickFiles: (request) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.pickFiles, request),
+    estimate: (spec, crfs) =>
+      ipcRenderer.invoke(VIDEO_TOOL_CHANNELS.estimate, spec, crfs),
+    onJobEvent: (listener) => {
+      const handler = (_event: unknown, payload: VideoJobEvent) =>
+        listener(payload);
+      ipcRenderer.on(VIDEO_TOOL_CHANNELS.jobEvent, handler);
+      return () => {
+        ipcRenderer.removeListener(VIDEO_TOOL_CHANNELS.jobEvent, handler);
+      };
+    },
+  };
+  // Only when main found ffmpeg: a Hub built without it shows no window.
+  if (process.argv.includes(VIDEO_TOOL_PAGE_ARG)) {
+    contextBridge.exposeInMainWorld('videoTool', videoTool);
+  }
+  // Saved publish profiles (userData/publish-profiles.json), this PC only.
+  contextBridge.exposeInMainWorld('publishProfiles', {
+    get: (key: unknown) => ipcRenderer.invoke('publishProfiles:get', key),
+    merge: (key: unknown, patch: unknown) =>
+      ipcRenderer.invoke('publishProfiles:merge', key, patch),
+  });
+
+  // Zoom of the Hub and of each Q-App or website (hub-zoom.ts, app-zoom.ts).
+  contextBridge.exposeInMainWorld('hubZoom', {
+    onScreen: (report: unknown) => ipcRenderer.send('hubZoom:onScreen', report),
+    panelPointer: (tabId: unknown) =>
+      ipcRenderer.send('hubZoom:panelPointer', tabId),
+    get: (tabId: unknown) => ipcRenderer.invoke('hubZoom:get', tabId),
+    change: (target: unknown, action: unknown) =>
+      ipcRenderer.invoke('hubZoom:change', target, action),
+    onChanged: (listener: (change: unknown) => void) => {
+      const handler = (_event: unknown, change: unknown) => listener(change);
+      ipcRenderer.on('hubZoom:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('hubZoom:changed', handler);
+      };
+    },
+  });
+
+  // DevTools of the app on screen, docked beside it (devtools-dock.ts).
+  contextBridge.exposeInMainWorld('hubDevTools', {
+    dock: (guestId: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_DOCK_CHANNEL, guestId),
+    place: (guestId: unknown, rect: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_PLACE_CHANNEL, guestId, rect),
+    undock: (guestId: unknown) =>
+      ipcRenderer.invoke(DEVTOOLS_UNDOCK_CHANNEL, guestId),
+    onRequest: (listener: (request: DevToolsRequest) => void) =>
+      subscribeDevToolsRequests(ipcRenderer, listener),
+  });
+
   // Generic persistent store (persistent-store.json, in-memory cache + debounced writes in main)
+  contextBridge.exposeInMainWorld('foreignWalletSigner', {
+    importKeys: (keys: Record<string, unknown>) =>
+      ipcRenderer.invoke('foreignWalletSigner:import', keys),
+    publicKey: (coin: string) =>
+      ipcRenderer.invoke('foreignWalletSigner:publicKey', coin),
+    clear: () => ipcRenderer.invoke('foreignWalletSigner:clear'),
+    sign: (request: unknown, language: string) =>
+      ipcRenderer.invoke('foreignWalletSigner:sign', request, language),
+  });
+  contextBridge.exposeInMainWorld('foreignWalletJournal', {
+    get: (key: string) => ipcRenderer.invoke('foreignWalletJournal:get', key),
+    set: (key: string, value: string) =>
+      ipcRenderer.invoke('foreignWalletJournal:set', key, value),
+    delete: (key: string, txId: string) =>
+      ipcRenderer.invoke('foreignWalletJournal:delete', key, txId),
+  });
   contextBridge.exposeInMainWorld('appStorage', {
     get: async (key) => {
       return ipcRenderer.invoke('persistentStore:get', key);
@@ -939,6 +1336,13 @@ try {
   });
 
   // Expose it
+  contextBridge.exposeInMainWorld('nodeData', {
+    folderState: (signature: string) =>
+      ipcRenderer.invoke('nodeData:folderState', signature),
+    showFolder: (signature: string) =>
+      ipcRenderer.invoke('nodeData:showFolder', signature),
+  });
+
   contextBridge.exposeInMainWorld('coreSetup', {
     isCoreRunning: async () => {
       const raw = await ipcRenderer.invoke('coreSetup:isCoreRunning');
@@ -1116,6 +1520,7 @@ try {
           currentBytesPerSecond?: number;
           averageBytesPerSecond?: number;
           nextRequestAt?: number | null;
+          failureReason?: 'verification_failed' | 'disk_full';
         } | null;
         error?: string;
       }>,
@@ -1653,6 +2058,131 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          envelopeStoredGroupIds?: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -1743,11 +2273,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,
@@ -2111,11 +2646,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<
@@ -2410,7 +2944,7 @@ try {
           progress?: number;
           complete?: boolean;
           failed?: boolean;
-          failureReason?: 'verification_failed';
+          failureReason?: 'verification_failed' | 'disk_full';
         }) => void
       ) => {
         const handler = (_event: unknown, payload: unknown) => {
@@ -2424,7 +2958,7 @@ try {
               progress?: number;
               complete?: boolean;
               failed?: boolean;
-              failureReason?: 'verification_failed';
+              failureReason?: 'verification_failed' | 'disk_full';
             }
           );
         };
@@ -2624,8 +3158,112 @@ try {
           ipcRenderer.send('reticulumChat:landCall:unsubscribe');
         };
       },
+      showNotification: async (payload: {
+        title: string;
+        body: string;
+        icon?: string;
+        notificationId?: string;
+        data?: Record<string, unknown>;
+        groupContext?: { groupId: number; channelId: string };
+        eventId?: string;
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:showNotification',
+          payload
+        ) as Promise<{ success: boolean }>,
+      onNotificationClicked: (
+        cb: (notificationId: string, data?: Record<string, unknown>) => void
+      ) => {
+        const handler = (
+          _event: unknown,
+          notificationId: string,
+          data?: Record<string, unknown>
+        ) => cb(notificationId, data);
+        ipcRenderer.on('reticulumChat:notificationClicked', handler);
+        return () => {
+          ipcRenderer.removeListener(
+            'reticulumChat:notificationClicked',
+            handler
+          );
+        };
+      },
+      dismissNotifications: (groupId: number, channelId?: string) =>
+        ipcRenderer.invoke('reticulumChat:dismissNotifications', {
+          groupId,
+          channelId,
+        }) as Promise<{ success: boolean }>,
+      setViewContext: (context: {
+        groupId: number;
+        channelId: string;
+        visible: boolean;
+      }) =>
+        ipcRenderer.invoke('reticulumChat:setViewContext', context) as Promise<{
+          success: boolean;
+        }>,
+      dismissNotification: (eventId: string) =>
+        ipcRenderer.invoke('reticulumChat:dismissNotification', {
+          eventId,
+        }) as Promise<{ success: boolean }>,
     });
   }
+
+  // Qortino AI: the model on this computer (electron/src/qortino-llm.ts).
+  type QortinoEventListener = (payload: unknown) => void;
+  const qortinoListeners = new Map<string, Set<QortinoEventListener>>();
+  let qortinoEventsAttached = false;
+  const attachQortinoEvents = () => {
+    if (qortinoEventsAttached) return;
+    qortinoEventsAttached = true;
+    ipcRenderer.on(
+      'qortino:event',
+      (_event, message: { event?: string; payload?: unknown }) => {
+        const listeners = message?.event
+          ? qortinoListeners.get(message.event)
+          : undefined;
+        if (!listeners) return;
+        for (const listener of [...listeners]) {
+          try {
+            listener(message.payload);
+          } catch (error) {
+            loggerError('[qortino] listener failed', error);
+          }
+        }
+      }
+    );
+  };
+  const qortinoInvoke =
+    (channel: string) =>
+    (options?: unknown): Promise<any> =>
+      ipcRenderer.invoke(channel, options ?? {});
+  contextBridge.exposeInMainWorld('qortinoLlm', {
+    getDeviceTier: qortinoInvoke('qortino:getDeviceTier'),
+    getStoragePaths: qortinoInvoke('qortino:getStoragePaths'),
+    fileExists: qortinoInvoke('qortino:fileExists'),
+    sha256File: qortinoInvoke('qortino:sha256File'),
+    cleanupStorage: qortinoInvoke('qortino:cleanupStorage'),
+    downloadUrl: qortinoInvoke('qortino:downloadUrl'),
+    cancelDownload: qortinoInvoke('qortino:cancelDownload'),
+    removeOtherModel: qortinoInvoke('qortino:removeOtherModel'),
+    pickModelFile: qortinoInvoke('qortino:pickModelFile'),
+    loadModel: qortinoInvoke('qortino:loadModel'),
+    warmup: qortinoInvoke('qortino:warmup'),
+    complete: qortinoInvoke('qortino:complete'),
+    cancel: qortinoInvoke('qortino:cancel'),
+    unload: qortinoInvoke('qortino:unload'),
+    info: qortinoInvoke('qortino:info'),
+    on: (eventName: string, listener: QortinoEventListener) => {
+      attachQortinoEvents();
+      let listeners = qortinoListeners.get(eventName);
+      if (!listeners) {
+        listeners = new Set();
+        qortinoListeners.set(eventName, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        qortinoListeners.get(eventName)?.delete(listener);
+      };
+    },
+  });
 
   // WebRTC DM calls use this even when the legacy P2P transport is disabled.
   // Keeping it outside the legacy block ensures direct calls receive their
@@ -2745,6 +3383,131 @@ try {
           success: boolean;
           error?: string;
         }>,
+      getDirectE2eState: async (localAddress: string, peerAddress: string) =>
+        ipcRenderer.invoke(
+          'reticulumChat:getDirectE2eState',
+          localAddress,
+          peerAddress
+        ) as Promise<ReticulumDirectE2eStateResult>,
+      setLocked: async (locked: boolean) =>
+        ipcRenderer.invoke(
+          'reticulumChat:setLocked',
+          locked === true
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+        }>,
+      setE2eKeys: async (input: unknown) =>
+        ipcRenderer.invoke('reticulumChat:setE2eKeys', input) as Promise<{
+          success: boolean;
+          error?: string;
+          added?: {
+            conversations: string[];
+            groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+            rejected: number;
+          };
+        }>,
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint?: string;
+            }
+          );
+        ipcRenderer.on('reticulumChat:keysNeeded', handler);
+        ipcRenderer.send('reticulumChat:keysNeeded:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:keysNeeded', handler);
+          ipcRenderer.send('reticulumChat:keysNeeded:unsubscribe');
+        };
+      },
+      getE2eGroups: async () =>
+        ipcRenderer.invoke('reticulumChat:getE2eGroups') as Promise<{
+          success: boolean;
+          groupIds: number[];
+          envelopeStoredGroupIds?: number[];
+          error?: string;
+        }>,
+      markE2eGroup: async (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:markE2eGroup',
+          groupId,
+          reason
+        ) as Promise<{ success: boolean; error?: string }>,
+      sendGroupKeyNotice: async (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupKeyNotice',
+          notice
+        ) as Promise<{
+          success: boolean;
+          error?: string;
+          routed?: boolean;
+          direct?: number;
+        }>,
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(
+            payload as {
+              groupId: number;
+              scope: 'g' | 'a';
+              keyNumber: number;
+              fingerprint: string;
+              memberCount: number;
+              kind: 'f' | 'n';
+              signer: string;
+              receivedAt: number;
+            }
+          );
+        ipcRenderer.on('reticulumChat:groupKeyNotice', handler);
+        ipcRenderer.send('reticulumChat:groupKeyNotice:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:groupKeyNotice', handler);
+          ipcRenderer.send('reticulumChat:groupKeyNotice:unsubscribe');
+        };
+      },
+      onAdminGroupsStale: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => {
+        const handler = (_event: unknown, payload: unknown) =>
+          cb(payload as { groupId: number; account: string });
+        ipcRenderer.on('reticulumChat:adminGroupsStale', handler);
+        ipcRenderer.send('reticulumChat:adminGroupsStale:subscribe');
+        return () => {
+          ipcRenderer.removeListener('reticulumChat:adminGroupsStale', handler);
+          ipcRenderer.send('reticulumChat:adminGroupsStale:unsubscribe');
+        };
+      },
       getSilence: async (
         ownerAddress: string,
         targetAddress: string,
@@ -2835,11 +3598,16 @@ try {
           success: boolean;
           error?: string;
         }>,
-      reserveAuthorSequence: async (groupId: number, authorAddress: string) =>
+      reserveAuthorSequence: async (
+        groupId: number,
+        authorAddress: string,
+        scope?: 'g' | 'a' | null
+      ) =>
         ipcRenderer.invoke(
           'reticulumChat:reserveAuthorSequence',
           groupId,
-          authorAddress
+          authorAddress,
+          scope === 'a' ? 'a' : null
         ) as Promise<{ authorStreamId: string; authorSeq: number }>,
       releaseAuthorSequence: async (
         groupId: number,
@@ -3190,11 +3958,10 @@ try {
           ready: boolean;
           snapshotVersion: number;
         }>,
-      applyChannelMetadata: async (eventId: string, payload: unknown) =>
+      applyChannelMetadata: async (eventId: string) =>
         ipcRenderer.invoke(
           'reticulumChat:applyChannelMetadata',
-          eventId,
-          payload
+          eventId
         ) as Promise<{ success: boolean }>,
       getSyncState: async (groupId: number) =>
         ipcRenderer.invoke('reticulumChat:getSyncState', groupId) as Promise<
@@ -3357,6 +4124,29 @@ try {
           ipcRenderer.send('reticulumChat:calendarReminderDue:unsubscribe');
         };
       },
+      sendGroupAccessPing: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) =>
+        ipcRenderer.invoke(
+          'reticulumChat:sendGroupAccessPing',
+          groupId,
+          reason,
+          targetAddresses
+        ),
+      onGroupAccessRequest: (cb: (payload: unknown) => void) => {
+        const handler = (_event: unknown, payload: unknown) => cb(payload);
+        ipcRenderer.on('reticulumChat:groupAccessRequest', handler);
+        ipcRenderer.send('reticulumChat:groupAccessRequest:subscribe');
+        return () => {
+          ipcRenderer.removeListener(
+            'reticulumChat:groupAccessRequest',
+            handler
+          );
+          ipcRenderer.send('reticulumChat:groupAccessRequest:unsubscribe');
+        };
+      },
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => {
         const handler = (_event: unknown, payload: unknown) => {
           cb(payload as { event: unknown });
@@ -3473,7 +4263,7 @@ try {
           progress?: number;
           complete?: boolean;
           failed?: boolean;
-          failureReason?: 'verification_failed';
+          failureReason?: 'verification_failed' | 'disk_full';
         }) => void
       ) => {
         const handler = (_event: unknown, payload: unknown) => {
@@ -3487,7 +4277,7 @@ try {
               progress?: number;
               complete?: boolean;
               failed?: boolean;
-              failureReason?: 'verification_failed';
+              failureReason?: 'verification_failed' | 'disk_full';
             }
           );
         };
@@ -3687,6 +4477,52 @@ try {
           ipcRenderer.send('reticulumChat:landCall:unsubscribe');
         };
       },
+      showNotification: async (payload: {
+        title: string;
+        body: string;
+        icon?: string;
+        notificationId?: string;
+        data?: Record<string, unknown>;
+        groupContext?: { groupId: number; channelId: string };
+        eventId?: string;
+      }) =>
+        ipcRenderer.invoke(
+          'reticulumChat:showNotification',
+          payload
+        ) as Promise<{ success: boolean }>,
+      onNotificationClicked: (
+        cb: (notificationId: string, data?: Record<string, unknown>) => void
+      ) => {
+        const handler = (
+          _event: unknown,
+          notificationId: string,
+          data?: Record<string, unknown>
+        ) => cb(notificationId, data);
+        ipcRenderer.on('reticulumChat:notificationClicked', handler);
+        return () => {
+          ipcRenderer.removeListener(
+            'reticulumChat:notificationClicked',
+            handler
+          );
+        };
+      },
+      dismissNotifications: (groupId: number, channelId?: string) =>
+        ipcRenderer.invoke('reticulumChat:dismissNotifications', {
+          groupId,
+          channelId,
+        }) as Promise<{ success: boolean }>,
+      setViewContext: (context: {
+        groupId: number;
+        channelId: string;
+        visible: boolean;
+      }) =>
+        ipcRenderer.invoke('reticulumChat:setViewContext', context) as Promise<{
+          success: boolean;
+        }>,
+      dismissNotification: (eventId: string) =>
+        ipcRenderer.invoke('reticulumChat:dismissNotification', {
+          eventId,
+        }) as Promise<{ success: boolean }>,
     });
   }
 

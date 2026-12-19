@@ -20,7 +20,11 @@ module.exports = async function afterPack(context) {
   }
 
   const reticulumExecutables = ['rnsd', 'presence_bridge'];
-  if (plat.includes('linux') || plat.includes('mac') || plat.includes('darwin')) {
+  if (
+    plat.includes('linux') ||
+    plat.includes('mac') ||
+    plat.includes('darwin')
+  ) {
     for (const name of reticulumExecutables) {
       const exePath = path.join(reticulumDir, name);
       if (!fs.existsSync(exePath)) continue;
@@ -30,6 +34,27 @@ module.exports = async function afterPack(context) {
         log(`✅ reticulum/${name} permissions set.`);
       } catch (e) {
         warn(`⚠️ chmod reticulum/${name} failed:`, e.message);
+      }
+    }
+    const privateTransportDir = path.join(
+      appOutDir,
+      'resources',
+      'private-transport'
+    );
+    if (fs.existsSync(privateTransportDir)) {
+      for (const archDir of fs.readdirSync(privateTransportDir)) {
+        const sidecarPath = path.join(
+          privateTransportDir,
+          archDir,
+          'qortal-private-transport'
+        );
+        if (!fs.existsSync(sidecarPath)) continue;
+        try {
+          fs.chmodSync(sidecarPath, 0o755);
+          log(`✅ private-transport/${archDir} permissions set.`);
+        } catch (e) {
+          warn(`⚠️ chmod private-transport/${archDir} failed:`, e.message);
+        }
       }
     }
   }

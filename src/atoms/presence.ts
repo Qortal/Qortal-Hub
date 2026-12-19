@@ -1,4 +1,4 @@
-import { atom } from 'jotai';
+import { atom, getDefaultStore } from 'jotai';
 import { atomFamily } from 'jotai/utils';
 
 /**
@@ -28,11 +28,20 @@ export const isIdleAtom = atom<boolean>(false);
  */
 export const appLockedAtom = atom<boolean>(false);
 
+/** Whether Hub is locked right now, for code that runs outside React. */
+export const isHubLocked = () => getDefaultStore().get(appLockedAtom);
+
 /**
  * Set of Qortal addresses that are currently online according to the
  * presence network. Updated in real-time by the usePresence hook.
  */
 export const onlineAddressesAtom = atom<Set<string>>(new Set<string>());
+
+/**
+ * Primitive online count for consumers that do not need address membership.
+ * Jotai only notifies subscribers when this number changes.
+ */
+export const onlineUserCountAtom = atom((get) => get(onlineAddressesAtom).size);
 
 /**
  * The local user's chosen presence status.

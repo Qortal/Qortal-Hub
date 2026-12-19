@@ -4,8 +4,59 @@ import type {
   AudioSurfaceCommandResultEnvelope,
   AudioSurfaceEvent,
 } from '../lib/group-call/audioSurfaceBridge';
+import type { VideoToolBridge } from '../../electron/src/video-tool-types';
+import type { TabShortcutAction } from '../../electron/src/tab-shortcuts';
+import type {
+  QAppMenuAction,
+  QAppMenuOpen,
+  QAppMenuResult,
+  QAppMenuSettings,
+  QAppSaveUpdate,
+} from '../../electron/src/qapp-context-menu-types';
 
 declare global {
+  /**
+   * The state of a Q-Chat event's payload, set by main on every copy it gives
+   * the renderer: `plain`, `opened` (an envelope main opened), `waiting_key`
+   * (an envelope whose key isn't here yet) or `unreadable`.
+   */
+  type ReticulumChatPayloadState =
+    | 'plain'
+    | 'opened'
+    | 'waiting_key'
+    | 'unreadable';
+
+  /**
+   * Local fields on every Q-Chat event main hands the renderer (live events,
+   * history, windows, search, summaries' lastEvent, channel settings
+   * history, and the four DM exits). Never signed, stored or sent. Read the
+   * payload from `openedPayload` when `payloadState` is `opened`, and from
+   * `encryptedPayload` (groups) or `payload` (DMs) when it is `plain`.
+   */
+  interface ReticulumChatRendererPayloadFields {
+    openedPayload?: string;
+    payloadState?: ReticulumChatPayloadState;
+  }
+
+  /**
+   * Whether a DM conversation encrypts: `encrypted` once it has held an
+   * envelope (for good), and the peer's author streams of the last 30 days
+   * with their readiness (docs/qchat-encryption.md, "Encrypted DMs").
+   */
+  type ReticulumDirectE2eStateResult =
+    | {
+        success: true;
+        conversationId: string;
+        encrypted: boolean;
+        streams: Array<{
+          streamId: string;
+          lastSeenAt: number;
+          ready: boolean;
+        }>;
+        peerPublicKey: string | null;
+      }
+    | { success: false; error?: string };
+
   interface ReticulumCalendarRecurrenceInput {
     frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
     untilLocalDate?: string;
@@ -84,6 +135,25 @@ declare global {
       isExtension?: unknown,
       appInfo?: unknown
     ) => Promise<unknown>;
+    foreignWalletSigner?: {
+      importKeys: (
+        keys: Record<string, unknown>
+      ) => Promise<Record<string, string>>;
+      publicKey: (coin: string) => Promise<string>;
+      clear: () => Promise<void>;
+      sign: (
+        request: import('../lib/foreign-wallet/desktop-engine').DesktopSignRequest,
+        language: string
+      ) => Promise<{
+        signed?: import('../lib/foreign-wallet/foreign-wallet-transaction').ForeignWalletSignedTransaction;
+        error?: 'invalid' | 'changed' | 'declined' | 'pending';
+      }>;
+    };
+    foreignWalletJournal?: {
+      get: (key: string) => Promise<string | null>;
+      set: (key: string, value: string) => Promise<void>;
+      delete: (key: string, txId: string) => Promise<void>;
+    };
     appStorage?: {
       get: (key: string) => Promise<unknown>;
       set: (key: string, value: unknown) => Promise<void>;
@@ -93,6 +163,62 @@ declare global {
       get: (key: string) => Promise<unknown>;
       set: (key: string, value: unknown) => Promise<void>;
       delete: (key: string) => Promise<void>;
+    };
+    /** Saved publish profiles, on this PC only (see publish-profiles.ts). */
+    publishProfiles?: {
+      get: (
+        key: import('../components/Apps/publishProfiles').PublishProfileKey
+      ) => Promise<
+        import('../components/Apps/publishProfiles').PublishProfile | null
+      >;
+      merge: (
+        key: import('../components/Apps/publishProfiles').PublishProfileKey,
+        patch: import('../components/Apps/publishProfiles').PublishProfile
+      ) => Promise<
+        import('../components/Apps/publishProfiles').PublishProfile | null
+      >;
+    };
+    /** Zoom of the Hub and of each Q-App or website (hub-zoom.ts). */
+    hubZoom?: {
+      /** What the Hub page shows: the app tab on screen, and the lock. */
+      onScreen: (report: {
+        tabId: string | null;
+        shownTabId: string | null;
+        locked: boolean;
+      }) => void;
+      /** The pointer is on the magnifier (its tab, or null: Hub), or left it. */
+      panelPointer: (tabId: string | null | undefined) => void;
+      get: (
+        tabId: string | null
+      ) => Promise<import('../components/Desktop/hubZoom').HubZoomState>;
+      change: (
+        target: { tabId: string } | 'hub',
+        action: 'in' | 'out' | 'reset'
+      ) => Promise<import('../components/Desktop/hubZoom').HubZoomState>;
+      onChanged: (
+        listener: (
+          change: import('../components/Desktop/hubZoom').HubZoomChange
+        ) => void
+      ) => () => void;
+    };
+    /** DevTools of the app on screen, docked beside it (devtools-dock.ts). */
+    hubDevTools?: {
+      /** The app's DevTools, in a view over the panel: false if refused. */
+      dock: (guestId: number) => Promise<boolean>;
+      /** Where the view goes, in the page's CSS pixels; null hides it. */
+      place: (
+        guestId: number,
+        rect:
+          | import('../../electron/src/devtools-dock-types').DevToolsRect
+          | null
+      ) => Promise<boolean>;
+      /** Closes the app's DevTools and takes their view away. */
+      undock: (guestId: number) => Promise<boolean>;
+      onRequest: (
+        listener: (
+          request: import('../../electron/src/devtools-dock-types').DevToolsRequest
+        ) => void
+      ) => () => void;
     };
     coreSetup?: {
       isCoreRunning?: () => Promise<boolean>;
@@ -129,7 +255,18 @@ declare global {
         callback: (state: { isMaximized: boolean }) => void
       ) => () => void;
       onSystemLockRequested?: (callback: () => void) => () => void;
+      onTabShortcut?: (
+        callback: (action: TabShortcutAction) => void
+      ) => () => void;
       getPlatform?: () => Promise<string>;
+      onDisplayMediaRequest?: (
+        callback: (request: { requestId: string; origin: string }) => void
+      ) => () => void;
+      onDisplayMediaCancel?: (
+        callback: (requestId: string) => void
+      ) => () => void;
+      selectDisplayMedia?: (requestId: string, sourceId?: string) => void;
+      authorizeDisplayMedia?: (requestId: string, accepted: boolean) => void;
       listScreenShareSources?: () => Promise<{
         success: boolean;
         error?: string;
@@ -348,6 +485,105 @@ declare global {
       reticulumGetLocalIdentityPublicKeyBase64?: () => Promise<{
         publicKeyBase64: string | null;
       }>;
+      qappReticulumRequest?: (owner: any, options: any) => Promise<any>;
+      qappReticulumConnect?: (owner: any, destination: string) => Promise<any>;
+      qappReticulumSend?: (
+        owner: any,
+        connectionId: string,
+        payload: unknown
+      ) => Promise<any>;
+      qappReticulumClose?: (
+        owner: any,
+        connectionId: string
+      ) => Promise<boolean>;
+      qappReticulumCleanupOwner?: (owner: any) => Promise<boolean>;
+      qappGuestPrepare?: (
+        owner: { tabId: string; name: string; service: string },
+        url: string,
+        isDevMode: boolean
+      ) => Promise<{ partition: string; preload: string }>;
+      qappGuestRelease?: (owner: {
+        tabId: string;
+        name: string;
+        service: string;
+      }) => Promise<boolean>;
+      /** Captures the guest Hub prepared for `owner`: a PNG, at most 1600 px. */
+      qappGuestShot?: (
+        owner: { tabId: string; name: string; service: string },
+        request: { action: 'capture' }
+      ) => Promise<{ png: Uint8Array; width: number; height: number }>;
+      /** A right-click inside a Q-App: the menu main asks the Hub page to show. */
+      onQAppMenuOpen?: (callback: (menu: QAppMenuOpen) => void) => () => void;
+      /** Progress of saves started from that menu. */
+      onQAppSaveUpdate?: (
+        callback: (update: QAppSaveUpdate) => void
+      ) => () => void;
+      /**
+       * The item chosen: true or false once main has acted, or what the Hub
+       * page carries out (a link to open, a name to look up, a question).
+       */
+      qappMenuAct?: (
+        menuId: string,
+        action: QAppMenuAction,
+        index?: number
+      ) => Promise<boolean | QAppMenuResult>;
+      qappMenuDismiss?: (menuId: string) => Promise<boolean>;
+      qappSaveCancel?: (saveId: string) => Promise<boolean>;
+      qappSaveShow?: (saveId: string) => Promise<boolean>;
+      qappMenuHubLocked?: (locked: boolean) => Promise<boolean>;
+      /**
+       * A right-click passed on to the app webview `guestId` at x, y, with
+       * Shift held when it was.
+       */
+      qappMenuRightClick?: (
+        guestId: number,
+        x: number,
+        y: number,
+        shift?: boolean
+      ) => Promise<boolean>;
+      /** Hub's settings the menu follows: dev mode, Qortino set up. */
+      qappMenuSettings?: (settings: QAppMenuSettings) => Promise<boolean>;
+      onQAppReticulumEvent?: (callback: (payload: any) => void) => () => void;
+      qappFileSave?: (owner: any, request: any) => Promise<any>;
+      privateChannelOpen?: (
+        owner: any,
+        rnsConnectionId: unknown,
+        purpose: unknown
+      ) => Promise<any>;
+      privateChannelSend?: (
+        owner: any,
+        channelId: unknown,
+        lane: unknown,
+        messageId: unknown,
+        data: unknown,
+        streamOptions?: unknown
+      ) => Promise<any>;
+      privateChannelStatus?: (owner: any, channelId: unknown) => Promise<any>;
+      privateChannelClose?: (owner: any, channelId: unknown) => Promise<any>;
+      privateChannelCleanupOwner?: (owner: any) => Promise<boolean>;
+      onPrivateChannelEvent?: (callback: (payload: any) => void) => () => void;
+      qappMoqOpen?: (
+        owner: any,
+        rnsConnectionId: unknown,
+        publicationNamespace: unknown,
+        publicationTrack: unknown
+      ) => Promise<any>;
+      qappMoqSubscribe?: (
+        owner: any,
+        sessionId: unknown,
+        subscriptionId: unknown,
+        namespace: unknown,
+        trackName: unknown
+      ) => Promise<any>;
+      qappMoqPublish?: (
+        owner: any,
+        sessionId: unknown,
+        payload: unknown
+      ) => Promise<any>;
+      qappMoqMetrics?: (owner: any, sessionId: unknown) => Promise<any>;
+      qappMoqClose?: (owner: any, sessionId: unknown) => Promise<any>;
+      qappMoqCleanupOwner?: (owner: any) => Promise<any>;
+      onQAppMoqEvent?: (callback: (payload: any) => void) => () => void;
       /** Hidden audio-surface: proxy signing to the main shell (wallet key in-memory). */
       gcallProxySignPresenceMessage?: (
         payload: Record<string, unknown>
@@ -366,6 +602,8 @@ declare global {
         message?: string;
       }>;
     };
+    /** Home's Video publisher: ffmpeg in Electron main (desktop only). */
+    videoTool?: VideoToolBridge;
     videoServer?: {
       start: (
         port?: number
@@ -733,6 +971,106 @@ declare global {
         success: boolean;
         error?: string;
       }>;
+      /** Whether a DM conversation encrypts (docs/qchat-encryption.md). */
+      getDirectE2eState: (
+        localAddress: string,
+        peerAddress: string
+      ) => Promise<ReticulumDirectE2eStateResult>;
+      /** Hub's lock state; main holds no Q-Chat keys while locked. */
+      setLocked: (locked: boolean) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
+      /**
+       * Hands Q-Chat keys to main for the signed-in account (Hub's own
+       * window only). Keys are base64 of 32 bytes.
+       */
+      setE2eKeys: (input: {
+        account?: string;
+        dm?: { conversationId: string; key: string }[];
+        group?: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+          key: string;
+          nonce?: string;
+          /** A current admin's key file holds it (main's memory only). */
+          heldByCurrentAdmin?: boolean;
+        }[];
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        added?: {
+          conversations: string[];
+          groupScopes: { groupId: number; scope: 'g' | 'a' }[];
+          rejected: number;
+        };
+      }>;
+      /**
+       * Main stored an envelope naming a key number above those it holds, or
+       * (with `fingerprint`) a key it doesn't hold under a number at or below.
+       */
+      onKeysNeeded: (
+        cb: (need: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint?: string;
+        }) => void
+      ) => () => void;
+      /**
+       * The groups this PC's database records as encrypting, and those whose
+       * sealed events were stored here.
+       */
+      getE2eGroups: () => Promise<{
+        success: boolean;
+        groupIds: number[];
+        envelopeStoredGroupIds?: number[];
+        error?: string;
+      }>;
+      /** Records that a group encrypts (never removed). */
+      markE2eGroup: (
+        groupId: number,
+        reason: 'recipients' | 'key_notice'
+      ) => Promise<{ success: boolean; error?: string }>;
+      /**
+       * Signs and sends a notice that this admin published a group or admin
+       * key (along the group's routes and straight to members' Hubs).
+       */
+      sendGroupKeyNotice: (notice: {
+        groupId: number;
+        scope: 'g' | 'a';
+        keyNumber: number;
+        fingerprint: string;
+        memberCount: number;
+        kind: 'f' | 'n';
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        routed?: boolean;
+        direct?: number;
+      }>;
+      /** A key notice whose signer Core lists as an admin of the group. */
+      onGroupKeyNotice: (
+        cb: (notice: {
+          groupId: number;
+          scope: 'g' | 'a';
+          keyNumber: number;
+          fingerprint: string;
+          memberCount: number;
+          kind: 'f' | 'n';
+          signer: string;
+          receivedAt: number;
+        }) => void
+      ) => () => void;
+      /**
+       * Main got what only admins' Hubs get for a group the window doesn't
+       * take `account` for an admin of: read its admin groups again.
+       */
+      onAdminGroupsStale?: (
+        cb: (stale: { groupId: number; account: string }) => void
+      ) => () => void;
       getSilence: (
         ownerAddress: string,
         targetAddress: string,
@@ -801,7 +1139,9 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       reserveAuthorSequence: (
         groupId: number,
-        authorAddress: string
+        authorAddress: string,
+        /** `a`: the account's admin stream for the group (admins-only events). */
+        scope?: 'g' | 'a' | null
       ) => Promise<{ authorStreamId: string; authorSeq: number }>;
       releaseAuthorSequence: (
         groupId: number,
@@ -1020,10 +1360,11 @@ declare global {
         ready: boolean;
         snapshotVersion: number;
       }>;
-      applyChannelMetadata: (
-        eventId: string,
-        payload: unknown
-      ) => Promise<{ success: boolean }>;
+      /**
+       * Projects a stored channel or category settings event. Main reads the
+       * settings from its own copy of the event.
+       */
+      applyChannelMetadata: (eventId: string) => Promise<{ success: boolean }>;
       getSyncState: (groupId: number) => Promise<Record<string, number>>;
       getSummaries: (myAddress?: string) => Promise<unknown[]>;
       search: (
@@ -1112,6 +1453,25 @@ declare global {
         cb: (payload: { groupId: number; eventId?: string }) => void
       ) => () => void;
       onCalendarReminderDue: (cb: (payload: unknown) => void) => () => void;
+      /** "Notify the admins": `j` = a join request waits, `r` = waiting for the key. */
+      sendGroupAccessPing?: (
+        groupId: number,
+        reason: 'j' | 'r',
+        targetAddresses: string[]
+      ) => Promise<
+        | { ok: true; reachedAdmins: number; routed: boolean }
+        | {
+            ok: false;
+            reason:
+              | 'invalid'
+              | 'not-ready'
+              | 'signing-failed'
+              | 'cooldown'
+              | 'unsent';
+            retryAfterMs?: number;
+          }
+      >;
+      onGroupAccessRequest?: (cb: (payload: unknown) => void) => () => void;
       onDirectEvent: (cb: (payload: { event: unknown }) => void) => () => void;
       onDirectCallHistory: (
         cb: (payload: { record: unknown }) => void
@@ -1224,9 +1584,36 @@ declare global {
           complete?: boolean;
           failed?: boolean;
           canceled?: boolean;
-          failureReason?: 'verification_failed';
+          failureReason?: 'verification_failed' | 'disk_full';
         }) => void
       ) => () => void;
+      showNotification: (payload: {
+        title: string;
+        body: string;
+        icon?: string;
+        notificationId?: string;
+        data?: Record<string, unknown>;
+      }) => Promise<{ success: boolean }>;
+      /** Publish the channel currently on screen so the main process can
+       *  suppress notifications for it at show time. A negative groupId
+       *  means "not viewing Q-Chat". */
+      setViewContext: (context: {
+        groupId: number;
+        channelId: string;
+        visible: boolean;
+      }) => Promise<{ success: boolean }>;
+      onNotificationClicked: (
+        cb: (notificationId: string, data?: Record<string, unknown>) => void
+      ) => () => void;
+      /** Dismiss the desktop notifications for a group, or for one of its
+       *  channels when `channelId` is given. A non-finite or negative
+       *  `groupId` targets direct messages instead. */
+      dismissNotifications: (
+        groupId: number,
+        channelId?: string
+      ) => Promise<{ success: boolean }>;
+      /** Dismiss the notification for a single Q-Chat event. */
+      dismissNotification: (eventId: string) => Promise<{ success: boolean }>;
     };
 
     reticulumResources?: {
@@ -1298,6 +1685,7 @@ declare global {
           totalBytes?: number;
           progress?: number;
           nextRequestAt?: number | null;
+          failureReason?: 'verification_failed' | 'disk_full';
         } | null;
         error?: string;
       }>;
