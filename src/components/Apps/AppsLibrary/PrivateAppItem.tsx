@@ -3,7 +3,7 @@ import { Box, Typography } from '@mui/material';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import { useTranslation } from 'react-i18next';
 import { formatTimestamp } from '../../../utils/time';
-import { LibraryActionButton } from '../AppCard/libraryCardParts';
+import { OpenAppButton } from '../AppCard/libraryCardParts';
 import type { PublishedPrivateApp } from '../privateAppMetadata';
 import {
   fittedColumnsTemplate,
@@ -17,7 +17,6 @@ import {
 } from './libraryLayout';
 import {
   accentTileSx,
-  cap,
   cardSurfaceSx,
   libraryFadeInSx,
   libraryMuted,
@@ -95,13 +94,7 @@ export const PrivateAppItem = ({
       }}
     >
       {typeof actions === 'function' ? actions(titleId) : actions}
-      <LibraryActionButton
-        describedBy={titleId}
-        kind="primary"
-        onClick={onOpen}
-      >
-        {t('core:action.open', cap)}
-      </LibraryActionButton>
+      <OpenAppButton describedBy={titleId} installed onClick={onOpen} />
     </Box>
   );
 

@@ -10,11 +10,13 @@ import {
 import { alpha } from '@mui/material/styles';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import PushPinRoundedIcon from '@mui/icons-material/PushPinRounded';
 import { useTranslation } from 'react-i18next';
 import { getBaseApiReact } from '../../../App';
 import LogoSelected from '../../../assets/svgs/LogoSelected.svg';
+import { CategoryIcon } from '../config/categoryIconComponents';
 import {
   cap,
   INSTANT_TOOLTIP,
@@ -89,6 +91,7 @@ export const DetailsButton = ({
   align = 'left',
   overlayRadius = 16,
   textSx,
+  tooltip = '',
   children,
 }: {
   id?: string;
@@ -96,105 +99,100 @@ export const DetailsButton = ({
   align?: 'left' | 'center';
   overlayRadius?: number;
   textSx?: Record<string, any>;
+  /** Shown while the card is hovered or its title has the focus. */
+  tooltip?: string;
   children: ReactNode;
 }) => (
-  <ButtonBase
-    className="libraryDetails"
-    disableRipple
-    id={id}
-    onClick={onClick}
-    sx={(theme) => ({
-      color: theme.palette.text.primary,
-      display: 'block',
-      font: 'inherit',
-      maxWidth: '100%',
-      minWidth: 0,
-      position: 'static',
-      textAlign: align,
-      '&::after': {
-        borderRadius: `${overlayRadius}px`,
-        content: '""',
-        cursor: 'pointer',
-        inset: 0,
-        position: 'absolute',
-      },
-      '&.Mui-focusVisible': { outline: 'none' },
-      '&.Mui-focusVisible::after': libraryFocusRing(theme, 2),
-    })}
+  <Tooltip
+    describeChild
+    disableInteractive
+    enterDelay={500}
+    enterNextDelay={500}
+    title={tooltip}
   >
-    <Box
-      component="span"
-      sx={{
+    <ButtonBase
+      className="libraryDetails"
+      disableRipple
+      id={id}
+      onClick={onClick}
+      sx={(theme) => ({
+        color: theme.palette.text.primary,
         display: 'block',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        ...textSx,
-      }}
+        font: 'inherit',
+        maxWidth: '100%',
+        minWidth: 0,
+        position: 'static',
+        textAlign: align,
+        '&::after': {
+          borderRadius: `${overlayRadius}px`,
+          content: '""',
+          cursor: 'pointer',
+          inset: 0,
+          position: 'absolute',
+        },
+        '&.Mui-focusVisible': { outline: 'none' },
+        '&.Mui-focusVisible::after': libraryFocusRing(theme, 2),
+      })}
     >
-      {children}
-    </Box>
-  </ButtonBase>
+      <Box
+        component="span"
+        sx={{
+          display: 'block',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          ...textSx,
+        }}
+      >
+        {children}
+      </Box>
+    </ButtonBase>
+  </Tooltip>
 );
 
 /**
- * A category or tag label. A plain span, never a MUI Chip: a clickable Chip
- * takes its hover colour from `action.selected`, which made the category
- * unreadable in the dark theme.
+ * An app's category, as its icon: the name is in the tooltip. A plain image,
+ * not a button; a click on it opens the app's page like the card around it.
  */
-export const LibraryChip = ({
-  label,
-  icon,
-  tone,
+export const CategoryBadge = ({
+  id,
+  name,
+  onClick,
 }: {
-  label: string;
-  icon?: ReactNode;
-  tone: 'accent' | 'neutral';
-}) => (
-  <Box
-    component="span"
-    sx={(theme) => ({
-      alignItems: 'center',
-      borderRadius: '8px',
-      boxSizing: 'border-box',
-      display: 'inline-flex',
-      flexShrink: 0,
-      gap: 0.5,
-      height: 22,
-      minWidth: 0,
-      overflow: 'hidden',
-      px: 1,
-      whiteSpace: 'nowrap',
-      ...(tone === 'accent'
-        ? {
-            backgroundColor: alpha(
-              theme.palette.primary.main,
-              isDark(theme) ? 0.16 : 0.14
-            ),
-            color: libraryAccent(theme),
-            fontSize: '12px',
-            fontWeight: 600,
-            maxWidth: '60%',
-          }
-        : {
-            backgroundColor: alpha(theme.palette.text.primary, 0.06),
-            color: libraryMuted(theme),
-            fontSize: '11.5px',
-            fontWeight: 500,
-            maxWidth: 110,
-          }),
-      '& .MuiSvgIcon-root': { color: 'currentColor', fontSize: 14 },
-    })}
-  >
-    {icon}
-    <Box
-      component="span"
-      sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
-    >
-      {label}
-    </Box>
-  </Box>
-);
+  id?: string;
+  name?: string;
+  onClick?: () => void;
+}) =>
+  name ? (
+    <Tooltip {...INSTANT_TOOLTIP} title={name}>
+      <Box
+        aria-label={name}
+        component="span"
+        onClick={onClick}
+        role="img"
+        sx={(theme) => ({
+          alignItems: 'center',
+          backgroundColor: alpha(
+            theme.palette.primary.main,
+            isDark(theme) ? 0.16 : 0.14
+          ),
+          borderRadius: '8px',
+          color: libraryAccent(theme),
+          cursor: onClick ? 'pointer' : undefined,
+          display: 'inline-flex',
+          flexShrink: 0,
+          height: 22,
+          justifyContent: 'center',
+          // Above the title's click area, so the tooltip opens.
+          position: 'relative',
+          width: 22,
+          zIndex: 1,
+        })}
+      >
+        <CategoryIcon id={id} size={14} />
+      </Box>
+    </Tooltip>
+  ) : null;
 
 interface LibraryActionButtonProps {
   kind: 'primary' | 'secondary';
@@ -203,21 +201,19 @@ interface LibraryActionButtonProps {
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Says which app the button is for; its name stays the visible text. */
   describedBy?: string;
-  fullWidth?: boolean;
   /** May get narrower, its text cut short, when the row is too tight. */
   shrink?: boolean;
   /** Its action is running: it stays in place and does nothing more. */
   busy?: boolean;
 }
 
-/** A small button on a card: Open, Download or Update. */
+/** A small button with a text: Update on a card, or an empty state's action. */
 export const LibraryActionButton = ({
   kind,
   icon,
   children,
   onClick,
   describedBy,
-  fullWidth,
   shrink = false,
   busy = false,
 }: LibraryActionButtonProps) => (
@@ -226,7 +222,6 @@ export const LibraryActionButton = ({
     aria-disabled={busy || undefined}
     color="primary"
     disableRipple
-    fullWidth={fullWidth}
     onClick={busy ? undefined : onClick}
     size="small"
     startIcon={icon}
@@ -268,38 +263,79 @@ export const LibraryActionButton = ({
   </Button>
 );
 
+/** A card's main action as an icon; what it does is in the tooltip. */
+export const LibraryIconButton = ({
+  kind,
+  icon,
+  label,
+  onClick,
+  describedBy,
+}: {
+  kind: 'primary' | 'secondary';
+  icon: ReactNode;
+  label: string;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  /** Says which app the button is for. */
+  describedBy?: string;
+}) => (
+  <Tooltip {...INSTANT_TOOLTIP} title={label}>
+    <IconButton
+      aria-describedby={describedBy}
+      aria-label={label}
+      disableRipple
+      onClick={onClick}
+      sx={(theme) => ({
+        border: '1px solid transparent',
+        borderRadius: '10px',
+        flexShrink: 0,
+        height: 32,
+        position: 'relative',
+        width: 32,
+        zIndex: 1,
+        '& .MuiSvgIcon-root': { fontSize: 18 },
+        ...(kind === 'primary'
+          ? {
+              backgroundColor: theme.palette.primary.main,
+              color: theme.palette.primary.contrastText,
+              '&:hover': { backgroundColor: theme.palette.primary.dark },
+            }
+          : {
+              borderColor: libraryHairline(theme, 0.2),
+              color: theme.palette.text.primary,
+              '&:hover': {
+                backgroundColor: theme.palette.action.hover,
+                borderColor: libraryHoverBorder(theme),
+              },
+            }),
+        '&.Mui-focusVisible': libraryFocusRing(theme, 2),
+      })}
+    >
+      {icon}
+    </IconButton>
+  </Tooltip>
+);
+
 /** Open when the app is on this node, Download otherwise. */
 export const OpenAppButton = ({
   installed,
   onClick,
   describedBy,
-  fullWidth,
 }: {
   installed: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   describedBy?: string;
-  fullWidth?: boolean;
 }) => {
   const { t } = useTranslation(['core']);
-  return installed ? (
-    <LibraryActionButton
+  return (
+    <LibraryIconButton
       describedBy={describedBy}
-      fullWidth={fullWidth}
-      kind="primary"
+      icon={installed ? <OpenInNewRoundedIcon /> : <DownloadRoundedIcon />}
+      kind={installed ? 'primary' : 'secondary'}
+      label={
+        installed ? t('core:action.open', cap) : t('core:action.download', cap)
+      }
       onClick={onClick}
-    >
-      {t('core:action.open', cap)}
-    </LibraryActionButton>
-  ) : (
-    <LibraryActionButton
-      describedBy={describedBy}
-      fullWidth={fullWidth}
-      icon={<DownloadRoundedIcon />}
-      kind="secondary"
-      onClick={onClick}
-    >
-      {t('core:action.download', cap)}
-    </LibraryActionButton>
+    />
   );
 };
 
