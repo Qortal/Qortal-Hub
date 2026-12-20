@@ -84,7 +84,7 @@ const StyledTab = styled(Tab)(({ theme }) => ({
 const TabsContainer = styled(Box)({
   alignItems: 'center',
   display: 'flex',
-  justifyContent: 'flex-start',
+  justifyContent: 'center',
   minWidth: 0,
   padding: 0,
   width: '100%',

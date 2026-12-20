@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('react-i18next', () => ({
@@ -9,11 +10,40 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { LibraryResultsStatus, LibraryWaiting } from './LibrarySection';
+import {
+  LibraryResultsStatus,
+  LibrarySection,
+  LibraryWaiting,
+} from './LibrarySection';
 import { APP_SKELETON } from './libraryLayout';
 
 const wrap = (ui: React.ReactNode) =>
   render(<ThemeProvider theme={createTheme()}>{ui}</ThemeProvider>);
+
+describe('LibrarySection', () => {
+  it('moves the hint to the title’s tooltip', async () => {
+    const user = userEvent.setup();
+    wrap(
+      <LibrarySection hint="what it is" title="Apps">
+        content
+      </LibrarySection>
+    );
+    expect(getComputedStyle(screen.getByText('what it is')).width).toBe('1px');
+    await user.hover(screen.getByRole('heading', { name: 'Apps' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('what it is');
+  });
+
+  it('keeps a hint in view when asked', () => {
+    wrap(
+      <LibrarySection hint="one app per name" showHint title="Apps">
+        content
+      </LibrarySection>
+    );
+    expect(
+      getComputedStyle(screen.getByText('one app per name')).width
+    ).not.toBe('1px');
+  });
+});
 
 describe('LibraryWaiting', () => {
   it('loads while the node has sent nothing', () => {

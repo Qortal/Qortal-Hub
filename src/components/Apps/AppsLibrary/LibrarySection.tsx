@@ -1,5 +1,5 @@
 import { type ReactNode, type Ref, useEffect, useId, useState } from 'react';
-import { Box, Skeleton, Typography } from '@mui/material';
+import { Box, Skeleton, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import CloudOffRoundedIcon from '@mui/icons-material/CloudOffRounded';
 import SearchOffRoundedIcon from '@mui/icons-material/SearchOffRounded';
@@ -9,6 +9,7 @@ import {
   accentTileSx,
   cap,
   formatLibraryNumber,
+  INSTANT_TOOLTIP,
   libraryMuted,
   libraryPanelSx,
   usePrefersReducedMotion,
@@ -94,6 +95,8 @@ interface LibrarySectionHeaderProps {
   titleId?: string;
   count?: ReactNode;
   hint?: ReactNode;
+  /** Keeps the hint in view: for a limit to know of, not a description. */
+  showHint?: boolean;
   action?: ReactNode;
   icon?: ReactNode;
   headingLevel?: HeadingLevel;
@@ -101,12 +104,16 @@ interface LibrarySectionHeaderProps {
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
-/** A section's title, its count, a one-line hint and its own tools. */
+/**
+ * A section's title, its count and its own tools. The hint is the title's
+ * tooltip, and stays in the page for screen readers; `showHint` shows it.
+ */
 export const LibrarySectionHeader = ({
   title,
   titleId,
   count,
   hint,
+  showHint = false,
   action,
   icon,
   headingLevel = 'h2',
@@ -121,49 +128,69 @@ export const LibrarySectionHeader = ({
       minWidth: 0,
     }}
   >
-    <Box sx={{ flex: '1 1 260px', minWidth: 0 }}>
-      <Box sx={{ alignItems: 'center', display: 'flex', gap: 1, minWidth: 0 }}>
-        {icon ? (
-          <Box
-            aria-hidden
+    <Box sx={{ flex: '1 1 260px', minWidth: 0, position: 'relative' }}>
+      <Tooltip
+        {...INSTANT_TOOLTIP}
+        describeChild
+        placement="bottom-start"
+        title={showHint ? '' : (hint ?? '')}
+      >
+        <Box
+          sx={{
+            alignItems: 'center',
+            display: 'inline-flex',
+            gap: 1,
+            maxWidth: '100%',
+            minWidth: 0,
+            verticalAlign: 'top',
+          }}
+        >
+          {icon ? (
+            <Box
+              aria-hidden
+              sx={(theme) => ({
+                ...accentTileSx(theme, 36, 12),
+                '& .MuiSvgIcon-root': { fontSize: 20 },
+              })}
+            >
+              {icon}
+            </Box>
+          ) : null}
+          <Typography
+            component={headingLevel}
+            id={titleId}
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
             sx={(theme) => ({
-              ...accentTileSx(theme, 36, 12),
-              '& .MuiSvgIcon-root': { fontSize: 20 },
+              '&:focus': { outline: 'none' },
+              color: theme.palette.text.primary,
+              fontSize: '17px',
+              fontWeight: 650,
+              lineHeight: '28px',
+              m: 0,
+              minWidth: 0,
+              overflowWrap: 'anywhere',
             })}
           >
-            {icon}
-          </Box>
-        ) : null}
-        <Typography
-          component={headingLevel}
-          id={titleId}
-          ref={headingRef}
-          tabIndex={headingRef ? -1 : undefined}
-          sx={(theme) => ({
-            '&:focus': { outline: 'none' },
-            color: theme.palette.text.primary,
-            fontSize: '17px',
-            fontWeight: 650,
-            lineHeight: '28px',
-            m: 0,
-            minWidth: 0,
-            overflowWrap: 'anywhere',
-          })}
-        >
-          {title}
-        </Typography>
-        {count !== undefined && count !== null && count !== '' ? (
-          <CountBadge>{count}</CountBadge>
-        ) : null}
-      </Box>
+            {title}
+          </Typography>
+          {count !== undefined && count !== null && count !== '' ? (
+            <CountBadge>{count}</CountBadge>
+          ) : null}
+        </Box>
+      </Tooltip>
       {hint ? (
         <Typography
-          sx={(theme) => ({
-            color: libraryMuted(theme),
-            fontSize: '13px',
-            lineHeight: 1.45,
-            mt: 0.25,
-          })}
+          sx={(theme) =>
+            showHint
+              ? {
+                  color: libraryMuted(theme),
+                  fontSize: '13px',
+                  lineHeight: 1.45,
+                  mt: 0.25,
+                }
+              : visuallyHiddenSx
+          }
         >
           {hint}
         </Typography>

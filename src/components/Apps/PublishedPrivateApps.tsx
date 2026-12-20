@@ -201,6 +201,7 @@ export const PublishedPrivateApps = ({
       headingRef={headingRef}
       hint={t('core:private_apps.listing_hint', cap)}
       icon={<LockRoundedIcon />}
+      showHint
       title={title}
     >
       {content}

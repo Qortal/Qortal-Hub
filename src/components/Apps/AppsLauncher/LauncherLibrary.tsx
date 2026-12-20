@@ -279,14 +279,18 @@ export const LauncherLibrary = ({
         <Box
           sx={{
             alignItems: 'center',
-            display: 'flex',
+            display: 'grid',
             gap: '12px',
+            // The tabs sit in the middle, under the search field, and the
+            // tools at the end. In a narrow window the empty first column
+            // gives way, then the tabs scroll.
+            gridTemplateColumns: 'minmax(0, 1fr) minmax(0, auto) 1fr',
             minWidth: 0,
             py: 1.25,
             width: '90%',
           }}
         >
-          <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
+          <Box sx={{ gridColumn: 2, minWidth: 0 }}>
             <AppsTabs
               currentTab={currentTab}
               idPrefix={tabIdPrefix}
@@ -297,8 +301,9 @@ export const LauncherLibrary = ({
             sx={{
               alignItems: 'center',
               display: 'flex',
-              flexShrink: 0,
               gap: 1,
+              gridColumn: 3,
+              justifySelf: 'end',
             }}
           >
             {/* Apps their publishers hid: left out or shown (appHidden.ts). */}
