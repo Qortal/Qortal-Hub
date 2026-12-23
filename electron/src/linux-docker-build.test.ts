@@ -136,6 +136,7 @@ describe('desktop Docker build workflow', () => {
       'electron/scripts/run-linux-build-in-docker.sh',
       'electron/scripts/docker-build-limits.mjs',
       'electron/scripts/linux-docker-entry.sh',
+      'electron/scripts/linux-build-jobs.sh',
       'electron/scripts/write-desktop-build-receipt.mjs',
       'electron/scripts/linux-build.Dockerfile',
     ]) {
@@ -336,6 +337,7 @@ echo '{"platform":"linux-x64","source":{"commit":"'"$QORTAL_DESKTOP_SOURCE_COMMI
       const result = run('electron/scripts/linux-docker-entry.sh', [], {
         QORTAL_LINUX_DOCKER_ARCH: arch,
         QORTAL_LINUX_DOCKER_PROFILE: profile,
+        QORTAL_LINUX_BUILD_JOBS: '3',
         QORTAL_GO_BINARY: '/unavailable-host-Go',
       });
       expect(result.status, result.stderr).toBe(0);
@@ -370,6 +372,14 @@ echo '{"platform":"linux-x64","source":{"commit":"'"$QORTAL_DESKTOP_SOURCE_COMMI
       expect(builder).toBeGreaterThan(native);
       expect(invoked[builder].args).toContain('--publish=never');
       expect(invoked[builder].args.includes('deb')).toBe(profile === 'full');
+      const ffmpeg = invoked.find(
+        (v) => v.tool === 'npm' && v.args.includes('build:ffmpeg')
+      );
+      expect(ffmpeg.args).toEqual(expect.arrayContaining(['--jobs', '3']));
+      const rebuild = invoked.find(
+        (v) => v.tool === 'npx' && v.args.includes('electron-rebuild')
+      );
+      expect(rebuild.args).toEqual(expect.arrayContaining(['--jobs', '3']));
       expect(invoked.some((v) => v.tool === 'electron')).toBe(true);
       const receipt = JSON.parse(
         readFileSync(
