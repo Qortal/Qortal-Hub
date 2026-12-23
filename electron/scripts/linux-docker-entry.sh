@@ -38,15 +38,9 @@ cd "${REPO_ROOT}"
 npm ci --no-audit --no-fund
 
 cd electron
-# node-llama-cpp falls back to a source build on Bullseye and requests
-# almost every host CPU, even when Docker has far less memory. Limit
-# Ninja compile jobs for this install without changing the host toolchain.
-mkdir -p .build
-cat > .build/desktop.cmake <<'CMAKE'
-set(CMAKE_JOB_POOLS "desktop_compile=3" CACHE STRING "")
-set(CMAKE_JOB_POOL_COMPILE desktop_compile CACHE STRING "")
-CMAKE
-CMAKE_TOOLCHAIN_FILE="$PWD/.build/desktop.cmake" npm ci --no-audit --no-fund
+# Use the prebuilt Qortino engine. On Bullseye the postinstall would compile
+# llama.cpp for the build machine's CPU and ship that binary to other users.
+NODE_LLAMA_CPP_POSTINSTALL=skip npm ci --no-audit --no-fund
 npx --no-install install-electron
 
 # A desktop build always starts with a fresh standard renderer and compiled main

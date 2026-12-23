@@ -1168,8 +1168,10 @@ describe('jobs', () => {
       expect(running.killedWith).toBe('SIGKILL');
       expect(lastState(converting.jobId)?.phase).toBe('cancelled');
 
+      // The release doesn't wait for a running job's folder to be removed.
+      await waitForGone(jobDir(converting.jobId));
+      // Time for a second 'cancelled', if one were sent.
       await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(await exists(jobDir(converting.jobId))).toBe(false);
       expect(service.listJobs(OWNER)).toEqual([]);
       // Said once.
       expect(

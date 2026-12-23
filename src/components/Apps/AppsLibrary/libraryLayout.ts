@@ -3,13 +3,13 @@
 /** Four columns fit beside the side bar at a 1900 px window. */
 export const APP_CARD_MIN_WIDTH = 300;
 /** Every app card has this height, so the grid can be virtual. */
-export const APP_CARD_HEIGHT = 220;
+export const APP_CARD_HEIGHT = 188;
 export const GRID_GAP = 16;
 export const APP_ROW_HEIGHT = 72;
 /**
  * A list row is never narrower than this while the list has two columns: the
- * icon, a readable name and, on My apps, Update + pin + Download (German
- * "Aktualisieren" and "Herunterladen") still fit. Two rows sit side by side
+ * icon, a readable name and, on My apps, Update (German "Aktualisieren"),
+ * the pin and Download still fit. Two rows sit side by side
  * from twice this.
  */
 export const APP_ROW_MIN_WIDTH = 520;
@@ -34,10 +34,10 @@ export const PRIVATE_ROW_MIN_WIDTH = 460;
 export const FEATURED_CARD_WIDTH = 184;
 /**
  * Fits its column without squeezing anything: a 60 px icon, a 20 px title,
- * two 35 px lines of description, the 18 px rating and the 32 px Open, four
- * 8 px gaps, 14 px of padding and a 1 px border on each side.
+ * the 32 px row of the rating and Open, two 8 px gaps and some air above that
+ * row, 14 px of padding and a 1 px border on each side.
  */
-export const FEATURED_CARD_HEIGHT = 228;
+export const FEATURED_CARD_HEIGHT = 164;
 export const FEATURED_GAP = 12;
 /**
  * Room round the Featured row's cards: the row clips what goes past it, so a

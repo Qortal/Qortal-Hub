@@ -100,24 +100,9 @@ const AppCardEnhancedInner = ({
 
   const truncatedDescription = useMemo(() => {
     const desc = app?.metadata?.description;
-    if (!desc)
-      return t('core:message.generic.no_description', {
-        postProcess: 'capitalizeFirstChar',
-      });
+    if (!desc) return '';
     return desc.length > 100 ? `${desc.substring(0, 100)}...` : desc;
-  }, [app?.metadata?.description, t]);
-
-  const tags = useMemo((): string[] => {
-    const rawTags = app?.metadata?.tags;
-    if (!rawTags) return [];
-    if (typeof rawTags === 'string')
-      return rawTags
-        .split(',')
-        .map((s: string) => s.trim())
-        .filter(Boolean)
-        .slice(0, 3);
-    return Array.isArray(rawTags) ? rawTags.slice(0, 3) : [];
-  }, [app?.metadata?.tags]);
+  }, [app?.metadata?.description]);
 
   const handleUpdateClick = useCallback(
     (e: React.MouseEvent) => {
@@ -127,17 +112,24 @@ const AppCardEnhancedInner = ({
     [onUpdate]
   );
 
+  const title = app?.metadata?.title || app?.name;
+  // Said once: an app often has its publisher's name as its title. Any other
+  // title keeps the name, which tells an app from one that copies it.
+  const isNamedAfterPublisher =
+    title?.trim().toLowerCase() === app?.name?.trim().toLowerCase();
+
   const itemProps = {
     app,
-    title: app?.metadata?.title || app?.name,
-    developerLine: t('core:app_detail.by_developer', {
-      developer: app?.name,
-      postProcess: 'capitalizeFirstChar',
-    }),
+    title,
+    developerLine: isNamedAfterPublisher
+      ? ''
+      : t('core:app_detail.by_developer', {
+          developer: app?.name,
+          postProcess: 'capitalizeFirstChar',
+        }),
     description: truncatedDescription,
     categoryId: app?.metadata?.category,
     categoryName: app?.metadata?.categoryName,
-    tags,
     isInstalled,
     isPinned: isSelectedAppPinned,
     onOpenDetails: handleCardClick,

@@ -345,10 +345,25 @@ describe('FeaturedAppBanner', () => {
     });
   });
 
-  it('keeps every Featured card part at its full height', () => {
+  it('keeps the description in a tooltip, off the card', async () => {
+    const user = userEvent.setup();
     renderBanner();
-    const description = screen.getByText('about Torq');
-    expect(getComputedStyle(description).flexShrink).toBe('0');
+    expect(screen.queryByText('about Torq')).toBeNull();
+    await user.hover(screen.getByRole('button', { name: 'Torq' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('about Torq');
+  });
+
+  it('shows Open as an icon, its name in a tooltip', async () => {
+    const user = userEvent.setup();
+    renderBanner();
+    const open = within(
+      screen.getByRole('article', { name: 'Torq' })
+    ).getByRole('button', { name: 'core:action.open' });
+    expect(open).toHaveTextContent('');
+    await user.hover(open);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'core:action.open'
+    );
   });
 
   it('can start empty and fill in later', () => {

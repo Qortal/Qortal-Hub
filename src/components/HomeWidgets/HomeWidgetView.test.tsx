@@ -12,10 +12,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../Theme/ThemeContext', () => ({
   useThemeContext: () => ({ themeMode: 'dark' }),
 }));
+const i18nState = vi.hoisted(() => ({ language: 'en' }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
-    i18n: { language: 'en' },
+    i18n: { language: i18nState.language },
     t: (key: string) => key,
   }),
 }));
@@ -133,6 +134,7 @@ const events = (view: { send: ReturnType<typeof vi.fn> }) =>
 
 afterEach(async () => {
   cleanup();
+  i18nState.language = 'en';
   // An unmounted view releases its guest a tick later: let that land on this
   // test's stub, not the next one's.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -405,6 +407,50 @@ describe('HomeWidgetView', () => {
 
     unmount();
     expect(appTabIdsOutsideStrip()).toEqual([]);
+  });
+
+  it('loads again in the new language when it changes, once', async () => {
+    const { prepare } = stubGuestApi();
+    const view = (mode: 'visible' | 'hidden', columns: number) => (
+      <Activity mode={mode}>
+        <HomeWidgetView
+          baseUrl="http://127.0.0.1:12391"
+          columns={columns}
+          heightPx={248}
+          interactive
+          isOnScreen={() => true}
+          loadDelayMs={0}
+          onAskSize={vi.fn()}
+          reloadKey={0}
+          visible
+          widget={weather}
+          widthPx={386}
+        />
+      </Activity>
+    );
+    const { container, rerender } = render(view('visible', 15));
+    const webview = await guestView(container);
+    hello(webview);
+    domReady(webview);
+
+    i18nState.language = 'it';
+    rerender(view('visible', 14));
+    const src = webview.getAttribute('src');
+    expect(src).toContain('&lang=it&');
+
+    // Home hidden and shown again: not loaded another time.
+    const setAttribute = vi.spyOn(webview, 'setAttribute');
+    rerender(view('hidden', 14));
+    rerender(view('visible', 14));
+    expect(setAttribute).not.toHaveBeenCalledWith('src', expect.anything());
+
+    // Later reloads keep the new language, in the same guest.
+    act(() => {
+      reloadAppOutsideStrip(widgetGuestOwner(weather).tabId);
+    });
+    expect(webview.getAttribute('src')).toContain('&lang=it&');
+    expect(container.querySelector('webview')).toBe(webview);
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
   it('releases the guest when the widget is removed', async () => {

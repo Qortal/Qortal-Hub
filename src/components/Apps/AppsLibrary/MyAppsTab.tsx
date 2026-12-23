@@ -344,6 +344,7 @@ export const MyAppsTab = ({
         <LibrarySection
           hint={t('core:message.generic.one_app_per_name', cap)}
           icon={<AddRoundedIcon />}
+          showHint
           title={t('core:developer.publish_new', cap)}
         >
           <PublishNewContainer>

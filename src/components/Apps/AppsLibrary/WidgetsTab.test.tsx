@@ -107,7 +107,9 @@ describe('WidgetsTab', () => {
     expect(items).toHaveLength(2);
     expect(within(items[0]).getByText('GO Clock')).toBeInTheDocument();
     expect(within(items[1]).getByText('Weather Now')).toBeInTheDocument();
-    expect(within(items[1]).getByText('Weather')).toBeInTheDocument();
+    expect(
+      within(items[1]).getByRole('img', { name: 'Weather' })
+    ).toBeInTheDocument();
     expect(
       within(items[1]).getAllByText('core:app_detail.by_developer')
     ).toHaveLength(1);
@@ -159,7 +161,9 @@ describe('WidgetsTab', () => {
       type: 'success',
     });
     // Once there, the card says so instead of offering it again.
-    expect(screen.getByText('core:widgets.on_home')).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: 'core:widgets.on_home' })
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'core:widgets.add_to_home' })
     ).toBeNull();
@@ -307,8 +311,12 @@ describe('WidgetsTab, its Featured row', () => {
       expect.objectContaining({ identifier: 'go-widget-meteogram' }),
     ]);
     // The row and the list say so alike.
-    expect(within(card).getByText('core:widgets.on_home')).toBeInTheDocument();
-    expect(screen.getAllByText('core:widgets.on_home')).toHaveLength(2);
+    expect(
+      within(card).getByRole('img', { name: 'core:widgets.on_home' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('img', { name: 'core:widgets.on_home' })
+    ).toHaveLength(2);
 
     await user.click(
       within(card).getByRole('button', { name: 'Weather Chart' })
