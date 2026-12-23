@@ -3,10 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 const { log, warn } = require('./logger');
+const { verifyWalletPackage } = require('./verify-wallet-package.cjs');
 
 module.exports = async function afterPack(context) {
   const { appOutDir, electronPlatformName } = context;
   const plat = (electronPlatformName || '').toLowerCase();
+
+  const resourcesDir = context.packager.getResourcesDir(appOutDir);
+  verifyWalletPackage(path.join(resourcesDir, 'app.asar'));
 
   const reticulumDir = path.join(appOutDir, 'resources', 'reticulum');
   const reticulumRuntimeDir = path.join(

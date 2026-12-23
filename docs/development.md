@@ -300,6 +300,21 @@ receipts and native GitHub runners, see [desktop test releases](test-releases.md
 
 Linux arm64 Docker builds from a non-arm64 host require QEMU/binfmt arm64 emulation on the host.
 
+Desktop packaging builds the foreign-wallet engine before creating the app.
+The packaging hook checks that both the engine and signer are present in the
+finished `app.asar`. Custom staging must also run `npm run build:wallet` from
+`electron/` before packaging. `electron-builder --prepackaged` skips packaging
+hooks; verify that archive explicitly before using it:
+
+```bash
+node electron/scripts/verify-wallet-package.cjs /path/to/resources/app.asar
+```
+
+For a runtime check, run `electron/scripts/smoke-packaged-wallet.cjs` with the
+packaged Electron executable and `ELECTRON_RUN_AS_NODE=1`, passing the path to
+`app.asar`. It uses an empty payload and checks that the packaged signer reaches
+its missing-key validation; it does not require a wallet or real keys.
+
 ## Contribution guide
 
 See some useful instructions about [contribution](contribution.md).

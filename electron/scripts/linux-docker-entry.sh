@@ -5,6 +5,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_ARCH="${QORTAL_LINUX_DOCKER_ARCH:-x64}"
 BUILD_PROFILE="${QORTAL_LINUX_DOCKER_PROFILE:-full}"
+JOBS="$(bash "${REPO_ROOT}/electron/scripts/linux-build-jobs.sh")"
+export JOBS
+echo "Using ${JOBS} parallel build job(s)."
 
 case "${BUILD_ARCH}:${BUILD_PROFILE}" in
   x64:full)
@@ -69,6 +72,7 @@ echo "Rebuilding better-sqlite3 from source for Linux ${BUILD_ARCH}…"
 npm_config_force_build=1 npx --no-install electron-rebuild \
   --force \
   --build-from-source \
+  --jobs "${JOBS}" \
   --which-module better-sqlite3 \
   --arch "${BUILD_ARCH}"
 
@@ -132,7 +136,7 @@ verify_glibc_baseline resources/reticulum/presence_bridge "Frozen presence bridg
 # image's nasm, pkg-config, cmake, meson, ninja and zlib. --release stops
 # when the AV1 parts can't be built.
 echo "Building ffmpeg for Linux ${BUILD_ARCH}…"
-npm run build:ffmpeg -- --target "linux-${BUILD_ARCH}" --release --jobs 4
+npm run build:ffmpeg -- --target "linux-${BUILD_ARCH}" --release --jobs "${JOBS}"
 FFMPEG_DIR="resources/ffmpeg/linux-${BUILD_ARCH}"
 verify_glibc_baseline "${FFMPEG_DIR}/ffmpeg" "Bundled ffmpeg"
 verify_glibc_baseline "${FFMPEG_DIR}/ffprobe" "Bundled ffprobe"
@@ -142,7 +146,12 @@ verify_glibc_baseline "${FFMPEG_DIR}/ffprobe" "Bundled ffprobe"
 # (only the last path wins as extends), which dropped files/build/** and broke packaging.
 # Pass explicit Linux targets as well so the appimage profile cannot inherit/build deb.
 echo "Packaging profile: ${ARTIFACT_LABEL}"
-npx --no-install electron-builder build \
+# FPM overwrites XZ_OPT, so use a packaging-only xz wrapper to set workers.
+# Bound its default worker count to avoid excessive memory use.
+XZ_JOBS="${JOBS}"
+if (( XZ_JOBS > 8 )); then XZ_JOBS=8; fi
+QORTAL_LINUX_XZ_JOBS="${XZ_JOBS}" \
+  PATH="${REPO_ROOT}/electron/scripts/linux-build-bin:${PATH}" npx --no-install electron-builder build \
   -c "${BUILDER_CONFIG}" \
   --publish=never \
   "${BUILDER_TARGETS[@]}"

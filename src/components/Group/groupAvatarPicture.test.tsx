@@ -97,6 +97,29 @@ describe('a group picture', () => {
     expect(commits).toHaveBeenCalledTimes(1);
   });
 
+  it('batches not-published status responses for many group pictures', async () => {
+    const urls = Array.from({ length: 100 }, (_, id) => pictureAt('Admin', id));
+    const commits = vi.fn();
+    urls.forEach((_, id) => {
+      statuses[statusAt('Admin', id)] = 'NOT_PUBLISHED';
+    });
+    render(
+      <Profiler id="groups" onRender={commits}>
+        {urls.map((url) => (
+          <Shown key={url} url={url} label={url} />
+        ))}
+      </Profiler>
+    );
+    commits.mockClear();
+    urls.forEach((url) => images.fail(url));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(urls.length);
+    expect(screen.getAllByText('letter')).toHaveLength(urls.length);
+    expect(commits).toHaveBeenCalledTimes(1);
+    await wait(GROUP_PICTURE_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0));
+    expect(images.asked()).toHaveLength(urls.length);
+  });
+
   it('shows a picture that loads at once, asked for once for every view showing it', async () => {
     render(
       <>
