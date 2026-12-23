@@ -67,7 +67,7 @@ spend funds.
 - Public nodes can serve BTC-family sends and QORT trade buys through the local
   signer; creating sell offers and all ARRR trading still require a local node.
   Hub does not route public-node purchases through a trading proxy.
-- Core's existing trade state machine still watches, redeems and refunds swaps.
+- Core's existing trade state machine still watches, redeems and refunds cross-chain trades.
 - Legacy Core send endpoints remain available for older clients, but this Hub
   does not use them for BTC, LTC, DOGE, DGB or RVN.
 - Existing wallet derivation remains unchanged, so existing addresses and funds
@@ -354,6 +354,15 @@ to arbitrate concurrent application instances. Browser and Android use local
 storage and Web Locks where available. Overlapping sends for the same wallet and
 coin are rejected rather than queued.
 
+For a trade purchase, Hub requires a current Core response with
+`backingValid: true`, `atFinished: false`, an active offer and sufficient QORT.
+When final validation cancels a newly signed trade before the broadcast
+request starts, Hub removes only that transaction's reservation. A later send
+can proceed, including after restart. If the request may have left the wallet,
+the journal write was ambiguous, cleanup failed, or the process crashed before
+cleanup, Hub keeps the reservation for reconciliation. Never clear a journal
+solely because a transaction is unknown.
+
 Hub keeps a reservation after a successful broadcast acknowledgement. It checks
 the exact transaction on login, when the selected Core changes, when the window
 regains focus, every minute while the wallet is unlocked, and before another
@@ -362,16 +371,22 @@ happens during a new send, that send continues to its normal payment approval.
 An unconfirmed mempool transaction remains reserved and blocks a new payment.
 
 If a Core reports `UNKNOWN`, Hub keeps the reservation because a newly selected
-or out-of-sync Core might simply not have seen the transaction yet. The next
-send can offer to rebroadcast only the exact saved bytes with explicit
-permission. Recovery never builds a replacement transaction and never reports
+or out-of-sync Core might simply not have seen the transaction yet. For ordinary sends, the next send can offer to rebroadcast the exact
+saved bytes with explicit permission. Trade funding entries carry a deadline
+but lack the original AT identities, so Hub never offers to rebroadcast them. Recovery never builds a replacement transaction and never reports
 an older recovered payment as success for a new request. Changing Core aborts
 an in-flight automatic check, and the result is ignored unless the same wallet
 and Core are still selected.
 
-Corrupt journal entries, old entries without saved bytes, expired trade-funding
+Corrupt journal entries, old entries without saved bytes, unresolved trade-funding
 transactions and abandoned desktop lock files fail closed and require manual
 investigation.
+
+Run the trade backing and restart checks from the Hub root.
+
+```sh
+npx vitest run src/lib/foreign-wallet/send.test.ts src/lib/foreign-wallet/trade-plan.test.ts src/qortal/__tests__/createBuyOrder.test.ts src/qortal/foreign-coin-send.test.ts src/qortal/local-trade-funding.test.ts src/qortal/trade-backing.test.ts
+```
 
 ## Security properties and trust boundaries
 
@@ -549,3 +564,28 @@ continues using its old classes until it is restarted.
 
 Using an audited library reduces custom cryptographic code, but a library audit
 does not audit Hub's integration or future dependency versions.
+
+## Q-Wallets testing Send Max contract
+
+For BTC, LTC, DOGE, DGB and RVN, a Q-App Max request must provide `sendMax: true`
+and omit `amount`. A request containing both is rejected. The optional `fee`
+retains its existing whole-coin-per-byte units. Hub plans from the confirmed
+public spend context, applies its fee/output limits and asks for approval of the
+final recipient, amount and total fee. It rechecks the plan before signing.
+Q-Wallets-TESTING 1.4.0-xmr.4 now uses this contract; its displayed Max value is
+an estimate, while manual edits submit an ordinary fixed amount. There is no
+fallback to an older host's amount-only path after a failed request.
+
+ARRR uses a separate fixed-fee send path. `GET_WALLET_BALANCE` now honors
+`verified: true` for ARRR by requesting Core's existing
+`/crosschain/arrr/walletbalance?verified=true`. This returns the spendable/verified
+balance used by the native wallet rather than its total with pending funds. The
+option is explicit: omitted/false retains the previous total-balance contract.
+The Q-App receives only the balance; entropy stays inside the existing Hub/Core
+ARRR bridge. This change requires a new Hub renderer/desktop build, with no new
+Core endpoint, JNI publication, wallet migration or database update.
+
+Offline regressions cover 40 verified inputs per Bitcoin-family coin: the old
+fixed-size amount cannot be funded, while Max accounts for every input and the
+calculated fee before approval. Those tests decline approval and never broadcast.
+ARRR bridge tests cover the verified flag and unchanged default balance request.

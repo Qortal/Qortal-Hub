@@ -52,7 +52,7 @@ import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import { ReactionPicker } from '../ReactionPicker';
 import KeyOffIcon from '@mui/icons-material/KeyOff';
 import { AdminsOnlyBadge } from './AdminsOnlyBadge';
-import { GroupKeyUpdateNotice } from '../Group/GroupKeyUpdateNotice';
+import { GroupKeyUpdateNotice } from '../Group/GroupKeyUpdateNotice.tsx';
 import { parseGroupKeyUpdateSystem } from '../Group/groupKeyUpdateNotice';
 import EditIcon from '@mui/icons-material/Edit';
 import { canEditOwnReticulumMessage } from './reticulumMessagePermissions';

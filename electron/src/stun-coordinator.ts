@@ -7,7 +7,7 @@
  * real STUN probe before exposing it to WebRTC.
  */
 
-import net from 'net';
+import net from 'node:net';
 import type { ReticulumBridge } from './reticulum-bridge';
 import { log as loggerLog } from './logger';
 import { STUN_FIXED_UDP_PORT } from './stun-bootstrap';

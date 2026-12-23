@@ -447,7 +447,10 @@ async function main() {
         setup.push(`--cross-file=${crossFile}`);
       }
       run(meson[0], setup, { cwd: dir, env: dav1dEnv });
-      run('ninja', ['-C', 'build', 'install'], { cwd: dir, env: dav1dEnv });
+      run('ninja', ['-C', 'build', '-j', jobs, 'install'], {
+        cwd: dir,
+        env: dav1dEnv,
+      });
       withDav1d = true;
     } else if (args.release) {
       throw new Error(

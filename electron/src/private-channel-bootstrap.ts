@@ -1,6 +1,6 @@
 import { diagnosePrivateTransport } from './private-transport-diagnostics';
 import { createHash, randomBytes } from 'crypto';
-import net from 'net';
+import net from 'node:net';
 import {
   PrivateChannelError,
   type PrivateTransportContext,

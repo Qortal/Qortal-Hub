@@ -1,5 +1,5 @@
 import { waitForRelayOperation } from './relay-operation';
-import net from 'net';
+import net from 'node:net';
 import type { ReticulumBridge } from './reticulum-bridge';
 import type { TrustedRelayConfig } from './quic-masque-transport';
 

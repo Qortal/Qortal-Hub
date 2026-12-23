@@ -1,3 +1,4 @@
+import { checkOffer, recheckOffers } from './trade-backing';
 import { readBoundedWalletResponse } from './wallet-response';
 import { validateLocalTradePlan } from '../lib/foreign-wallet/trade-plan';
 import i18n from 'i18next';
@@ -31,6 +32,7 @@ export async function fundLocalTrades(
       throw new LocalWalletError('invalid');
     // Bind both approvals and validation to the original selection.
     offers = structuredClone(offers);
+    offers.forEach((offer) => checkOffer(offer, offer.qortalAtAddress));
     const wallet = await getSaveWallet();
     const publicKey = async () =>
       window.foreignWalletSigner
@@ -128,6 +130,8 @@ export async function fundLocalTrades(
       },
       payments,
       async () => {
+        await assertSession();
+        await recheckOffers(offers);
         await assertSession();
         validateLocalTradePlan(plans, offers, coin, wallet.address0);
       },

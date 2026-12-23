@@ -6,7 +6,7 @@ import '../../../i18n/i18n';
 import { lightTheme } from '../../../styles/theme-light';
 import { executeEvent } from '../../../utils/events';
 import { HOME_EDIT_LAYOUT_EVENT } from './homeDesktopConstants';
-import { HomeGrid, type HomeGridWindow } from './HomeGrid';
+import { HomeGrid, type HomeGridWindow } from './HomeGrid.tsx';
 import type { HomeGridItem, HomeWindowId } from './homeGrid';
 
 // jsdom has no PointerEvent: a mouse event with a pointer id stands in.

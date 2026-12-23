@@ -2,7 +2,14 @@ import {
   ForeignFeeSigningError,
   signValidatedForeignFees,
 } from './foreign-fee-signing';
+import {
+  getMoneroWalletInfo,
+  readMoneroWallet,
+  sendMoneroPayment,
+} from './monero-operations';
+import { moneroDecimalAmount } from '../lib/monero/amount';
 import { getSigningContextRevision } from '../utils/chromeStorage';
+import { checkOffer, recheckOffers, unsafeOffer } from './trade-backing';
 import { fundLocalTrades, localTradeCoins } from './local-trade-funding';
 import { sendLocalForeignCoin } from './foreign-coin-send';
 import {
@@ -11,6 +18,13 @@ import {
   listNamePathSegment,
 } from './qappNodePaths';
 import { nodePathSegment } from '../utils/nodeEndpointPath';
+import { pirateWalletResult } from './pirate-wallet-response';
+import { preparePirateTrade } from './pirate-trade-preparation';
+import { ensurePirateWalletInitialization } from './pirate-wallet-initialization';
+import {
+  getMoneroPublicWallet,
+  rejectUnimplementedMoneroOperation,
+} from './monero-wallet';
 import { Sha256 } from 'asmcrypto.js';
 import {
   createEndpoint,
@@ -2295,11 +2309,28 @@ export const publishQDNResource = async (
   }
 };
 
-export const checkArrrSyncStatus = async (seed) => {
+const assertPirateWalletRevision = (revision: number | null) => {
+  if (revision === null || revision !== getSigningContextRevision()) {
+    throw new Error(i18n.t('question:arrr_initialization.changed'));
+  }
+};
+
+export const checkArrrSyncStatus = async (
+  seed,
+  isFromExtension = false,
+  appInfo?,
+  revision = getSigningContextRevision()
+) => {
+  await ensurePirateWalletInitialization(
+    seed,
+    (payload) => getUserPermission(payload, isFromExtension, appInfo),
+    revision
+  );
   const _url = await createEndpoint(`/crosschain/arrr/syncstatus`);
   let tries = 0; // Track the number of attempts
 
   while (tries < 36) {
+    assertPirateWalletRevision(revision);
     const response = await fetch(_url, {
       method: 'POST',
       headers: {
@@ -2315,7 +2346,12 @@ export const checkArrrSyncStatus = async (seed) => {
       res = await response.text();
     }
 
-    if (res.indexOf('<') > -1 || res !== 'Synchronized') {
+    res = pirateWalletResult(
+      res,
+      response.ok,
+      i18n.t('question:message.error.fetch_wallet')
+    );
+    if (res !== 'Synchronized') {
       // Wait 2 seconds before trying again
       await new Promise((resolve) =>
         setTimeout(resolve, TIME_SECONDS_2_IN_MILLISECONDS)
@@ -3976,6 +4012,7 @@ export const deployAt = async (data, isFromExtension, appInfo?) => {
 };
 
 export const getUserWallet = async (data, isFromExtension, appInfo) => {
+  const xmrRevision = data?.coin === 'XMR' ? getSigningContextRevision() : null;
   const requiredFields = ['coin'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -4056,6 +4093,7 @@ export const getUserWallet = async (data, isFromExtension, appInfo) => {
 
   if (accepted || skip) {
     let coin = data.coin;
+    if (coin === 'XMR') return getMoneroPublicWallet(getNodeInfo, xmrRevision);
     let userWallet = {};
     let arrrAddress = '';
     const wallet = await getSaveWallet();
@@ -4064,6 +4102,9 @@ export const getUserWallet = async (data, isFromExtension, appInfo) => {
     const parsedData = resKeyPair;
     const arrrSeed58 = parsedData.arrrSeed58;
     if (coin === 'ARRR') {
+      await ensurePirateWalletInitialization(arrrSeed58, (payload) =>
+        getUserPermission(payload, isFromExtension, appInfo)
+      );
       const bodyToString = arrrSeed58;
       const url = await createEndpoint(`/crosschain/arrr/walletaddress`);
       const response = await fetch(url, {
@@ -4110,7 +4151,11 @@ export const getUserWallet = async (data, isFromExtension, appInfo) => {
         userWallet['publickey'] = parsedData.rvnPublicKey;
         break;
       case 'ARRR':
-        await checkArrrSyncStatus(parsedData.arrrSeed58);
+        await checkArrrSyncStatus(
+          parsedData.arrrSeed58,
+          isFromExtension,
+          appInfo
+        );
         userWallet['address'] = arrrAddress;
         break;
       default:
@@ -4132,6 +4177,8 @@ export const getWalletBalance = async (
   isFromExtension?: boolean,
   appInfo?: any
 ) => {
+  const xmrRevision = data?.coin === 'XMR' ? getSigningContextRevision() : null;
+  rejectUnimplementedMoneroOperation(data?.coin);
   const requiredFields = ['coin'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -4210,6 +4257,10 @@ export const getWalletBalance = async (
     );
   }
   if (accepted || bypassPermission || skip) {
+    if (data.coin === 'XMR')
+      return moneroDecimalAmount(
+        (await readMoneroWallet(getNodeInfo, xmrRevision)).balanceAtomic
+      );
     let coin = data.coin;
     const wallet = await getSaveWallet();
     const address = wallet.address0;
@@ -4267,8 +4318,14 @@ export const getWalletBalance = async (
           _body = parsedData.rvnPublicKey;
           break;
         case 'ARRR':
-          await checkArrrSyncStatus(parsedData.arrrSeed58);
-          _url = await createEndpoint(`/crosschain/arrr/walletbalance`);
+          await checkArrrSyncStatus(
+            parsedData.arrrSeed58,
+            isFromExtension,
+            appInfo
+          );
+          _url = await createEndpoint(
+            `/crosschain/arrr/walletbalance${data.verified === true ? '?verified=true' : ''}`
+          );
           _body = parsedData.arrrSeed58;
           break;
         default:
@@ -4318,7 +4375,12 @@ export const getWalletBalance = async (
   }
 };
 
-const getPirateWallet = async (arrrSeed58) => {
+const ensureLocalPirateWalletReady = async (
+  arrrSeed58,
+  isFromExtension = false,
+  appInfo?,
+  revision = getSigningContextRevision()
+) => {
   const isGateway = await isRunningGateway();
   if (isGateway) {
     throw new Error(
@@ -4328,8 +4390,16 @@ const getPirateWallet = async (arrrSeed58) => {
       })
     );
   }
+  await checkArrrSyncStatus(arrrSeed58, isFromExtension, appInfo, revision);
+};
+
+const getPirateWallet = async (
+  arrrSeed58,
+  isFromExtension = false,
+  appInfo?
+) => {
+  await ensureLocalPirateWalletReady(arrrSeed58, isFromExtension, appInfo);
   const bodyToString = arrrSeed58;
-  await checkArrrSyncStatus(bodyToString);
   const url = await createEndpoint(`/crosschain/arrr/walletaddress`);
   const response = await fetch(url, {
     method: 'POST',
@@ -4350,7 +4420,11 @@ const getPirateWallet = async (arrrSeed58) => {
   return res;
 };
 
-export const getUserWalletFunc = async (coin) => {
+export const getUserWalletFunc = async (
+  coin,
+  isFromExtension = false,
+  appInfo?
+) => {
   let userWallet = {};
   const wallet = await getSaveWallet();
   const address = wallet.address0;
@@ -4388,7 +4462,11 @@ export const getUserWalletFunc = async (coin) => {
       break;
     case 'ARRR':
     case 'PIRATECHAIN':
-      const arrrAddress = await getPirateWallet(parsedData.arrrSeed58);
+      const arrrAddress = await getPirateWallet(
+        parsedData.arrrSeed58,
+        isFromExtension,
+        appInfo
+      );
       userWallet['address'] = arrrAddress;
       break;
     default:
@@ -4398,6 +4476,8 @@ export const getUserWalletFunc = async (coin) => {
 };
 
 export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
+  const xmrRevision = data?.coin === 'XMR' ? getSigningContextRevision() : null;
+  rejectUnimplementedMoneroOperation(data?.coin);
   const requiredFields = ['coin'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -4421,7 +4501,8 @@ export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
       })
     );
   }
-  const coinPath = foreignCoinPathSegment(data.coin);
+  const coinPath =
+    data.coin === 'XMR' ? null : foreignCoinPathSegment(data.coin);
   const value =
     (await getPermission(`getUserWalletInfo-${appInfo?.name}-${data.coin}`)) ||
     false;
@@ -4472,8 +4553,15 @@ export const getUserWalletInfo = async (data, isFromExtension, appInfo) => {
   }
 
   if (accepted || skip) {
+    if (data.coin === 'XMR')
+      return getMoneroWalletInfo(
+        data,
+        getNodeInfo,
+        (prompt) => getUserPermission(prompt, isFromExtension, appInfo),
+        xmrRevision
+      );
     let coin = data.coin;
-    let walletKeys = await getUserWalletFunc(coin);
+    let walletKeys = await getUserWalletFunc(coin, isFromExtension, appInfo);
 
     const _url = await createEndpoint(`/crosschain/${coinPath}/addressinfos`);
     let _body = { xpub58: walletKeys['publickey'] };
@@ -4525,6 +4613,7 @@ export const getUserWalletTransactions = async (
   isFromExtension,
   appInfo
 ) => {
+  rejectUnimplementedMoneroOperation(data?.coin);
   const requiredFields = ['coin'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -4540,8 +4629,12 @@ export const getUserWalletTransactions = async (
     });
     throw new Error(errorMsg);
   }
-  const coinPath = foreignCoinPathSegment(data.coin);
+  const coinPath =
+    data.coin === 'XMR' ? null : foreignCoinPathSegment(data.coin);
 
+  const isPirate = coinPath === 'arrr';
+  const walletRevision =
+    isPirate || data.coin === 'XMR' ? getSigningContextRevision() : null;
   const value =
     (await getPermission(
       `getUserWalletTransactions-${appInfo?.name}-${data.coin}`
@@ -4600,21 +4693,33 @@ export const getUserWalletTransactions = async (
   }
 
   if (accepted || skip) {
+    if (data.coin === 'XMR')
+      return (await readMoneroWallet(getNodeInfo, walletRevision)).transactions;
     const coin = data.coin;
-    const walletKeys = await getUserWalletFunc(coin);
-    let publicKey;
-    if (data?.coin === 'ARRR') {
-      const resKeyPair = await getKeyPair();
-      const parsedData = resKeyPair;
-      publicKey = parsedData.arrrSeed58;
+    let body: string;
+    if (isPirate) {
+      // Core reads history using entropy. No address lookup is needed.
+      const { arrrSeed58 } = await getKeyPair();
+      await ensureLocalPirateWalletReady(
+        arrrSeed58,
+        isFromExtension,
+        appInfo,
+        walletRevision
+      );
+      body = arrrSeed58;
     } else {
-      publicKey = walletKeys['publickey'];
+      const walletKeys = await getUserWalletFunc(
+        coin,
+        isFromExtension,
+        appInfo
+      );
+      body = walletKeys['publickey'];
     }
 
     const _url = await createEndpoint(
       `/crosschain/${coinPath}/wallettransactions`
     );
-    const _body = publicKey;
+    if (isPirate) assertPirateWalletRevision(walletRevision);
     try {
       const response = await fetch(_url, {
         method: 'POST',
@@ -4622,7 +4727,7 @@ export const getUserWalletTransactions = async (
           Accept: '*/*',
           'Content-Type': 'application/json',
         },
-        body: _body,
+        body,
       });
       if (!response?.ok)
         throw new Error(
@@ -4640,6 +4745,7 @@ export const getUserWalletTransactions = async (
         throw new Error(res.message);
       }
 
+      if (isPirate) assertPirateWalletRevision(walletRevision);
       return res;
     } catch (error) {
       throw new Error(
@@ -5563,13 +5669,23 @@ export const getNodeStatus = async () => {
   }
 };
 
-export const getArrrSyncStatus = async () => {
+export const getArrrSyncStatus = async (isFromExtension = false, appInfo?) => {
+  if ((await isRunningGateway()) !== false) {
+    throw new Error(
+      i18n.t('question:message.generic.no_action_public_node', {
+        postProcess: 'capitalizeFirstChar',
+      })
+    );
+  }
   const resKeyPair = await getKeyPair();
   const parsedData = resKeyPair;
   const arrrSeed = parsedData.arrrSeed58;
   const url = `/crosschain/arrr/syncstatus`; // Simplified endpoint URL
 
   try {
+    await ensurePirateWalletInitialization(arrrSeed, (payload) =>
+      getUserPermission(payload, isFromExtension, appInfo)
+    );
     const endpoint = await createEndpoint(url); // Assuming createEndpoint is available for constructing the full URL
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -6011,6 +6127,11 @@ export const getNotificationSubscriptions = async (_payload, appInfo) => {
 };
 
 export const sendCoin = async (data, isFromExtension, appInfo?) => {
+  if (data?.coin === 'XMR')
+    return sendMoneroPayment(data, getNodeInfo, (prompt) =>
+      getUserPermission(prompt, isFromExtension, appInfo)
+    );
+  rejectUnimplementedMoneroOperation(data?.coin);
   const requiredFields =
     data.sendMax === true &&
     ['BTC', 'LTC', 'DOGE', 'DGB', 'RVN'].includes(data.coin)
@@ -6161,13 +6282,20 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
       getUserPermission(payload, isFromExtension, appInfo)
     );
   } else if (checkCoin === 'ARRR') {
+    const revision = getSigningContextRevision();
+    const assertCurrentWallet = () => {
+      if (revision === null || revision !== getSigningContextRevision()) {
+        throw new Error(i18n.t('question:arrr_preparation.changed'));
+      }
+    };
+    assertCurrentWallet();
     const amount = Number(data.amount);
     const recipient = data?.recipient || data.destinationAddress;
     const memo = data?.memo;
     const arrrWalletBalance = await getWalletBalance(
       { coin: checkCoin },
       true,
-      undefined,
+      isFromExtension,
       appInfo
     );
 
@@ -6188,12 +6316,13 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
       throw new Error(errorMsg);
     }
 
+    assertCurrentWallet();
     const resPermission = await getUserPermission(
       {
         text1: i18n.t('question:permission.send_coins', {
           postProcess: 'capitalizeFirstChar',
         }),
-        text2: `To: ${recipient}`,
+        text2: i18n.t('question:to_recipient', { recipient }),
         highlightedText: `${amount} ${checkCoin}`,
         foreignFee: `${fee} ARRR`,
         confirmCheckbox: true,
@@ -6204,6 +6333,7 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
     const { accepted } = resPermission;
 
     if (accepted) {
+      assertCurrentWallet();
       const parsedData = await getKeyPair();
       const opts = {
         entropy58: parsedData.arrrSeed58,
@@ -6212,6 +6342,7 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
         memo: memo,
       };
       const url = await createEndpoint(`/crosschain/arrr/send`);
+      assertCurrentWallet();
 
       const response = await fetch(url, {
         method: 'POST',
@@ -6221,19 +6352,17 @@ export const sendCoin = async (data, isFromExtension, appInfo?) => {
         },
         body: JSON.stringify(opts),
       });
-      if (!response.ok)
-        throw new Error(
-          i18n.t('question:message.error.send', {
-            postProcess: 'capitalizeFirstChar',
-          })
-        );
       let res;
       try {
         res = await response.clone().json();
       } catch (e) {
         res = await response.text();
       }
-      return res;
+      return pirateWalletResult(
+        res,
+        response.ok,
+        i18n.t('question:message.error.send')
+      );
     } else {
       throw new Error(
         i18n.t('question:message.generic.user_declined_request', {
@@ -6270,6 +6399,7 @@ const getBuyingFees = async (foreignBlockchain) => {
 };
 
 export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
+  const approvalRevision = getSigningContextRevision();
   const requiredFields = ['crosschainAtInfo', 'foreignBlockchain'];
   const missingFields: string[] = [];
   requiredFields.forEach((field) => {
@@ -6300,12 +6430,16 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
     (order) => order.qortalAtAddress
   );
 
+  if (!atAddresses?.length || new Set(atAddresses).size !== atAddresses.length)
+    throw unsafeOffer();
+
   const atPromises = atAddresses.map((atAddress) =>
     requestQueueGetAtAddresses.enqueue(async () => {
       const url = await createEndpoint(
         `/crosschain/trade/${nodePathSegment(atAddress)}`
       );
-      const resAddress = await fetch(url);
+      const resAddress = await fetch(url, { cache: 'no-store' });
+      if (!resAddress.ok) throw unsafeOffer();
       const resData = await resAddress.json();
       if (foreignBlockchain !== resData?.foreignBlockchain) {
         throw new Error(
@@ -6319,6 +6453,7 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
   );
 
   const crosschainAtInfo = await Promise.all(atPromises);
+  crosschainAtInfo.forEach((offer, i) => checkOffer(offer, atAddresses[i]));
   if (localTradeCoins[foreignBlockchain]) {
     return fundLocalTrades(
       crosschainAtInfo,
@@ -6389,10 +6524,24 @@ export const createBuyOrder = async (data, isFromExtension, appInfo?) => {
     );
     const { accepted } = resPermission;
     if (accepted) {
+      await recheckOffers(crosschainAtInfo);
+      const assertSession =
+        foreignBlockchain === 'PIRATECHAIN'
+          ? await preparePirateTrade(
+              crosschainAtInfo,
+              (payload) => getUserPermission(payload, isFromExtension, appInfo),
+              approvalRevision
+            )
+          : undefined;
+      // Preparing shielded funds can take minutes. Check the offer again
+      // before submitting the trade, then verify the same wallet still owns it.
+      if (assertSession) await recheckOffers(crosschainAtInfo);
+      await assertSession?.();
       const resBuyOrder = await createBuyOrderTx({
         crosschainAtInfo,
         isGateway,
         foreignBlockchain,
+        assertSession,
       });
       return resBuyOrder;
     } else {
@@ -6590,7 +6739,11 @@ export const createSellOrder = async (data, isFromExtension, appInfo?) => {
 
   const parsedForeignAmount = Number(data.foreignAmount)?.toFixed(8);
 
-  const receivingAddress = await getUserWalletFunc(data.foreignBlockchain);
+  const receivingAddress = await getUserWalletFunc(
+    data.foreignBlockchain,
+    isFromExtension,
+    appInfo
+  );
   try {
     const resPermission = await getUserPermission(
       {

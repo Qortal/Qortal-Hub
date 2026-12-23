@@ -102,3 +102,25 @@ describe('qappRequestTimeoutMs for reads that ask the user and long batches', ()
     ).toBe(1193 * 30 * MINUTE);
   });
 });
+
+it('extends shielded wallet operations without extending ordinary requests', () => {
+  for (const coin of ['XMR', 'ARRR']) {
+    expect(qappRequestTimeoutMs('GET_USER_WALLET', { coin }, true)).toBe(
+      10 * MINUTE
+    );
+    expect(qappRequestTimeoutMs('SEND_COIN', { coin }, false)).toBe(
+      10 * MINUTE
+    );
+  }
+  expect(qappRequestTimeoutMs('GET_ARRR_SYNC_STATUS', {}, true)).toBe(
+    10 * MINUTE
+  );
+  const buy = (foreignBlockchain: string) =>
+    qappRequestTimeoutMs(
+      'CREATE_TRADE_BUY_ORDER',
+      { foreignBlockchain },
+      false
+    );
+  expect(buy('PIRATECHAIN')).toBe(30 * MINUTE);
+  expect(buy('LITECOIN')).toBe(5 * MINUTE);
+});

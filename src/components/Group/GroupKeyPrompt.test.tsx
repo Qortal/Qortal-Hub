@@ -45,7 +45,7 @@ import {
 } from '../../atoms/groupE2eKeys';
 import enGroup from '../../i18n/locales/en/group.json';
 import type { GroupKeyStates } from './groupE2eKeyLoader';
-import { GroupKeyPrompt } from './GroupKeyPrompt';
+import { GroupKeyPrompt } from './GroupKeyPrompt.tsx';
 import {
   clearPendingGroupKeyPublishes,
   publishGroupKeyUpdate,

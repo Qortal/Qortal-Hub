@@ -47,7 +47,7 @@ import {
   windowPaperSx,
   type Tone,
 } from './nodeManagerLook';
-import { NodeOverview } from './NodeOverview';
+import { NodeOverview } from './NodeOverview.tsx';
 import { PeersSection } from './PeersSection';
 import {
   isNodeManagerSection,

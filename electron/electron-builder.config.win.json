@@ -4,6 +4,7 @@
   "copyright": "Copyright © 2021 - 2025 Qortal",
   "compression": "normal",
   "asar": true,
+  "afterPack": "scripts/afterPack.js",
   "extraResources": [
     {
       "from": "resources/private-transport",
@@ -74,6 +75,7 @@
   ],
   "asarUnpack": [
     "**/*.node",
+    "build/src/monero-wallet.worker.js",
     "node_modules/@img/sharp-*/**/*",
     "node_modules/bindings/**/*",
     "node_modules/file-uri-to-path/**/*",
