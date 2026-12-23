@@ -87,7 +87,7 @@ import { setAudioSurfaceHttpsInstanceIndex } from './audio-surface-https';
 import { isReticulumRuntimeEnabled } from './reticulum-runtime-state';
 import { rebindReticulumBridgeConsumers } from './reticulum-bridge-rebind';
 
-import * as net from 'net';
+import * as net from 'node:net';
 
 registerReticulumIpcHandlers();
 registerReticulumMeshIpcHandlers();

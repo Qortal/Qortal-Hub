@@ -26,7 +26,7 @@ import {
 import electronIsDev from 'electron-is-dev';
 import { openLocalPath } from './desktop-shell';
 import fs from 'fs';
-import net from 'net';
+import net from 'node:net';
 import os from 'os';
 import path from 'path';
 import {
