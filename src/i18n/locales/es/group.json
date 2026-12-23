@@ -1324,6 +1324,13 @@
   },
   "thread_posts": "nuevas publicaciones del hilo",
   "whats_new": {
+    "hub_release": {
+      "heading": "Novedades de Qortal Hub 3.1.1",
+      "library": "La biblioteca facilita la búsqueda de aplicaciones y widgets.",
+      "chat": "Se corrigió un fallo que cerraba la aplicación al cargar los avatares de grupo después de iniciar sesión.",
+      "wallets": "Las Q-Apps pueden consultar el saldo disponible de Pirate Chain (ARRR). Hub comprueba que la operación esté respaldada antes de aprobar la compra.",
+      "monero": "En la versión de escritorio se puede escanear una cartera de Monero en stagenet y aprobar pagos de prueba."
+    },
     "close": "Cerrar novedades",
     "closing_note": "Ya vienen en camino más experiencias sociales, herramientas comunitarias y mejoras.",
     "comparison": {

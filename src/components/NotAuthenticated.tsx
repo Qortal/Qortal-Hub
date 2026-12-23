@@ -120,7 +120,7 @@ const isAuthStartupAudioEnabled = () => {
 };
 
 export const manifestData = {
-  version: '3.1.0',
+  version: '3.1.1',
 };
 
 export const NotAuthenticated = ({

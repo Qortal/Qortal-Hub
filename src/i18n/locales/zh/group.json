@@ -1324,6 +1324,13 @@
   },
   "thread_posts": "新主题消息",
   "whats_new": {
+    "hub_release": {
+      "heading": "Qortal Hub 3.1.1 版本说明",
+      "library": "应用库布局更简洁，方便浏览应用和小组件。",
+      "chat": "修复了登录后加载群组头像时可能导致应用崩溃的问题。",
+      "wallets": "Q-App 可以读取 Pirate Chain（ARRR）的可用余额。Hub 会在批准购买前核实交易的资金保障。",
+      "monero": "桌面版测试人员可以扫描 Monero stagenet 钱包并批准测试付款。"
+    },
     "close": "关闭新功能介绍",
     "closing_note": "更多社交体验、社区工具和优化已经在路上。",
     "comparison": {

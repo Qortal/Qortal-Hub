@@ -1332,6 +1332,13 @@
   },
   "thread_posts": "new thread posts",
   "whats_new": {
+    "hub_release": {
+      "heading": "Qortal Hub 3.1.1 release notes",
+      "library": "The App Library has a simpler layout for browsing apps and widgets.",
+      "chat": "Fixed a crash when group avatars loaded after sign-in.",
+      "wallets": "Q-Apps can read the spendable Pirate Chain (ARRR) balance. Hub checks trade backing before approving a purchase.",
+      "monero": "Desktop testers can scan a Monero stagenet wallet and approve test payments."
+    },
     "close": "Close What's New",
     "closing_note": "More social experiences, community tools, and refinements are already on the way.",
     "comparison": {

@@ -36,7 +36,7 @@ type ReleaseHighlight = {
   id: string;
 };
 
-const QCHAT_RELEASE_VERSION = '3.1.0';
+const QCHAT_RELEASE_VERSION = '3.1.1';
 
 const RELEASE_HIGHLIGHTS: ReleaseHighlight[] = [
   { icon: <HubRoundedIcon />, id: 'network' },
@@ -160,6 +160,14 @@ export function QChatWhatsNewDialog({
           scrollbarColor: `${theme.palette.action.selected} transparent`,
         }}
       >
+        <Typography component="h2" sx={{ fontSize: 18, fontWeight: 700 }}>
+          {t('group:whats_new.hub_release.heading')}
+        </Typography>
+        <Box component="ul" sx={{ mt: 1, mb: 3, pl: 3 }}>
+          {(['library', 'chat', 'wallets', 'monero'] as const).map((item) => (
+            <li key={item}>{t(`group:whats_new.hub_release.${item}`)}</li>
+          ))}
+        </Box>
         <Box
           sx={{
             background:

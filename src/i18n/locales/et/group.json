@@ -1324,6 +1324,13 @@
   },
   "thread_posts": "uued teemapostitused",
   "whats_new": {
+    "hub_release": {
+      "heading": "Qortal Hub 3.1.1 väljalaskemärkmed",
+      "library": "Rakenduste ja vidinate sirvimine rakendusteegis on lihtsam.",
+      "chat": "Parandati krahh, mis tekkis pärast sisselogimist rühmapiltide laadimisel.",
+      "wallets": "Q-rakendused saavad lugeda Pirate Chaini (ARRR) kasutatavat saldot. Hub kontrollib enne ostu kinnitamist tehingu katet.",
+      "monero": "Töölauaversioonis saab skannida Monero stagenet’i rahakotti ja kinnitada testmakseid."
+    },
     "close": "Sulge uudised",
     "closing_note": "Rohkem sotsiaalseid kogemusi, kogukonnatööriistu ja täiustusi on juba tulekul.",
     "comparison": {

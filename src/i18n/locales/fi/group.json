@@ -1324,6 +1324,13 @@
   },
   "thread_posts": "uudet ketjun julkaisut",
   "whats_new": {
+    "hub_release": {
+      "heading": "Qortal Hub 3.1.1:n julkaisutiedot",
+      "library": "Sovelluksia ja pienoisohjelmia on helpompi selata sovelluskirjastossa.",
+      "chat": "Korjattu kaatuminen, joka saattoi tapahtua ryhmäkuvia ladattaessa kirjautumisen jälkeen.",
+      "wallets": "Q-sovellukset voivat lukea Pirate Chainin (ARRR) käytettävissä olevan saldon. Hub tarkistaa kaupan katteen ennen oston hyväksymistä.",
+      "monero": "Työpöytäversiossa voi skannata Moneron stagenet-lompakon ja hyväksyä testimaksuja."
+    },
     "close": "Sulje uutuudet",
     "closing_note": "Lisää sosiaalisia kokemuksia, yhteisötyökaluja ja parannuksia on jo tulossa.",
     "comparison": {
