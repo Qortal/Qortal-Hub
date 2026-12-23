@@ -91,7 +91,7 @@ import {
   HomeGrid,
   type HomeGridWindow,
   type HomeGridWindowAction,
-} from './HomeGrid';
+} from './HomeGrid.tsx';
 import { RestoreLayoutButton } from '../../Save/RestoreLayoutButton';
 import { LAYOUT_EDIT_DONE_EVENT } from '../../Save/LayoutSavePrompt';
 import {

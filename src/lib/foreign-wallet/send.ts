@@ -41,6 +41,13 @@ export class ForeignSendError extends Error {
     super(code);
   }
 }
+// Only the transport preflight may signal that fetch was never invoked.
+export class BeforeBroadcastError extends ForeignSendError {
+  constructor() {
+    super('changed');
+  }
+}
+
 export type PendingSend = {
   txId: string;
   outpoints: string[];
@@ -237,7 +244,9 @@ export async function sendForeignCoin(
         if (
           pending.rawTransactionHex &&
           deps.approveRecovery &&
-          (!pending.broadcastBefore || Date.now() < pending.broadcastBefore)
+          // Trade journals carry a deadline but no AT identities. The current
+          // approval cannot establish the original trade's backing.
+          pending.broadcastBefore === undefined
         ) {
           const parsed = inspectSignedTransaction(pending.rawTransactionHex);
           if (
@@ -246,10 +255,7 @@ export async function sendForeignCoin(
           )
             throw new ForeignSendError('pending', pending.txId);
           if (await deps.approveRecovery(structuredClone(pending))) {
-            if (
-              !(await deps.stillValid()) ||
-              (pending.broadcastBefore && Date.now() >= pending.broadcastBefore)
-            )
+            if (!(await deps.stillValid()))
               throw new ForeignSendError('changed');
             try {
               const ack = await deps.post(
@@ -359,13 +365,30 @@ export async function sendForeignCoin(
         : {}),
       outpoints: plan.inputs.map((i) => `${i.txHash}:${i.txPos}`),
     });
-    // Persistence can take time: recheck immediately before releasing signed bytes.
+    // Only release our newly persisted reservation when no broadcast was
+    // attempted. An ambiguous write, request, or acknowledgement must stay pending.
+    const cancelUnsent = async (): Promise<never> => {
+      if (request.broadcastBefore !== undefined) {
+        try {
+          await deps.writePending(null);
+        } catch {
+          throw new ForeignSendError('pending', signed.txId);
+        }
+      }
+      throw new ForeignSendError('changed', signed.txId);
+    };
+    let valid: boolean;
+    try {
+      valid = await deps.stillValid();
+    } catch {
+      return cancelUnsent();
+    }
     if (
-      !(await deps.stillValid()) ||
+      !valid ||
       Date.now() - started > 300000 ||
       (request.broadcastBefore && Date.now() >= request.broadcastBefore)
     )
-      throw new ForeignSendError('changed', signed.txId);
+      return cancelUnsent();
     try {
       const result = await deps.post(
         `/crosschain/${coin.toLowerCase()}/send/broadcast`,
@@ -376,7 +399,8 @@ export async function sendForeignCoin(
         result.trim().toLowerCase() !== signed.txId
       )
         throw new ForeignSendError('unknown', signed.txId);
-    } catch {
+    } catch (error) {
+      if (error instanceof BeforeBroadcastError) return cancelUnsent();
       throw new ForeignSendError('unknown', signed.txId);
     }
     // Keep the reservation until wallet history observes this transaction. An

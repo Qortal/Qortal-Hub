@@ -1,15 +1,14 @@
 import { type MouseEvent, useId } from 'react';
 import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { CategoryIcon } from '../config/categoryIconComponents';
 import { APP_CARD_HEIGHT, APP_ROW_HEIGHT } from '../AppsLibrary/libraryLayout';
 import { cap, cardSurfaceSx, libraryMuted } from '../AppsLibrary/libraryStyles';
 import {
   AppIconTile,
+  CategoryBadge,
   DetailsButton,
   isWebsiteApp,
   LibraryActionButton,
-  LibraryChip,
   OpenAppButton,
   PinToggleButton,
   WebsiteLabel,
@@ -19,11 +18,11 @@ import { LibraryRatingSummary } from './LibraryRatingSummary';
 export interface LibraryAppItemProps {
   app: any;
   title: string;
+  /** Who published it; empty when the title says it already. */
   developerLine: string;
   description: string;
   categoryId?: string;
   categoryName?: string;
-  tags: string[];
   isInstalled: boolean;
   isPinned: boolean;
   onOpenDetails: () => void;
@@ -54,8 +53,8 @@ const Actions = ({
   return (
     <>
       {onUpdate ? (
-        // Gives way first in a tight tile ("Aktualisieren" + pin +
-        // "Herunterladen" in German); Open and Download keep their width.
+        // Gives way first in a tight tile ("Aktualisieren" in German); the
+        // icons keep their width.
         <LibraryActionButton
           describedBy={titleId}
           kind="secondary"
@@ -79,18 +78,6 @@ const Actions = ({
   );
 };
 
-const CategoryLabel = ({
-  categoryId,
-  categoryName,
-}: Pick<LibraryAppItemProps, 'categoryId' | 'categoryName'>) =>
-  categoryName ? (
-    <LibraryChip
-      icon={<CategoryIcon id={categoryId} size={14} />}
-      label={categoryName}
-      tone="accent"
-    />
-  ) : null;
-
 /** An app as a card of the grid. */
 export const LibraryAppTile = (props: LibraryAppItemProps) => {
   const {
@@ -100,10 +87,10 @@ export const LibraryAppTile = (props: LibraryAppItemProps) => {
     description,
     categoryId,
     categoryName,
-    tags,
     onOpenDetails,
   } = props;
   const titleId = useId();
+  const isWebsite = isWebsiteApp(app);
 
   return (
     <Box
@@ -136,22 +123,31 @@ export const LibraryAppTile = (props: LibraryAppItemProps) => {
           >
             {title}
           </DetailsButton>
-          <Box
-            sx={{ alignItems: 'center', display: 'flex', gap: 1, minWidth: 0 }}
-          >
-            <Typography
-              component="span"
-              sx={(theme) => ({
-                ...ellipsisSx,
-                color: libraryMuted(theme),
-                fontSize: '12.5px',
-                lineHeight: '18px',
-              })}
+          {developerLine || isWebsite ? (
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                gap: 1,
+                minWidth: 0,
+              }}
             >
-              {developerLine}
-            </Typography>
-            {isWebsiteApp(app) ? <WebsiteLabel /> : null}
-          </Box>
+              {developerLine ? (
+                <Typography
+                  component="span"
+                  sx={(theme) => ({
+                    ...ellipsisSx,
+                    color: libraryMuted(theme),
+                    fontSize: '12.5px',
+                    lineHeight: '18px',
+                  })}
+                >
+                  {developerLine}
+                </Typography>
+              ) : null}
+              {isWebsite ? <WebsiteLabel /> : null}
+            </Box>
+          ) : null}
           <LibraryRatingSummary name={app?.name} service={app?.service} />
         </Box>
       </Box>
@@ -177,24 +173,6 @@ export const LibraryAppTile = (props: LibraryAppItemProps) => {
         sx={{
           alignItems: 'center',
           display: 'flex',
-          flexWrap: 'nowrap',
-          gap: 0.75,
-          height: 22,
-          minWidth: 0,
-          mt: 1.25,
-          overflow: 'hidden',
-        }}
-      >
-        <CategoryLabel categoryId={categoryId} categoryName={categoryName} />
-        {tags.map((tag, index) => (
-          <LibraryChip key={`${tag}-${index}`} label={tag} tone="neutral" />
-        ))}
-      </Box>
-
-      <Box
-        sx={{
-          alignItems: 'center',
-          display: 'flex',
           gap: 1,
           justifyContent: 'flex-end',
           minWidth: 0,
@@ -202,6 +180,13 @@ export const LibraryAppTile = (props: LibraryAppItemProps) => {
           pt: 1,
         }}
       >
+        <Box sx={{ display: 'flex', mr: 'auto' }}>
+          <CategoryBadge
+            id={categoryId}
+            name={categoryName}
+            onClick={onOpenDetails}
+          />
+        </Box>
         <Actions {...props} titleId={titleId} />
       </Box>
     </Box>
@@ -220,6 +205,7 @@ export const LibraryAppRow = (props: LibraryAppItemProps) => {
     onOpenDetails,
   } = props;
   const titleId = useId();
+  const isWebsite = isWebsiteApp(app);
 
   return (
     <Box
@@ -291,41 +277,49 @@ export const LibraryAppRow = (props: LibraryAppItemProps) => {
               <LibraryRatingSummary name={app?.name} service={app?.service} />
             </Box>
           </Box>
-          <CategoryLabel categoryId={categoryId} categoryName={categoryName} />
+          <CategoryBadge
+            id={categoryId}
+            name={categoryName}
+            onClick={onOpenDetails}
+          />
         </Box>
 
         <Box
           sx={{ alignItems: 'center', display: 'flex', gap: 0.75, minWidth: 0 }}
         >
-          <Typography
-            component="span"
-            sx={(theme) => ({
-              ...ellipsisSx,
-              color: libraryMuted(theme),
-              flex: '0 1 auto',
-              fontSize: '12.5px',
-              lineHeight: '18px',
-              // A long name leaves room for the description.
-              maxWidth: '45%',
-            })}
-          >
-            {developerLine}
-          </Typography>
-          {isWebsiteApp(app) ? <WebsiteLabel /> : null}
+          {developerLine ? (
+            <Typography
+              component="span"
+              sx={(theme) => ({
+                ...ellipsisSx,
+                color: libraryMuted(theme),
+                flex: '0 1 auto',
+                fontSize: '12.5px',
+                lineHeight: '18px',
+                // A long name leaves room for the description.
+                maxWidth: '45%',
+              })}
+            >
+              {developerLine}
+            </Typography>
+          ) : null}
+          {isWebsite ? <WebsiteLabel /> : null}
           {description ? (
             <>
-              <Box
-                aria-hidden
-                component="span"
-                sx={(theme) => ({
-                  color: libraryMuted(theme),
-                  flexShrink: 0,
-                  fontSize: '12.5px',
-                  lineHeight: '18px',
-                })}
-              >
-                ·
-              </Box>
+              {developerLine || isWebsite ? (
+                <Box
+                  aria-hidden
+                  component="span"
+                  sx={(theme) => ({
+                    color: libraryMuted(theme),
+                    flexShrink: 0,
+                    fontSize: '12.5px',
+                    lineHeight: '18px',
+                  })}
+                >
+                  ·
+                </Box>
+              ) : null}
               <Typography
                 component="span"
                 sx={(theme) => ({

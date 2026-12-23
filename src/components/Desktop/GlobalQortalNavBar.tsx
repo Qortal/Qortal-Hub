@@ -96,7 +96,7 @@ import {
 import {
   AppSearchSuggestions,
   type SuggestionGroup,
-} from './AppSearchSuggestions';
+} from './AppSearchSuggestions.tsx';
 import {
   type AppOpenCounts,
   readAppOpenCounts,

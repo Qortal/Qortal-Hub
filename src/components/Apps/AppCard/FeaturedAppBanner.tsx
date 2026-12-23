@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { Box, IconButton, Tooltip } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
@@ -31,7 +31,6 @@ import {
   formatLibraryNumber,
   INSTANT_TOOLTIP,
   libraryFocusRing,
-  libraryMuted,
   usePrefersReducedMotion,
 } from '../AppsLibrary/libraryStyles';
 import { AppIconTile, DetailsButton, OpenAppButton } from './libraryCardParts';
@@ -88,9 +87,10 @@ function featuredAppsAreEqual(
 type Edges = { overflow: boolean; canPrev: boolean; canNext: boolean };
 
 /**
- * A card of the row: an icon, a title that opens the item's page, two lines
- * of description, the rating and one button. Apps get Open; a widget's card
- * (LibraryWidgetItem) gets Add to Home.
+ * A card of the row: an icon, a title that opens the item's page, then the
+ * rating and, at the bottom right, one icon button. The description is in the
+ * card's tooltip. Apps get Open; a widget's card (LibraryWidgetItem) gets Add
+ * to Home.
  */
 export const FeaturedCardLayout = ({
   iconApp,
@@ -104,7 +104,7 @@ export const FeaturedCardLayout = ({
   /** What the icon is taken from: an app, or a widget's publisher. */
   iconApp: any;
   title: string;
-  description: string;
+  description?: string;
   /** What the rating is kept under (an app's name, a widget's poll name). */
   ratingName?: string;
   ratingService?: string;
@@ -134,33 +134,23 @@ export const FeaturedCardLayout = ({
         id={titleId}
         onClick={onDetails}
         textSx={{ fontSize: '14.5px', fontWeight: 650, lineHeight: '20px' }}
+        tooltip={description}
       >
         {title}
       </DetailsButton>
-      <Typography
-        sx={(theme) => ({
-          color: libraryMuted(theme),
-          display: '-webkit-box',
-          // Never squeezed: that would cut its second line.
-          flexShrink: 0,
-          fontSize: '12.5px',
-          height: 35,
-          lineHeight: 1.4,
-          overflow: 'hidden',
-          overflowWrap: 'anywhere',
-          WebkitBoxOrient: 'vertical',
-          WebkitLineClamp: 2,
+      <Box
+        sx={{
+          alignItems: 'center',
+          display: 'flex',
+          gap: 1,
+          justifyContent: 'space-between',
+          mt: 'auto',
           width: '100%',
-        })}
+        }}
       >
-        {description}
-      </Typography>
-      <LibraryRatingSummary
-        align="center"
-        name={ratingName}
-        service={ratingService}
-      />
-      <Box sx={{ mt: 'auto', width: '100%' }}>{renderAction(titleId)}</Box>
+        <LibraryRatingSummary name={ratingName} service={ratingService} />
+        {renderAction(titleId)}
+      </Box>
     </Box>
   );
 };
@@ -174,13 +164,9 @@ const FeaturedCard = ({
   onOpen: (app: any, event: React.MouseEvent) => void;
   onDetails: (app: any) => void;
 }) => {
-  const { t } = useTranslation(['core']);
   return (
     <FeaturedCardLayout
-      description={
-        app?.metadata?.description ||
-        t('core:message.generic.no_description', cap)
-      }
+      description={app?.metadata?.description}
       iconApp={app}
       onDetails={() => onDetails(app)}
       ratingName={app?.name}
@@ -188,7 +174,6 @@ const FeaturedCard = ({
       renderAction={(titleId) => (
         <OpenAppButton
           describedBy={titleId}
-          fullWidth
           installed={isAppOnNode(app)}
           onClick={(event) => onOpen(app, event)}
         />

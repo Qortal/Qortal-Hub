@@ -108,7 +108,7 @@ describe('AppCardEnhanced', () => {
         <AppCardEnhanced app={mockApp} myName="user1" />
       </TestWrapper>
     );
-    expect(screen.getByText('Games')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Games' })).toBeInTheDocument();
   });
 
   it('truncates long descriptions', () => {
@@ -132,17 +132,6 @@ describe('AppCardEnhanced', () => {
     );
     // Should not throw and should render
     expect(screen.getByText('MinimalApp')).toBeInTheDocument();
-  });
-
-  it('displays tags when available', () => {
-    render(
-      <TestWrapper>
-        <AppCardEnhanced app={mockApp} myName="user1" />
-      </TestWrapper>
-    );
-    expect(screen.getByText('game')).toBeInTheDocument();
-    expect(screen.getByText('fun')).toBeInTheDocument();
-    expect(screen.getByText('test')).toBeInTheDocument();
   });
 
   it('handles missing tags gracefully', () => {
@@ -199,20 +188,46 @@ describe('AppCardEnhanced in the library', () => {
     vi.mocked(executeEvent).mockClear();
   });
 
-  it('shows the category as a plain label, readable in the dark theme on hover', () => {
+  it('shows the category as an icon that is not a button, named in a tooltip', async () => {
+    const user = userEvent.setup();
     renderCard({}, 'dark');
-    const category = screen.getByText('Games');
-    // A clickable MUI Chip took its hover colour from action.selected.
+    expect(screen.queryByText('Games')).toBeNull();
+    const category = screen.getByRole('img', { name: 'Games' });
     expect(category.closest('button, [role="button"]')).toBeNull();
-    expect(category.closest('.MuiChip-root')).toBeNull();
-    expect(document.querySelector('.MuiChip-root')).toBeNull();
+
+    await user.hover(category);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Games');
+    // It is no dead spot on the card: it opens the page as well.
+    await user.click(category);
+    expect(executeEvent).toHaveBeenCalledWith('selectedAppInfo', { data: app });
   });
 
-  it('shows tags that are not buttons', () => {
-    renderCard();
-    expect(
-      screen.getByText('fun').closest('button, [role="button"]')
-    ).toBeNull();
+  it.each(['grid', 'list'] as const)('shows no tags in the %s', (view) => {
+    renderCard({ view });
+    expect(screen.queryByText('fun')).toBeNull();
+  });
+
+  it.each([
+    ['READY', 'action.open'],
+    ['NOT_PUBLISHED', 'action.download'],
+  ])('names the icon of a %s app in a tooltip', async (status, name) => {
+    const user = userEvent.setup();
+    renderCard({ app: { ...app, status: { status } } });
+    const button = screen.getByRole('button', { name });
+    expect(button).toHaveTextContent('');
+    await user.hover(button);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(name);
+  });
+
+  it('leaves the publisher out only when the title is their name', () => {
+    const { unmount } = renderCard({
+      app: { ...app, metadata: { ...app.metadata, title: 'testapp' } },
+      view: 'list',
+    });
+    expect(screen.queryByText('by @TestApp')).toBeNull();
+    unmount();
+    renderCard({ view: 'list' });
+    expect(screen.getByText('by @TestApp')).toBeInTheDocument();
   });
 
   it('opens the app page from its title, by click or with Enter', async () => {
@@ -274,8 +289,8 @@ describe('AppCardEnhanced in the library', () => {
 
   it('lets Update give way in a tight tile, keeping Open or Download whole', () => {
     renderCard({ onUpdate: vi.fn() });
-    // German "Aktualisieren" + pin + "Herunterladen" is wider than a narrow
-    // tile: Update's text is cut short instead of the row leaving the card.
+    // German "Aktualisieren" may not fit a narrow tile: Update's text is cut
+    // short instead of the row leaving the card.
     expect(
       getComputedStyle(screen.getByRole('button', { name: 'developer.update' }))
         .flexShrink
@@ -297,7 +312,7 @@ describe('AppCardEnhanced in the library', () => {
     renderCard({ view: 'list' });
     const row = screen.getByRole('article', { name: 'Test Application' });
     expect(within(row).getByText('by @TestApp')).toBeInTheDocument();
-    expect(within(row).getByText('Games')).toBeInTheDocument();
+    expect(within(row).getByRole('img', { name: 'Games' })).toBeInTheDocument();
     expect(within(row).queryByText('fun')).not.toBeInTheDocument();
     expect(row).toHaveAttribute('data-library-row');
   });
@@ -316,7 +331,10 @@ describe('AppCardEnhanced in the library', () => {
     const description = within(row).getByText('A short description.');
 
     // The name, its rating and its category on the first line.
-    const firstLine = lineOf(name, within(row).getByText('Games'));
+    const firstLine = lineOf(
+      name,
+      within(row).getByRole('img', { name: 'Games' })
+    );
     expect(firstLine).not.toBe(row);
     expect(firstLine.querySelector('.MuiSkeleton-root')).not.toBeNull();
     expect(firstLine).not.toContainElement(developer);

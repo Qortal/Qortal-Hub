@@ -1,5 +1,5 @@
 import { type MouseEvent, memo, useCallback, useId } from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, Tooltip, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
@@ -8,9 +8,13 @@ import { useTranslation } from 'react-i18next';
 import { executeEvent } from '../../../utils/events';
 import { useWidgetOnHome } from '../../HomeWidgets/useWidgetOnHome';
 import { FeaturedCardLayout } from './FeaturedAppBanner';
-import { CategoryIcon } from '../config/categoryIconComponents';
 import { APP_CARD_HEIGHT, APP_ROW_HEIGHT } from '../AppsLibrary/libraryLayout';
-import { cap, cardSurfaceSx, libraryMuted } from '../AppsLibrary/libraryStyles';
+import {
+  cap,
+  cardSurfaceSx,
+  INSTANT_TOOLTIP,
+  libraryMuted,
+} from '../AppsLibrary/libraryStyles';
 import type { LibraryView } from '../AppsLibrary/libraryView';
 import {
   type LibraryWidget,
@@ -18,9 +22,10 @@ import {
 } from '../AppsLibrary/widgetLibrary';
 import {
   AppIconTile,
+  CategoryBadge,
   DetailsButton,
   LibraryActionButton,
-  LibraryChip,
+  LibraryIconButton,
 } from './libraryCardParts';
 import { LibraryRatingSummary } from './LibraryRatingSummary';
 
@@ -104,66 +109,49 @@ const NotListedNote = () => {
   );
 };
 
-/** Add to Home, or a quiet note once it is there (it is removed on Home). */
+/** Add to Home, or a quiet check once it is there (it is removed on Home). */
 const HomeAction = ({
   onHome,
   onAdd,
   titleId,
-  fullWidth = false,
-}: Pick<WidgetItemProps, 'onAdd' | 'onHome'> & {
-  titleId: string;
-  /** Fills the card's width, as Open does in the Featured row. */
-  fullWidth?: boolean;
-}) => {
+}: Pick<WidgetItemProps, 'onAdd' | 'onHome'> & { titleId: string }) => {
   const { t } = useTranslation(['core']);
   if (onHome) {
+    const label = t('core:widgets.on_home', cap);
     return (
-      <Box
-        component="span"
-        sx={(theme) => ({
-          alignItems: 'center',
-          color: libraryMuted(theme),
-          display: fullWidth ? 'flex' : 'inline-flex',
-          flexShrink: 0,
-          fontSize: '13px',
-          fontWeight: 600,
-          gap: 0.5,
-          height: 32,
-          justifyContent: 'center',
-          px: 0.5,
-          whiteSpace: 'nowrap',
-          '& .MuiSvgIcon-root': {
+      <Tooltip {...INSTANT_TOOLTIP} title={label}>
+        <Box
+          aria-label={label}
+          component="span"
+          role="img"
+          sx={(theme) => ({
+            alignItems: 'center',
             color: theme.palette.success.main,
-            fontSize: 16,
-          },
-        })}
-      >
-        <CheckRoundedIcon aria-hidden />
-        {t('core:widgets.on_home', cap)}
-      </Box>
+            display: 'inline-flex',
+            flexShrink: 0,
+            height: 32,
+            justifyContent: 'center',
+            // Above the title's click area, so the tooltip opens.
+            position: 'relative',
+            width: 32,
+            zIndex: 1,
+          })}
+        >
+          <CheckRoundedIcon aria-hidden sx={{ fontSize: 18 }} />
+        </Box>
+      </Tooltip>
     );
   }
   return (
-    <LibraryActionButton
+    <LibraryIconButton
       describedBy={titleId}
-      fullWidth={fullWidth}
       icon={<AddRoundedIcon />}
       kind="primary"
+      label={t('core:widgets.add_to_home', cap)}
       onClick={onAdd}
-    >
-      {t('core:widgets.add_to_home', cap)}
-    </LibraryActionButton>
+    />
   );
 };
-
-const CategoryLabel = ({ widget }: { widget: LibraryWidget }) =>
-  widget.categoryName ? (
-    <LibraryChip
-      icon={<CategoryIcon id={widget.category} size={14} />}
-      label={widget.categoryName}
-      tone="accent"
-    />
-  ) : null;
 
 /** A widget as a card of the grid. */
 export const LibraryWidgetTile = ({
@@ -176,7 +164,6 @@ export const LibraryWidgetTile = ({
 }: WidgetItemProps) => {
   const { t } = useTranslation(['core']);
   const titleId = useId();
-  const tags = (widget.tags || []).slice(0, 3);
 
   return (
     <Box
@@ -241,27 +228,8 @@ export const LibraryWidgetTile = ({
           WebkitLineClamp: 2,
         })}
       >
-        {widget.description || t('core:message.generic.no_description', cap)}
+        {widget.description}
       </Typography>
-
-      <Box
-        sx={{
-          alignItems: 'center',
-          display: 'flex',
-          flexWrap: 'nowrap',
-          gap: 0.75,
-          height: 22,
-          minWidth: 0,
-          mt: 1.25,
-          overflow: 'hidden',
-        }}
-      >
-        {notListed ? <NotListedNote /> : null}
-        <CategoryLabel widget={widget} />
-        {tags.map((tag, index) => (
-          <LibraryChip key={`${tag}-${index}`} label={tag} tone="neutral" />
-        ))}
-      </Box>
 
       <Box
         sx={{
@@ -274,6 +242,21 @@ export const LibraryWidgetTile = ({
           pt: 1,
         }}
       >
+        <Box
+          sx={{
+            alignItems: 'center',
+            display: 'flex',
+            gap: 0.75,
+            mr: 'auto',
+          }}
+        >
+          <CategoryBadge
+            id={widget.category}
+            name={widget.categoryName}
+            onClick={onOpenDetails}
+          />
+          {notListed ? <NotListedNote /> : null}
+        </Box>
         {onUpdate ? (
           <UpdateAction onUpdate={onUpdate} titleId={titleId} />
         ) : null}
@@ -364,7 +347,11 @@ export const LibraryWidgetRow = ({
             </Box>
           </Box>
           {notListed ? <NotListedNote /> : null}
-          <CategoryLabel widget={widget} />
+          <CategoryBadge
+            id={widget.category}
+            name={widget.categoryName}
+            onClick={onOpenDetails}
+          />
         </Box>
 
         <Box
@@ -506,20 +493,13 @@ const FeaturedWidgetCardInner = ({ widget }: { widget: LibraryWidget }) => {
 
   return (
     <FeaturedCardLayout
-      description={
-        widget.description || t('core:message.generic.no_description', cap)
-      }
+      description={widget.description}
       iconApp={widget}
       onDetails={openDetails}
       ratingName={widgetRatingName(widget)}
       ratingService="APP"
       renderAction={(titleId) => (
-        <HomeAction
-          fullWidth
-          onAdd={handleAdd}
-          onHome={onHome}
-          titleId={titleId}
-        />
+        <HomeAction onAdd={handleAdd} onHome={onHome} titleId={titleId} />
       )}
       title={widget.title}
     />

@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../pirate-wallet-initialization', () => ({
+  ensurePirateWalletInitialization: vi.fn(async () => {}),
+}));
 
 // ── Module mocks (hoisted before any import) ────────────────────────────────
 // Factories live in ./common.ts; async dynamic import is used because vi.mock()
@@ -62,7 +65,9 @@ vi.mock('../../utils/decode', async () =>
   (await import('./common')).decodeFactory()
 );
 vi.mock('i18next', async () => (await import('./common')).i18nFactory());
-vi.mock('../../i18n/i18n', async () => (await import('./common')).i18nFactory());
+vi.mock('../../i18n/i18n', async () =>
+  (await import('./common')).i18nFactory()
+);
 vi.mock('aes-js', async () => (await import('./common')).aesFactory());
 vi.mock('../../encryption/Base58', async () =>
   (await import('./common')).base58Factory()
@@ -90,6 +95,8 @@ vi.mock('../local-trade-funding', () => ({
 vi.mock('../foreign-coin-send', () => ({
   sendLocalForeignCoin: vi.fn(),
 }));
+vi.mock('../pirate-trade-preparation', () => ({ preparePirateTrade: vi.fn() }));
+import { preparePirateTrade } from '../pirate-trade-preparation';
 import { fundLocalTrades } from '../local-trade-funding';
 import { sendLocalForeignCoin } from '../foreign-coin-send';
 
@@ -117,6 +124,10 @@ const DEFAULT_AT_DATA = {
   qortalAtAddress: AT_ADDRESS,
   foreignBlockchain: FOREIGN_BLOCKCHAIN,
   qortAmount: '100',
+  qortBalance: '100.01',
+  mode: 'OFFERING',
+  atFinished: false,
+  backingValid: true,
   expectedForeignAmount: '0.005',
 };
 
@@ -258,7 +269,13 @@ function makeFetch({
 } = {}) {
   return vi.fn(async (url: string) => {
     if (url.includes('/crosschain/trade/')) {
-      return { ok: true, json: async () => atData };
+      return {
+        ok: true,
+        json: async () => ({
+          ...atData,
+          qortalAtAddress: url.split('/').pop(),
+        }),
+      };
     }
     if (url.includes('/feerequired')) {
       return { ok: true, clone: () => ({ json: async () => unlockFee }) };
@@ -301,6 +318,58 @@ describe('createBuyOrder', () => {
     vi.clearAllMocks();
   });
 
+  it('waits for ARRR preparation before responding to the trade bot', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    vi.stubGlobal('fetch', makeFetch({ atData }));
+    const assertSession = vi.fn(async () => {});
+    vi.mocked(preparePirateTrade).mockResolvedValue(assertSession);
+    simulatePermission(true);
+    await createBuyOrder(
+      makeInput({ foreignBlockchain: 'PIRATECHAIN' }),
+      false
+    );
+    expect(preparePirateTrade).toHaveBeenCalledWith(
+      [atData],
+      expect.any(Function),
+      expect.any(Number)
+    );
+    expect(assertSession).toHaveBeenCalled();
+    expect(createBuyOrderTx).toHaveBeenCalledWith(
+      expect.objectContaining({ assertSession })
+    );
+  });
+
+  it('rejects an offer that loses backing during ARRR preparation', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    vi.stubGlobal('fetch', makeFetch({ atData }));
+    vi.mocked(preparePirateTrade).mockImplementationOnce(async () => {
+      vi.stubGlobal(
+        'fetch',
+        makeFetch({ atData: { ...atData, backingValid: false } })
+      );
+      return vi.fn(async () => {});
+    });
+    simulatePermission(true);
+    await expect(
+      createBuyOrder(makeInput({ foreignBlockchain: 'PIRATECHAIN' }), false)
+    ).rejects.toThrow();
+    expect(preparePirateTrade).toHaveBeenCalled();
+    expect(createBuyOrderTx).not.toHaveBeenCalled();
+  });
+
+  it('does not submit an ARRR trade when preparation is pending or declined', async () => {
+    const atData = { ...DEFAULT_AT_DATA, foreignBlockchain: 'PIRATECHAIN' };
+    for (const reason of ['pending', 'declined']) {
+      vi.stubGlobal('fetch', makeFetch({ atData }));
+      vi.mocked(preparePirateTrade).mockRejectedValue(new Error(reason));
+      simulatePermission(true);
+      await expect(
+        createBuyOrder(makeInput({ foreignBlockchain: 'PIRATECHAIN' }), false)
+      ).rejects.toThrow(reason);
+      expect(createBuyOrderTx).not.toHaveBeenCalled();
+    }
+  });
+
   // ── Input validation ────────────────────────────────────────────────────────
 
   describe('required-field validation', () => {
@@ -340,6 +409,25 @@ describe('createBuyOrder', () => {
       await expect(createBuyOrder(makeInput(), false)).rejects.toThrow(
         'core:message.error.same_foreign_blockchain'
       );
+    });
+
+    it.each([
+      { qortBalance: '0.01000000', qortAmount: '111' },
+      { qortBalance: '100' },
+      { mode: 'TRADING', atFinished: true },
+      { backingValid: false },
+      { backingValid: undefined },
+      { qortBalance: 'NaN' },
+    ])('blocks unsafe offers before approval %o', async (overrides) => {
+      vi.stubGlobal(
+        'fetch',
+        makeFetch({ atData: { ...DEFAULT_AT_DATA, ...overrides } })
+      );
+      await expect(createBuyOrder(makeInput(), false)).rejects.toThrow(
+        'question:message.error.unsafe_offer'
+      );
+      expect(fundLocalTrades).not.toHaveBeenCalled();
+      expect(createBuyOrderTx).not.toHaveBeenCalled();
     });
 
     it('still validates each address in a multi-AT batch', async () => {

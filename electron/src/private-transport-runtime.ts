@@ -1,4 +1,4 @@
-import net from 'net';
+import net from 'node:net';
 import type { PrivateTransportFactory } from './private-channel-manager';
 import {
   PrivateTransportSidecar,

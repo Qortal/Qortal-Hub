@@ -58,7 +58,7 @@ import {
   zipurl,
 } from './core-constants';
 import extract from 'extract-zip';
-import net from 'net';
+import net from 'node:net';
 
 import {
   coreFolders,

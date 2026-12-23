@@ -55,4 +55,24 @@ If you hit a snag, join the community on [Discord](https://discord.com/invite/54
 
 ## Development
 
+Build the regular Linux desktop AppImage from this repository's desktop branch:
+
+```bash
+./build-appimage.sh
+```
+
+This runs `npm run electron:make-lin-docker-appimage` in `electron/`, including a
+fresh renderer build and Capacitor sync inside Docker. Outputs and build
+provenance are written to `electron/dist/`. Docker supplies the desktop Go
+transport compiler and Reticulum build tools.
+
+For Windows and macOS test packages, use `build-windows.ps1` or
+`build-macos.sh`. See [desktop test releases](./docs/test-releases.md) for native
+host requirements, signed/unsigned builds and the manual Actions workflow.
+
+For Windows builds on Linux, stage the Windows FFmpeg release and run
+`./build-cross-docker.sh win`. See
+[Docker cross-builds](./docs/docker-cross-builds.md) for Windows toolchain
+validation status and the native Mac runner controller.
+
 See the dedicated page for [development](./docs/development.md).

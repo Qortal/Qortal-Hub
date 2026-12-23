@@ -145,7 +145,7 @@ function keyNoticeWaitRuns(g: GroupKeyStateInfo, now?: number) {
  * and with the switch on an unrecorded list's first load running or failed,
  * or the newest file leaving this account out). With the switch on, an
  * unrecorded group none of whose admins has a registered name is plain,
- * unless a key notice's wait runs for it (null then).
+ * unless a key notice is still pending or being recorded (null then).
  */
 export function groupEncrypts(input: {
   sendSwitchOn: boolean;
@@ -178,11 +178,12 @@ export function groupEncrypts(input: {
   // No admin has a registered name now. That doesn't show no key was ever
   // published: a key file stays up under a name its admin sold. So it is
   // plain, like a group with no key file, only while nothing here says a key
-  // exists: nothing records it, no key kept here lists recipients (above),
-  // and no key notice's wait runs (an admin's notice names a key; the load
-  // after a first-key notice records the group: groupE2eKeyLoader.ts).
+  // exists. A failed write can outlast the notice timer. Without an admin
+  // name we cannot look up the file to rule out a published first key.
   if (g.state === 'error' && g.errorReason === 'no_admin_names')
-    return keyNoticeWaitRuns(g, input.now) ? null : false;
+    return g.firstKeyNoticePending || keyNoticeWaitRuns(g, input.now)
+      ? null
+      : false;
   // Not recorded as encrypting, and the first load hasn't said yet whether
   // an updated Hub published a key for it, or couldn't check.
   if (g.state === 'loading' || g.state === 'error') return null;
