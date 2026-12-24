@@ -641,7 +641,6 @@ export const useFetchResources = () => {
               startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
             }
             res = await resCall.json();
-            isPaused = false;
           }
 
           if (res.localChunkCount) {
@@ -741,6 +740,8 @@ export const useFetchResources = () => {
           }
         } finally {
           isCalling = false;
+          // Also when the node gave no answer, or the polls would stop for good.
+          if (build) isPaused = false;
         }
       };
 

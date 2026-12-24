@@ -231,6 +231,37 @@ describe('useFetchResources, a video that plays during its download', () => {
     expect(requests).toHaveLength(asked);
   });
 
+  it('goes on when asking again for a stalled download gets no answer', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let isComplete = false;
+    let starts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('?async=true')) {
+          starts += 1;
+          if (starts === 2) throw new Error('no answer');
+          return { json: async () => ({ error: 1401 }) };
+        }
+        return {
+          json: async () => (isComplete ? { status: 'READY' } : downloading),
+        };
+      })
+    );
+    const download = await startDownload();
+    // Nothing new for a while: it's asked for again, and the node is gone.
+    await wait(30_000);
+    expect(starts).toBe(2);
+
+    isComplete = true;
+    await wait(5000);
+    expect(download.entry()).toMatchObject({
+      isFetching: false,
+      status: { status: 'READY' },
+    });
+    vi.mocked(console.error).mockRestore();
+  });
+
   it('leaves a complete video as it is', async () => {
     const requests = startNode([
       { status: 'PUBLISHED' },
