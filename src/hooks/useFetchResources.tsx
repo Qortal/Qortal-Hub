@@ -24,6 +24,16 @@ export type DownloadResourceFunction = ((
   cancelResourceDownload: (metadata: QortalMetadata) => void;
 };
 
+/** How often the start of a video is looked for, in the first minute. */
+const START_CHECK_INTERVAL = 1000;
+const MAX_START_CHECKS = 60;
+
+/** The node's answer. Without `streamable` in it, an old one must not stay. */
+const readStatus = async (response: Response) => ({
+  streamable: undefined,
+  ...(await response.json()),
+});
+
 const buildResourceId = ({ service, name, identifier }: QortalMetadata) =>
   `${service}-${name}-${identifier}`;
 
@@ -112,6 +122,7 @@ export const useFetchResources = () => {
             status: {
               ...(existing.status || {}),
               status: 'FAILED_TO_DOWNLOAD',
+              streamable: undefined,
             },
           },
         };
@@ -236,6 +247,8 @@ export const useFetchResources = () => {
       let calledFirstTime = false;
       let isPaused = false;
       let isCancelled = false;
+      let startCheckTimeout: ReturnType<typeof setTimeout> | undefined;
+      let startChecks = 0;
       const abortControllers = new Set<AbortController>();
 
       const createAbortSignal = () => {
@@ -259,6 +272,7 @@ export const useFetchResources = () => {
         if (timeoutMap[resourceId]) clearTimeout(timeoutMap[resourceId]);
         if (retryTimeoutMap[resourceId])
           clearTimeout(retryTimeoutMap[resourceId]);
+        clearTimeout(startCheckTimeout);
       };
 
       // Track progress for ETA calculation
@@ -416,6 +430,59 @@ export const useFetchResources = () => {
         });
       };
 
+      // A node that streams can serve a video soon after its download has
+      // started. The polls below would notice it up to 5 seconds late.
+      const checkStart = async () => {
+        try {
+          const resource = await getResourceStatusRef.current(resourceId);
+          if (
+            isCancelled ||
+            !resource?.isFetching ||
+            resource.status?.streamable
+          ) {
+            return;
+          }
+
+          const startRequest = createAbortSignal();
+          const response = await fetch(
+            `${getBaseApiReact()}/arbitrary/resource/status/${service}/${name}/${identifier}`,
+            { signal: startRequest.signal }
+          );
+          const { streamable } = await readStatus(response);
+          releaseAbortController(startRequest.controller);
+          if (isCancelled) {
+            return;
+          }
+
+          if (streamable === true) {
+            // Only this: the polls keep the rest, and may be further by now.
+            setResources((prev) => {
+              const existing = prev[resourceId];
+              return existing?.isFetching
+                ? {
+                    ...prev,
+                    [resourceId]: {
+                      ...existing,
+                      status: { ...existing.status, streamable },
+                    },
+                  }
+                : prev;
+            });
+            return;
+          }
+
+          startChecks += 1;
+          // Without the field, the node doesn't stream this video.
+          if (streamable === false && startChecks < MAX_START_CHECKS) {
+            startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
+          }
+        } catch (error) {
+          if (!isCancelled) {
+            console.debug('Failed to check the start of a video:', error);
+          }
+        }
+      };
+
       const callFunction = async (build?: boolean, isRecalling?: boolean) => {
         try {
           if (isCancelled) {
@@ -451,6 +518,7 @@ export const useFetchResources = () => {
               percentLoaded: 0,
               path: path || '',
               filename: filename || '',
+              streamable: undefined,
             });
           }
 
@@ -467,7 +535,7 @@ export const useFetchResources = () => {
               }
             );
             releaseAbortController(statusRequest.controller);
-            res = await response.json();
+            res = await readStatus(response);
 
             setResourceStatus(res);
 
@@ -559,6 +627,7 @@ export const useFetchResources = () => {
           }
 
           if (build || (calledFirstTime === false && res?.status !== 'READY')) {
+            const isFirstCall = !calledFirstTime;
             calledFirstTime = true;
             const url = `${getBaseApiReact()}/arbitrary/${service}/${name}/${identifier}?async=true`;
             const asyncRequest = createAbortSignal();
@@ -568,6 +637,9 @@ export const useFetchResources = () => {
               signal: asyncRequest.signal,
             });
             releaseAbortController(asyncRequest.controller);
+            if (isFirstCall && !isCancelled && service === 'VIDEO') {
+              startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
+            }
             res = await resCall.json();
             isPaused = false;
           }
@@ -638,7 +710,7 @@ export const useFetchResources = () => {
                   signal: buildRequest.signal,
                 });
                 releaseAbortController(buildRequest.controller);
-                res = await resCall.json();
+                res = await readStatus(resCall);
                 setResourceStatus(res);
 
                 if (res?.status === 'READY') {

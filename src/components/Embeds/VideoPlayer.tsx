@@ -30,6 +30,7 @@ import {
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { appHeighOffsetPx } from '../Desktop/CustomTitleBar';
+import { canPlayResource } from '../../utils/canPlayResource';
 
 const VideoContainer = styled(Box)`
   align-items: center;
@@ -115,6 +116,13 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const [startPlay, setStartPlay] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [anchorEl, setAnchorEl] = useState(null);
+  // The address it was given to play. It keeps it from then on: a complete
+  // download is served at the same address, and a new load would interrupt it.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  // It gave up while the video was still downloading.
+  const [hasStreamFailed, setHasStreamFailed] = useState(false);
+  // Play was pressed: it starts by itself as soon as there's enough of it.
+  const startsByItself = useRef<boolean>(false);
   const reDownload = useRef<boolean>(false);
   const setResources = useSetAtom(resourceDownloadControllerAtom);
 
@@ -130,6 +138,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     setStartPlay(false);
     setPlaybackRate(1);
     setAnchorEl(null);
+    setHasStreamFailed(false);
 
     // Reset refs to their initial values
     if (videoRef.current) {
@@ -137,6 +146,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
       videoRef.current.currentTime = 0; // Reset video progress
     }
     reDownload.current = false;
+    startsByItself.current = false;
   };
 
   const src = useMemo(() => {
@@ -153,6 +163,26 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const resourceStatus = useMemo(() => {
     return download?.status || {};
   }, [download]);
+  const isReady = resourceStatus?.status === 'READY';
+  const canLoad = canPlayResource(resourceStatus);
+  const isLoaded = startPlay && !!src && loadedSrc === src;
+
+  useEffect(() => {
+    if (!startPlay) {
+      setLoadedSrc(null);
+    } else if (canLoad) {
+      setLoadedSrc(src);
+    }
+  }, [canLoad, src, startPlay]);
+
+  // Left while it waits for data, it would go on asking the node for it.
+  useEffect(() => {
+    const video = videoRef.current;
+    return () => {
+      video?.removeAttribute('src');
+      video?.load();
+    };
+  }, [keyIdentifier]);
 
   const minSpeed = 0.25;
   const maxSpeed = 4.0;
@@ -210,15 +240,22 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const togglePlay = async () => {
     if (!videoRef.current) return;
     setStartPlay(true);
-    if (!src || resourceStatus?.status !== 'READY') {
-      ReactDOM.flushSync(() => {
-        setIsLoading(true);
-      });
+    if (!isReady) {
+      // Also while it plays: a download that was given up goes on.
       getSrc();
+    }
+    if (!isLoaded || hasStreamFailed) {
+      startsByItself.current = true;
+      if (!isReady || hasStreamFailed) {
+        ReactDOM.flushSync(() => {
+          setIsLoading(true);
+        });
+      }
       setPlaying(false);
       return;
     }
     if (playing) {
+      startsByItself.current = false;
       videoRef.current.pause();
       setPlaying(false);
     } else {
@@ -284,14 +321,62 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const handleCanPlay = () => {
     setIsLoading(false);
     setCanPlay(true);
+    setHasStreamFailed(false);
+    if (startsByItself.current) {
+      startsByItself.current = false;
+      // The autoplay attribute alone would wait until the browser expects to
+      // get to the end without a break, which can be long during a download.
+      void playVideo();
+    }
   };
 
+  // It has come to a part that isn't downloaded yet.
+  const handleWaiting = () => {
+    if (!isReady) {
+      setIsLoading(true);
+    }
+  };
+
+  const handleError = () => {
+    if (!isLoaded || isReady) return;
+    startsByItself.current = startsByItself.current || playing;
+    setHasStreamFailed(true);
+    setPlaying(false);
+    setIsLoading(true);
+  };
+
+  // The complete video goes on where the stream broke off.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !hasStreamFailed || !isReady) return;
+    setHasStreamFailed(false);
+    const { currentTime, playbackRate } = video;
+    video.load();
+    video.currentTime = currentTime;
+    video.playbackRate = playbackRate;
+    if (!startsByItself.current) {
+      // Or the autoplay attribute would start a paused video.
+      video.pause();
+    }
+  }, [hasStreamFailed, isReady]);
+
   const handlePlay = () => {
+    if (videoRef.current?.error) {
+      // Started by the progress bar after it broke off: once it's complete.
+      startsByItself.current = true;
+      return;
+    }
     setPlaying(true);
   };
 
   const handlePause = () => {
     setPlaying(false);
+    // It doesn't wait any more, and may never say that the next part is
+    // there: a browser stops loading for a paused video after a while. One
+    // that broke off is paused by the browser, and still waits.
+    if (canPlay && !videoRef.current?.error) {
+      setIsLoading(false);
+    }
   };
 
   const getSrc = useCallback(async () => {
@@ -555,7 +640,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
           top={0}
           left={0}
           right={0}
-          bottom={resourceStatus?.status === 'READY' ? '55px ' : 0}
+          bottom={isReady || isLoaded ? '55px ' : 0}
           display="flex"
           justifyContent="center"
           alignItems="center"
@@ -668,15 +753,15 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
         <VideoElement
           id={identifier}
           ref={videoRef}
-          src={
-            !startPlay ? null : resourceStatus?.status === 'READY' ? src : null
-          }
+          src={isLoaded ? src : null}
           poster={!startPlay ? poster : ''}
           onTimeUpdate={updateProgress}
           autoPlay={autoplay}
           onClick={togglePlay}
           onEnded={handleEnded}
           onCanPlay={handleCanPlay}
+          onError={handleError}
+          onWaiting={handleWaiting}
           onPlay={handlePlay}
           onPause={handlePause}
           preload="metadata"

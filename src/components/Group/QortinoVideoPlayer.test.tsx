@@ -152,6 +152,165 @@ describe('QortinoVideoPlayer, when the browser can’t play the video', () => {
   });
 });
 
+describe('QortinoVideoPlayer, while the node still downloads the video', () => {
+  const ADDRESS = 'http://localhost:12391/arbitrary/VIDEO/BigPicture/gold';
+  const preparing = { error: false, message: 'Preparing 12%' };
+
+  const renderDownloading = () => {
+    const player = (
+      src: string | null,
+      status: { error: boolean; message: string } | null,
+      autoPlay = false
+    ) => (
+      <QortinoVideoPlayer
+        autoPlay={autoPlay}
+        labels={{ ...labels, failed: 'This video can’t be played.' }}
+        src={src}
+        status={status}
+      />
+    );
+    const view = render(player(null, preparing, true));
+    return {
+      show: (...props: Parameters<typeof player>) =>
+        view.rerender(player(...props)),
+      video: () => view.container.querySelector('video') as HTMLVideoElement,
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('plays it as soon as there’s enough of it', () => {
+    const player = renderDownloading();
+    expect(player.video()).toBeNull();
+    expect(screen.getByText('Preparing 12%')).toBeInTheDocument();
+
+    player.show(ADDRESS, preparing, true);
+    expect(player.video()).toHaveAttribute('src', ADDRESS);
+    expect(screen.queryByText('Preparing 12%')).not.toBeInTheDocument();
+
+    fireEvent.canPlay(player.video());
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    // Once it has started, it doesn't start by itself again.
+    player.show(ADDRESS, preparing);
+    fireEvent.canPlay(player.video());
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps playing it when the download fails or is complete', () => {
+    const player = renderDownloading();
+    player.show(ADDRESS, preparing);
+    const video = player.video();
+
+    player.show(null, { error: true, message: 'Not finished' });
+    expect(player.video()).toBe(video);
+    expect(video).toHaveAttribute('src', ADDRESS);
+    expect(screen.queryByText('Not finished')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
+
+    player.show(ADDRESS, null);
+    expect(player.video()).toBe(video);
+  });
+
+  it('shows how far the download is while it waits for the next part', () => {
+    const player = renderDownloading();
+    player.show(ADDRESS, preparing);
+    fireEvent.play(player.video());
+
+    fireEvent.waiting(player.video());
+    expect(screen.getByText('Preparing 12%')).toBeInTheDocument();
+    fireEvent.canPlay(player.video());
+    expect(screen.queryByText('Preparing 12%')).not.toBeInTheDocument();
+
+    // Nor over a picture that was paused while it waited.
+    fireEvent.waiting(player.video());
+    fireEvent.pause(player.video());
+    expect(screen.queryByText('Preparing 12%')).not.toBeInTheDocument();
+    fireEvent.play(player.video());
+
+    // Nothing is said over a complete video.
+    player.show(ADDRESS, null);
+    fireEvent.waiting(player.video());
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it('goes on where it broke off once the video is complete', () => {
+    const player = renderDownloading();
+    player.show(ADDRESS, preparing);
+    placeVideo(player.video(), 42, 100);
+    fireEvent.play(player.video());
+    fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
+
+    fireEvent.error(player.video());
+    expect(player.video()).toBeNull();
+    expect(screen.getByText('Preparing 12%')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled();
+
+    player.show(ADDRESS, null);
+    const video = player.video();
+    placeVideo(video, 0, 100);
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(42);
+    fireEvent.canPlay(video);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    expect(video.muted).toBe(true);
+    // The progress bar follows the new video.
+    placeVideo(video, 60, 100);
+    fireEvent.timeUpdate(video);
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(screen.getByText('1:00')).toBeInTheDocument();
+
+    // Paused then, it stays paused.
+    fireEvent.play(video);
+    fireEvent.pause(video);
+    fireEvent.canPlay(video);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    // What fails now can't be played: it isn't tried over and over.
+    fireEvent.error(video);
+    expect(player.video()).toBeNull();
+    expect(screen.getByText('This video can’t be played.')).toBeInTheDocument();
+  });
+
+  it('asks the node for nothing more once it’s closed', () => {
+    const player = renderDownloading();
+    player.show(ADDRESS, preparing);
+    const video = player.video();
+    vi.mocked(HTMLMediaElement.prototype.load).mockClear();
+    cleanup();
+    expect(video).not.toHaveAttribute('src');
+    expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('doesn’t start a paused video that broke off', () => {
+    const player = renderDownloading();
+    player.show(ADDRESS, preparing);
+    placeVideo(player.video(), 42, 100);
+    fireEvent.play(player.video());
+    fireEvent.pause(player.video());
+    fireEvent.error(player.video());
+
+    player.show(ADDRESS, null);
+    placeVideo(player.video(), 0, 100);
+    fireEvent.loadedMetadata(player.video());
+    fireEvent.canPlay(player.video());
+    expect(player.video().currentTime).toBe(42);
+    expect(player.video()).not.toHaveAttribute('autoplay');
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  });
+});
+
 /** Every style rule on the page, as the browser reads them. */
 const pageRules = () =>
   Array.from(document.styleSheets).flatMap((sheet) =>
