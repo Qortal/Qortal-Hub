@@ -114,6 +114,7 @@
       "invalid_fullcontent": "الحقل fullContent مش بطريقة صحيحة. استخدم string أو base64 أو object",
       "invalid_list_name": "اسم القائمة مش صح",
       "invalid_receiver": "عنوان أو اسم المستقبل مش صح",
+      "invalid_service": "اسم الخدمة مش صح",
       "invalid_type": "نوع مش صح",
       "max_size_publish": "أقصى حجم للملف المسموح بيه {{size}} جيجابايت لكل ملف.",
       "max_size_publish_public": "أقصى حجم للملف على النود العام {{size}} ميجابايت. استخدم اللوكل نود بتاعك للملفات الكبيرة.",

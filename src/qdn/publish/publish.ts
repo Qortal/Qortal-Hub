@@ -11,6 +11,7 @@ import { fileToBase64 } from '../../utils/fileReading';
 import aesjs from 'aes-js';
 import { checkPublishStorage, requirePublishFile } from './upload-validation';
 import { isNodeBuildable } from './nodeBuildable';
+import { requireServiceName } from '../serviceName';
 import {
   isRetryableStatus,
   isWorthRetrying,
@@ -251,6 +252,9 @@ export const publishData = async ({
   onProgress,
   signal,
 }: any) => {
+  // The service is one part of every address below.
+  requireServiceName(service);
+
   // A cancel takes effect between chunks and, above all, before the
   // transaction is signed: nothing is paid for after it.
   const throwIfAborted = () => {

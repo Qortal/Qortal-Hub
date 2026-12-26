@@ -167,6 +167,7 @@ import {
   uint8ArrayToBase64,
 } from '../qdn/encryption/group-encryption.ts';
 import { publishData } from '../qdn/publish/publish.ts';
+import { requireServiceName } from '../qdn/serviceName';
 import {
   getNotificationPermissionKey,
   getPermission,
@@ -2051,6 +2052,7 @@ export const publishQDNResource = async (
     });
     throw new Error(errorMsg);
   }
+  requireServiceName(data.service);
   if (!data.file && !data.data64 && !data.base64) {
     throw new Error(
       i18n.t('question:message.error.no_data_file_submitted', {
@@ -2412,6 +2414,8 @@ export const publishMultipleQDNResources = async (
       })
     );
   }
+
+  resources.forEach((resource) => requireServiceName(resource?.service));
 
   const hasForbiddenIdentifier = resources.some((resource) =>
     isGroupKeyFileIdentifier(resource?.identifier)
@@ -8728,6 +8732,8 @@ export const multiPaymentWithPrivateData = async (
           }
         }
 
+        requireServiceName(arbitraryTx.service);
+
         // Published under the account's name: never as a group key file.
         if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
           throw new Error(
@@ -8794,6 +8800,8 @@ export const multiPaymentWithPrivateData = async (
           );
         }
       }
+
+      requireServiceName(arbitraryTx.service);
 
       // Published under the account's name: never as a group key file.
       if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {

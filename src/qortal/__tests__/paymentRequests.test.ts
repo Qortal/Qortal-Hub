@@ -1035,6 +1035,33 @@ describe('MULTI_ASSET_PAYMENT_WITH_PRIVATE_DATA', () => {
     expect(publishData).not.toHaveBeenCalled();
   });
 
+  it.each(['payments', 'additionalArbitraryTxsWithoutPayment'])(
+    'checks the service of the private data before asking and paying (%s)',
+    async (where) => {
+      const payloads = answerPrompts({ accepted: true });
+      const resource = {
+        service: 'Document_PRIVATE',
+        identifier: 'b',
+        base64: 'QQ==',
+      };
+      const wrong =
+        where === 'payments'
+          ? {
+              ...request,
+              payments: [{ ...request.payments[0], arbitraryTxs: [resource] }],
+            }
+          : { ...request, [where]: [resource] };
+
+      await expect(
+        multiPaymentWithPrivateData(wrong, false, OPENED_APP)
+      ).rejects.toThrow('question:message.error.invalid_service');
+
+      expect(payloads).toHaveLength(0);
+      expect(transferAsset).not.toHaveBeenCalled();
+      expect(publishData).not.toHaveBeenCalled();
+    }
+  );
+
   it('publishes the private data under the name chosen in the account panel', async () => {
     localStorage.clear();
     resetChosenNameMemory();

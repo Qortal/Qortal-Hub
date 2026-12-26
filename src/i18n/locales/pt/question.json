@@ -114,6 +114,7 @@
       "invalid_fullcontent": "o campo fullContent está em um formato inválido. Use uma string, base64 ou um objeto",
       "invalid_list_name": "nome de lista inválido",
       "invalid_receiver": "endereço ou nome do destinatário inválido",
+      "invalid_service": "nome de serviço inválido",
       "invalid_type": "tipo inválido",
       "max_size_publish": "o tamanho máximo permitido por arquivo é {{size}} GB.",
       "max_size_publish_public": "o tamanho máximo permitido no nó público é {{size}} MB. Por favor, use seu nó local para arquivos maiores.",
