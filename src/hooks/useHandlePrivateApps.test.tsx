@@ -147,6 +147,24 @@ describe('useHandlePrivateApps openApp', () => {
     expect(messages[messages.length - 1]?.type).toBe('success');
   });
 
+  it("builds the app under its publisher's whole name", async () => {
+    const openApp = renderOpenApp();
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        url.includes('/zip') ? '/render/hash/abc?secret=xyz' : 'ZW5jcnlwdGVk',
+    }));
+    await act(async () => {
+      await openApp({ ...minter, name: 'What now?' }, false, undefined);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${NODE}/arbitrary/APP/What%20now%3F/zip?preview=true`,
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
   it('gives the tab to openTab instead, when asked', async () => {
     const openApp = renderOpenApp();
     const openTab = vi.fn();

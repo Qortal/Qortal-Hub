@@ -15,6 +15,7 @@ import {
 } from '../components/Apps/launcherTabs';
 import { base64ToUint8Array } from '../qdn/encryption/group-encryption';
 import { uint8ArrayToObject } from '../encryption/encryption.ts';
+import { nodePathSegment } from '../utils/nodeEndpointPath';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -224,7 +225,7 @@ export const useHandlePrivateApps = () => {
 
           const buildPrivatePreview = async () => {
             const endpoint = await createEndpoint(
-              `/arbitrary/APP/${privateAppProperties?.name}/zip?preview=true`
+              `/arbitrary/APP/${nodePathSegment(privateAppProperties?.name)}/zip?preview=true`
             );
             const response = await fetch(endpoint, {
               method: 'POST',
