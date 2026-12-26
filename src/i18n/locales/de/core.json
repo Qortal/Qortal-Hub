@@ -1912,6 +1912,16 @@
   "receiver": "Empfänger",
   "remaining_to_level": "Verbleibend bis Level {{level}}",
   "retry": "wiederholen",
+  "runtime_fault": {
+    "close": "Diesen Hinweis schließen",
+    "copied": "Details kopiert",
+    "copy_details": "Details kopieren",
+    "copy_failed": "Kopieren fehlgeschlagen",
+    "crash_body": "Diese Seite kann nicht mehr angezeigt werden. Lade Hub neu, um weiterzumachen; wenn es wieder passiert, kopiere die Details und schicke sie den Entwicklern.",
+    "crash_title": "In Hub ist ein Fehler aufgetreten",
+    "notice": "In Hub ist ein Fehler aufgetreten. Du kannst weitermachen; wenn etwas nicht mehr reagiert, lade Hub neu.",
+    "reload": "Hub neu laden"
+  },
   "saved_layouts": {
     "confirm_home": "Das auf QDN gespeicherte Startseiten-Layout verwenden? Es ersetzt das Layout dieses Geräts.",
     "confirm_home_when": "Das am {{when}} auf QDN gespeicherte Startseiten-Layout verwenden? Es ersetzt das Layout dieses Geräts.",

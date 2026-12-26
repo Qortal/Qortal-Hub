@@ -1912,6 +1912,16 @@
   "receiver": "saaja",
   "remaining_to_level": "Jäänud tasemeni {{level}}",
   "retry": "proovi uuesti",
+  "runtime_fault": {
+    "close": "Sulge see teade",
+    "copied": "Üksikasjad kopeeritud",
+    "copy_details": "Kopeeri üksikasjad",
+    "copy_failed": "Kopeerimine ebaõnnestus",
+    "crash_body": "Seda lehte ei saa enam kuvada. Jätkamiseks laadi Hub uuesti; kui see kordub, kopeeri üksikasjad ja saada need arendajatele.",
+    "crash_title": "Hubis tekkis viga",
+    "notice": "Hubis tekkis viga. Võid jätkata; kui miski enam ei reageeri, laadi Hub uuesti.",
+    "reload": "Laadi Hub uuesti"
+  },
   "saved_layouts": {
     "confirm_home": "Kas kasutada QDN-i salvestatud avalehe paigutust? See asendab selle seadme paigutuse.",
     "confirm_home_when": "Kas kasutada {{when}} QDN-i salvestatud avalehe paigutust? See asendab selle seadme paigutuse.",

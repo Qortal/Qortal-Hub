@@ -1912,6 +1912,16 @@
   "receiver": "受信機",
   "remaining_to_level": "レベル{{level}}まで残り",
   "retry": "再試行",
+  "runtime_fault": {
+    "close": "この通知を閉じる",
+    "copied": "詳細をコピーしました",
+    "copy_details": "詳細をコピー",
+    "copy_failed": "コピーできませんでした",
+    "crash_body": "このページを表示できなくなりました。続けるにはHubを再読み込みしてください。また起きた場合は、詳細をコピーして開発者に送ってください。",
+    "crash_title": "Hubでエラーが発生しました",
+    "notice": "Hubでエラーが発生しました。このまま続けられます。反応しない部分があれば、Hubを再読み込みしてください。",
+    "reload": "Hubを再読み込み"
+  },
   "saved_layouts": {
     "confirm_home": "QDN に保存したホームのレイアウトを使いますか？このデバイスのレイアウトは置き換えられます。",
     "confirm_home_when": "{{when}} に QDN に保存したホームのレイアウトを使いますか？このデバイスのレイアウトは置き換えられます。",

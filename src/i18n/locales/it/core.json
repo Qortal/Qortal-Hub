@@ -1912,6 +1912,16 @@
   "receiver": "ricevitore",
   "remaining_to_level": "Mancanti al livello {{level}}",
   "retry": "riprova",
+  "runtime_fault": {
+    "close": "Chiudi questo avviso",
+    "copied": "Dettagli copiati",
+    "copy_details": "Copia i dettagli",
+    "copy_failed": "Copia non riuscita",
+    "crash_body": "Questa pagina non può più essere mostrata. Ricarica Hub per continuare; se succede di nuovo, copia i dettagli e inviali agli sviluppatori.",
+    "crash_title": "Hub ha riscontrato un errore",
+    "notice": "Hub ha riscontrato un errore. Puoi continuare; se qualcosa non risponde più, ricarica Hub.",
+    "reload": "Ricarica Hub"
+  },
   "saved_layouts": {
     "confirm_home": "Usare il layout della Home salvato su QDN? Sostituisce quello di questo dispositivo.",
     "confirm_home_when": "Usare il layout della Home salvato su QDN il {{when}}? Sostituisce quello di questo dispositivo.",

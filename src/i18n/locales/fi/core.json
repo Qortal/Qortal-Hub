@@ -1912,6 +1912,16 @@
   "receiver": "vastaanottaja",
   "remaining_to_level": "Jäljellä tasolle {{level}}",
   "retry": "yritä uudelleen",
+  "runtime_fault": {
+    "close": "Sulje tämä ilmoitus",
+    "copied": "Tiedot kopioitu",
+    "copy_details": "Kopioi tiedot",
+    "copy_failed": "Kopiointi epäonnistui",
+    "crash_body": "Tätä sivua ei voi enää näyttää. Jatka lataamalla Hub uudelleen; jos näin käy taas, kopioi tiedot ja lähetä ne kehittäjille.",
+    "crash_title": "Hubissa tapahtui virhe",
+    "notice": "Hubissa tapahtui virhe. Voit jatkaa; jos jokin ei enää vastaa, lataa Hub uudelleen.",
+    "reload": "Lataa Hub uudelleen"
+  },
   "saved_layouts": {
     "confirm_home": "Käytetäänkö QDN:ään tallennettua etusivun asettelua? Se korvaa tämän laitteen asettelun.",
     "confirm_home_when": "Käytetäänkö {{when}} QDN:ään tallennettua etusivun asettelua? Se korvaa tämän laitteen asettelun.",

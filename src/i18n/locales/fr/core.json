@@ -1912,6 +1912,16 @@
   "receiver": "récepteur",
   "remaining_to_level": "Restant pour niveau {{level}}",
   "retry": "réessayer",
+  "runtime_fault": {
+    "close": "Fermer cet avis",
+    "copied": "Détails copiés",
+    "copy_details": "Copier les détails",
+    "copy_failed": "Échec de la copie",
+    "crash_body": "Cette page ne peut plus être affichée. Rechargez Hub pour continuer ; si cela se reproduit, copiez les détails et envoyez-les aux développeurs.",
+    "crash_title": "Hub a rencontré une erreur",
+    "notice": "Hub a rencontré une erreur. Vous pouvez continuer ; si quelque chose ne répond plus, rechargez Hub.",
+    "reload": "Recharger Hub"
+  },
   "saved_layouts": {
     "confirm_home": "Utiliser la disposition de l'accueil enregistrée sur QDN ? Elle remplace celle de cet appareil.",
     "confirm_home_when": "Utiliser la disposition de l'accueil enregistrée sur QDN le {{when}} ? Elle remplace celle de cet appareil.",

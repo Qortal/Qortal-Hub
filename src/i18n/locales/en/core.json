@@ -1912,6 +1912,16 @@
   "receiver": "receiver",
   "remaining_to_level": "Remaining to level {{level}}",
   "retry": "retry",
+  "runtime_fault": {
+    "close": "Close this notice",
+    "copied": "Details copied",
+    "copy_details": "Copy details",
+    "copy_failed": "Couldn't copy",
+    "crash_body": "This page can't be shown any more. Reload Hub to go on; if it happens again, copy the details and send them to the developers.",
+    "crash_title": "Hub ran into an error",
+    "notice": "Hub ran into an error. You can go on; if something no longer responds, reload Hub.",
+    "reload": "Reload Hub"
+  },
   "saved_layouts": {
     "confirm_home": "Use the Home layout saved to QDN? It replaces this device's layout.",
     "confirm_home_when": "Use the Home layout saved to QDN on {{when}}? It replaces this device's layout.",
