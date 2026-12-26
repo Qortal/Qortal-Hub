@@ -29,6 +29,7 @@ import {
   error as loggerError,
   warn as loggerWarn,
 } from './logger';
+import { canonicalizeForSigning } from './presence';
 import type { PresenceManager } from './presence';
 import type {
   ReticulumBridge,
@@ -2201,7 +2202,7 @@ export class GroupCallManager extends EventEmitter {
 
   /** Verified Ed25519 signatures for signed GC_* envelopes (LRU by insertion order). */
   private verifiedGcSignatures = new Map<string, true>();
-  /** In-flight verify promises keyed by type+signature — coalesce duplicate envelopes before cache is warm. */
+  /** In-flight verify promises keyed like `verifiedGcSignatures` — coalesce duplicate envelopes before cache is warm. */
   private inFlightGcVerify = new Map<string, Promise<void>>();
   private lastStaleTopologyLogAt = 0;
   /** Key `reason:fromAddress` → last log time for throttled GC_JOIN drop messages */
@@ -2747,13 +2748,20 @@ export class GroupCallManager extends EventEmitter {
     }
   }
 
-  private gcSignatureCacheKey(type: string, signature: string): string {
-    return `${type}:${signature}`;
+  /** Stands for one exact message: a signature and everything it covers. */
+  private gcSignatureCacheKey(
+    fields: Record<string, unknown>,
+    signature: string
+  ): string {
+    const content = nodeCrypto
+      .createHash('sha256')
+      .update(canonicalizeForSigning(fields))
+      .digest('hex');
+    return `${content}:${signature}`;
   }
 
   /** Remember after a successful verify; LRU-evict when over cap. */
-  private rememberVerifiedGcSignature(type: string, signature: string): void {
-    const key = this.gcSignatureCacheKey(type, signature);
+  private rememberVerifiedGcSignature(key: string): void {
     if (this.verifiedGcSignatures.has(key)) {
       this.verifiedGcSignatures.delete(key);
     }
@@ -2781,8 +2789,7 @@ export class GroupCallManager extends EventEmitter {
       return;
     }
     const accountGeneration = this.localAccountGeneration;
-    const env = job.env;
-    const cacheKey = this.gcSignatureCacheKey(env.type, env.signature);
+    const cacheKey = this.gcSignatureCacheKey(fields, signature);
     if (this.verifiedGcSignatures.has(cacheKey)) {
       if (
         job.kind === 'join' ||
@@ -2819,7 +2826,7 @@ export class GroupCallManager extends EventEmitter {
           this.logVerifyFailure(job);
           return;
         }
-        this.rememberVerifiedGcSignature(env.type, env.signature);
+        this.rememberVerifiedGcSignature(cacheKey);
         try {
           this.applyVerifiedJobSync(job);
         } catch (err) {
