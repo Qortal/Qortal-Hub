@@ -1,5 +1,6 @@
 import { decryptAesCtrChunk } from '../qdn/encryption/aes-ctr-stream';
 import { createEndpoint } from '../background/background.ts';
+import { requireServiceName } from '../qdn/serviceName';
 
 export function normalizeFilename(
   input: string,
@@ -99,6 +100,7 @@ export async function downloadFromLocation(
     }
 
     const { service, name, identifier } = location;
+    requireServiceName(service);
     const isEncrypted = encryption?.encryptionType === 'streamed-v1';
 
     // Validate encryption if present

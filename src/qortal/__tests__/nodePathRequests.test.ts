@@ -93,6 +93,8 @@ import {
   getCrossChainServerInfo,
   getForeignFee,
   getListItems,
+  playEncryptedMedia,
+  saveFile,
   updateForeignFee,
 } from '../get';
 import { getPermission, isRunningGateway } from '../qortal-requests';
@@ -219,6 +221,28 @@ describe('node paths built from Q-App requests', () => {
           false
         ),
         'question:message.error.invalid_type'
+      );
+    });
+  });
+
+  describe('the service of a file on QDN', () => {
+    const location = { service: 'File', name: 'Publisher', identifier: 'a' };
+
+    it('is checked before SAVE_FILE asks and downloads', async () => {
+      await expectRefusedEarly(
+        saveFile({ filename: 'a.bin', location }, null, false, {}),
+        'question:message.error.invalid_service'
+      );
+    });
+
+    it('is checked before PLAY_ENCRYPTED_MEDIA reads the file', async () => {
+      await expectRefusedEarly(
+        playEncryptedMedia(
+          { mediaId: 'a', key: 'QQ==', iv: 'QQ==', location },
+          false,
+          {}
+        ),
+        'question:message.error.invalid_service'
       );
     });
   });

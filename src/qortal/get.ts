@@ -1576,7 +1576,7 @@ export const deleteHostedData = async (data, isFromExtension, appInfo?) => {
     for (const hostedDataItem of hostedData) {
       try {
         const url = await createEndpoint(
-          `/arbitrary/resource/${hostedDataItem.service}/${hostedDataItem.name}/${hostedDataItem.identifier}`
+          `/arbitrary/resource/${requireServiceName(hostedDataItem.service)}/${hostedDataItem.name}/${hostedDataItem.identifier}`
         );
         const response = await fetch(url, {
           method: 'DELETE',
@@ -3556,6 +3556,7 @@ async function saveFileFromLocation(
   }
 
   const { service, name, identifier } = location;
+  requireServiceName(service);
   const isEncrypted = encryption?.encryptionType === 'streamed-v1';
 
   // Validate encryption if present
@@ -9358,6 +9359,7 @@ export const playEncryptedMedia = async (data, isFromExtension, appInfo) => {
   ) {
     throw new Error('Location must include service, name, and identifier');
   }
+  requireServiceName(data.location.service);
 
   // Construct resourceUrl from location object
   const resourceUrl = await createEndpoint(
