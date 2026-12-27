@@ -32,9 +32,14 @@ const req = createRequire(join(ELECTRON_DIR, 'package.json'));
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The other Hub in the middle of a write. */
-function holdWriteLock(dbPath) {
-  const other = new Database(dbPath);
-  other.exec('BEGIN IMMEDIATE');
+function holdWriteLock(dbPath, timeout = 5_000) {
+  const other = new Database(dbPath, { timeout });
+  try {
+    other.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    other.close();
+    throw error;
+  }
   return () => {
     if (!other.open) return;
     other.exec('ROLLBACK');
@@ -93,7 +98,7 @@ export default {
         dbPath,
         canSign: true,
       });
-      ctx.joinGroup(started, GROUP);
+      ctx.joinGroup(started, GROUP, alice.address);
       return started;
     };
     manager = startManager();
@@ -170,6 +175,66 @@ export default {
     );
 
     await ctx.check(
+      'the number of your direct messages is known while another Hub writes',
+      () => {
+        const streamId = manager.getDirectAuthorStreamId(alice.address);
+        const release = holdWriteLock(dbPath);
+        releases.push(release);
+        const startedAt = Date.now();
+        try {
+          if (manager.getDirectAuthorStreamId(alice.address) !== streamId) {
+            throw new Error('another number');
+          }
+        } finally {
+          release();
+        }
+        return `${Date.now() - startedAt} ms`;
+      }
+    );
+
+    await ctx.check(
+      'groups marked as read while another Hub writes reach your other devices',
+      () => {
+        const pending = () =>
+          manager.db.db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM rchat_pending_device_read_state'
+            )
+            .get().n;
+        const before = pending();
+        // The other Hub starts writing as soon as it can after the marks.
+        const mark = manager.db.markChannelsRead.bind(manager.db);
+        let release = () => {};
+        manager.db.markChannelsRead = (...args) => {
+          const marked = mark(...args);
+          try {
+            release = holdWriteLock(dbPath, 0);
+            releases.push(release);
+          } catch (error) {
+            if (error.code !== 'SQLITE_BUSY') throw error;
+          }
+          return marked;
+        };
+        let result;
+        try {
+          result = manager.markGroupsRead([GROUP], alice.address);
+        } catch (error) {
+          if (error.code !== 'SQLITE_BUSY') throw error;
+          release();
+          delete manager.db.markChannelsRead;
+          result = manager.markGroupsRead([GROUP], alice.address);
+        } finally {
+          release();
+          delete manager.db.markChannelsRead;
+        }
+        if (pending() <= before) {
+          throw new Error(`not queued: ${JSON.stringify(result)}`);
+        }
+        return `${result.channelsMarked} marked and queued`;
+      }
+    );
+
+    await ctx.check(
       'a note to yourself that met another Hub halfway is stored whole',
       async () => {
         manager.setLocalDmAddresses([alice.address]);
@@ -234,6 +299,120 @@ export default {
           );
         }
         return `${rounds} writes`;
+      }
+    );
+
+    const deleted = ctx.signEvent(bob, ctx.chat, {
+      groupId: GROUP,
+      authorSeq: 40,
+      encryptedPayload: JSON.stringify({ messageText: 'takenback' }),
+    });
+    const holding = () => {
+      const { db } = manager.db;
+      return [
+        ['reticulum_chat_events', 'encrypted_payload'],
+        ['rchat_message_projection', 'encrypted_payload'],
+        ['reticulum_chat_search_index', 'search_text'],
+        ['reticulum_chat_search_fts', 'search_text'],
+      ]
+        .filter(
+          ([table, column]) =>
+            db
+              .prepare(
+                `SELECT COUNT(*) AS n FROM ${table} WHERE ${column} LIKE '%takenback%'`
+              )
+              .get().n > 0
+        )
+        .map(([table]) => table);
+    };
+
+    await ctx.check(
+      'a deleted message that an older Hub removed halfway is removed at the next start',
+      async () => {
+        await ctx.deliverEventDirect(manager, deleted, bob);
+        await ctx.settle();
+        if (holding().length !== 4) throw new Error(`only in ${holding()}`);
+        const { db } = manager.db;
+        const copy = (table) =>
+          db
+            .prepare(
+              `SELECT rowid AS rowid, * FROM ${table} WHERE group_id = ?`
+            )
+            .all(GROUP)
+            .filter((row) => JSON.stringify(row).includes('takenback'));
+        const kept = [
+          'rchat_message_projection',
+          'reticulum_chat_search_index',
+          'reticulum_chat_search_fts',
+          'reticulum_chat_events',
+        ].map((table) => [table, copy(table)]);
+        await ctx.deliverEventDirect(
+          manager,
+          ctx.signEvent(bob, ctx.chat, {
+            groupId: GROUP,
+            authorSeq: 41,
+            eventType: 'delete',
+            targetEventId: deleted.eventId,
+            encryptedPayload: '{}',
+          }),
+          bob
+        );
+        await ctx.settle();
+        if (holding().length) throw new Error(`still in ${holding()}`);
+        // As an older Hub leaves it: the message is emptied, the rest isn't;
+        // or it got no further than storing the delete.
+        for (const count of [3, 4]) {
+          for (const [table, rows] of kept.slice(0, count)) {
+            for (const row of rows) {
+              const names = Object.keys(row);
+              manager.db.db
+                .prepare(
+                  `INSERT OR REPLACE INTO ${table} (${names.join(', ')})
+                   VALUES (${names.map(() => '?').join(', ')})`
+                )
+                .run(...Object.values(row));
+            }
+          }
+          if (holding().length !== count) {
+            throw new Error(`put back in ${holding()}`);
+          }
+          manager.close();
+          manager = startManager();
+          if (holding().length) {
+            throw new Error(`still in ${holding()}, of ${count}`);
+          }
+        }
+        return 'gone from 3 and from 4 tables';
+      }
+    );
+
+    await ctx.check(
+      'a damaged search index does not cost a message',
+      async () => {
+        const event = ctx.signEvent(bob, ctx.chat, {
+          groupId: GROUP,
+          authorSeq: 42,
+          encryptedPayload: JSON.stringify({ messageText: 'still here' }),
+        });
+        const index = manager.db.refreshMessageProjectionIndexes;
+        let hits = 0;
+        manager.db.refreshMessageProjectionIndexes = () => {
+          hits += 1;
+          throw Object.assign(new Error('database disk image is malformed'), {
+            code: 'SQLITE_CORRUPT_VTAB',
+          });
+        };
+        await Promise.resolve(
+          ctx.deliverEventDirect(manager, event, bob)
+        ).catch(() => undefined);
+        manager.db.refreshMessageProjectionIndexes = index;
+        if (hits === 0) throw new Error('the index was not asked');
+        manager.close();
+        manager = startManager();
+        if (!ctx.historyIds(manager, GROUP).includes(event.eventId)) {
+          throw new Error('lost');
+        }
+        return 'stored';
       }
     );
   },

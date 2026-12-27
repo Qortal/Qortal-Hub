@@ -10404,7 +10404,7 @@ export class ReticulumChatManager extends EventEmitter {
     for (const groupId of previousGroupIds) {
       if (!this.localGroupIds.has(groupId)) {
         this.writeWhenFree('calendar pictures', () =>
-          this.reconcileCalendarCoverReferencesForGroup(groupId, false)
+          this.reconcileCalendarCoverReferencesForGroup(groupId)
         );
       }
     }
@@ -10490,7 +10490,9 @@ export class ReticulumChatManager extends EventEmitter {
   private initializeMembershipGroup(groupId: number): void {
     if (this.isClosed || !this.localGroupIds.has(groupId)) return;
     try {
-      this.reconcileCalendarCoverReferencesForGroup(groupId);
+      this.writeWhenFree('calendar pictures', () =>
+        this.reconcileCalendarCoverReferencesForGroup(groupId)
+      );
       this.queueChannelMetadataProjectionRepair(groupId);
       const [latestEvent] = this.db.getRecentEvents(groupId, 1, null);
       if (latestEvent) {
@@ -11847,11 +11849,10 @@ export class ReticulumChatManager extends EventEmitter {
     });
   }
 
-  private reconcileCalendarCoverReferencesForGroup(
-    groupId: number,
-    active = true
-  ): void {
+  private reconcileCalendarCoverReferencesForGroup(groupId: number): void {
     if (!this.resourceStore) return;
+    // Asked for now: this may run again later, and the group may be back.
+    const active = this.localGroupIds.has(groupId);
     for (const mutation of this.db.getCalendarProjectionMutations(groupId)) {
       this.tryReconcileCalendarCoverReference(
         groupId,
@@ -11876,6 +11877,7 @@ export class ReticulumChatManager extends EventEmitter {
         projectedMutation
       );
     } catch (error) {
+      if (isDatabaseBusy(error)) throw error;
       // The signed mutation is already committed. A resource-store failure
       // must not hide the event or stop its network announcement; membership
       // initialization will retry the reference reconciliation.
@@ -11974,7 +11976,13 @@ export class ReticulumChatManager extends EventEmitter {
       { giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS }
     );
     if (!applied.projected) throw new Error('Calendar event was superseded');
-    this.tryReconcileCalendarCoverReference(groupId, mutation.eventId);
+    this.writeWhenFree('calendar pictures', () =>
+      this.tryReconcileCalendarCoverReference(
+        groupId,
+        mutation.eventId,
+        this.localGroupIds.has(groupId)
+      )
+    );
     this.calendarStateFingerprintCache.delete(groupId);
     this.writeLocalCalendarNotification(groupId);
     this.emit('calendarChanged', {
@@ -14275,9 +14283,16 @@ export class ReticulumChatManager extends EventEmitter {
           projectedEventIds.add(acceptedMutations[index].mutation.eventId);
         }
       });
-      for (const eventId of projectedEventIds) {
-        this.tryReconcileCalendarCoverReference(offer.groupId, eventId);
-      }
+      this.writeWhenFree('calendar pictures', () => {
+        const active = this.localGroupIds.has(offer.groupId);
+        for (const eventId of projectedEventIds) {
+          this.tryReconcileCalendarCoverReference(
+            offer.groupId,
+            eventId,
+            active
+          );
+        }
+      });
       const changed = projectedEventIds.size > 0;
       if (changed) {
         this.calendarStateFingerprintCache.delete(offer.groupId);
@@ -18482,21 +18497,27 @@ export class ReticulumChatManager extends EventEmitter {
         }))
         .filter((target) => target.timestamp > 0);
     });
-    const channelsMarked = this.db.markChannelsRead(readTargets, myAddress);
+    // In one go: a second try finds nothing unread any more, so it would leave
+    // out what the first one didn't queue for the account's other devices.
+    const channelsMarked = this.db.runTransaction(() => {
+      const marked = this.db.markChannelsRead(readTargets, myAddress);
+      for (const target of readTargets) {
+        const ownerAddress = this.localGroupAddresses.get(target.groupId) || '';
+        if (!ownerAddress || (myAddress && myAddress !== ownerAddress))
+          continue;
+        this.queueReadSync({
+          scopeType: 'group',
+          ownerAddress,
+          groupId: target.groupId,
+          channelId: normalizeReticulumChatChannelId(target.channelId),
+          upToTimestamp: Math.floor(target.timestamp),
+        });
+      }
+      return marked;
+    });
     const markedGroupIds = new Set(readTargets.map((target) => target.groupId));
     for (const groupId of markedGroupIds) {
       this.emitSummaryChanged(groupId);
-    }
-    for (const target of readTargets) {
-      const ownerAddress = this.localGroupAddresses.get(target.groupId) || '';
-      if (!ownerAddress || (myAddress && myAddress !== ownerAddress)) continue;
-      this.queueReadSync({
-        scopeType: 'group',
-        ownerAddress,
-        groupId: target.groupId,
-        channelId: normalizeReticulumChatChannelId(target.channelId),
-        upToTimestamp: Math.floor(target.timestamp),
-      });
     }
     return { groupsMarked: markedGroupIds.size, channelsMarked };
   }

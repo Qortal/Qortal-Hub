@@ -276,42 +276,86 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
     });
 
     it('fires a calendar reminder a little later, and once', async () => {
-      const reminder = {
+      const startsAt = Date.now() + 60_000;
+      const local = (at: number) => new Date(at).toISOString().slice(0, 19);
+      let reminder = {
         ownerAddress: me.address,
         groupId: GROUP_ID,
         eventId: 'calendar-1',
         offsetMs: 0,
-        lastFiredOccurrenceId: null,
+        lastFiredOccurrenceId: '',
         updatedAt: Date.now(),
       };
+      vi.spyOn(db, 'listCalendarReminders').mockImplementation(() => [
+        reminder,
+      ]);
+      vi.spyOn(db, 'getCalendarEventMutations').mockReturnValue(
+        new Map([
+          [
+            'calendar-1',
+            {
+              eventId: 'calendar-1',
+              groupId: GROUP_ID,
+              operation: 'upsert',
+              state: {
+                title: 'Meeting',
+                allDay: false,
+                timezone: 'UTC',
+                startLocal: local(startsAt),
+                endLocal: local(startsAt + 60 * 60_000),
+                recurrence: null,
+              },
+            },
+          ],
+        ]) as never
+      );
+      let isFree = false;
+      const save = vi.spyOn(db, 'setCalendarReminder').mockImplementation(((
+        updated: typeof reminder
+      ) => {
+        if (!isFree) throw busy();
+        reminder = updated;
+      }) as never);
       const due = vi.fn();
       manager.on('calendarReminderDue', due);
-      const save = keepBusy('setCalendarReminder');
-      save.spy.mockImplementationOnce((() => {
-        throw busy();
-      }) as never);
-      const nearest = {
-        dueAt: Date.now(),
-        reminder,
-        occurrence: { occurrenceId: 'first' },
-      };
-      const schedule = vi
-        .spyOn(internals, 'scheduleNextCalendarReminder')
-        .mockImplementation(() => undefined);
-      const fire = () =>
-        internals.runBackgroundJob(
-          'a calendar reminder',
-          () => internals.fireCalendarReminder(nearest),
-          fire
-        );
-      fire();
-      expect(due).not.toHaveBeenCalled();
-      expect(schedule).not.toHaveBeenCalled();
+      internals.scheduleNextCalendarReminder();
 
-      save.spy.mockImplementation((() => undefined) as never);
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(save).toHaveBeenCalled();
+      expect(due).not.toHaveBeenCalled();
+
+      isFree = true;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(due).toHaveBeenCalledTimes(1);
-      expect(schedule).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks after the pictures of a calendar later, all in one go', async () => {
+      internals.resourceStore = {};
+      vi.spyOn(db, 'getCalendarProjectionMutations').mockReturnValue([
+        { eventId: 'calendar-1' },
+        { eventId: 'calendar-2' },
+      ] as never);
+      let isFree = false;
+      const reconcile = vi
+        .spyOn(internals, 'reconcileCalendarCoverReference')
+        .mockImplementation(() => {
+          if (!isFree) throw busy();
+        });
+      internals.initializeMembershipGroup(GROUP_ID);
+      // Main stands still for each try, so it stops at the first one.
+      expect(reconcile).toHaveBeenCalledTimes(1);
+
+      isFree = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(
+        reconcile.mock.calls
+          .slice(1)
+          .map(([, eventId, active]) => [eventId, active])
+      ).toEqual([
+        ['calendar-1', true],
+        ['calendar-2', true],
+      ]);
+      internals.resourceStore = null;
     });
 
     it('keeps a channel in line when its messages cannot be updated yet', async () => {
@@ -338,12 +382,21 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
     });
 
     it('tries the settings of a channel again', async () => {
-      vi.spyOn(internals, 'applyPublicChannelMetadata').mockRejectedValue(
-        busy()
-      );
-      await expect(
-        internals.tryApplyPublicChannelMetadata(groupMessage(friend))
-      ).resolves.toBe('deferred');
+      const event = { ...groupMessage(friend), eventType: 'channel_update' };
+      vi.spyOn(db, 'getEvent').mockReturnValue(event as never);
+      const apply = vi
+        .spyOn(internals, 'applyChannelMetadataEventForProjection')
+        .mockRejectedValueOnce(busy())
+        .mockResolvedValue('applied');
+      vi.spyOn(internals, 'openGroupEventPayload').mockReturnValue({
+        state: 'plain',
+        text: '{}',
+      });
+      internals.queueChannelMetadataProjection(event);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(apply).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(apply).toHaveBeenCalledTimes(2);
     });
 
     it('repeats a write that has to happen until it went through', async () => {

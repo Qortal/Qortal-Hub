@@ -3347,13 +3347,24 @@ export class ReticulumChatDatabase {
       FROM reticulum_chat_events AS deletes
       WHERE event_type = 'delete'
         AND target_event_id IS NOT NULL
-        -- Something of the message is still there: done ones aren't done again.
-        AND EXISTS (
-          SELECT 1 FROM reticulum_chat_events AS thread
-          WHERE (thread.event_id = deletes.target_event_id
-                 OR thread.target_event_id = deletes.target_event_id)
-            AND thread.event_type IN ('message', 'attachment_manifest', 'edit')
-            AND thread.scrubbed_at IS NULL
+        -- Done ones aren't done again. What a message shows is emptied last,
+        -- so an older Hub that was interrupted halfway leaves it as it was.
+        AND (
+          EXISTS (
+            SELECT 1 FROM reticulum_chat_events AS thread
+            WHERE (thread.event_id = deletes.target_event_id
+                   OR thread.target_event_id = deletes.target_event_id)
+              AND thread.event_type IN ('message', 'attachment_manifest', 'edit')
+              AND thread.scrubbed_at IS NULL
+          )
+          OR EXISTS (
+            SELECT 1 FROM rchat_message_projection AS shown
+            WHERE shown.root_event_id = deletes.target_event_id
+              AND shown.payload_hash IS NOT (
+                SELECT newest.payload_hash FROM reticulum_chat_events AS newest
+                WHERE newest.event_id = shown.current_event_id
+              )
+          )
         )
       ORDER BY timestamp ASC, event_id ASC
     `);
