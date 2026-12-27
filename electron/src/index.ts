@@ -40,6 +40,7 @@ import {
   attachP2PListeners,
   attachChatListeners,
   ensureReticulumManagersStarted,
+  ensureReticulumStarted,
   notifyPresenceTransportReady,
   replayReticulumCachedPresence,
   startAppSettingsWatcher,
@@ -84,7 +85,11 @@ import { getPresenceManager } from './presence';
 import { isDisabledLegacy } from './feature-flags';
 import { buildAudioSurfaceScheme } from './audio-window-policy';
 import { setAudioSurfaceHttpsInstanceIndex } from './audio-surface-https';
-import { isReticulumRuntimeEnabled } from './reticulum-runtime-state';
+import {
+  getReticulumRuntimeGeneration,
+  isReticulumRuntimeEnabled,
+  isReticulumRuntimeSince,
+} from './reticulum-runtime-state';
 import { keepBusyDatabaseOutOfErrorWindows } from './shared-database';
 import { rebindReticulumBridgeConsumers } from './reticulum-bridge-rebind';
 
@@ -226,7 +231,7 @@ function applyGlobalReticulumSetting(enabled: boolean): Promise<void> {
 
       loggerLog('[Reticulum] Global setting enabled; starting Reticulum.');
       await startReticulumForAppLaunch();
-      await ensureReticulumManagersStarted();
+      await ensureReticulumStarted();
       rebindReticulumBridgeConsumers();
       notifyPresenceTransportReady();
       reticulumGlobalTransitionFailed = false;
@@ -453,7 +458,7 @@ async function recoverReticulumAfterWake(source: string): Promise<void> {
         );
       }
 
-      await ensureReticulumManagersStarted();
+      await ensureReticulumStarted();
       rebindReticulumBridgeConsumers();
       notifyPresenceTransportReady();
       await replayReticulumCachedPresence(`wake:${source}`, true);
@@ -765,9 +770,10 @@ async function setupMultiInstanceUserData(
 
     // Not waited for: Q-Chat may have to wait for another Hub of this PC, and
     // the rest of the start has nothing to do with that.
+    const startedFor = getReticulumRuntimeGeneration();
     void ensureReticulumManagersStarted().catch((error) => {
-      if (isReticulumRuntimeEnabled()) throw error;
-      loggerLog('[Reticulum] Switched off while it was starting.');
+      if (!isQuitting && isReticulumRuntimeSince(startedFor)) throw error;
+      loggerLog('[Reticulum] Stopped while it was starting:', error);
     });
   } else {
     loggerLog('[Reticulum] Global setting is disabled; startup skipped.');

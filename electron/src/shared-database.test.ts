@@ -186,6 +186,27 @@ describe('retryWhileBusy', () => {
     await outcome;
   });
 
+  it('says that it waits, and only then', async () => {
+    const onBusy = vi.fn();
+    await retryWhileBusy('a test', () => 'done', { onBusy });
+    expect(onBusy).not.toHaveBeenCalled();
+
+    let isFree = false;
+    const saving = retryWhileBusy(
+      'a test',
+      () => {
+        if (!isFree) throw busy();
+        return 'done';
+      },
+      { onBusy }
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onBusy).toHaveBeenCalledTimes(1);
+    isFree = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(saving).resolves.toBe('done');
+  });
+
   it('stops when nobody wants it any more', async () => {
     let wanted = true;
     const action = vi.fn(() => {

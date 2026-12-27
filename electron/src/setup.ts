@@ -296,6 +296,7 @@ import {
   getReticulumRuntimeGeneration,
   invalidateReticulumRuntimeGeneration,
   isReticulumRuntimeEnabled,
+  isReticulumRuntimeSince,
   setReticulumRuntimeEnabled,
 } from './reticulum-runtime-state';
 import {
@@ -3124,7 +3125,9 @@ function startReticulumChat(
   });
 }
 
-async function startReticulumManagers(): Promise<void> {
+async function startReticulumManagers(
+  onlyQChatWaits: () => void
+): Promise<void> {
   const lifecycleGeneration = getReticulumRuntimeGeneration();
   const globalSettings = await readAppSettings();
   if (
@@ -3237,9 +3240,10 @@ async function startReticulumManagers(): Promise<void> {
 
   // Q-Chat comes last: every Hub of this PC writes to its two databases, so it
   // may have to wait for another one, and nothing above waits with it.
-  const isWanted = () =>
-    isReticulumRuntimeEnabled() &&
-    lifecycleGeneration === getReticulumRuntimeGeneration();
+  const waiting = {
+    isWanted: () => isReticulumRuntimeSince(lifecycleGeneration),
+    onBusy: onlyQChatWaits,
+  };
   try {
     const resourceStore = await retryWhileBusy(
       'opening the files of Q-Chat',
@@ -3252,16 +3256,16 @@ async function startReticulumManagers(): Promise<void> {
         });
         return store;
       },
-      { isWanted }
+      waiting
     );
     const reticulumChat = await retryWhileBusy(
       'opening Q-Chat',
       () => startReticulumChat(resourceStore),
-      { isWanted }
+      waiting
     );
     attachReticulumChatListeners(reticulumChat);
   } catch (error) {
-    if (isDatabaseBusy(error) && !isWanted()) {
+    if (isDatabaseBusy(error) && !waiting.isWanted()) {
       throw new Error('Reticulum was disabled during startup');
     }
     throw error;
@@ -3280,6 +3284,14 @@ export function getReticulumChatReadinessStatus(): ReadinessStatus {
 
 export function ensureReticulumManagersStarted(): Promise<void> {
   return reticulumChatReadiness.ensureReady();
+}
+
+/**
+ * As `ensureReticulumManagersStarted()`, but doesn't wait for Q-Chat while
+ * another Hub of this PC keeps its databases busy.
+ */
+export function ensureReticulumStarted(): Promise<void> {
+  return reticulumChatReadiness.ensureStarted();
 }
 
 export function stopReticulumManagers(): void {
@@ -3327,7 +3339,7 @@ let qAppMoqTransportManager: QAppMoqTransportManager | null = null;
 function getQAppReticulumManager(): QAppReticulumManager {
   if (qAppReticulumManager) return qAppReticulumManager;
   const transport = new QAppReticulumBridgeTransport(async () => {
-    await ensureReticulumManagersStarted();
+    await ensureReticulumStarted();
     return getReticulumBridge() ?? (await startReticulumBridge());
   });
   qAppReticulumManager = new QAppReticulumManager(transport);

@@ -89,7 +89,11 @@ export function runSchemaStep(db: DB, step: () => void): void {
 export async function retryWhileBusy<T>(
   label: string,
   action: () => T | Promise<T>,
-  options: { giveUpAfterMs?: number; isWanted?: () => boolean } = {}
+  options: {
+    giveUpAfterMs?: number;
+    isWanted?: () => boolean;
+    onBusy?: () => void;
+  } = {}
 ): Promise<T> {
   const giveUpAt = Date.now() + (options.giveUpAfterMs ?? Infinity);
   let pauseMs = RETRY_FIRST_PAUSE_MS;
@@ -100,6 +104,7 @@ export async function retryWhileBusy<T>(
       if (!isDatabaseBusy(error)) throw error;
       if (Date.now() + pauseMs > giveUpAt) throw error;
       logDatabaseBusy(`${label}, trying again in ${pauseMs} ms`, error);
+      options.onBusy?.();
       await new Promise<void>((resolve) => setTimeout(resolve, pauseMs));
       if (options.isWanted && !options.isWanted()) throw error;
       pauseMs = Math.min(RETRY_LONGEST_PAUSE_MS, pauseMs * 2);
