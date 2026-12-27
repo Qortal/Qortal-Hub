@@ -290,6 +290,7 @@ import {
   SingleFlightReadiness,
   type ReadinessStatus,
 } from './single-flight-readiness';
+import { isDatabaseBusy, retryWhileBusy } from './shared-database';
 import {
   getReticulumRuntimeGeneration,
   invalidateReticulumRuntimeGeneration,
@@ -3086,6 +3087,31 @@ export async function startDecentralizedStunAfterP2P(
   void opts;
 }
 
+function startReticulumChat(
+  resourceStore: ReticulumResourceStore
+): ReturnType<typeof startReticulumChatManager> {
+  return startReticulumChatManager(getReticulumBridge() ?? null, undefined, {
+    signLocalFields: signReticulumChatControlFields,
+    validateGroupMember: validateQortalGroupMember,
+    validateGroupMembers: validateQortalGroupMembers,
+    validateGroupAdmin: validateQortalGroupAdmin,
+    validateGroupJoinRequest: validateQortalGroupJoinRequest,
+    getVerifiedReticulumPeers: () =>
+      getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
+    getAccountEndpointLeases: () =>
+      getPresenceManager()?.getReticulumAccountEndpointLeases() ?? [],
+    hasGoodOverlayHealth: () => {
+      const manager = getPresenceManager();
+      if (!manager) return false;
+      return (
+        manager.getReticulumActiveNeighborHashes().length > 0 ||
+        manager.getReticulumVerifiedTransportPeers().length > 0
+      );
+    },
+    resourceStore,
+  });
+}
+
 async function startReticulumManagers(): Promise<void> {
   const lifecycleGeneration = getReticulumRuntimeGeneration();
   const globalSettings = await readAppSettings();
@@ -3176,37 +3202,6 @@ async function startReticulumManagers(): Promise<void> {
     pm = startPresenceManager(transports);
     attachPresenceListeners(pm);
   }
-  const resourceStore = getReticulumResourceStore();
-  resourceStore.setStoragePolicy({
-    limitBytes:
-      Number(appSettings.reticulumResourceLimitBytes) ||
-      RETICULUM_RESOURCE_DEFAULT_LIMIT_BYTES,
-  });
-  const reticulumChat = startReticulumChatManager(
-    bridgeTransport ?? null,
-    undefined,
-    {
-      signLocalFields: signReticulumChatControlFields,
-      validateGroupMember: validateQortalGroupMember,
-      validateGroupMembers: validateQortalGroupMembers,
-      validateGroupAdmin: validateQortalGroupAdmin,
-      validateGroupJoinRequest: validateQortalGroupJoinRequest,
-      getVerifiedReticulumPeers: () =>
-        getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
-      getAccountEndpointLeases: () =>
-        getPresenceManager()?.getReticulumAccountEndpointLeases() ?? [],
-      hasGoodOverlayHealth: () => {
-        const manager = getPresenceManager();
-        if (!manager) return false;
-        return (
-          manager.getReticulumActiveNeighborHashes().length > 0 ||
-          manager.getReticulumVerifiedTransportPeers().length > 0
-        );
-      },
-      resourceStore,
-    }
-  );
-  attachReticulumChatListeners(reticulumChat);
   startReticulumOverlayMaintenanceSync();
 
   const callMgr = getCallManager();
@@ -3227,6 +3222,38 @@ async function startReticulumManagers(): Promise<void> {
 
   stopReticulumMeshCoordinator();
   startReticulumMeshCoordinator(getReticulumBridge());
+
+  // Q-Chat comes last: every Hub of this PC writes to its two databases, so it
+  // may have to wait for another one, and nothing above waits with it.
+  const isWanted = () =>
+    isReticulumRuntimeEnabled() &&
+    lifecycleGeneration === getReticulumRuntimeGeneration();
+  try {
+    const resourceStore = await retryWhileBusy(
+      'opening the files of Q-Chat',
+      () => {
+        const store = getReticulumResourceStore();
+        store.setStoragePolicy({
+          limitBytes:
+            Number(appSettings.reticulumResourceLimitBytes) ||
+            RETICULUM_RESOURCE_DEFAULT_LIMIT_BYTES,
+        });
+        return store;
+      },
+      { isWanted }
+    );
+    const reticulumChat = await retryWhileBusy(
+      'opening Q-Chat',
+      () => startReticulumChat(resourceStore),
+      { isWanted }
+    );
+    attachReticulumChatListeners(reticulumChat);
+  } catch (error) {
+    if (isDatabaseBusy(error) && !isWanted()) {
+      throw new Error('Reticulum was disabled during startup');
+    }
+    throw error;
+  }
 }
 
 const reticulumChatReadiness = new SingleFlightReadiness({

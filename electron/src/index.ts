@@ -761,7 +761,12 @@ async function setupMultiInstanceUserData(
       );
     }
 
-    await ensureReticulumManagersStarted();
+    // Not waited for: Q-Chat may have to wait for another Hub of this PC, and
+    // the rest of the start has nothing to do with that.
+    void ensureReticulumManagersStarted().catch((error) => {
+      if (isReticulumRuntimeEnabled()) throw error;
+      loggerLog('[Reticulum] Switched off while it was starting.');
+    });
   } else {
     loggerLog('[Reticulum] Global setting is disabled; startup skipped.');
   }
