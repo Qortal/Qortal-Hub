@@ -1,5 +1,8 @@
 import { useAtomValue } from 'jotai';
-import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from '../../../electron/src/reticulum-chat-shared';
+import {
+  isReticulumChatDatabaseBusyError,
+  RETICULUM_CHAT_DATABASE_BUSY_ERROR,
+} from '../../../electron/src/reticulum-chat-shared';
 import { memberGroupsAtom, userInfoAtom } from '../../atoms/global';
 import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import type { GroupKeyStateInfo } from '../Group/groupE2eKeyLoader';
@@ -116,7 +119,10 @@ export function groupPublishErrorMessage(
   ) {
     return t('reticulum:chat_group.publish_failed');
   }
-  if (result?.error === RETICULUM_CHAT_DATABASE_BUSY_ERROR) {
+  if (
+    result?.error === RETICULUM_CHAT_DATABASE_BUSY_ERROR ||
+    isReticulumChatDatabaseBusyError(result?.error)
+  ) {
     return t('core:message.error.chat_database_busy');
   }
   return typeof result?.error === 'string' && result.error

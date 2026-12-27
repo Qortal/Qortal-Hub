@@ -14,6 +14,7 @@ import {
 } from '../constants/featureFlags';
 import { envelopeBytes, sealPayload } from '../../electron/src/reticulum-e2e';
 import {
+  isReticulumChatDatabaseBusyError,
   RETICULUM_CHAT_DATABASE_BUSY_ERROR,
   RETICULUM_DM_E2E_REQUIRED_ERROR,
 } from '../../electron/src/reticulum-chat-shared';
@@ -1003,8 +1004,14 @@ export function useReticulumDirectChat(
         return publishFailure('too_large');
       }
       const payloadHash = await sha256Hex(payload);
-      const senderStreamId =
-        await window.reticulumChat?.getDirectAuthorStreamId?.(myAddress);
+      let senderStreamId: string | undefined;
+      try {
+        senderStreamId =
+          await window.reticulumChat?.getDirectAuthorStreamId?.(myAddress);
+      } catch (error) {
+        if (!isReticulumChatDatabaseBusyError(error)) throw error;
+        return publishFailure('database_busy');
+      }
       if (!senderStreamId) {
         throw new Error('DM author stream is unavailable');
       }

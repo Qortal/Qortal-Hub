@@ -19,5 +19,13 @@ export const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
  */
 export const RETICULUM_CHAT_DATABASE_BUSY_ERROR = 'database_busy';
 
+/** The same code in an error that main threw: `invoke` puts words before it. */
+export function isReticulumChatDatabaseBusyError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.endsWith(RETICULUM_CHAT_DATABASE_BUSY_ERROR)
+  );
+}
+
 /** How far back a peer's author streams count for DM readiness. */
 export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;

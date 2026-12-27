@@ -14830,12 +14830,14 @@ export class ReticulumChatManager extends EventEmitter {
         ) {
           return RETICULUM_DM_E2E_REQUIRED_ERROR;
         }
-        if (!stored) {
+        // Looked at again each time: the account may have changed while this
+        // waited for another Hub.
+        const saved =
+          stored ||
           this.acceptDirectEvent(event, true, {
             deliveryStatus: selfDm ? 'sent' : 'pending',
           });
-        }
-        return null;
+        return saved ? null : 'Invalid direct event';
       });
     } catch (error) {
       if (!isDatabaseBusy(error)) throw error;
@@ -15316,27 +15318,25 @@ export class ReticulumChatManager extends EventEmitter {
     const deadline = Date.now() + 65_000;
     while (!this.isClosed) {
       try {
-        return this.db.reserveAuthorSequence(
-          groupId,
-          address,
-          scope === 'a' ? 'a' : null
+        return await this.saveOwnEvent(() =>
+          this.db.reserveAuthorSequence(
+            groupId,
+            address,
+            scope === 'a' ? 'a' : null
+          )
         );
       } catch (error) {
-        const databaseBusy = isDatabaseBusy(error);
-        if (
-          !databaseBusy &&
-          !(error instanceof ReticulumChatSequenceLeaseBusyError)
-        )
+        if (isDatabaseBusy(error)) {
+          throw new Error(RETICULUM_CHAT_DATABASE_BUSY_ERROR);
+        }
+        if (!(error instanceof ReticulumChatSequenceLeaseBusyError))
           throw error;
-        if (databaseBusy) logDatabaseBusy('the number of a message', error);
         if (Date.now() >= deadline) {
           throw new Error(
             'Timed out waiting to reserve Reticulum chat event sequence'
           );
         }
-        await new Promise<void>((resolve) =>
-          setTimeout(resolve, databaseBusy ? 1_000 : 25)
-        );
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
       }
     }
     throw new Error('Reticulum chat manager is closed');

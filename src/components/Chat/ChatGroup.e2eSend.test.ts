@@ -19,6 +19,7 @@ import {
   parseE2eEnvelope,
 } from '../../../electron/src/reticulum-e2e';
 import { ReticulumChatE2eKeyStore } from '../../../electron/src/reticulum-chat-e2e-keys';
+import { isReticulumChatDatabaseBusyError } from '../../../electron/src/reticulum-chat-shared';
 import type { ReticulumChatEvent } from '../../../electron/src/reticulum-chat';
 import {
   dropGroupSendingKeys,
@@ -239,6 +240,7 @@ function publisher(setup: Setup = {}) {
     groupPublishErrorMessage,
     isGroupSendWaitError,
     isGroupSystemChannel,
+    isReticulumChatDatabaseBusyError,
     mentionAddressHash,
     myAddress: ME,
     normalizeReticulumChannelName,
@@ -935,6 +937,30 @@ describe('ChatGroup seal point', () => {
       expect(mock.reserveAuthorSequence).not.toHaveBeenCalled();
     }
   );
+
+  it('says that nothing was sent when another Hub keeps the database busy', async () => {
+    const refuse = (message: string) => {
+      const mock = publisher({ keyState: { g: covered() } });
+      mock.reserveAuthorSequence.mockRejectedValueOnce(
+        new Error(
+          `Error invoking remote method 'reticulumChat:reserveAuthorSequence': Error: ${message}`
+        )
+      );
+      return mock;
+    };
+    holdKey('g', 3, GROUP_KEY);
+    const payload = '{"messageText":"x"}';
+    const busy = refuse('database_busy');
+    await expect(
+      busy.publish({ payload, eventType: 'message' })
+    ).rejects.toThrow(/^core:message\.error\.chat_database_busy$/);
+    expect(busy.publishReticulumChatEvent).not.toHaveBeenCalled();
+    // Anything else keeps its own words.
+    const closed = refuse('Reticulum chat manager is closed');
+    await expect(
+      closed.publish({ payload, eventType: 'message' })
+    ).rejects.toThrow('Reticulum chat manager is closed');
+  });
 
   it('stays plain in a group that does not encrypt, as today', async () => {
     const setups: Setup[] = [

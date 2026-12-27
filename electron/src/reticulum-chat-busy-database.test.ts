@@ -197,6 +197,19 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
       expect(db.hasDirectEvent(event.eventId)).toBe(false);
     });
 
+    it('does not say that a direct message was sent when the account changed meanwhile', async () => {
+      const event = directMessage(me, friend);
+      const insert = keepBusy('insertDirectEvent');
+      const sent = manager.publishDirectEvent(event);
+      await vi.advanceTimersByTimeAsync(1_000);
+      manager.setLocalDmAddresses([friend.address + 'x']);
+
+      insert.free();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(sent).resolves.toMatchObject({ ok: false });
+      expect(db.hasDirectEvent(event.eventId)).toBe(false);
+    });
+
     it('waits for the number of the next message', async () => {
       const reserve = keepBusy('reserveAuthorSequence');
       const reserved = manager.reserveAuthorSequence(GROUP_ID, me.address);
@@ -204,6 +217,20 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
       reserve.free();
       await vi.advanceTimersByTimeAsync(1_000);
       await expect(reserved).resolves.toMatchObject({ authorSeq: 1 });
+    });
+
+    it('says why there is no number for a message, and leaves main time meanwhile', async () => {
+      const reserve = keepBusy('reserveAuthorSequence');
+      const reserved = manager.reserveAuthorSequence(GROUP_ID, me.address);
+      const refused = expect(reserved).rejects.toThrow(
+        RETICULUM_CHAT_DATABASE_BUSY_ERROR
+      );
+      await vi.advanceTimersByTimeAsync(
+        RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS
+      );
+      await refused;
+      // Main stands still for two seconds each time.
+      expect(reserve.spy.mock.calls.length).toBeLessThan(9);
     });
   });
 

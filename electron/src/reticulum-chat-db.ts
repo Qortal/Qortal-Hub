@@ -4124,18 +4124,23 @@ export class ReticulumChatDatabase {
   getOrCreateDirectAuthorStreamId(authorAddress: string): string {
     const address = String(authorAddress || '').trim();
     if (!address) throw new Error('Invalid direct-message author address');
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO rchat_author_streams
-           (author_address, stream_id, created_at)
-         VALUES (?, ?, ?)`
-      )
-      .run(address, nodeCrypto.randomBytes(16).toString('hex'), Date.now());
-    const row = this.db
-      .prepare(
-        `SELECT stream_id FROM rchat_author_streams WHERE author_address = ?`
-      )
-      .get(address) as { stream_id?: string } | undefined;
+    const readRow = () =>
+      this.db
+        .prepare(
+          `SELECT stream_id FROM rchat_author_streams WHERE author_address = ?`
+        )
+        .get(address) as { stream_id?: string } | undefined;
+    let row = readRow();
+    if (!row) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO rchat_author_streams
+             (author_address, stream_id, created_at)
+           VALUES (?, ?, ?)`
+        )
+        .run(address, nodeCrypto.randomBytes(16).toString('hex'), Date.now());
+      row = readRow();
+    }
     const streamId = normalizeReticulumChatAuthorStreamId(row?.stream_id);
     if (!streamId) throw new Error('Failed to resolve DM author stream');
     return streamId;

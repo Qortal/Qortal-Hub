@@ -275,6 +275,7 @@ import { appLockedAtom, isHubLocked } from '../../atoms/presence';
 import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import { qchatE2eGroupSend } from '../../constants/featureFlags';
 import { parseE2eEnvelope } from '../../../electron/src/reticulum-e2e';
+import { isReticulumChatDatabaseBusyError } from '../../../electron/src/reticulum-chat-shared';
 import { subscribeGroupSendingKeys } from '../../lib/reticulum/e2eGroupKeys';
 import {
   decideGroupSend,
@@ -5367,12 +5368,16 @@ export const ChatGroup = ({
         // An event sealed with the admin key goes on this account's admin
         // stream for the group, so the stream members' Hubs see has no gap
         // for it (main refuses it anywhere else).
-        const authorSequence =
-          await window.reticulumChat?.reserveAuthorSequence?.(
+        const authorSequence = await window.reticulumChat
+          ?.reserveAuthorSequence?.(
             groupId,
             myAddress,
             built.scope === 'a' ? 'a' : null
-          );
+          )
+          .catch((error: unknown) => {
+            if (!isReticulumChatDatabaseBusyError(error)) throw error;
+            throw new Error(groupPublishErrorMessage({ error }, t));
+          });
         if (
           !authorSequence ||
           !/^[0-9a-f]{32}$/.test(authorSequence.authorStreamId) ||

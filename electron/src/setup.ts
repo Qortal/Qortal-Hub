@@ -5811,9 +5811,14 @@ ipcMain.handle(
   async (_event, authorAddress: string) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return saveForUser('the numbering of direct messages', () =>
-      manager.getDirectAuthorStreamId(authorAddress)
-    );
+    try {
+      return await saveForUser('the numbering of direct messages', () =>
+        manager.getDirectAuthorStreamId(authorAddress)
+      );
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      throw new Error(RETICULUM_CHAT_DATABASE_BUSY_ERROR);
+    }
   }
 );
 
