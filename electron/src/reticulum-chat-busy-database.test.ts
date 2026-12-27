@@ -1,0 +1,344 @@
+/**
+ * What Q-Chat does while another Hub of the same PC keeps the shared database
+ * busy. The lock itself is checked with a real database in
+ * `scenarios/two-hubs-one-database.mjs`.
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import nacl from 'tweetnacl';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildReticulumChatSignedFields,
+  buildReticulumDmSignedFields,
+  hashReticulumChatPayload,
+  RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
+  ReticulumChatManager,
+  type ReticulumChatEvent,
+  type ReticulumDmEvent,
+} from './reticulum-chat';
+import {
+  type ReticulumChatDatabase,
+  reticulumDmConversationId,
+} from './reticulum-chat-db';
+import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from './reticulum-chat-shared';
+import {
+  base58Encode,
+  canonicalizeForSigning,
+  deriveAddressFromPublicKey,
+} from './presence';
+
+const GROUP_ID = 1_311;
+const CHANNEL_ID = 'general';
+
+const busy = () =>
+  Object.assign(new Error('database is locked'), {
+    code: 'SQLITE_BUSY_SNAPSHOT',
+  });
+
+function identity() {
+  const keyPair = nacl.sign.keyPair();
+  const publicKey = base58Encode(keyPair.publicKey);
+  return {
+    address: deriveAddressFromPublicKey(publicKey),
+    publicKey,
+    sign: (fields: unknown) =>
+      base58Encode(
+        nacl.sign.detached(
+          new Uint8Array(canonicalizeForSigning(fields as never)),
+          keyPair.secretKey
+        )
+      ),
+  };
+}
+
+type Identity = ReturnType<typeof identity>;
+
+function groupMessage(author: Identity): ReticulumChatEvent {
+  const event: ReticulumChatEvent = {
+    eventId: 'group-event-1',
+    groupId: GROUP_ID,
+    channelId: CHANNEL_ID,
+    authorAddress: author.address,
+    authorPublicKey: author.publicKey,
+    authorStreamId: 'a'.repeat(32),
+    authorSeq: 1,
+    timestamp: Date.now(),
+    eventType: 'message',
+    encryptedPayload: 'ciphertext',
+    payloadHash: hashReticulumChatPayload('ciphertext'),
+    mentionAddressHashes: [],
+    signature: '',
+  };
+  event.signature = author.sign(buildReticulumChatSignedFields(event));
+  return event;
+}
+
+function directMessage(from: Identity, to: Identity): ReticulumDmEvent {
+  const payload = '{"messageText":"hello"}';
+  const event: ReticulumDmEvent = {
+    eventId: 'dm-event-0001',
+    conversationId: reticulumDmConversationId(from.address, to.address),
+    senderAddress: from.address,
+    recipientAddress: to.address,
+    senderPublicKey: from.publicKey,
+    senderSeq: 1,
+    timestamp: Date.now(),
+    eventType: 'message',
+    payload,
+    payloadHash: hashReticulumChatPayload(payload),
+    signature: '',
+  };
+  event.signature = from.sign(buildReticulumDmSignedFields(event));
+  return event;
+}
+
+describe('Q-Chat while another Hub keeps the database busy', () => {
+  const me = identity();
+  const friend = identity();
+  let root: string;
+  let manager: ReticulumChatManager;
+  let db: ReticulumChatDatabase;
+  let internals: any;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'rchat-busy-'));
+    manager = new ReticulumChatManager({
+      dbPath: path.join(root, 'reticulum-chat.db'),
+      validateGroupMember: async () => true,
+      validateGroupAdmin: async () => false,
+    });
+    manager.setLocalDmAddresses([me.address]);
+    manager.setLocalGroupMemberships([
+      { groupId: GROUP_ID, isPrivate: false, localAddress: me.address },
+    ]);
+    internals = manager;
+    db = internals.db;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    manager.close();
+    vi.useRealTimers();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /** `method` meets a busy database until `free()`. */
+  function keepBusy(method: keyof ReticulumChatDatabase) {
+    const real = (db[method] as (...args: unknown[]) => unknown).bind(db);
+    let isFree = false;
+    const spy = vi.spyOn(db, method as never).mockImplementation(((
+      ...args: unknown[]
+    ) => {
+      if (!isFree) throw busy();
+      return real(...args);
+    }) as never);
+    return { spy, free: () => (isFree = true) };
+  }
+
+  const history = () =>
+    manager.getHistory(GROUP_ID, CHANNEL_ID).map((event) => event.eventId);
+
+  describe('sending', () => {
+    it('sends a group message once the database is free, and stores it once', async () => {
+      const event = groupMessage(me);
+      const insert = keepBusy('insertEvent');
+      const sent = manager.publishEvent(event);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(history()).toEqual([]);
+
+      insert.free();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(sent).resolves.toMatchObject({ ok: true });
+      expect(history()).toEqual([event.eventId]);
+    });
+
+    it('says that a group message was not sent when the database stays busy', async () => {
+      keepBusy('insertEvent');
+      const sent = manager.publishEvent(groupMessage(me));
+      await vi.advanceTimersByTimeAsync(
+        RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS
+      );
+      await expect(sent).resolves.toEqual({
+        ok: false,
+        reason: 'send-command-failed',
+        error: RETICULUM_CHAT_DATABASE_BUSY_ERROR,
+      });
+      expect(history()).toEqual([]);
+    });
+
+    it('sends a direct message once the database is free', async () => {
+      const event = directMessage(me, friend);
+      const insert = keepBusy('insertDirectEvent');
+      const sent = manager.publishDirectEvent(event);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(db.hasDirectEvent(event.eventId)).toBe(false);
+
+      insert.free();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(sent).resolves.toMatchObject({ ok: true });
+      expect(db.hasDirectEvent(event.eventId)).toBe(true);
+    });
+
+    it('says that a direct message was not sent when the database stays busy', async () => {
+      const event = directMessage(me, friend);
+      keepBusy('insertDirectEvent');
+      const sent = manager.publishDirectEvent(event);
+      await vi.advanceTimersByTimeAsync(
+        RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS
+      );
+      await expect(sent).resolves.toEqual({
+        ok: false,
+        reason: 'send-command-failed',
+        error: RETICULUM_CHAT_DATABASE_BUSY_ERROR,
+      });
+      expect(db.hasDirectEvent(event.eventId)).toBe(false);
+    });
+
+    it('waits for the number of the next message', async () => {
+      const reserve = keepBusy('reserveAuthorSequence');
+      const reserved = manager.reserveAuthorSequence(GROUP_ID, me.address);
+      await vi.advanceTimersByTimeAsync(3_000);
+      reserve.free();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(reserved).resolves.toMatchObject({ authorSeq: 1 });
+    });
+  });
+
+  describe('background jobs', () => {
+    it('removes expired direct messages a little later', async () => {
+      vi.spyOn(db, 'getNextDirectExpiryAt').mockReturnValueOnce(
+        Date.now() + 1_000
+      );
+      const prune = keepBusy('pruneExpiredDirectMessages');
+      internals.scheduleNextDirectExpiry();
+      vi.mocked(db.getNextDirectExpiryAt).mockReturnValueOnce(Date.now());
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(prune.spy).toHaveBeenCalledTimes(1);
+
+      prune.free();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(prune.spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for missing messages a little later', async () => {
+      const repair = vi
+        .spyOn(internals, 'processBackgroundAuthorGapRepair')
+        .mockImplementationOnce(() => {
+          throw busy();
+        })
+        .mockImplementation(() => undefined);
+      internals.scheduleBackgroundAuthorGapRepair(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(repair).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(repair).toHaveBeenCalledTimes(2);
+    });
+
+    it('still shows an error that has nothing to do with another Hub', () => {
+      vi.spyOn(
+        internals,
+        'processBackgroundAuthorGapRepair'
+      ).mockImplementation(() => {
+        throw new Error('no such column');
+      });
+      internals.scheduleBackgroundAuthorGapRepair(1);
+      expect(() => vi.advanceTimersByTime(1_000)).toThrow('no such column');
+    });
+
+    it('fires a calendar reminder a little later, and once', async () => {
+      const reminder = {
+        ownerAddress: me.address,
+        groupId: GROUP_ID,
+        eventId: 'calendar-1',
+        offsetMs: 0,
+        lastFiredOccurrenceId: null,
+        updatedAt: Date.now(),
+      };
+      const due = vi.fn();
+      manager.on('calendarReminderDue', due);
+      const save = keepBusy('setCalendarReminder');
+      save.spy.mockImplementationOnce((() => {
+        throw busy();
+      }) as never);
+      const nearest = {
+        dueAt: Date.now(),
+        reminder,
+        occurrence: { occurrenceId: 'first' },
+      };
+      const schedule = vi
+        .spyOn(internals, 'scheduleNextCalendarReminder')
+        .mockImplementation(() => undefined);
+      const fire = () =>
+        internals.runBackgroundJob(
+          'a calendar reminder',
+          () => internals.fireCalendarReminder(nearest),
+          fire
+        );
+      fire();
+      expect(due).not.toHaveBeenCalled();
+      expect(schedule).not.toHaveBeenCalled();
+
+      save.spy.mockImplementation((() => undefined) as never);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(due).toHaveBeenCalledTimes(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a channel in line when its messages cannot be updated yet', async () => {
+      const reconcile = keepBusy('reconcileChannelMessageExpiries');
+      const key = `${GROUP_ID}:${CHANNEL_ID}`;
+      internals.channelExpiryReconciliationItems.set(key, {
+        groupId: GROUP_ID,
+        channelId: CHANNEL_ID,
+        changed: false,
+      });
+      internals.channelExpiryReconciliationQueue.push(key);
+      internals.processChannelExpiryReconciliationQueue();
+      expect(reconcile.spy).toHaveBeenCalledTimes(1);
+      expect(internals.channelExpiryReconciliationQueue).toEqual([key]);
+
+      // It waits: a queue that starts over at once would block main for good.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(reconcile.spy).toHaveBeenCalledTimes(1);
+
+      reconcile.free();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(reconcile.spy.mock.calls.length).toBeGreaterThan(1);
+      expect(internals.channelExpiryReconciliationQueue).toEqual([]);
+    });
+
+    it('tries the settings of a channel again', async () => {
+      vi.spyOn(internals, 'applyPublicChannelMetadata').mockRejectedValue(
+        busy()
+      );
+      await expect(
+        internals.tryApplyPublicChannelMetadata(groupMessage(friend))
+      ).resolves.toBe('deferred');
+    });
+
+    it('repeats a write that has to happen until it went through', async () => {
+      const write = vi.fn(() => {
+        if (write.mock.calls.length < 3) throw busy();
+      });
+      internals.writeWhenFree('group activity', write);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(write).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('shows the history while expired messages cannot be removed', async () => {
+    const event = groupMessage(friend);
+    expect(internals.acceptValidatedEvent(event, false)).toBe(true);
+    const prune = vi
+      .spyOn(db, 'pruneExpiredMessages')
+      .mockImplementation(() => {
+        throw busy();
+      });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(history()).toEqual([event.eventId]);
+    expect(prune).toHaveBeenCalled();
+  });
+});

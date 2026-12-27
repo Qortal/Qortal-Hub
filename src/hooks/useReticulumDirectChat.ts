@@ -13,7 +13,10 @@ import {
   type QchatE2eDmSendMode,
 } from '../constants/featureFlags';
 import { envelopeBytes, sealPayload } from '../../electron/src/reticulum-e2e';
-import { RETICULUM_DM_E2E_REQUIRED_ERROR } from '../../electron/src/reticulum-chat-shared';
+import {
+  RETICULUM_CHAT_DATABASE_BUSY_ERROR,
+  RETICULUM_DM_E2E_REQUIRED_ERROR,
+} from '../../electron/src/reticulum-chat-shared';
 import { getReticulumDmKey } from '../lib/reticulum/e2eDmKeys';
 import {
   RETICULUM_DM_PAYLOAD_MAX_BYTES,
@@ -182,6 +185,8 @@ export type ReticulumDirectPublishFailureCode =
   | 'e2e_key_failed'
   /** Main refused a plain event in a conversation that encrypts. */
   | 'e2e_required'
+  /** Another Hub of this PC kept the database busy: nothing stored or sent. */
+  | 'database_busy'
   /** The caller no longer wanted it (`stillWanted`): nothing signed or sent. */
   | 'withdrawn';
 
@@ -1095,6 +1100,9 @@ export function useReticulumDirectChat(
       // the state was read. Nothing went out.
       if (!seal && result?.error === RETICULUM_DM_E2E_REQUIRED_ERROR) {
         return publishFailure('e2e_required');
+      }
+      if (result?.error === RETICULUM_CHAT_DATABASE_BUSY_ERROR) {
+        return publishFailure('database_busy');
       }
       return { success: false, error: result?.error };
     },

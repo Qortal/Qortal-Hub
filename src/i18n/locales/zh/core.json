@@ -932,6 +932,7 @@
       "app_already_voted": "您已经为此应用投过票了",
       "app_need_name": "您的应用需要一个名称",
       "build_app": "无法构建私人应用",
+      "chat_database_busy": "此电脑上的另一个 Qortal Hub 仍在保存数据，因此未发送任何内容。请重试。",
       "decrypt_app": "无法解密私人应用程序'",
       "devmode_server_failed": "无法通过你的节点打开你的开发服务器：{{detail}}",
       "devmode_server_needs_api_key": "你的节点需要它的 API 密钥才能打开你的开发服务器。请在连接模式中检查密钥。",

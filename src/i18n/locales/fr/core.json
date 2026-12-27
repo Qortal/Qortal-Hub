@@ -932,6 +932,7 @@
       "app_already_voted": "Vous avez déjà voté pour cette application",
       "app_need_name": "Votre application a besoin d'un nom",
       "build_app": "Impossible de créer une application privée",
+      "chat_database_busy": "Un autre Qortal Hub sur cet ordinateur est encore en train d'enregistrer, rien n'a donc été envoyé. Veuillez réessayer.",
       "decrypt_app": "Impossible de décrypter l'application privée '",
       "devmode_server_failed": "impossible d'ouvrir votre serveur de développement via votre nœud : {{detail}}",
       "devmode_server_needs_api_key": "votre nœud a besoin de sa clé API pour ouvrir votre serveur de développement. Vérifiez la clé dans le Mode de connexion.",

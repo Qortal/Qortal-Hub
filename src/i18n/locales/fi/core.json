@@ -932,6 +932,7 @@
       "app_already_voted": "Olet jo äänestänyt tätä sovellusta",
       "app_need_name": "sovelluksella täytyy olla nimi",
       "build_app": "yksityisen sovelluksen luonti epäonnistui",
+      "chat_database_busy": "Toinen Qortal Hub tällä tietokoneella tallentaa vielä, joten mitään ei lähetetty. Yritä uudelleen.",
       "decrypt_app": "sovelluksen salauksen purku epäonnistui",
       "devmode_server_failed": "kehityspalvelintasi ei voitu avata solmusi kautta: {{detail}}",
       "devmode_server_needs_api_key": "solmusi tarvitsee API-avaimensa kehityspalvelimesi avaamiseen. Tarkista avain Yhteystapa-asetuksissa.",

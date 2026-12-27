@@ -932,6 +932,7 @@
       "app_already_voted": "Oled selle rakenduse poolt juba hääletanud",
       "app_need_name": "sinu rakendus vajab nime",
       "build_app": "privaatset rakendust ei saa koostada",
+      "chat_database_busy": "Teine Qortal Hub selles arvutis alles salvestab, seega midagi ei saadetud. Proovi uuesti.",
       "decrypt_app": "privaatset rakendust ei saa dekrüpteerida",
       "devmode_server_failed": "sinu arendusserverit ei õnnestunud sinu sõlme kaudu avada: {{detail}}",
       "devmode_server_needs_api_key": "sinu sõlm vajab arendusserveri avamiseks oma API võtit. Kontrolli võtit ühendusrežiimis.",

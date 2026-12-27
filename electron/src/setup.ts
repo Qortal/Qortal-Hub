@@ -211,6 +211,7 @@ import {
 } from './chat';
 import {
   startReticulumChatManager,
+  RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
   stopReticulumChatManager,
   getReticulumChatManager,
   readReticulumChatHistoryFromDb,
@@ -509,6 +510,17 @@ const reticulumResourceUrlTokens = new Map<
   string,
   { fileHash: string; expiresAt: number }
 >();
+
+/**
+ * Saves something the user did, and waits while another Hub of this PC writes
+ * to the same database. It fails when that takes too long, so the window never
+ * says that something is saved when it isn't.
+ */
+function saveForUser<T>(label: string, save: () => T | Promise<T>): Promise<T> {
+  return retryWhileBusy(label, save, {
+    giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
+  });
+}
 
 function getReticulumResourceStore(): ReticulumResourceStore {
   if (!reticulumResourceStore) {
@@ -5682,12 +5694,14 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = manager.setSilence(
-        ownerAddress,
-        targetAddress,
-        scopeType,
-        durationMs,
-        groupId
+      const silence = await saveForUser('silencing somebody', () =>
+        manager.setSilence(
+          ownerAddress,
+          targetAddress,
+          scopeType,
+          durationMs,
+          groupId
+        )
       );
       return { success: true, silence };
     } catch (error) {
@@ -5713,11 +5727,8 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = manager.clearSilence(
-        ownerAddress,
-        targetAddress,
-        scopeType,
-        groupId
+      const silence = await saveForUser('ending a silence', () =>
+        manager.clearSilence(ownerAddress, targetAddress, scopeType, groupId)
       );
       return { success: true, silence };
     } catch (error) {
@@ -5774,7 +5785,9 @@ ipcMain.handle(
   async (_event, authorAddress: string) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return manager.getDirectAuthorStreamId(authorAddress);
+    return saveForUser('the numbering of direct messages', () =>
+      manager.getDirectAuthorStreamId(authorAddress)
+    );
   }
 );
 
@@ -5807,10 +5820,12 @@ ipcMain.handle(
     if (!manager) {
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
-    const preference = manager.setDirectExpiryPreference(
-      String(ownerAddress || '').trim(),
-      String(peerAddress || '').trim(),
-      durationMs == null ? null : Number(durationMs)
+    const preference = await saveForUser('when direct messages expire', () =>
+      manager.setDirectExpiryPreference(
+        String(ownerAddress || '').trim(),
+        String(peerAddress || '').trim(),
+        durationMs == null ? null : Number(durationMs)
+      )
     );
     return preference
       ? { success: true, preference }
@@ -5902,11 +5917,13 @@ ipcMain.handle(
   ) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return manager.setCalendarReminder(
-      String(ownerAddress || '').trim(),
-      Number(groupId),
-      String(eventId || ''),
-      offsetMs == null ? null : Number(offsetMs)
+    return saveForUser('a calendar reminder', () =>
+      manager.setCalendarReminder(
+        String(ownerAddress || '').trim(),
+        Number(groupId),
+        String(eventId || ''),
+        offsetMs == null ? null : Number(offsetMs)
+      )
     );
   }
 );
@@ -6004,7 +6021,9 @@ ipcMain.handle(
     if (!manager) {
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
-    manager.markDirectRead(myAddress, peerAddress, Number(upToTimestamp));
+    await saveForUser('read direct messages', () =>
+      manager.markDirectRead(myAddress, peerAddress, Number(upToTimestamp))
+    );
     return { success: true };
   }
 );
@@ -6239,11 +6258,13 @@ ipcMain.handle(
     });
     const manager = getReticulumChatManager();
     if (!manager) return false;
-    return manager.releaseAuthorSequence(
-      groupId,
-      authorAddress,
-      authorStreamId,
-      authorSeq
+    return saveForUser('the number of a message', () =>
+      manager.releaseAuthorSequence(
+        groupId,
+        authorAddress,
+        authorStreamId,
+        authorSeq
+      )
     );
   }
 );
@@ -6882,21 +6903,23 @@ ipcMain.handle(
     try {
       await fs.promises.mkdir(tempDir, { recursive: true });
       await fs.promises.writeFile(tempPath, Buffer.from(base64, 'base64'));
-      const manifest = await getReticulumResourceStore().importLocalFileAsync({
-        sourcePath: tempPath,
-        namespace,
-        ownerId:
-          typeof payload?.ownerId === 'string' && payload.ownerId.trim()
-            ? payload.ownerId.trim()
-            : undefined,
-        fileName,
-        mimeType,
-        encrypted: payload?.encrypted === true,
-        metadata:
-          payload?.metadata && typeof payload.metadata === 'object'
-            ? payload.metadata
-            : undefined,
-      });
+      const manifest = await saveForUser('a file to send', () =>
+        getReticulumResourceStore().importLocalFileAsync({
+          sourcePath: tempPath,
+          namespace,
+          ownerId:
+            typeof payload?.ownerId === 'string' && payload.ownerId.trim()
+              ? payload.ownerId.trim()
+              : undefined,
+          fileName,
+          mimeType,
+          encrypted: payload?.encrypted === true,
+          metadata:
+            payload?.metadata && typeof payload.metadata === 'object'
+              ? payload.metadata
+              : undefined,
+        })
+      );
       return { success: true, manifest };
     } catch (err) {
       return {
@@ -6952,21 +6975,23 @@ ipcMain.handle(
       );
       if (!namespace)
         return { success: false, error: 'Invalid chat resource namespace' };
-      const manifest = await getReticulumResourceStore().importLocalFileAsync({
-        sourcePath,
-        namespace,
-        ownerId:
-          typeof payload?.ownerId === 'string' && payload.ownerId.trim()
-            ? payload.ownerId.trim()
-            : undefined,
-        fileName,
-        mimeType,
-        encrypted: payload?.encrypted === true,
-        metadata:
-          payload?.metadata && typeof payload.metadata === 'object'
-            ? payload.metadata
-            : undefined,
-      });
+      const manifest = await saveForUser('a file to send', () =>
+        getReticulumResourceStore().importLocalFileAsync({
+          sourcePath,
+          namespace,
+          ownerId:
+            typeof payload?.ownerId === 'string' && payload.ownerId.trim()
+              ? payload.ownerId.trim()
+              : undefined,
+          fileName,
+          mimeType,
+          encrypted: payload?.encrypted === true,
+          metadata:
+            payload?.metadata && typeof payload.metadata === 'object'
+              ? payload.metadata
+              : undefined,
+        })
+      );
       return { success: true, manifest };
     } catch (err) {
       return {
@@ -7395,9 +7420,11 @@ ipcMain.handle(
     // Main reads the settings from its own stored copy of the event.
     if (typeof eventId !== 'string' || !eventId) return { success: false };
     const manager = getReticulumChatManager();
-    const applied = manager
-      ? await manager.applyChannelMetadataEvent(eventId)
-      : await applyReticulumChatChannelMetadataInDb(eventId);
+    const applied = await saveForUser('settings of a channel', () =>
+      manager
+        ? manager.applyChannelMetadataEvent(eventId)
+        : applyReticulumChatChannelMetadataInDb(eventId)
+    );
     return { success: applied };
   }
 );
@@ -7528,9 +7555,11 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const indexed = manager
-      ? manager.indexSearchText(eventId, text)
-      : indexReticulumChatSearchTextInDb(eventId, text);
+    const indexed = await saveForUser('text to search', () =>
+      manager
+        ? manager.indexSearchText(eventId, text)
+        : indexReticulumChatSearchTextInDb(eventId, text)
+    );
     return { success: indexed };
   }
 );
@@ -7542,9 +7571,11 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = manager
-      ? manager.deleteSearchText(eventId)
-      : deleteReticulumChatSearchTextInDb(eventId);
+    const deleted = await saveForUser('text to search', () =>
+      manager
+        ? manager.deleteSearchText(eventId)
+        : deleteReticulumChatSearchTextInDb(eventId)
+    );
     return { success: deleted };
   }
 );
@@ -7556,9 +7587,11 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const replaced = manager
-      ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
-      : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses);
+    const replaced = await saveForUser('mentions', () =>
+      manager
+        ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
+        : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses)
+    );
     return { success: replaced };
   }
 );
@@ -7570,9 +7603,11 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = manager
-      ? manager.deleteMentionsForEvent(eventId)
-      : deleteReticulumChatMentionsInDb(eventId);
+    const deleted = await saveForUser('mentions', () =>
+      manager
+        ? manager.deleteMentionsForEvent(eventId)
+        : deleteReticulumChatMentionsInDb(eventId)
+    );
     return { success: deleted };
   }
 );
@@ -7602,16 +7637,16 @@ ipcMain.handle(
         : myAddress;
     const normalizedAddress = typeof address === 'string' ? address : '';
     const manager = getReticulumChatManager();
-    if (manager) {
-      manager.markRead(groupId, channelId, timestamp, normalizedAddress);
-    } else {
-      markReticulumChatReadInDb(
-        groupId,
-        channelId,
-        timestamp,
-        normalizedAddress
-      );
-    }
+    await saveForUser('read messages', () =>
+      manager
+        ? manager.markRead(groupId, channelId, timestamp, normalizedAddress)
+        : markReticulumChatReadInDb(
+            groupId,
+            channelId,
+            timestamp,
+            normalizedAddress
+          )
+    );
     return { success: true };
   }
 );
@@ -7634,7 +7669,9 @@ ipcMain.handle(
           .filter((groupId) => Number.isInteger(groupId) && groupId > 0)
       : [];
     const address = typeof myAddress === 'string' ? myAddress.trim() : '';
-    const result = manager.markGroupsRead(normalizedGroupIds, address);
+    const result = await saveForUser('read groups', () =>
+      manager.markGroupsRead(normalizedGroupIds, address)
+    );
     return { success: true, ...result };
   }
 );

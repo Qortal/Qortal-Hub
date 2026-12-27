@@ -932,6 +932,7 @@
       "app_already_voted": "you have already voted for this app",
       "app_need_name": "your app needs a name",
       "build_app": "unable to build private app",
+      "chat_database_busy": "Another Qortal Hub on this computer is still saving, so nothing was sent. Please try again.",
       "decrypt_app": "unable to decrypt private app'",
       "devmode_server_failed": "couldn't open your dev server through your node: {{detail}}",
       "devmode_server_needs_api_key": "your node needs its API key to open your dev server. Check the key in Connection Mode.",

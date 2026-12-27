@@ -932,6 +932,7 @@
       "app_already_voted": "このアプリにはすでに投票済みです",
       "app_need_name": "アプリには名前が必要です",
       "build_app": "プライベートアプリを作成できません",
+      "chat_database_busy": "このパソコンの別のQortal Hubがまだ保存中のため、何も送信されませんでした。もう一度お試しください。",
       "decrypt_app": "プライベートアプリを復号化できません」",
       "devmode_server_failed": "ノード経由で開発サーバーを開けませんでした: {{detail}}",
       "devmode_server_needs_api_key": "開発サーバーを開くには、ノードのAPIキーが必要です。接続モードでキーを確認してください。",

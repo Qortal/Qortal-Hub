@@ -12,5 +12,12 @@ export const RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES = 32 * 1024;
 /** publishDirectEvent's error for a plain event in a conversation that encrypts. */
 export const RETICULUM_DM_E2E_REQUIRED_ERROR = 'e2e_required';
 
+/**
+ * The error a publish answers when another Hub of this PC kept the database
+ * busy all the time, so the event isn't stored: a code the window turns into
+ * its own words.
+ */
+export const RETICULUM_CHAT_DATABASE_BUSY_ERROR = 'database_busy';
+
 /** How far back a peer's author streams count for DM readiness. */
 export const RETICULUM_DM_E2E_READY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;

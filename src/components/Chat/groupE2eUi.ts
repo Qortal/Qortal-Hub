@@ -1,4 +1,5 @@
 import { useAtomValue } from 'jotai';
+import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from '../../../electron/src/reticulum-chat-shared';
 import { memberGroupsAtom, userInfoAtom } from '../../atoms/global';
 import { groupE2eKeyStatesAtom } from '../../atoms/groupE2eKeys';
 import type { GroupKeyStateInfo } from '../Group/groupE2eKeyLoader';
@@ -114,6 +115,9 @@ export function groupPublishErrorMessage(
     result?.code === ADMIN_NOTICE_UNDELIVERED_ERROR
   ) {
     return t('reticulum:chat_group.publish_failed');
+  }
+  if (result?.error === RETICULUM_CHAT_DATABASE_BUSY_ERROR) {
+    return t('core:message.error.chat_database_busy');
   }
   return typeof result?.error === 'string' && result.error
     ? result.error

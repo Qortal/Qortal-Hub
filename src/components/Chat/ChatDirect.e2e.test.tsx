@@ -420,6 +420,50 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
     await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
   });
 
+  it('keeps waiting messages while another Hub keeps the database busy', async () => {
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    await sendFromComposer();
+    await screen.findByTestId('reticulum-dm-outbox');
+    peerKeys.core[PEER] = PEER_KEY;
+    publishDirectEvent.mockResolvedValueOnce({
+      success: false,
+      error: 'database_busy',
+    } as any);
+    const peerWrites = (eventId: string, at: number) =>
+      act(() => {
+        for (const handler of directHandlers) {
+          handler({ event: peerMessage(eventId, at) });
+        }
+      });
+    peerWrites('peer-live', Date.now());
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(1));
+    await settle(100);
+    expect(screen.getByTestId('reticulum-dm-outbox')).toBeInTheDocument();
+    // Free again: the next look sends it.
+    peerWrites('peer-live-2', Date.now() + 1);
+    await waitFor(() => expect(publishDirectEvent).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByTestId('reticulum-dm-outbox')).toBeNull()
+    );
+  });
+
+  it('says that nothing was sent when another Hub keeps the database busy', async () => {
+    peerKeys.core[PEER] = PEER_KEY;
+    publishDirectEvent.mockResolvedValueOnce({
+      success: false,
+      error: 'database_busy',
+    } as any);
+    view();
+    await screen.findByTestId('reticulum-dm-e2e-label');
+    await sendFromComposer();
+    await waitFor(() =>
+      expect(captured.snack?.message).toBe(
+        'Another Qortal Hub on this computer is still saving, so nothing was sent. Please try again.'
+      )
+    );
+  });
+
   it('drops waiting messages on Cancel', async () => {
     view();
     await screen.findByTestId('reticulum-dm-e2e-label');

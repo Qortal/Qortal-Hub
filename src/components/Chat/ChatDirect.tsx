@@ -1948,6 +1948,8 @@ export const ChatDirect = ({
         return result?.keyFailure === 'locked'
           ? t('core:message.error.dm_encrypt_locked')
           : t('core:message.error.dm_encrypt_failed');
+      case 'database_busy':
+        return t('core:message.error.chat_database_busy');
       default:
         return result?.error || t('group:dm.message_failed');
     }
@@ -3120,11 +3122,13 @@ export const ChatDirect = ({
             reticulumDmOutboxRef.current.some((c) => c.id === sentId),
         });
         if (result?.code === 'withdrawn') break;
-        // Still no key, main can't answer, or Hub is locked: keep waiting.
+        // Still no key, main can't answer or store it, or Hub is locked: keep
+        // waiting.
         if (
           result?.success === false &&
           (result.code === 'peer_key_unknown' ||
             result.code === 'e2e_state_unavailable' ||
+            result.code === 'database_busy' ||
             (result.code === 'e2e_key_failed' &&
               result.keyFailure === 'locked'))
         ) {

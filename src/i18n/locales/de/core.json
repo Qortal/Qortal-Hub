@@ -932,6 +932,7 @@
       "app_already_voted": "Du hast bereits für diese App abgestimmt",
       "app_need_name": "Ihre App benötigt einen Namen",
       "build_app": "Private App kann nicht erstellen",
+      "chat_database_busy": "Ein anderer Qortal Hub auf diesem Computer speichert noch, daher wurde nichts gesendet. Bitte versuche es erneut.",
       "decrypt_app": "Private App kann nicht entschlüsseln '",
       "devmode_server_failed": "Dein Entwicklungsserver konnte über deinen Knoten nicht geöffnet werden: {{detail}}",
       "devmode_server_needs_api_key": "Dein Knoten braucht seinen API-Schlüssel, um deinen Entwicklungsserver zu öffnen. Prüfe den Schlüssel im Verbindungsmodus.",
