@@ -5482,15 +5482,37 @@ export class ReticulumChatDatabase {
     memberReaction: 0 | 1 | null = 0
   ): boolean {
     // One transaction: while another Hub keeps the database busy nothing of
-    // the event is stored, so it can be stored again later.
-    return this.db.transaction(() =>
-      this.insertEventInTransaction(
-        event,
-        ownEvent,
-        privilegedMentionStatus,
-        memberReaction
-      )
-    )();
+    // the event is stored, so it can be stored again later. Any other error
+    // (a damaged search index) comes after what is stored already: it doesn't
+    // cost the message.
+    const wasInMemory = this.memoryEvents.has(event.eventId);
+    let failed: { error: unknown } | null = null;
+    let inserted: boolean;
+    try {
+      inserted = this.db.transaction(() => {
+        try {
+          return this.insertEventInTransaction(
+            event,
+            ownEvent,
+            privilegedMentionStatus,
+            memberReaction
+          );
+        } catch (error) {
+          // SQLite may have taken it all back by itself (a full disk).
+          if (isDatabaseBusy(error) || !this.db.inTransaction) throw error;
+          failed = { error };
+          return true;
+        }
+      })();
+    } catch (error) {
+      if (!wasInMemory) {
+        this.memoryEvents.delete(event.eventId);
+        this.memoryMeta.delete(event.eventId);
+      }
+      throw error;
+    }
+    if (failed) throw (failed as { error: unknown }).error;
+    return inserted;
   }
 
   private insertEventInTransaction(

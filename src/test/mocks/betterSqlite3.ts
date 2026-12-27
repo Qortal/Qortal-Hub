@@ -4395,8 +4395,18 @@ class MockDatabase {
     return undefined;
   }
 
+  inTransaction = false;
+
   transaction<T extends (...args: any[]) => any>(fn: T): T {
-    const run = (...args: Parameters<T>) => fn(...args);
+    const run = (...args: Parameters<T>) => {
+      const outer = this.inTransaction;
+      this.inTransaction = true;
+      try {
+        return fn(...args);
+      } finally {
+        this.inTransaction = outer;
+      }
+    };
     return Object.assign(run, { deferred: run, immediate: run }) as any;
   }
 
