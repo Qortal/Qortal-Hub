@@ -25,6 +25,7 @@ import {
   getReticulumDaemonStatus,
   getReticulumBridgeIdentityPath,
   getReticulumConfigDir,
+  getReticulumActiveAppInstances,
   getReticulumAppInstanceRegistryPath,
   getReticulumSharedDaemonStatePath,
   getReticulumSharedRpcKeyPath,
@@ -434,6 +435,59 @@ describe('reticulum-daemon managed config', () => {
     });
     expect(killSpy).toHaveBeenCalledWith(101, 0);
     expect(killSpy).toHaveBeenCalledWith(202, 0);
+  });
+
+  it('replaces the list of running Hubs in one step, so another Hub never reads half of it', () => {
+    vi.spyOn(process, 'kill').mockImplementation((() => true) as never);
+    const filePath = getReticulumAppInstanceRegistryPath();
+    registerReticulumAppInstance(0, 101);
+    const before = fs.readFileSync(filePath, 'utf8');
+    // Another Hub opened the file right before this one writes.
+    const reader = fs.openSync(filePath, 'r');
+    try {
+      registerReticulumAppInstance(1, 202);
+      expect(fs.readFileSync(reader, 'utf8')).toBe(before);
+    } finally {
+      fs.closeSync(reader);
+    }
+    expect(
+      JSON.parse(fs.readFileSync(filePath, 'utf8')).map(
+        (entry: { appPid: number }) => entry.appPid
+      )
+    ).toEqual([101, 202]);
+    expect(fs.readdirSync(path.dirname(filePath))).not.toContain(
+      `${path.basename(filePath)}.${process.pid}.tmp`
+    );
+  });
+
+  it('still writes the list when the file cannot be replaced', () => {
+    vi.spyOn(process, 'kill').mockImplementation((() => true) as never);
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    });
+    registerReticulumAppInstance(0, 101);
+    expect(
+      getReticulumActiveAppInstances().map((entry) => entry.appPid)
+    ).toEqual([101]);
+  });
+
+  it('only looks at the list of running Hubs while all of them run', () => {
+    const alivePids = new Set([101, 202]);
+    vi.spyOn(process, 'kill').mockImplementation(((pid: number) => {
+      if (alivePids.has(pid)) return true;
+      throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+    }) as typeof process.kill);
+    registerReticulumAppInstance(0, 101);
+    registerReticulumAppInstance(1, 202);
+    const filePath = getReticulumAppInstanceRegistryPath();
+    const written = fs.statSync(filePath).ino;
+
+    expect(getReticulumActiveAppInstances()).toHaveLength(2);
+    expect(fs.statSync(filePath).ino).toBe(written);
+
+    alivePids.delete(202);
+    expect(getReticulumActiveAppInstances()).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8'))).toHaveLength(1);
   });
 
   it('lets the last surviving secondary instance stop the shared daemon from pid metadata', () => {

@@ -1,4 +1,4 @@
-import Database, { type Database as DB, type Statement } from 'better-sqlite3';
+import type { Database as DB, Statement } from 'better-sqlite3';
 import * as fs from 'fs';
 import * as nodeCrypto from 'crypto';
 import * as os from 'os';
@@ -6,6 +6,14 @@ import * as path from 'path';
 import { app } from 'electron';
 import { log as loggerLog, warn as loggerWarn } from './logger';
 import { ReticulumResourceWorkerPool } from './reticulum-resource-worker-pool';
+import {
+  finishOpeningDatabase,
+  isDatabaseBusy,
+  logDatabaseBusy,
+  openSharedDatabase,
+  runSchemaStep,
+  whileOpeningDatabase,
+} from './shared-database';
 
 export const RETICULUM_RESOURCE_RANGE_SIZE = 1024 * 1024;
 export const RETICULUM_RESOURCE_MAX_RANGE_SIZE = 1024 * 1024;
@@ -411,11 +419,13 @@ export class ReticulumResourceStore {
     const dbPath = options.dbPath ?? defaultReticulumResourceDbPath();
     fs.mkdirSync(this.rootDir, { recursive: true });
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    this.db = new Database(dbPath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('busy_timeout = 5000');
-    this.db.pragma('synchronous = NORMAL');
-    const accountingRebuildRequired = this.initSchema();
+    this.db = openSharedDatabase(dbPath);
+    let accountingRebuildRequired = false;
+    whileOpeningDatabase(this.db, () =>
+      runSchemaStep(this.db, () => {
+        accountingRebuildRequired = this.initSchema();
+      })
+    );
 
     this.stmtUpsertResource = this.db.prepare(`
       INSERT INTO reticulum_resources
@@ -511,12 +521,21 @@ export class ReticulumResourceStore {
       WHERE file_hash = ?
       ORDER BY group_id ASC, event_id ASC
     `);
-    this.pruneTransientState();
+    whileOpeningDatabase(this.db, () => {
+      try {
+        this.pruneTransientState();
+        if (!accountingRebuildRequired) this.markDueCleanupStateDirty();
+      } catch (error) {
+        if (!isDatabaseBusy(error)) throw error;
+        // Every cleanup does both again, the first one right after the start.
+        logDatabaseBusy('what is over in the file store', error);
+      }
+    });
+    finishOpeningDatabase(this.db);
     this.reconcileResidentState();
     if (accountingRebuildRequired) {
       this.rebuildStorageAccounting();
     } else {
-      this.markDueCleanupStateDirty();
       this.scheduleCleanupStateRefresh();
     }
     this.maintenanceTimer = setInterval(() => {
@@ -555,11 +574,12 @@ export class ReticulumResourceStore {
       next.stalePartialAgeMs === this.policy.stalePartialAgeMs
     )
       return;
-    this.policy = next;
     this.db.exec(`
       INSERT OR IGNORE INTO reticulum_resource_cleanup_dirty(file_hash)
       SELECT file_hash FROM reticulum_resources WHERE managed = 1;
     `);
+    // Only now: when the database is busy, the next call starts over.
+    this.policy = next;
     if (this.expirationTimer) clearTimeout(this.expirationTimer);
     this.expirationTimer = null;
     this.nextExpirationAt = null;
@@ -3035,9 +3055,16 @@ export class ReticulumResourceStore {
       this.expirationTimer = null;
       this.nextExpirationAt = null;
       if (this.closed) return;
-      void this.cleanupStorage('expiry_maintenance').finally(() => {
-        if (!this.closed) this.scheduleNextExpirationMaintenance();
-      });
+      void this.cleanupStorage('expiry_maintenance')
+        .catch((error) => {
+          loggerWarn(
+            '[ReticulumResourceStore] cleanup_failed reason=expiry_maintenance',
+            error
+          );
+        })
+        .finally(() => {
+          if (!this.closed) this.scheduleNextExpirationMaintenance();
+        });
     }, delay);
     this.expirationTimer.unref?.();
   }
@@ -3522,7 +3549,6 @@ export class ReticulumResourceStore {
         blob_count INTEGER NOT NULL DEFAULT 0,
         resident_blob_count INTEGER NOT NULL DEFAULT 0
       );
-      INSERT OR IGNORE INTO reticulum_resource_storage_stats (id) VALUES (1);
       CREATE TABLE IF NOT EXISTS reticulum_resource_cleanup_state (
         file_hash TEXT PRIMARY KEY,
         resident_bytes INTEGER NOT NULL DEFAULT 0,
@@ -3546,6 +3572,14 @@ export class ReticulumResourceStore {
         file_hash TEXT PRIMARY KEY
       );
     `);
+    const stats = this.db
+      .prepare('SELECT id FROM reticulum_resource_storage_stats WHERE id = 1')
+      .get();
+    if (!stats) {
+      this.db.exec(
+        'INSERT OR IGNORE INTO reticulum_resource_storage_stats (id) VALUES (1)'
+      );
+    }
     this.ensureResourceColumn(
       'provenance',
       "TEXT NOT NULL DEFAULT 'remote_downloaded'"
@@ -3856,6 +3890,11 @@ export class ReticulumResourceStore {
       setImmediate(resolve);
     })
       .then(() => this.refreshAllDirtyCleanupState())
+      .catch((error) => {
+        if (!isDatabaseBusy(error)) throw error;
+        // The rows stay marked: the next cleanup refreshes them.
+        logDatabaseBusy('resource cleanup state', error);
+      })
       .finally(() => {
         this.cleanupStateRefreshPromise = null;
       });
