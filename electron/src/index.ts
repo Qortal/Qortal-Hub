@@ -85,6 +85,7 @@ import { isDisabledLegacy } from './feature-flags';
 import { buildAudioSurfaceScheme } from './audio-window-policy';
 import { setAudioSurfaceHttpsInstanceIndex } from './audio-surface-https';
 import { isReticulumRuntimeEnabled } from './reticulum-runtime-state';
+import { keepBusyDatabaseOutOfErrorWindows } from './shared-database';
 import { rebindReticulumBridgeConsumers } from './reticulum-bridge-rebind';
 
 import * as net from 'node:net';
@@ -152,6 +153,7 @@ app.commandLine.appendSwitch(
 unhandled({
   logger: (error) => loggerError('[Unhandled]', error),
 });
+keepBusyDatabaseOutOfErrorWindows();
 
 // Flag to track if the app is quitting
 export let isQuitting = false;
