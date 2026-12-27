@@ -51,6 +51,7 @@ import {
   openSharedDatabase,
   retryWhileBusy,
   runSchemaStep,
+  saveInOrder,
   whileOpeningDatabase,
 } from './shared-database';
 
@@ -280,5 +281,40 @@ describe('keepBusyDatabaseOutOfErrorWindows', () => {
     expect(logged.warn).toHaveBeenCalledTimes(1);
     // Electron opens its own window when it is the only one listening.
     expect(process.listenerCount(event)).toBeGreaterThan(1);
+  });
+});
+
+describe('saves of the same thing', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves the newest choice, also when an older one had to wait', async () => {
+    let isBusy = true;
+    let stored = '';
+    const save = (value: string, thing = 'expiry') =>
+      saveInOrder(thing, () =>
+        retryWhileBusy('a test', () => {
+          if (isBusy) throw busy();
+          stored = value;
+          return value;
+        })
+      );
+    const first = save('1 day');
+    await vi.advanceTimersByTimeAsync(300);
+    isBusy = false;
+    const second = save('1 week');
+    // Something else doesn't wait for it.
+    await expect(save('another', 'reminder')).resolves.toBe('another');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(first).resolves.toBe('1 day');
+    await expect(second).resolves.toBe('1 week');
+    expect(stored).toBe('1 week');
+  });
+
+  it('goes on after one that was not saved', async () => {
+    const first = saveInOrder('expiry', () => Promise.reject(busy()));
+    const second = saveInOrder('expiry', async () => 'saved');
+    await expect(first).rejects.toThrow('database is locked');
+    await expect(second).resolves.toBe('saved');
   });
 });

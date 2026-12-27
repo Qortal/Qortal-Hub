@@ -112,6 +112,26 @@ export async function retryWhileBusy<T>(
   }
 }
 
+const lastSaves = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs saves of the same thing one after another, so an older choice that had
+ * to wait for another Hub never ends up over a newer one.
+ */
+export function saveInOrder<T>(
+  thing: string,
+  save: () => Promise<T>
+): Promise<T> {
+  const before = lastSaves.get(thing);
+  const saving = before ? before.then(save, save) : save();
+  lastSaves.set(thing, saving);
+  const forget = () => {
+    if (lastSaves.get(thing) === saving) lastSaves.delete(thing);
+  };
+  saving.then(forget, forget);
+  return saving;
+}
+
 export function logDatabaseBusy(label: string, error: unknown): void {
   loggerWarn(
     `[SharedDatabase] Another Hub keeps the database busy: ${label}:`,

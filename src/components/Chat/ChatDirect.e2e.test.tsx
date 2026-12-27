@@ -26,6 +26,7 @@ const captured = vi.hoisted(() => ({
   snack: null as any,
   html: '<p>see you soon</p>',
   shakeKey: 0,
+  expiry: null as any,
 }));
 const peerKeys = vi.hoisted(() => ({
   core: {} as Record<string, string>,
@@ -125,7 +126,10 @@ vi.mock('./ReticulumLargeImageDialog', () => ({
   ReticulumLargeImageDialog: none,
 }));
 vi.mock('./ReticulumMessageExpiryButton', () => ({
-  ReticulumMessageExpiryButton: none,
+  ReticulumMessageExpiryButton: (props: any) => {
+    captured.expiry = props;
+    return null;
+  },
 }));
 vi.mock('./ReticulumGifCompressionStatus', () => ({
   ReticulumGifCompressionStatus: none,
@@ -181,6 +185,7 @@ beforeEach(() => {
   captured.onEnter = null;
   captured.html = '<p>see you soon</p>';
   captured.shakeKey = 0;
+  captured.expiry = null;
   directHandlers.clear();
   publishDirectEvent.mockClear();
   dmKeys.getReticulumDmKey.mockReset();
@@ -462,6 +467,53 @@ describe('ChatDirect: encrypted Reticulum DMs', () => {
         'Another Qortal Hub on this computer is still saving, so nothing was sent. Please try again.'
       )
     );
+  });
+
+  it('shows the saved expiry again when a new one could not be saved', async () => {
+    const chat = (window as any).reticulumChat;
+    const day = 24 * 60 * 60 * 1000;
+    chat.getDirectExpiryPreference = vi.fn(async () => ({
+      success: true,
+      preference: { durationMs: 7 * day },
+    }));
+    chat.setDirectExpiryPreference = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('database is locked'))
+      .mockResolvedValue({ success: true });
+    view();
+    await waitFor(() => expect(captured.expiry?.value).toBe(7 * day));
+    act(() => captured.expiry.onChange(day));
+    expect(captured.expiry.value).toBe(day);
+    await waitFor(() => expect(captured.expiry.value).toBe(7 * day));
+
+    act(() => captured.expiry.onChange(day));
+    await settle(50);
+    expect(captured.expiry.value).toBe(day);
+  });
+
+  it('keeps a newer expiry when an older one could not be saved', async () => {
+    const chat = (window as any).reticulumChat;
+    const day = 24 * 60 * 60 * 1000;
+    chat.getDirectExpiryPreference = vi.fn(async () => ({
+      success: true,
+      preference: { durationMs: 7 * day },
+    }));
+    let giveUp!: (error: Error) => void;
+    chat.setDirectExpiryPreference = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          giveUp = reject;
+        })
+      )
+      .mockResolvedValue({ success: true });
+    view();
+    await waitFor(() => expect(captured.expiry?.value).toBe(7 * day));
+    act(() => captured.expiry.onChange(day));
+    act(() => captured.expiry.onChange(2 * day));
+    await act(async () => giveUp(new Error('database is locked')));
+    await settle(50);
+    expect(captured.expiry.value).toBe(2 * day);
   });
 
   it('drops waiting messages on Cancel', async () => {

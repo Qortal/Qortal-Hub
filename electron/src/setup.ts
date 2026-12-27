@@ -291,7 +291,8 @@ import {
   SingleFlightReadiness,
   type ReadinessStatus,
 } from './single-flight-readiness';
-import { isDatabaseBusy, retryWhileBusy } from './shared-database';
+import { isDatabaseBusy, retryWhileBusy, saveInOrder } from './shared-database';
+import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from './reticulum-chat-shared';
 import {
   getReticulumRuntimeGeneration,
   invalidateReticulumRuntimeGeneration,
@@ -515,12 +516,19 @@ const reticulumResourceUrlTokens = new Map<
 /**
  * Saves something the user did, and waits while another Hub of this PC writes
  * to the same database. It fails when that takes too long, so the window never
- * says that something is saved when it isn't.
+ * says that something is saved when it isn't. Saves of the same `thing` go one
+ * after another, so the newest choice stays.
  */
-function saveForUser<T>(label: string, save: () => T | Promise<T>): Promise<T> {
-  return retryWhileBusy(label, save, {
-    giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
-  });
+function saveForUser<T>(
+  label: string,
+  save: () => T | Promise<T>,
+  thing?: string
+): Promise<T> {
+  const saveIt = () =>
+    retryWhileBusy(label, save, {
+      giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
+    });
+  return thing ? saveInOrder(thing, saveIt) : saveIt();
 }
 
 function getReticulumResourceStore(): ReticulumResourceStore {
@@ -5706,14 +5714,17 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = await saveForUser('silencing somebody', () =>
-        manager.setSilence(
-          ownerAddress,
-          targetAddress,
-          scopeType,
-          durationMs,
-          groupId
-        )
+      const silence = await saveForUser(
+        'silencing somebody',
+        () =>
+          manager.setSilence(
+            ownerAddress,
+            targetAddress,
+            scopeType,
+            durationMs,
+            groupId
+          ),
+        `silence:${ownerAddress}:${targetAddress}:${scopeType}:${groupId ?? ''}`
       );
       return { success: true, silence };
     } catch (error) {
@@ -5739,8 +5750,11 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = await saveForUser('ending a silence', () =>
-        manager.clearSilence(ownerAddress, targetAddress, scopeType, groupId)
+      const silence = await saveForUser(
+        'ending a silence',
+        () =>
+          manager.clearSilence(ownerAddress, targetAddress, scopeType, groupId),
+        `silence:${ownerAddress}:${targetAddress}:${scopeType}:${groupId ?? ''}`
       );
       return { success: true, silence };
     } catch (error) {
@@ -5832,12 +5846,17 @@ ipcMain.handle(
     if (!manager) {
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
-    const preference = await saveForUser('when direct messages expire', () =>
-      manager.setDirectExpiryPreference(
-        String(ownerAddress || '').trim(),
-        String(peerAddress || '').trim(),
-        durationMs == null ? null : Number(durationMs)
-      )
+    const owner = String(ownerAddress || '').trim();
+    const peer = String(peerAddress || '').trim();
+    const preference = await saveForUser(
+      'when direct messages expire',
+      () =>
+        manager.setDirectExpiryPreference(
+          owner,
+          peer,
+          durationMs == null ? null : Number(durationMs)
+        ),
+      `expiry:${owner}:${peer}`
     );
     return preference
       ? { success: true, preference }
@@ -5929,13 +5948,17 @@ ipcMain.handle(
   ) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return saveForUser('a calendar reminder', () =>
-      manager.setCalendarReminder(
-        String(ownerAddress || '').trim(),
-        Number(groupId),
-        String(eventId || ''),
-        offsetMs == null ? null : Number(offsetMs)
-      )
+    const owner = String(ownerAddress || '').trim();
+    return saveForUser(
+      'a calendar reminder',
+      () =>
+        manager.setCalendarReminder(
+          owner,
+          Number(groupId),
+          String(eventId || ''),
+          offsetMs == null ? null : Number(offsetMs)
+        ),
+      `reminder:${owner}:${groupId}:${eventId}`
     );
   }
 );
@@ -7567,10 +7590,13 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const indexed = await saveForUser('text to search', () =>
-      manager
-        ? manager.indexSearchText(eventId, text)
-        : indexReticulumChatSearchTextInDb(eventId, text)
+    const indexed = await saveForUser(
+      'text to search',
+      () =>
+        manager
+          ? manager.indexSearchText(eventId, text)
+          : indexReticulumChatSearchTextInDb(eventId, text),
+      `search:${eventId}`
     );
     return { success: indexed };
   }
@@ -7583,10 +7609,13 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = await saveForUser('text to search', () =>
-      manager
-        ? manager.deleteSearchText(eventId)
-        : deleteReticulumChatSearchTextInDb(eventId)
+    const deleted = await saveForUser(
+      'text to search',
+      () =>
+        manager
+          ? manager.deleteSearchText(eventId)
+          : deleteReticulumChatSearchTextInDb(eventId),
+      `search:${eventId}`
     );
     return { success: deleted };
   }
@@ -7599,10 +7628,13 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const replaced = await saveForUser('mentions', () =>
-      manager
-        ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
-        : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses)
+    const replaced = await saveForUser(
+      'mentions',
+      () =>
+        manager
+          ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
+          : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses),
+      `mentions:${eventId}`
     );
     return { success: replaced };
   }
@@ -7615,10 +7647,13 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = await saveForUser('mentions', () =>
-      manager
-        ? manager.deleteMentionsForEvent(eventId)
-        : deleteReticulumChatMentionsInDb(eventId)
+    const deleted = await saveForUser(
+      'mentions',
+      () =>
+        manager
+          ? manager.deleteMentionsForEvent(eventId)
+          : deleteReticulumChatMentionsInDb(eventId),
+      `mentions:${eventId}`
     );
     return { success: deleted };
   }

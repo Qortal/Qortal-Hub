@@ -732,6 +732,7 @@ export const ChatDirect = ({
   const [reticulumDirectExpiryLoading, setReticulumDirectExpiryLoading] =
     useState(false);
   const reticulumDirectExpiryLoadRef = useRef(0);
+  const reticulumDirectExpiryChangeRef = useRef(0);
   const [reticulumPeerSilence, setReticulumPeerSilence] =
     useState<ReticulumDirectSilenceState | null>(null);
   const [reticulumSilenceBusy, setReticulumSilenceBusy] = useState(false);
@@ -1656,11 +1657,37 @@ export const ChatDirect = ({
       const normalized = durationMs ?? null;
       setReticulumDirectExpiryDurationMs(normalized);
       if (!myAddress || !reticulumDirectExpiryPeerAddress) return;
-      void window.reticulumChat?.setDirectExpiryPreference?.(
-        myAddress,
-        reticulumDirectExpiryPeerAddress,
-        normalized
-      );
+      const change = reticulumDirectExpiryChangeRef.current + 1;
+      reticulumDirectExpiryChangeRef.current = change;
+      const conversation = reticulumDirectExpiryLoadRef.current;
+      const save = async () => {
+        const chat = window.reticulumChat;
+        const saved = await chat
+          ?.setDirectExpiryPreference?.(
+            myAddress,
+            reticulumDirectExpiryPeerAddress,
+            normalized
+          )
+          .catch(() => null);
+        if (saved?.success) return;
+        // Not saved: show what is, unless something newer was chosen or
+        // another conversation is open by now.
+        const stored = await chat
+          ?.getDirectExpiryPreference?.(
+            myAddress,
+            reticulumDirectExpiryPeerAddress
+          )
+          .catch(() => null);
+        if (
+          stored?.success &&
+          stored.preference &&
+          reticulumDirectExpiryChangeRef.current === change &&
+          reticulumDirectExpiryLoadRef.current === conversation
+        ) {
+          setReticulumDirectExpiryDurationMs(stored.preference.durationMs);
+        }
+      };
+      void save();
     },
     [myAddress, reticulumDirectExpiryPeerAddress]
   );
