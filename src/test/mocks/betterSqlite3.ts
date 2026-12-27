@@ -4396,7 +4396,8 @@ class MockDatabase {
   }
 
   transaction<T extends (...args: any[]) => any>(fn: T): T {
-    return ((...args: Parameters<T>) => fn(...args)) as T;
+    const run = (...args: Parameters<T>) => fn(...args);
+    return Object.assign(run, { deferred: run, immediate: run }) as any;
   }
 
   private applySchemaSql(sql: string): void {

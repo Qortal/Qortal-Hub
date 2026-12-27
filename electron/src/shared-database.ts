@@ -1,0 +1,145 @@
+/**
+ * The SQLite files in `qortal-shared` are open in every Hub of this PC at
+ * once, so another Hub can be writing at any moment. Everything here is about
+ * waiting for it.
+ */
+
+import Database, { type Database as DB } from 'better-sqlite3';
+import { warn as loggerWarn } from './logger';
+
+/**
+ * How long one statement waits for another Hub's write. The main thread stands
+ * still that long, so what may take longer waits with `retryWhileBusy`.
+ */
+const BUSY_TIMEOUT_MS = 5_000;
+/** While a database is opened: whoever opens it tries again later. */
+const OPENING_BUSY_TIMEOUT_MS = 1_000;
+
+const RETRY_FIRST_PAUSE_MS = 250;
+const RETRY_LONGEST_PAUSE_MS = 15_000;
+
+/** Another Hub holds the write lock; nothing of the statement was written. */
+export function isDatabaseBusy(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' && code.startsWith('SQLITE_BUSY');
+}
+
+/**
+ * Opens a database other Hubs share. Its `transaction()` takes the write lock
+ * before it reads: one that reads first and writes later fails at once, without
+ * waiting, when another Hub wrote in between. A transaction that only reads is
+ * called with `.deferred()` and takes no lock.
+ */
+export function openSharedDatabase(dbPath: string): DB {
+  const db = new Database(dbPath, { timeout: OPENING_BUSY_TIMEOUT_MS });
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const transaction = db.transaction.bind(db) as DB['transaction'];
+  db.transaction = ((run: (...args: unknown[]) => unknown) =>
+    transaction(run).immediate) as unknown as DB['transaction'];
+  return db;
+}
+
+/**
+ * Something the database needs before it can be used. When it fails the
+ * connection is closed, so the file can be opened again later.
+ */
+export function whileOpeningDatabase(db: DB, prepare: () => void): void {
+  try {
+    prepare();
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** The database is open: from now on a statement waits as long as usual. */
+export function finishOpeningDatabase(db: DB): void {
+  db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+}
+
+/**
+ * One step of a database's schema: all of it or nothing. A step that is done
+ * only looks, and looking needs no lock. When another Hub wrote after this one
+ * looked, the step starts over under the lock.
+ */
+export function runSchemaStep(db: DB, step: () => void): void {
+  const run = db.transaction(step);
+  try {
+    run.deferred();
+  } catch (error) {
+    if (!isDatabaseBusy(error)) throw error;
+    run();
+  }
+}
+
+/**
+ * Runs `action`, and again after a pause as long as another Hub keeps the
+ * database busy. The pauses grow, and main is free in them. Gives up with the
+ * busy error after `giveUpAfterMs`, or when `isWanted` says no.
+ */
+export async function retryWhileBusy<T>(
+  label: string,
+  action: () => T | Promise<T>,
+  options: { giveUpAfterMs?: number; isWanted?: () => boolean } = {}
+): Promise<T> {
+  const giveUpAt = Date.now() + (options.giveUpAfterMs ?? Infinity);
+  let pauseMs = RETRY_FIRST_PAUSE_MS;
+  for (;;) {
+    try {
+      return await action();
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      if (Date.now() + pauseMs > giveUpAt) throw error;
+      logDatabaseBusy(`${label}, trying again in ${pauseMs} ms`, error);
+      await new Promise<void>((resolve) => setTimeout(resolve, pauseMs));
+      if (options.isWanted && !options.isWanted()) throw error;
+      pauseMs = Math.min(RETRY_LONGEST_PAUSE_MS, pauseMs * 2);
+    }
+  }
+}
+
+export function logDatabaseBusy(label: string, error: unknown): void {
+  loggerWarn(
+    `[SharedDatabase] Another Hub keeps the database busy: ${label}:`,
+    error instanceof Error ? error.message : error
+  );
+}
+
+/**
+ * A busy database that nothing caught gets a line in the log, not a window:
+ * it is over a moment later, and nobody can do anything about it. Called after
+ * whatever shows windows for uncaught errors has started listening.
+ */
+export function keepBusyDatabaseOutOfErrorWindows(): void {
+  for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+    const listeners = process.rawListeners(event) as Array<
+      (...args: unknown[]) => void
+    >;
+    process.removeAllListeners(event);
+    const listen = process.on.bind(process) as (
+      name: string,
+      listener: (...args: unknown[]) => void
+    ) => void;
+    listen(event, (error) => {
+      if (isDatabaseBusy(error)) {
+        logDatabaseBusy(
+          'uncaught',
+          error instanceof Error ? (error.stack ?? error) : error
+        );
+      }
+    });
+    // One by one, as before: Electron's own window stays away as long as
+    // somebody else listens too.
+    for (const listener of listeners) {
+      listen(event, (error, ...rest) => {
+        if (!isDatabaseBusy(error)) listener.call(process, error, ...rest);
+      });
+    }
+  }
+}

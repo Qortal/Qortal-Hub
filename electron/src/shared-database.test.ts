@@ -1,0 +1,263 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const native = vi.hoisted(() => {
+  const state = {
+    calls: [] as string[],
+    timeout: undefined as number | undefined,
+    /** What a pragma, or a transaction begun this way, throws. */
+    failing: new Map<string, unknown>(),
+  };
+  class FakeDatabase {
+    constructor(_path: string, options?: { timeout?: number }) {
+      state.timeout = options?.timeout;
+    }
+    pragma(text: string) {
+      state.calls.push(text);
+      if (state.failing.has(text)) throw state.failing.get(text);
+    }
+    close() {
+      state.calls.push('close');
+    }
+    transaction(run: (...args: unknown[]) => unknown) {
+      const begin =
+        (kind: string) =>
+        (...args: unknown[]) => {
+          state.calls.push(`BEGIN ${kind}`);
+          if (state.failing.has(kind)) throw state.failing.get(kind);
+          return run(...args);
+        };
+      const withKinds = (kind: string) =>
+        Object.assign(begin(kind), {
+          deferred: begin('deferred'),
+          immediate: begin('immediate'),
+        });
+      return Object.assign(withKinds('deferred'), {
+        immediate: withKinds('immediate'),
+      });
+    }
+  }
+  return { state, FakeDatabase };
+});
+
+vi.mock('better-sqlite3', () => ({ default: native.FakeDatabase }));
+
+const logged = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock('./logger', () => ({ warn: logged.warn }));
+
+import {
+  finishOpeningDatabase,
+  isDatabaseBusy,
+  keepBusyDatabaseOutOfErrorWindows,
+  openSharedDatabase,
+  retryWhileBusy,
+  runSchemaStep,
+  whileOpeningDatabase,
+} from './shared-database';
+
+const busy = (code = 'SQLITE_BUSY') =>
+  Object.assign(new Error('database is locked'), { code });
+
+beforeEach(() => {
+  native.state.calls = [];
+  native.state.failing.clear();
+  logged.warn.mockClear();
+});
+
+describe('isDatabaseBusy', () => {
+  it('knows the lock of another Hub from every other error', () => {
+    expect(isDatabaseBusy(busy())).toBe(true);
+    expect(isDatabaseBusy(busy('SQLITE_BUSY_SNAPSHOT'))).toBe(true);
+    expect(isDatabaseBusy(busy('SQLITE_CORRUPT'))).toBe(false);
+    expect(isDatabaseBusy(new Error('database is locked'))).toBe(false);
+    expect(isDatabaseBusy(undefined)).toBe(false);
+  });
+});
+
+describe('openSharedDatabase', () => {
+  it('takes the write lock before a transaction reads anything', () => {
+    const db = openSharedDatabase('/shared.db');
+    native.state.calls = [];
+    const add = db.transaction((a: number, b: number) => a + b);
+    expect(add(2, 3)).toBe(5);
+    expect(native.state.calls).toEqual(['BEGIN immediate']);
+  });
+
+  it('leaves a transaction that only reads without the lock', () => {
+    const db = openSharedDatabase('/shared.db');
+    native.state.calls = [];
+    expect(db.transaction(() => 'read').deferred()).toBe('read');
+    expect(native.state.calls).toEqual(['BEGIN deferred']);
+  });
+
+  it('waits a shorter time while it opens than afterwards', () => {
+    const db = openSharedDatabase('/shared.db');
+    finishOpeningDatabase(db);
+    const later = Number(
+      /^busy_timeout = (\d+)$/.exec(native.state.calls.at(-1) ?? '')?.[1]
+    );
+    expect(native.state.timeout).toBeGreaterThan(0);
+    expect(later).toBeGreaterThan(native.state.timeout ?? 0);
+  });
+
+  it('closes the connection when the database is busy, so it can be opened again', () => {
+    native.state.failing.set('journal_mode = WAL', busy());
+    expect(() => openSharedDatabase('/shared.db')).toThrow(
+      'database is locked'
+    );
+    expect(native.state.calls).toEqual(['journal_mode = WAL', 'close']);
+
+    native.state.failing.clear();
+    const db = openSharedDatabase('/shared.db');
+    native.state.calls = [];
+    expect(() =>
+      whileOpeningDatabase(db, () => {
+        throw busy();
+      })
+    ).toThrow('database is locked');
+    expect(native.state.calls).toEqual(['close']);
+  });
+});
+
+describe('runSchemaStep', () => {
+  it('only looks when the step is done already', () => {
+    const db = openSharedDatabase('/shared.db');
+    native.state.calls = [];
+    const step = vi.fn();
+    runSchemaStep(db, step);
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(native.state.calls).toEqual(['BEGIN deferred']);
+  });
+
+  it('starts the step over under the lock when another Hub wrote in between', () => {
+    const db = openSharedDatabase('/shared.db');
+    native.state.calls = [];
+    const step = vi.fn().mockImplementationOnce(() => {
+      throw busy('SQLITE_BUSY_SNAPSHOT');
+    });
+    runSchemaStep(db, step);
+    expect(step).toHaveBeenCalledTimes(2);
+    expect(native.state.calls).toEqual(['BEGIN deferred', 'BEGIN immediate']);
+  });
+
+  it('does not repeat a step that failed for another reason', () => {
+    const db = openSharedDatabase('/shared.db');
+    const step = vi.fn(() => {
+      throw busy('SQLITE_CORRUPT');
+    });
+    expect(() => runSchemaStep(db, step)).toThrow();
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('retryWhileBusy', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('tries again until the other Hub is done, and says so in the log', async () => {
+    let freeAt = Date.now() + 120_000;
+    const action = vi.fn(() => {
+      if (Date.now() < freeAt) throw busy();
+      return 'saved';
+    });
+    const result = retryWhileBusy('a message', action);
+    await vi.advanceTimersByTimeAsync(119_000);
+    const tries = action.mock.calls.length;
+    // The pauses grow: a database that stays busy is asked now and then.
+    expect(tries).toBeGreaterThan(5);
+    expect(tries).toBeLessThan(20);
+    expect(logged.warn).toHaveBeenCalledTimes(tries);
+    freeAt = 0;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(result).resolves.toBe('saved');
+  });
+
+  it('gives up with the busy error, never with a result', async () => {
+    const result = retryWhileBusy(
+      'a message',
+      () => {
+        throw busy();
+      },
+      { giveUpAfterMs: 5_000 }
+    );
+    const outcome = expect(result).rejects.toMatchObject({
+      code: 'SQLITE_BUSY',
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await outcome;
+  });
+
+  it('stops when nobody wants it any more', async () => {
+    let wanted = true;
+    const action = vi.fn(() => {
+      throw busy();
+    });
+    const result = retryWhileBusy('opening Q-Chat', action, {
+      isWanted: () => wanted,
+    });
+    const outcome = expect(result).rejects.toThrow('database is locked');
+    wanted = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await outcome;
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not repeat what failed for another reason', async () => {
+    const action = vi.fn(async () => {
+      throw new Error('no such table');
+    });
+    await expect(retryWhileBusy('a message', action)).rejects.toThrow(
+      'no such table'
+    );
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('keepBusyDatabaseOutOfErrorWindows', () => {
+  const events = ['uncaughtException', 'unhandledRejection'] as const;
+  const others = new Map<string, NodeJS.UncaughtExceptionListener[]>();
+
+  beforeEach(() => {
+    for (const event of events) {
+      others.set(
+        event,
+        process.rawListeners(event) as NodeJS.UncaughtExceptionListener[]
+      );
+      process.removeAllListeners(event);
+    }
+  });
+
+  afterEach(() => {
+    for (const event of events) {
+      process.removeAllListeners(event);
+      for (const listener of others.get(event) ?? [])
+        process.on(event as 'uncaughtException', listener);
+    }
+  });
+
+  it.each(events)('opens no window for a busy database (%s)', (event) => {
+    const emit = process.emit.bind(process) as (
+      name: string,
+      ...args: unknown[]
+    ) => boolean;
+    const openWindow = vi.fn();
+    const electronsOwn = vi.fn();
+    process.on(event as 'uncaughtException', electronsOwn);
+    process.on(event as 'uncaughtException', openWindow);
+    keepBusyDatabaseOutOfErrorWindows();
+
+    emit(event, busy('SQLITE_BUSY_SNAPSHOT'));
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(electronsOwn).not.toHaveBeenCalled();
+    expect(logged.warn).toHaveBeenCalledTimes(1);
+    expect(String(logged.warn.mock.calls[0])).toContain('database is locked');
+
+    // Everything else is shown as before.
+    const broken = new Error('something else');
+    emit(event, broken, 'origin');
+    expect(openWindow).toHaveBeenCalledExactlyOnceWith(broken, 'origin');
+    expect(electronsOwn).toHaveBeenCalledTimes(1);
+    expect(logged.warn).toHaveBeenCalledTimes(1);
+    // Electron opens its own window when it is the only one listening.
+    expect(process.listenerCount(event)).toBeGreaterThan(1);
+  });
+});

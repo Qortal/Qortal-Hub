@@ -1,4 +1,4 @@
-import Database, { type Database as DB, type Statement } from 'better-sqlite3';
+import type { Database as DB, Statement } from 'better-sqlite3';
 import * as nodeCrypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -23,6 +23,14 @@ import {
 } from './reticulum-chat-e2e-keys';
 import { parseE2eEnvelope, type E2eScope } from './reticulum-e2e';
 import { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES } from './reticulum-chat-shared';
+import {
+  finishOpeningDatabase,
+  isDatabaseBusy,
+  logDatabaseBusy,
+  openSharedDatabase,
+  runSchemaStep,
+  whileOpeningDatabase,
+} from './shared-database';
 
 /** A payload only admins may read: an envelope with scope `a`. */
 function isAdminScopePayload(payload: string | null | undefined): boolean {
@@ -2076,14 +2084,13 @@ export class ReticulumChatDatabase {
         this.memoryRelayCache
       );
     }
-    this.db = new Database(dbPath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('busy_timeout = 5000');
-    this.db.pragma('synchronous = NORMAL');
-    this.initSchema();
-    this.runSchemaMigrations();
-    this.verifyRequiredSchema();
-    this.pruneStaleAuthorSequenceLeases();
+    this.db = openSharedDatabase(dbPath);
+    whileOpeningDatabase(this.db, () => {
+      runSchemaStep(this.db, () => this.initSchema());
+      this.runSchemaMigrations();
+      this.verifyRequiredSchema();
+      this.pruneStaleAuthorSequenceLeases();
+    });
     ReticulumChatDatabase.activeSequenceLeaseOwners.add(
       this.sequenceLeaseOwnerId
     );
@@ -3337,9 +3344,17 @@ export class ReticulumChatDatabase {
     );
     this.stmtGetDeleteEvents = this.db.prepare(`
       SELECT event_id, target_event_id, timestamp
-      FROM reticulum_chat_events
+      FROM reticulum_chat_events AS deletes
       WHERE event_type = 'delete'
         AND target_event_id IS NOT NULL
+        -- Something of the message is still there: done ones aren't done again.
+        AND EXISTS (
+          SELECT 1 FROM reticulum_chat_events AS thread
+          WHERE (thread.event_id = deletes.target_event_id
+                 OR thread.target_event_id = deletes.target_event_id)
+            AND thread.event_type IN ('message', 'attachment_manifest', 'edit')
+            AND thread.scrubbed_at IS NULL
+        )
       ORDER BY timestamp ASC, event_id ASC
     `);
     this.stmtUpdateScrubbedEvent = this.db.prepare(`
@@ -3420,17 +3435,20 @@ export class ReticulumChatDatabase {
       SET status = ?
       WHERE group_id = ? AND epoch = ? AND key_id = ?
     `);
-    this.migrateAuthorGapPeerRetryBackoff();
-    this.pruneSatisfiedMissingRanges();
-    this.backfillMessageProjection();
-    this.backfillSearchIndex();
-    this.migrateProjectedSearchIndex();
-    this.migrateFtsRowidKeys();
-    this.scrubExistingDeletedMessagePayloads();
-    this.pruneExpiredMessages();
-    this.pruneExpiredDirectMessages();
-    // After the search backfills above: they read the raw envelope.
-    this.reapplyE2eDerived();
+    whileOpeningDatabase(this.db, () => {
+      this.migrateAuthorGapPeerRetryBackoff();
+      this.pruneSatisfiedMissingRanges();
+      this.backfillMessageProjection();
+      this.backfillSearchIndex();
+      this.migrateProjectedSearchIndex();
+      this.migrateFtsRowidKeys();
+      this.scrubExistingDeletedMessagePayloads();
+      this.pruneExpiredMessages();
+      this.pruneExpiredDirectMessages();
+      // After the search backfills above: they read the raw envelope.
+      this.reapplyE2eDerived();
+    });
+    finishOpeningDatabase(this.db);
   }
 
   close(): void {
@@ -4888,7 +4906,12 @@ export class ReticulumChatDatabase {
   private pruneExpiredMessagesThrottled(now = Date.now()): void {
     if (now - this.lastExpiryPruneAt < RETICULUM_CHAT_EXPIRY_PRUNE_INTERVAL_MS)
       return;
-    this.pruneExpiredMessages(now);
+    // Reading does this too, and another Hub's write keeps nobody from reading:
+    // a busy database is pruned after the next interval.
+    this.lastExpiryPruneAt = now;
+    this.unlessDatabaseBusy('expired messages', () =>
+      this.pruneExpiredMessages(now)
+    );
   }
 
   pruneExpiredDirectMessages(
@@ -4963,7 +4986,19 @@ export class ReticulumChatDatabase {
     ) {
       return;
     }
-    this.pruneExpiredDirectMessages(now);
+    this.lastDirectExpiryPruneAt = now;
+    this.unlessDatabaseBusy('expired direct messages', () =>
+      this.pruneExpiredDirectMessages(now)
+    );
+  }
+
+  private unlessDatabaseBusy(label: string, write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      logDatabaseBusy(label, error);
+    }
   }
 
   getNextDirectExpiryAt(now = Date.now()): number | null {
@@ -5441,6 +5476,24 @@ export class ReticulumChatDatabase {
     privilegedMentionStatus = 0,
     memberReaction: 0 | 1 | null = 0
   ): boolean {
+    // One transaction: while another Hub keeps the database busy nothing of
+    // the event is stored, so it can be stored again later.
+    return this.db.transaction(() =>
+      this.insertEventInTransaction(
+        event,
+        ownEvent,
+        privilegedMentionStatus,
+        memberReaction
+      )
+    )();
+  }
+
+  private insertEventInTransaction(
+    event: ReticulumChatEvent,
+    ownEvent: boolean,
+    privilegedMentionStatus: number,
+    memberReaction: 0 | 1 | null
+  ): boolean {
     const authorStreamId = normalizeReticulumChatAuthorStreamId(
       event.authorStreamId
     );
@@ -5716,15 +5769,8 @@ export class ReticulumChatDatabase {
         );
       return sequence;
     };
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const authorSeq = reserve();
-      this.db.exec('COMMIT');
-      return { authorStreamId, authorSeq };
-    } catch (error) {
-      if (this.db.inTransaction) this.db.exec('ROLLBACK');
-      throw error;
-    }
+    const authorSeq = this.db.transaction(reserve)();
+    return { authorStreamId, authorSeq };
   }
 
   private ensureOwnSharedAuthorStream(address: string): string {
@@ -11004,6 +11050,9 @@ export class ReticulumChatDatabase {
     rows: ReticulumChatMissingRangeRow[],
     presentSeqsForRow: (row: ReticulumChatMissingRangeRow) => Set<number>
   ): void {
+    // Looked for before the lock: most ranges have nothing to rewrite.
+    const changedRows = rows.filter((row) => presentSeqsForRow(row).size > 0);
+    if (changedRows.length === 0) return;
     const tx = this.db.transaction(
       (rangeRows: ReticulumChatMissingRangeRow[]) => {
         for (const row of rangeRows) {
@@ -11067,7 +11116,7 @@ export class ReticulumChatDatabase {
         }
       }
     );
-    tx(rows);
+    tx(changedRows);
   }
 
   private insertMissingRangeRaw(
@@ -11657,11 +11706,16 @@ export class ReticulumChatDatabase {
       .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
   }
 
+  /** Several writes as one: all of them or, when one fails, none. */
+  runTransaction<T>(write: () => T): T {
+    return this.db.transaction(write)();
+  }
+
   readConsistent<T>(read: () => T): T {
     // A deferred SQLite read transaction pins every SELECT in the callback to
     // the same WAL snapshot. This matters when another Hub instance shares
     // this database and commits channel metadata between related reads.
-    return this.db.transaction(read)();
+    return this.db.transaction(read).deferred();
   }
 
   getChannel(groupId: number, channelId: string): ReticulumGroupChannel | null {
@@ -15812,11 +15866,11 @@ export class ReticulumChatDatabase {
     // Rows written before this column existed have no recorded arrival order.
     // Their sender timestamp is the best available stand-in and preserves their
     // previous unread behaviour exactly, so an upgrade changes nothing visible.
-    this.db.exec(`
-      UPDATE rchat_message_projection
-         SET stored_at = created_at
-       WHERE stored_at = 0
-    `);
+    this.updateIfAny(
+      'rchat_message_projection',
+      'stored_at = created_at',
+      'stored_at = 0'
+    );
   }
 
   private migrateReadWatermarkLocalReadAtSchema(): void {
@@ -15978,11 +16032,11 @@ export class ReticulumChatDatabase {
       'source_kind',
       `ALTER TABLE rchat_metadata_entity_revisions ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'event'`
     );
-    this.db.exec(`
-      DROP INDEX IF EXISTS idx_rchat_metadata_snapshots_latest;
-      CREATE INDEX idx_rchat_metadata_snapshots_latest
-        ON rchat_metadata_snapshots (group_id, scope, version DESC, created_at DESC);
-    `);
+    this.ensureIndex(
+      'idx_rchat_metadata_snapshots_latest',
+      `CREATE INDEX idx_rchat_metadata_snapshots_latest
+        ON rchat_metadata_snapshots (group_id, scope, version DESC, created_at DESC)`
+    );
   }
 
   private ensureAuthorStreamSchema(): void {
@@ -16002,13 +16056,6 @@ export class ReticulumChatDatabase {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (group_id, author_address, author_stream_id, author_seq)
       );
-      DROP INDEX IF EXISTS idx_rchat_author_sequence_lease_owner;
-      DROP INDEX IF EXISTS idx_rchat_author_sequence_lease_stream;
-      CREATE INDEX idx_rchat_author_sequence_lease_stream
-        ON rchat_author_sequence_leases
-          (group_id, author_address, author_stream_id);
-      CREATE INDEX IF NOT EXISTS idx_rchat_author_sequence_lease_owner
-        ON rchat_author_sequence_leases (owner_id);
       CREATE TABLE IF NOT EXISTS rchat_missing_stream_ranges (
         group_id INTEGER NOT NULL,
         author_address TEXT NOT NULL,
@@ -16038,6 +16085,17 @@ export class ReticulumChatDatabase {
       'rchat_author_sequence_leases',
       'owner_pid',
       `ALTER TABLE rchat_author_sequence_leases ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0`
+    );
+    this.ensureIndex(
+      'idx_rchat_author_sequence_lease_stream',
+      `CREATE INDEX idx_rchat_author_sequence_lease_stream
+        ON rchat_author_sequence_leases
+          (group_id, author_address, author_stream_id)`
+    );
+    this.ensureIndex(
+      'idx_rchat_author_sequence_lease_owner',
+      `CREATE INDEX idx_rchat_author_sequence_lease_owner
+        ON rchat_author_sequence_leases (owner_id)`
     );
   }
 
@@ -16199,11 +16257,17 @@ export class ReticulumChatDatabase {
     ];
     for (const migration of migrations) {
       try {
-        migration.run();
+        runSchemaStep(this.db, migration.run);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `Reticulum chat DB migration failed: ${migration.name}: ${message}`
+        throw Object.assign(
+          new Error(
+            `Reticulum chat DB migration failed: ${migration.name}: ${message}`
+          ),
+          // Busy isn't failed: whoever opens the database tries again.
+          isDatabaseBusy(error)
+            ? { code: (error as { code: string }).code }
+            : {}
         );
       }
     }
@@ -17067,6 +17131,12 @@ export class ReticulumChatDatabase {
 
   private migrateAuthorGapPeerRetryBackoff(): void {
     const migrationName = 'author-gap-peer-retry-backoff-v1';
+    if (
+      this.db
+        .prepare('SELECT 1 FROM rchat_schema_migrations WHERE name = ? LIMIT 1')
+        .get(migrationName)
+    )
+      return;
     const appliedAt = Date.now();
     const retryAt = appliedAt + 60_000;
     const tx = this.db.transaction(() => {
@@ -17218,6 +17288,48 @@ export class ReticulumChatDatabase {
   ): void {
     if (this.tableColumns(tableName).has(columnName)) return;
     this.db.exec(alterSql);
+  }
+
+  /** Builds the index, or builds it anew when it covers something else. */
+  private ensureIndex(name: string, createSql: string): void {
+    const plain = (sql: unknown) =>
+      String(sql ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const existing = this.db
+      .prepare(
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`
+      )
+      .get(name) as { sql?: string } | undefined;
+    if (plain(existing?.sql) === plain(createSql)) return;
+    this.db.exec(`DROP INDEX IF EXISTS ${name}; ${createSql};`);
+  }
+
+  /**
+   * An UPDATE or DELETE takes the write lock also when it changes nothing.
+   * What runs at every start looks first, so a Hub that has nothing to repair
+   * needn't wait for one that writes.
+   */
+  private updateIfAny(table: string, set: string, where: string): number {
+    if (!this.hasRowWhere(table, where)) return 0;
+    const result = this.e2eStatement(
+      `UPDATE ${table} SET ${set} WHERE ${where}`
+    ).run() as { changes?: unknown } | undefined;
+    return Number(result?.changes ?? 0) || 0;
+  }
+
+  private deleteIfAny(table: string, where: string): number {
+    if (!this.hasRowWhere(table, where)) return 0;
+    return this.e2eStatement(`DELETE FROM ${table} WHERE ${where}`).run()
+      .changes;
+  }
+
+  private hasRowWhere(table: string, where: string): boolean {
+    return (
+      this.e2eStatement(
+        `SELECT 1 AS found FROM ${table} WHERE ${where} LIMIT 1`
+      ).get() !== undefined
+    );
   }
 
   private verifyRequiredSchema(): void {
@@ -17606,11 +17718,11 @@ export class ReticulumChatDatabase {
       CREATE INDEX IF NOT EXISTS idx_rchat_event_headers_target
         ON rchat_event_headers (target_event_id, timestamp, event_id);
     `);
-    this.db.exec(`
-      DROP INDEX IF EXISTS idx_rchat_expired_event_markers_author_seq;
-      CREATE INDEX idx_rchat_expired_event_markers_author_seq
-        ON rchat_expired_event_markers (group_id, author_address, author_stream_id, author_seq);
-    `);
+    this.ensureIndex(
+      'idx_rchat_expired_event_markers_author_seq',
+      `CREATE INDEX idx_rchat_expired_event_markers_author_seq
+        ON rchat_expired_event_markers (group_id, author_address, author_stream_id, author_seq)`
+    );
   }
 
   private migrateDynamicChannelExpiryPolicySchema(): void {
@@ -17645,30 +17757,26 @@ export class ReticulumChatDatabase {
       `ALTER TABLE rchat_channel_expiry_reconciliation
        ADD COLUMN expiry_duration_ms INTEGER`
     );
-    this.db
-      .prepare(
-        `
-          UPDATE rchat_channel_expiry_reconciliation AS pending
-          SET expiry_duration_ms = CASE
-            WHEN EXISTS (
-              SELECT 1 FROM reticulum_chat_channels channels
-              WHERE channels.group_id = pending.group_id
-                AND channels.channel_id = pending.channel_id
-            ) THEN (
-              SELECT channels.expiry_duration_ms
-              FROM reticulum_chat_channels channels
-              WHERE channels.group_id = pending.group_id
-                AND channels.channel_id = pending.channel_id
-            )
-            WHEN pending.channel_id = ? THEN ?
-            ELSE NULL
-          END
-        `
-      )
-      .run(
-        RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID,
-        RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS
-      );
+    const channelPolicy = `CASE
+       WHEN EXISTS (
+         SELECT 1 FROM reticulum_chat_channels channels
+         WHERE channels.group_id = rchat_channel_expiry_reconciliation.group_id
+           AND channels.channel_id = rchat_channel_expiry_reconciliation.channel_id
+       ) THEN (
+         SELECT channels.expiry_duration_ms
+         FROM reticulum_chat_channels channels
+         WHERE channels.group_id = rchat_channel_expiry_reconciliation.group_id
+           AND channels.channel_id = rchat_channel_expiry_reconciliation.channel_id
+       )
+       WHEN channel_id = '${RETICULUM_CHAT_QORTAL_LAND_CHANNEL_ID}'
+         THEN ${RETICULUM_CHAT_QORTAL_LAND_CHANNEL_EXPIRY_MS}
+       ELSE NULL
+     END`;
+    this.updateIfAny(
+      'rchat_channel_expiry_reconciliation',
+      `expiry_duration_ms = ${channelPolicy}`,
+      `expiry_duration_ms IS NOT ${channelPolicy}`
+    );
     const migrationName = 'dynamic-channel-expiry-policy-v1';
     const applied = this.db
       .prepare('SELECT 1 FROM rchat_schema_migrations WHERE name = ? LIMIT 1')
@@ -18278,17 +18386,16 @@ export class ReticulumChatDatabase {
    * rows, by group.
    */
   private upgradeE2eGroupReasons(): number {
-    const result = this.e2eStatement(
-      `UPDATE rchat_e2e_groups
-         SET reason = '${E2E_GROUP_REASON_ENVELOPE_STORED}'
-         WHERE reason <> '${E2E_GROUP_REASON_ENVELOPE_STORED}'
-           AND EXISTS (
-             SELECT 1 FROM reticulum_chat_events e
-             WHERE e.group_id = rchat_e2e_groups.group_id
-               AND e.e2e_scope IN ('g', 'a')
-           )`
-    ).run() as { changes?: unknown } | undefined;
-    return Number(result?.changes ?? 0) || 0;
+    return this.updateIfAny(
+      'rchat_e2e_groups',
+      `reason = '${E2E_GROUP_REASON_ENVELOPE_STORED}'`,
+      `reason <> '${E2E_GROUP_REASON_ENVELOPE_STORED}'
+         AND EXISTS (
+           SELECT 1 FROM reticulum_chat_events e
+           WHERE e.group_id = rchat_e2e_groups.group_id
+             AND e.e2e_scope IN ('g', 'a')
+         )`
+    );
   }
 
   /** Marks one stored group event as an envelope and records it as waiting. */
@@ -18636,6 +18743,20 @@ export class ReticulumChatDatabase {
         ).run(row.event_id);
       }
     };
+    // Looked for before the lock: this reads every projection once.
+    const markProjections =
+      options.start === true &&
+      this.hasRowWhere(
+        'rchat_message_projection',
+        `e2e_scope IS NULL AND encrypted_payload LIKE '${prefixPattern}'`
+      );
+    if (
+      !markProjections &&
+      !this.hasRowWhere('reticulum_chat_events', 'e2e_scope IS NULL') &&
+      !this.hasRowWhere('rchat_dm_events', 'e2e_scope IS NULL')
+    ) {
+      return { marked };
+    }
     const tx = this.db.transaction(() => {
       if (options.start) {
         for (const row of this.e2eStatement(
@@ -18652,11 +18773,15 @@ export class ReticulumChatDatabase {
         }>) {
           markGroupRow(row);
         }
-        const projectionRows = this.e2eStatement(
-          `SELECT root_event_id, encrypted_payload
+        const projectionRows = (
+          markProjections
+            ? this.e2eStatement(
+                `SELECT root_event_id, encrypted_payload
            FROM rchat_message_projection
            WHERE e2e_scope IS NULL AND encrypted_payload LIKE ?`
-        ).all(prefixPattern) as Array<{
+              ).all(prefixPattern)
+            : []
+        ) as Array<{
           root_event_id?: string;
           encrypted_payload?: string;
         }>;
@@ -18907,31 +19032,31 @@ export class ReticulumChatDatabase {
    * version sharing this database prunes and deletes without knowing them).
    */
   private dropOrphanE2eRows(): number {
-    let dropped = this.e2eStatement(
-      `DELETE FROM rchat_e2e_derived
-       WHERE NOT EXISTS (
+    let dropped = this.deleteIfAny(
+      'rchat_e2e_derived',
+      `NOT EXISTS (
          SELECT 1 FROM reticulum_chat_events AS events
          WHERE events.event_id = rchat_e2e_derived.event_id
            AND events.scrubbed_at IS NULL
        )`
-    ).run().changes;
-    dropped += this.e2eStatement(
-      `DELETE FROM rchat_e2e_pending
-       WHERE kind = 'group'
+    );
+    dropped += this.deleteIfAny(
+      'rchat_e2e_pending',
+      `kind = 'group'
          AND NOT EXISTS (
            SELECT 1 FROM reticulum_chat_events AS events
            WHERE events.event_id = rchat_e2e_pending.event_id
              AND events.scrubbed_at IS NULL
          )`
-    ).run().changes;
-    dropped += this.e2eStatement(
-      `DELETE FROM rchat_e2e_pending
-       WHERE kind = 'dm'
+    );
+    dropped += this.deleteIfAny(
+      'rchat_e2e_pending',
+      `kind = 'dm'
          AND NOT EXISTS (
            SELECT 1 FROM rchat_dm_events AS events
            WHERE events.event_id = rchat_e2e_pending.event_id
          )`
-    ).run().changes;
+    );
     return dropped;
   }
 
@@ -18989,16 +19114,17 @@ export class ReticulumChatDatabase {
     `);
     // Encrypted rows keep what was worked out when they opened: the raw
     // envelope has no attachment list to read.
-    this.db.exec(`
-      UPDATE rchat_message_projection
-      SET has_attachment = CASE
+    const hasAttachment = `CASE
         WHEN root_event_type = 'attachment_manifest'
           OR encrypted_payload LIKE '%"attachments"%'
         THEN 1
         ELSE 0
-      END
-      WHERE e2e_scope IS NULL
-    `);
+      END`;
+    this.updateIfAny(
+      'rchat_message_projection',
+      `has_attachment = ${hasAttachment}`,
+      `e2e_scope IS NULL AND has_attachment <> ${hasAttachment}`
+    );
   }
 
   private migrateEventMentionTargetsSchema(): void {
@@ -19102,8 +19228,7 @@ export class ReticulumChatDatabase {
       return;
     }
 
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    this.db.transaction(() => {
       this.db.exec(`
         ALTER TABLE rchat_dm_events RENAME TO rchat_dm_events_pre_stream;
         CREATE TABLE rchat_dm_events (
@@ -19153,11 +19278,7 @@ export class ReticulumChatDatabase {
           ON rchat_dm_events
             (conversation_id, recipient_address, read_at, timestamp);
       `);
-      this.db.exec('COMMIT');
-    } catch (error) {
-      if (this.db.inTransaction) this.db.exec('ROLLBACK');
-      throw error;
-    }
+    })();
   }
 
   private migrateDirectLegacySignatureSchema(): void {
@@ -19180,8 +19301,6 @@ export class ReticulumChatDatabase {
       `ALTER TABLE rchat_dm_events ADD COLUMN message_expiry_duration_ms INTEGER`
     );
     this.db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_rchat_dm_events_expires
-        ON rchat_dm_events (expires_at) WHERE expires_at IS NOT NULL;
       CREATE TABLE IF NOT EXISTS rchat_dm_expired_event_markers (
         event_id TEXT PRIMARY KEY,
         conversation_id TEXT NOT NULL,
