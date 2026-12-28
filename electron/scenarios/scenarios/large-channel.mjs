@@ -20,6 +20,7 @@ const AUTHORS = 20;
 const MESSAGES = 4_000;
 /** The thirtieth of what walking through the channel for each message takes. */
 const QUICK_MS = 250;
+const KEY = new Uint8Array(32).fill(7);
 
 /** Every third message answers one of the ten before it. */
 function messages(ctx) {
@@ -150,6 +151,48 @@ export default {
         .map(({ detail }) => detail);
       if (!steps.some((step) => /author_stream_id=\?/.test(step))) {
         throw new Error(`reads the whole group: ${steps.join('; ')}`);
+      }
+    });
+
+    await ctx.check('a note from another Hub is no walk through them', () => {
+      // An older Hub forgets the attachments of a message and of an edited one.
+      const encrypted = (eventId, authorSeq, more) =>
+        ctx.signEvent(reader, ctx.chat, {
+          eventId,
+          groupId: GROUP,
+          channelId: CHANNEL,
+          authorStreamId: 'b'.repeat(32),
+          authorSeq,
+          seal: { scope: 'g', key: KEY, plaintext: '{"messageText":"hello"}' },
+          ...more,
+        });
+      const remember = db.db.prepare(
+        `INSERT OR REPLACE INTO rchat_e2e_derived
+           (event_id, has_attachment, updated_at) VALUES (?, 1, ?)`
+      );
+      db.insertEvent(encrypted('sealed', 1), false);
+      db.insertEvent(encrypted('edited', 2), false);
+      db.insertEvent(
+        encrypted('edit', 3, { eventType: 'edit', targetEventId: 'edited' }),
+        false
+      );
+      for (const eventId of ['sealed', 'edit']) {
+        remember.run(eventId, Date.now());
+      }
+      const asked = [];
+      const prepare = db.db.prepare.bind(db.db);
+      db.db.prepare = (sql) => {
+        if (/^\s*SELECT/.test(sql)) asked.push(sql);
+        return prepare(sql);
+      };
+      const { reapplied } = db.backfillE2eRows();
+      db.db.prepare = prepare;
+      if (reapplied !== 2) throw new Error(`put back ${reapplied} of 2`);
+      const steps = asked
+        .filter((sql) => /AS derived/.test(sql))
+        .flatMap((sql) => prepare(`EXPLAIN QUERY PLAN ${sql}`).all());
+      if (!steps.some(({ detail }) => /SEARCH projection/.test(detail))) {
+        throw new Error(steps.map(({ detail }) => detail).join('; '));
       }
     });
   },

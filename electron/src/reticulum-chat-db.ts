@@ -19001,7 +19001,9 @@ export class ReticulumChatDatabase {
    * message. After another instance's notification (`onlyWhereReset`) it
    * looks only at those one query finds with what such a reset leaves
    * (`E2E_DERIVED_RESET_SQL`), instead of checking every opened message
-   * kept, row by row, after each notification.
+   * kept, row by row, after each notification. The query goes from the opened
+   * messages to their rows by index: a row is stored by the message itself, also
+   * when it holds the message's newest edit.
    */
   reapplyE2eDerived(options: { onlyWhereReset?: boolean } = {}): number {
     this.dropOrphanE2eRows();
@@ -19009,9 +19011,14 @@ export class ReticulumChatDatabase {
       `SELECT projection.*, derived.has_attachment AS derived_has_attachment,
               derived.search_text AS derived_search_text,
               derived.mentioned_addresses AS derived_mentioned_addresses
-       FROM rchat_message_projection AS projection
-       JOIN rchat_e2e_derived AS derived
-         ON derived.event_id = projection.current_event_id
+       FROM rchat_e2e_derived AS derived
+       CROSS JOIN rchat_message_projection AS projection
+         ON projection.root_event_id IN (
+              derived.event_id,
+              (SELECT target_event_id FROM reticulum_chat_events
+               WHERE event_id = derived.event_id)
+            )
+        AND projection.current_event_id = derived.event_id
        WHERE projection.deleted_at IS NULL
          ${options.onlyWhereReset ? E2E_DERIVED_RESET_SQL : ''}`
     ).all() as Array<
