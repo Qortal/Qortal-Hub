@@ -10,9 +10,9 @@ import { warn as loggerWarn } from './logger';
 /**
  * How long one statement waits for another Hub's write. The main thread stands
  * still that long, and the desktop calls a program that doesn't answer for
- * about 5 seconds "not responding". Two Hubs that write all the time wait
- * 55 ms at most, so this is plenty; what may take longer waits with
- * `retryWhileBusy`.
+ * about 5 seconds "not responding". Two Hubs that store 80 messages a second
+ * each wait 0.2 seconds at most on a busy PC, so this is plenty; what may take
+ * longer waits with `retryWhileBusy`.
  */
 const BUSY_TIMEOUT_MS = 2_000;
 /** While a database is opened: whoever opens it tries again later. */
