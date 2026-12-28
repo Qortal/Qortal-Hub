@@ -1,9 +1,11 @@
 /**
  * Opening a channel with thousands of messages is quick.
  *
- * Hub counts the replies of all threads of a channel when it opens. That runs in
- * the main process: while it takes, no window of Hub answers. It has to follow an
- * index from message to message, not walk through the channel for each of them.
+ * Hub counts the replies of all threads of a channel when it opens, and notes
+ * how far each author was read when it is marked read. Both run in the main
+ * process: while they take, no window of Hub answers. They have to follow an
+ * index from message to message, not walk through the channel, or the whole
+ * group, for each of them.
  *
  * `QCHAT_LARGE_BUILD` measures another build (a folder laid out like
  * `electron/build`), to compare.
@@ -35,7 +37,9 @@ function messages(ctx) {
     events.push({
       ...authors[index % AUTHORS],
       eventId: `event-${index}`,
-      channelId: CHANNEL,
+      // The newest messages of half of the authors are in another channel.
+      channelId:
+        index >= MESSAGES - AUTHORS && index % 2 === 0 ? 'help' : CHANNEL,
       authorSeq: 1 + Math.floor(index / AUTHORS),
       timestamp: start + index * 1_000,
       ...(answered ? { replyToEventId: answered.eventId } : {}),
@@ -48,7 +52,8 @@ function messages(ctx) {
 function countReplies(events) {
   const rootOf = new Map();
   const counts = {};
-  for (const { eventId, replyToEventId } of events) {
+  for (const { eventId, channelId, replyToEventId } of events) {
+    if (channelId !== CHANNEL) continue;
     const root = rootOf.get(replyToEventId);
     rootOf.set(eventId, root ?? eventId);
     if (root) counts[root] = (counts[root] ?? 0) + 1;
@@ -111,6 +116,40 @@ export default {
       const thread = db.getDiscussionMessages(GROUP, CHANNEL, root);
       if (thread.length !== replies + 1 || thread[0].eventId !== root) {
         throw new Error(`${thread.length} messages, expected ${replies + 1}`);
+      }
+    });
+
+    await ctx.check('every author is read up to their newest message', () => {
+      const newest = new Map();
+      for (const { channelId, authorAddress, authorSeq } of events) {
+        if (channelId === CHANNEL) newest.set(authorAddress, authorSeq);
+      }
+      const { timestamp } = events[events.length - 1];
+      db.markChannelsRead(
+        [{ groupId: GROUP, channelId: CHANNEL, timestamp }],
+        reader.address
+      );
+      const covered = db.getLocalAuthorCoverageUpTo(
+        GROUP,
+        CHANNEL,
+        timestamp,
+        reader.address
+      );
+      const wrong = covered.filter(
+        ({ authorAddress, coveredSeq }) =>
+          newest.get(authorAddress) !== coveredSeq
+      );
+      if (covered.length !== newest.size || wrong.length > 0) {
+        throw new Error(`${covered.length} authors, ${wrong.length} wrong`);
+      }
+      const steps = db.db
+        .prepare(
+          `EXPLAIN QUERY PLAN ${db.stmtGetLocalAuthorCoverageAtArrival.source}`
+        )
+        .all(CHANNEL, Date.now(), GROUP)
+        .map(({ detail }) => detail);
+      if (!steps.some((step) => /author_stream_id=\?/.test(step))) {
+        throw new Error(`reads the whole group: ${steps.join('; ')}`);
       }
     });
   },

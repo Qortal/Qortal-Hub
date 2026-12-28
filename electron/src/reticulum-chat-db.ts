@@ -2640,11 +2640,25 @@ export class ReticulumChatDatabase {
     // read is stamped below a fast sender's timestamp and would be covered
     // although nobody saw it. `stored_at` is this device's own arrival record,
     // which is the same order `markChannelsRead` uses for `local_read_at`.
+    // Each time a channel is marked read this runs, so it goes to each author's
+    // newest message by index: grouping reads every message of the group.
     this.stmtGetLocalAuthorCoverageAtArrival = this.db.prepare(`
-      SELECT author_address, author_stream_id, MAX(author_seq) AS covered_seq
-      FROM rchat_event_headers
-      WHERE group_id = ? AND channel_id = ? AND stored_at <= ?
-      GROUP BY author_address, author_stream_id
+      SELECT author_address, author_stream_id, (
+        SELECT newest.author_seq
+        FROM rchat_event_headers AS newest
+        WHERE newest.group_id = streams.group_id
+          AND newest.author_address = streams.author_address
+          AND newest.author_stream_id = streams.author_stream_id
+          AND +newest.channel_id = ?
+          AND +newest.stored_at <= ?
+        ORDER BY newest.author_seq DESC
+        LIMIT 1
+      ) AS covered_seq
+      FROM (
+        SELECT DISTINCT group_id, author_address, author_stream_id
+        FROM rchat_event_headers
+        WHERE group_id = ?
+      ) AS streams
     `);
     this.stmtGetDirectWatermark = this.db.prepare(
       'SELECT timestamp FROM rchat_dm_read_watermarks WHERE conversation_id = ? AND address = ?'
@@ -14363,9 +14377,9 @@ export class ReticulumChatDatabase {
     );
     if (readMoment > 0) {
       const arrivalRows = this.stmtGetLocalAuthorCoverageAtArrival.all(
-        groupId,
         normalizedChannelId,
-        readMoment
+        readMoment,
+        groupId
       ) as ReadonlyArray<{
         author_address?: string;
         author_stream_id?: string;

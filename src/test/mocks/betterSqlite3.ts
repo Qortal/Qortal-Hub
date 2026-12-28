@@ -600,18 +600,20 @@ class Statement {
           .reverse();
       }
     }
+    const byArrival = this.sql.includes('newest.stored_at <= ?');
     if (
-      this.sql.includes('MAX(author_seq) AS covered_seq') &&
-      this.sql.includes('GROUP BY author_address, author_stream_id')
+      byArrival ||
+      (this.sql.includes('MAX(author_seq) AS covered_seq') &&
+        this.sql.includes('GROUP BY author_address, author_stream_id'))
     ) {
       // Per-author read coverage for a receipt: highest seq per author stream at
       // or below the read timestamp, or the read moment for the arrival variant.
       // Must precede the generic headers branch, which would otherwise treat the
       // args as a page query.
-      const [groupId, channelId, upTo] = args;
-      const position = this.sql.includes('stored_at <= ?')
-        ? 'stored_at'
-        : 'timestamp';
+      const [groupId, channelId, upTo] = byArrival
+        ? [args[2], args[0], args[1]]
+        : args;
+      const position = byArrival ? 'stored_at' : 'timestamp';
       const byAuthor = new Map<
         string,
         {
