@@ -33,6 +33,7 @@ import {
 } from '../utils/pinnedAppsStorage';
 import { upsertPrivatePinnedApp } from './privatePinnedApps';
 import { privateAppPreviewUrl } from './privateAppPreview';
+import { requireServiceName } from '../qdn/serviceName';
 
 export type OpenPrivateAppOptions = {
   /**
@@ -125,13 +126,13 @@ export const useHandlePrivateApps = () => {
         duration: null,
         sourceId,
       });
-      const urlData = `${getBaseApiReact()}/arbitrary/${
-        privateAppProperties?.service
-      }/${privateAppProperties?.name}/${
-        privateAppProperties?.identifier
-      }?encoding=base64`;
       let data;
       try {
+        const urlData = `${getBaseApiReact()}/arbitrary/${requireServiceName(
+          privateAppProperties?.service
+        )}/${nodePathSegment(privateAppProperties?.name)}/${nodePathSegment(
+          privateAppProperties?.identifier
+        )}?encoding=base64`;
         const responseData = await fetch(urlData, {
           method: 'GET',
           headers: {
