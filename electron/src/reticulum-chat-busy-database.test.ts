@@ -409,7 +409,7 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
     });
   });
 
-  it('keeps another Hub waiting only for storing a message, not for making room', () => {
+  it('keeps another Hub waiting only for storing a message, not for making room', async () => {
     const { db: raw } = db as unknown as { db: { inTransaction: boolean } };
     const locked: boolean[] = [];
     const makeRoom = vi
@@ -425,6 +425,7 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
     makeRoom.mockImplementation(() => {
       throw busy();
     });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
     const next = { ...event, eventId: 'group-event-2', authorSeq: 2 };
     expect(db.insertEvent(next, false)).toBe(true);
     makeRoom.mockImplementation(() => {

@@ -1,5 +1,5 @@
 import { assertAllowedReticulumSigningPayload } from '../../src/background/reticulum-signing-policy';
-import { describe, expect, it, afterEach, vi } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -4320,6 +4320,74 @@ describe('reticulum chat database', () => {
     expect(db.getRelayCacheBytes()).toBe(0);
     db.insertEvent(signedEvent({ eventId: 'relay-event' }), false);
     expect(db.getRelayCacheBytes()).toBeGreaterThan(0);
+  });
+
+  describe('making room for new messages', () => {
+    const openWithMessages = (count: number) => {
+      const db = new ReticulumChatDatabase(tempDbPath());
+      dbs.push(db);
+      const ids = Array.from({ length: count }, (_, i) => `relay-event-${i}`);
+      ids.forEach((eventId, i) => {
+        vi.setSystemTime(Date.now() + 1);
+        db.insertEvent(signedEvent({ eventId, authorSeq: i + 1 }), false);
+      });
+      const { enforceRelayCacheLimit } = db as unknown as {
+        enforceRelayCacheLimit: (added: number, maxBytes?: number) => void;
+      };
+      return {
+        db,
+        ids,
+        makeRoom: enforceRelayCacheLimit.bind(db),
+        left: () => ids.filter((eventId) => db.getEvent(eventId)),
+      };
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('removes the ones nobody asked for the longest, not the newest of this session', () => {
+      const { db, ids, makeRoom, left } = openWithMessages(4);
+      vi.setSystemTime(Date.now() + 1);
+      db.markServed([ids[0]]);
+      const oneBytes = db.getRelayCacheBytes() / 4;
+      makeRoom(0, Math.ceil(oneBytes * 2));
+      expect(left()).toEqual([ids[0], ids[3]]);
+    });
+
+    it('counts along, and adds up again after five minutes', () => {
+      const { db, makeRoom, left } = openWithMessages(3);
+      const maxBytes = db.getRelayCacheBytes() + 10;
+      const addUp = vi.spyOn(db, 'getRelayCacheBytes');
+      makeRoom(10, maxBytes);
+      expect(left()).toHaveLength(3);
+      makeRoom(1, maxBytes);
+      expect(left()).toHaveLength(2);
+      expect(addUp).not.toHaveBeenCalled();
+      // Another Hub on this PC filled the database meanwhile.
+      addUp.mockReturnValue(maxBytes + 1);
+      vi.setSystemTime(Date.now() + 5 * 60_000 - 10);
+      makeRoom(0, maxBytes);
+      expect(left()).toHaveLength(2);
+      vi.setSystemTime(Date.now() + 10);
+      makeRoom(0, maxBytes);
+      expect(addUp).toHaveBeenCalledTimes(1);
+      expect(left()).toHaveLength(1);
+    });
+
+    it('removes no more than 20 for one message', () => {
+      const { makeRoom, left } = openWithMessages(45);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(25);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(5);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(0);
+    });
   });
 
   it('creates built-in channels with their fixed expiry policies', () => {

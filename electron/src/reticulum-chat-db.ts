@@ -38,6 +38,13 @@ function isAdminScopePayload(payload: string | null | undefined): boolean {
 }
 
 export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
+/**
+ * How long this Hub counts along what other people's messages take before it
+ * adds them all up again: other Hubs on this PC store and remove some too.
+ */
+const RETICULUM_CHAT_CACHE_COUNT_MS = 5 * 60_000;
+/** At most so many messages make room for a new one, so that it stays quick. */
+const RETICULUM_CHAT_CACHE_EVICT_AT_ONCE = 20;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 export { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES };
@@ -1889,6 +1896,8 @@ export class ReticulumChatDatabase {
   private generalChannelExpiryPolicyAppliedAt = 0;
   private lastExpiryPruneAt = 0;
   private lastDirectExpiryPruneAt = 0;
+  /** What other people's messages take, counted along since `countedAt`. */
+  private relayCacheBytes: { total: number; countedAt: number } | null = null;
   private memoryMeta = new Map<
     string,
     {
@@ -2763,7 +2772,7 @@ export class ReticulumChatDatabase {
       WHERE own_event = 0
     `);
     this.stmtEvictCandidate = this.db.prepare(`
-      SELECT event_id FROM reticulum_chat_events
+      SELECT event_id, wire_bytes FROM reticulum_chat_events
       WHERE own_event = 0
       ORDER BY last_served_at ASC, timestamp ASC, stored_at ASC
       LIMIT 1
@@ -5527,7 +5536,7 @@ export class ReticulumChatDatabase {
     // event, and another Hub would wait for it.
     if (inserted && !ownEvent) {
       try {
-        this.enforceRelayCacheLimit();
+        this.enforceRelayCacheLimit(eventWireBytes(event));
       } catch (error) {
         if (!isDatabaseBusy(error)) throw error;
         // The event is stored, and the next one makes room again.
@@ -14689,26 +14698,42 @@ export class ReticulumChatDatabase {
     return Math.max(sqliteTotal, memoryTotal);
   }
 
+  /**
+   * Makes room for a message of someone else that was just stored: the ones
+   * nobody asked for the longest go. Adding up all sizes takes longer than
+   * storing a message once there are many, so it isn't done for each.
+   */
   private enforceRelayCacheLimit(
+    addedBytes: number,
     maxBytes = RETICULUM_CHAT_CACHE_MAX_BYTES
   ): void {
-    while (this.getRelayCacheBytes() > maxBytes) {
-      const memoryCandidate = [...this.memoryMeta.entries()]
-        .filter(([, meta]) => !meta.ownEvent)
-        .sort(
-          (a, b) =>
-            a[1].lastServedAt - b[1].lastServedAt ||
-            a[1].storedAt - b[1].storedAt
-        )[0];
-      if (memoryCandidate) {
-        this.deleteCachedEvent(memoryCandidate[0]);
-        continue;
-      }
+    const now = Date.now();
+    const age = now - (this.relayCacheBytes?.countedAt ?? 0);
+    if (
+      this.relayCacheBytes &&
+      age >= 0 &&
+      age < RETICULUM_CHAT_CACHE_COUNT_MS
+    ) {
+      this.relayCacheBytes.total += addedBytes;
+    } else {
+      this.relayCacheBytes = {
+        total: this.getRelayCacheBytes(),
+        countedAt: now,
+      };
+    }
+    const counted = this.relayCacheBytes;
+    for (
+      let evicted = 0;
+      counted.total > maxBytes && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
+      evicted += 1
+    ) {
       const row = this.stmtEvictCandidate.get() as
-        | { event_id?: string }
+        | { event_id?: string; wire_bytes?: number }
         | undefined;
       if (!row?.event_id) break;
-      this.deleteCachedEvent(row.event_id);
+      const { event_id: eventId } = row;
+      this.db.transaction(() => this.deleteCachedEvent(eventId))();
+      counted.total -= Number(row.wire_bytes) || 0;
     }
   }
 

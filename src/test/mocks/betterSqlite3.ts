@@ -2151,7 +2151,10 @@ class Statement {
               a.timestamp - b.timestamp ||
               a.stored_at - b.stored_at
           )
-          .map((row) => ({ event_id: row.event_id }))[0];
+          .map((row) => ({
+            event_id: row.event_id,
+            wire_bytes: row.wire_bytes,
+          }))[0];
       }
     }
     return undefined;
