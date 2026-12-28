@@ -245,6 +245,79 @@ describe('multi-resource publish input validation', () => {
   });
 });
 
+describe('the service of a publish', () => {
+  const APP = { name: 'Opened-App', service: 'APP', tabId: 'tab-1' };
+
+  beforeEach(() => {
+    vi.mocked(getFee).mockResolvedValue({ fee: '0.01' } as any);
+    vi.mocked(getNameInfo).mockResolvedValue('Publisher');
+    vi.mocked(getAllUserNames).mockResolvedValue(['Publisher']);
+    vi.mocked(getBalanceInfo).mockResolvedValue(100);
+    vi.mocked(publishData).mockResolvedValue({ signature: 'sig' } as any);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  });
+
+  const single = (service: unknown) =>
+    publishQDNResource(
+      { name: 'Publisher', service, identifier: 'one', data64: 'aGk=' },
+      null,
+      true,
+      APP
+    );
+  const several = (...services: unknown[]) =>
+    publishMultipleQDNResources(
+      {
+        resources: services.map((service, index) => ({
+          service,
+          identifier: `item-${index}`,
+          data64: 'aGk=',
+        })),
+      },
+      null,
+      true,
+      APP
+    );
+
+  it.each([
+    ['one publish', () => single('Blog post')],
+    ['one publish with a list', () => single(['BLOG_POST'])],
+    ['several publishes', () => several('DOCUMENT', 'Blog post')],
+    ['several publishes, one without', () => several('DOCUMENT', undefined)],
+  ])('is checked before asking and before publishing (%s)', async (_, run) => {
+    const asked: unknown[] = [];
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.action === 'QORTAL_REQUEST_PERMISSION')
+        asked.push(event.data.payload);
+    };
+    window.addEventListener('message', onMessage);
+    try {
+      // Without a window too: the tab may publish until it closes.
+      for (const granted of [false, true]) {
+        vi.mocked(hasSessionPermission).mockReturnValue(granted);
+        await expect(run()).rejects.toThrow(
+          'question:message.error.invalid_service'
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(asked).toEqual([]);
+    } finally {
+      window.removeEventListener('message', onMessage);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it('may be one this Hub does not list', async () => {
+    vi.mocked(hasSessionPermission).mockReturnValue(true);
+    await expect(single('NEW_SERVICE_2')).resolves.toEqual({
+      signature: 'sig',
+    });
+    await expect(several('NEW_SERVICE_2')).resolves.toEqual([
+      { signature: 'sig' },
+    ]);
+  });
+});
+
 describe('the name a Q-App publish goes under when it names none', () => {
   const OWN = 'QOwnAddress0000000000000000000000';
   const BUYER = 'QBuyerAddress00000000000000000000';

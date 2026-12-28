@@ -114,6 +114,7 @@
       "invalid_fullcontent": "väli fullContent on sobimatus vormingus. Palun kasuta kas stringi, base64 või objekti",
       "invalid_list_name": "sobimatu loendi nimi",
       "invalid_receiver": "sobimatu vastuvõtja aadress või nimi",
+      "invalid_service": "sobimatu teenuse nimi",
       "invalid_type": "sobimatu tüüp",
       "max_size_publish": "maksimaalne lubatud failisuurus on {{size}} GB faili kohta.",
       "max_size_publish_public": "maksimaalne lubatud failisuurus avalikul haardel on {{size}} MB. Suuremate failide jaoks palun kasuta oma kohalikku haaret.",

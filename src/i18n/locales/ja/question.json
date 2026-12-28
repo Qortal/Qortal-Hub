@@ -114,6 +114,7 @@
       "invalid_fullcontent": "フィールドfullContentの形式が無効です。文字列、base64、またはオブジェクトを使用してください",
       "invalid_list_name": "無効なリスト名",
       "invalid_receiver": "無効な受信者アドレスまたは名前",
+      "invalid_service": "無効なサービス名",
       "invalid_type": "無効なタイプ",
       "max_size_publish": "ファイルごとの最大サイズは{{size}}GBです。",
       "max_size_publish_public": "公開ノードで許可されている最大ファイルサイズは{{size}}MBです。より大きなファイルにはローカルノードを使用してください。",

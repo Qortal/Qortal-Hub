@@ -167,6 +167,7 @@ import {
   uint8ArrayToBase64,
 } from '../qdn/encryption/group-encryption.ts';
 import { publishData } from '../qdn/publish/publish.ts';
+import { requireServiceName } from '../qdn/serviceName';
 import {
   getNotificationPermissionKey,
   getPermission,
@@ -1575,7 +1576,7 @@ export const deleteHostedData = async (data, isFromExtension, appInfo?) => {
     for (const hostedDataItem of hostedData) {
       try {
         const url = await createEndpoint(
-          `/arbitrary/resource/${hostedDataItem.service}/${hostedDataItem.name}/${hostedDataItem.identifier}`
+          `/arbitrary/resource/${requireServiceName(hostedDataItem.service)}/${hostedDataItem.name}/${hostedDataItem.identifier}`
         );
         const response = await fetch(url, {
           method: 'DELETE',
@@ -2051,6 +2052,7 @@ export const publishQDNResource = async (
     });
     throw new Error(errorMsg);
   }
+  requireServiceName(data.service);
   if (!data.file && !data.data64 && !data.base64) {
     throw new Error(
       i18n.t('question:message.error.no_data_file_submitted', {
@@ -2412,6 +2414,8 @@ export const publishMultipleQDNResources = async (
       })
     );
   }
+
+  resources.forEach((resource) => requireServiceName(resource?.service));
 
   const hasForbiddenIdentifier = resources.some((resource) =>
     isGroupKeyFileIdentifier(resource?.identifier)
@@ -3552,6 +3556,7 @@ async function saveFileFromLocation(
   }
 
   const { service, name, identifier } = location;
+  requireServiceName(service);
   const isEncrypted = encryption?.encryptionType === 'streamed-v1';
 
   // Validate encryption if present
@@ -8728,6 +8733,8 @@ export const multiPaymentWithPrivateData = async (
           }
         }
 
+        requireServiceName(arbitraryTx.service);
+
         // Published under the account's name: never as a group key file.
         if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
           throw new Error(
@@ -8794,6 +8801,8 @@ export const multiPaymentWithPrivateData = async (
           );
         }
       }
+
+      requireServiceName(arbitraryTx.service);
 
       // Published under the account's name: never as a group key file.
       if (isGroupKeyFileIdentifier(arbitraryTx.identifier)) {
@@ -9350,6 +9359,7 @@ export const playEncryptedMedia = async (data, isFromExtension, appInfo) => {
   ) {
     throw new Error('Location must include service, name, and identifier');
   }
+  requireServiceName(data.location.service);
 
   // Construct resourceUrl from location object
   const resourceUrl = await createEndpoint(

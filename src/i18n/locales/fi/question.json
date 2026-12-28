@@ -114,6 +114,7 @@
       "invalid_fullcontent": "kenttä fullContent on virheellisessä muodossa. Käytä joko merkkijonoa, base64-koodausta tai oliota",
       "invalid_list_name": "virheellinen listan nimi",
       "invalid_receiver": "virheellinen vastaanottajan osoite tai nimi",
+      "invalid_service": "virheellinen palvelun nimi",
       "invalid_type": "virheellinen tyyppi",
       "max_size_publish": "suurin sallittu tiedostokoko on {{size}} Gt tiedostoa kohden.",
       "max_size_publish_public": "suurin sallittu tiedostokoko julkisella solmulla on {{size}} Mt. Käytä paikallista solmuasi suuremmille tiedostoille.",

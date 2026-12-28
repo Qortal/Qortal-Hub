@@ -11,6 +11,8 @@
  * was published is `explorer:tx.service.<key>`).
  */
 
+import { isServiceName } from '../../qdn/serviceName';
+
 /** Core's service numbers and names. */
 export const QDN_SERVICES: Readonly<Record<number, string>> = {
   1: 'AUTO_UPDATE',
@@ -85,9 +87,7 @@ export function serviceName(value: unknown): string | null {
     if (!Number.isInteger(n) || n < 0) return null;
     return QDN_SERVICES[n] ?? `SERVICE_${n}`;
   }
-  if (typeof value === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value))
-    return value;
-  return null;
+  return isServiceName(value) ? value : null;
 }
 
 /** Is this a service Core lists (by name)? */

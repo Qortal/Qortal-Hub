@@ -147,6 +147,40 @@ describe('useHandlePrivateApps openApp', () => {
     expect(messages[messages.length - 1]?.type).toBe('success');
   });
 
+  it("builds the app under its publisher's whole name", async () => {
+    const openApp = renderOpenApp();
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        url.includes('/zip') ? '/render/hash/abc?secret=xyz' : 'ZW5jcnlwdGVk',
+    }));
+    await act(async () => {
+      await openApp({ ...minter, name: 'What now?' }, false, undefined);
+    });
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      `${NODE}/arbitrary/${minter.service}/What%20now%3F/${minter.identifier}?encoding=base64`
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${NODE}/arbitrary/APP/What%20now%3F/zip?preview=true`,
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
+  it('asks the node for nothing when the service is no service name', async () => {
+    const openApp = renderOpenApp();
+    await act(async () => {
+      await openApp({ ...minter, service: 'Document' }, false, undefined);
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(messages[messages.length - 1]).toMatchObject({
+      type: 'error',
+      message: 'Invalid service name',
+    });
+  });
+
   it('gives the tab to openTab instead, when asked', async () => {
     const openApp = renderOpenApp();
     const openTab = vi.fn();
