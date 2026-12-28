@@ -6888,6 +6888,38 @@ describe('reticulum chat database', () => {
     });
   });
 
+  it('looks up whether a mention of all is allowed only for messages that have one', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const reader = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const plain = ['one', 'two', 'three'].map((name, index) =>
+      signedEvent({
+        eventId: `event-plain-${name}`,
+        groupId: 166,
+        authorSeq: index + 1,
+      })
+    );
+    const toAll = signedEvent({
+      eventId: 'event-to-everyone',
+      groupId: 166,
+      authorSeq: 4,
+      mentionTargets: [{ type: 'everyone', groupId: 166 }],
+    });
+    for (const event of plain) db.insertEvent(event, false);
+    db.insertEvent(toAll, false, 1);
+    const lookUp = vi.spyOn(db, 'getPrivilegedMentionStatus');
+
+    expect(db.getChatSummaries(reader)[0]).toMatchObject({
+      unreadCount: 4,
+      mentionCount: 1,
+    });
+    expect(new Set(lookUp.mock.calls.map(([eventId]) => eventId))).toEqual(
+      new Set([toAll.eventId])
+    );
+  });
+
   it('tracks authorized semantic @everyone mention targets', () => {
     const db = new ReticulumChatDatabase(tempDbPath());
     dbs.push(db);

@@ -13598,6 +13598,12 @@ export class ReticulumChatDatabase {
       eventMentionHashCount += 1;
       mentionOrReplyEventIds.add(rootEventId);
     };
+    // Looked up only for a message with targets: a summary reads up to 500.
+    const isPrivilegedMentionAuthorized = (
+      event: ReticulumChatEvent
+    ): boolean =>
+      !!event.mentionTargets?.length &&
+      this.getPrivilegedMentionStatus(event.eventId) === 1;
     const countEventMentionTarget = (
       event: ReticulumChatEvent,
       rootEventId: string
@@ -13618,7 +13624,7 @@ export class ReticulumChatDatabase {
           normalizedChannelId,
           onlineSince,
           myMentionHash,
-          this.getPrivilegedMentionStatus(event.eventId) === 1
+          isPrivilegedMentionAuthorized(event)
         )
       ) {
         return;
@@ -13628,17 +13634,16 @@ export class ReticulumChatDatabase {
     };
     if (!suppressUnreadState) {
       for (const [rootEventId, event] of effectiveMentionEvents) {
-        const hasPrivilegedTarget =
+        const hasPrivilegedTarget = () =>
           sanitizeMentionTargets(event.mentionTargets).some(
             (target) => target.type === 'everyone' || target.type === 'here'
           ) || this.payloadHasPrivilegedMentionForEvent(event);
-        const privilegedMentionAuthorized =
-          this.getPrivilegedMentionStatus(event.eventId) === 1;
         if (
           event.mentionAddressHashes
             ?.slice(0, RETICULUM_CHAT_MAX_EFFECTIVE_MENTION_HASHES)
             .includes(myMentionHash) &&
-          (!hasPrivilegedTarget || privilegedMentionAuthorized)
+          (!hasPrivilegedTarget() ||
+            this.getPrivilegedMentionStatus(event.eventId) === 1)
         ) {
           countEventMentionHash(event, rootEventId);
         } else {
