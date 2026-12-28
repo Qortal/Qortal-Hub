@@ -6,8 +6,10 @@ const native = vi.hoisted(() => {
     timeout: undefined as number | undefined,
     /** What a pragma, or a transaction begun this way, throws. */
     failing: new Map<string, unknown>(),
+    onBegin: undefined as (() => void) | undefined,
   };
   class FakeDatabase {
+    inTransaction = false;
     constructor(_path: string, options?: { timeout?: number }) {
       state.timeout = options?.timeout;
     }
@@ -23,8 +25,15 @@ const native = vi.hoisted(() => {
         (kind: string) =>
         (...args: unknown[]) => {
           state.calls.push(`BEGIN ${kind}`);
+          state.onBegin?.();
           if (state.failing.has(kind)) throw state.failing.get(kind);
-          return run(...args);
+          const outer = this.inTransaction;
+          this.inTransaction = true;
+          try {
+            return run(...args);
+          } finally {
+            this.inTransaction = outer;
+          }
         };
       const withKinds = (kind: string) =>
         Object.assign(begin(kind), {
@@ -58,8 +67,13 @@ import {
 const busy = (code = 'SQLITE_BUSY') =>
   Object.assign(new Error('database is locked'), { code });
 
+/** The transactions begun, without the waiting times set around them. */
+const begun = () =>
+  native.state.calls.filter((call) => call.startsWith('BEGIN'));
+
 beforeEach(() => {
   native.state.calls = [];
+  native.state.onBegin = undefined;
   native.state.failing.clear();
   logged.warn.mockClear();
 });
@@ -80,7 +94,7 @@ describe('openSharedDatabase', () => {
     native.state.calls = [];
     const add = db.transaction((a: number, b: number) => a + b);
     expect(add(2, 3)).toBe(5);
-    expect(native.state.calls).toEqual(['BEGIN immediate']);
+    expect(begun()).toEqual(['BEGIN immediate']);
   });
 
   it('leaves a transaction that only reads without the lock', () => {
@@ -88,6 +102,84 @@ describe('openSharedDatabase', () => {
     native.state.calls = [];
     expect(db.transaction(() => 'read').deferred()).toBe('read');
     expect(native.state.calls).toEqual(['BEGIN deferred']);
+  });
+
+  describe('while another Hub writes', () => {
+    const waitOf = (call?: string) =>
+      Number(/^busy_timeout = (\d+)$/.exec(call ?? '')?.[1]);
+    const open = () => {
+      const db = openSharedDatabase('/shared.db');
+      finishOpeningDatabase(db);
+      const usual = waitOf(native.state.calls.at(-1));
+      native.state.calls = [];
+      return { db, usual };
+    };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('looks for the lock every moment, and waits as long as usual again afterwards', () => {
+      const { db, usual } = open();
+      native.state.failing.set('immediate', busy());
+      native.state.onBegin = () => {
+        if (begun().length === 5) native.state.failing.clear();
+      };
+      const save = vi.fn(() => 'saved');
+      expect(db.transaction(save)()).toBe('saved');
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(begun()).toHaveLength(5);
+      // SQLite's own waiting would look again after up to 100 ms.
+      expect(waitOf(native.state.calls[0])).toBeLessThan(10);
+      expect(waitOf(native.state.calls.at(-1))).toBe(usual);
+    });
+
+    it('gives up after the usual time', () => {
+      const { db, usual } = open();
+      native.state.failing.set('immediate', busy());
+      // As on Windows, where a short sleep takes longer.
+      native.state.onBegin = () => vi.advanceTimersByTime(15);
+      const from = Date.now();
+      const save = vi.fn();
+      expect(() => db.transaction(save)()).toThrow('database is locked');
+      expect(save).not.toHaveBeenCalled();
+      expect(Date.now() - from).toBeGreaterThanOrEqual(usual);
+      expect(Date.now() - from).toBeLessThan(usual + 100);
+      expect(waitOf(native.state.calls.at(-1))).toBe(usual);
+    });
+
+    it('gives up also when the clock of the PC is set back', () => {
+      const { db, usual } = open();
+      native.state.failing.set('immediate', busy());
+      native.state.onBegin = () => vi.setSystemTime(Date.now() - 1_000);
+      expect(() => db.transaction(() => 'saved')()).toThrow(
+        'database is locked'
+      );
+      expect(begun().length).toBeLessThanOrEqual(usual);
+    });
+
+    it('never runs twice what ran already', () => {
+      const { db } = open();
+      const save = vi.fn(() => {
+        throw busy();
+      });
+      expect(() => db.transaction(save)()).toThrow('database is locked');
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it('has the lock already inside another transaction', () => {
+      const { db } = open();
+      const inner = db.transaction(() => 'inner');
+      expect(db.transaction(() => inner())()).toBe('inner');
+      const waits = native.state.calls.filter((call) => waitOf(call) > 0);
+      expect(waits).toHaveLength(2);
+    });
+
+    it('waits the shorter time while it opens', () => {
+      const db = openSharedDatabase('/shared.db');
+      native.state.calls = [];
+      db.transaction(() => 'step')();
+      expect(waitOf(native.state.calls.at(-1))).toBe(native.state.timeout);
+    });
   });
 
   it('waits a shorter time while it opens than afterwards', () => {
@@ -137,7 +229,7 @@ describe('runSchemaStep', () => {
     });
     runSchemaStep(db, step);
     expect(step).toHaveBeenCalledTimes(2);
-    expect(native.state.calls).toEqual(['BEGIN deferred', 'BEGIN immediate']);
+    expect(begun()).toEqual(['BEGIN deferred', 'BEGIN immediate']);
   });
 
   it('does not repeat a step that failed for another reason', () => {

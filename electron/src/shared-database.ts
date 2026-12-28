@@ -17,6 +17,12 @@ import { warn as loggerWarn } from './logger';
 const BUSY_TIMEOUT_MS = 2_000;
 /** While a database is opened: whoever opens it tries again later. */
 const OPENING_BUSY_TIMEOUT_MS = 1_000;
+/**
+ * How often a transaction looks whether the lock is free. SQLite itself looks
+ * less and less often, up to 100 ms apart, and so misses the short breaks of a
+ * Hub that writes a lot.
+ */
+const LOOK_FOR_LOCK_MS = 1;
 
 const RETRY_FIRST_PAUSE_MS = 250;
 const RETRY_LONGEST_PAUSE_MS = 15_000;
@@ -27,6 +33,45 @@ export function isDatabaseBusy(error: unknown): boolean {
   return typeof code === 'string' && code.startsWith('SQLITE_BUSY');
 }
 
+/** How long a statement of this database waits now. */
+const waitsMs = new WeakMap<DB, number>();
+
+/** A transaction that waits until it has the write lock, and then runs. */
+function lockFirst(
+  db: DB,
+  transaction: DB['transaction'],
+  run: (...args: unknown[]) => unknown
+) {
+  let ran = false;
+  const { deferred, immediate } = transaction((...args: unknown[]) => {
+    ran = true;
+    return run(...args);
+  });
+  const start = (...args: unknown[]): unknown => {
+    // Inside another transaction: that one has the lock.
+    if (db.inTransaction) return immediate(...args);
+    const waitMs = waitsMs.get(db) ?? BUSY_TIMEOUT_MS;
+    const giveUpAt = Date.now() + waitMs;
+    ran = false;
+    db.pragma(`busy_timeout = ${LOOK_FOR_LOCK_MS}`);
+    try {
+      for (let look = 1; ; look += 1) {
+        try {
+          return immediate(...args);
+        } catch (error) {
+          if (ran || !isDatabaseBusy(error)) throw error;
+          if (look * LOOK_FOR_LOCK_MS >= waitMs || Date.now() >= giveUpAt) {
+            throw error;
+          }
+        }
+      }
+    } finally {
+      db.pragma(`busy_timeout = ${waitMs}`);
+    }
+  };
+  return Object.assign(start, { deferred, immediate: start });
+}
+
 /**
  * Opens a database other Hubs share. Its `transaction()` takes the write lock
  * before it reads: one that reads first and writes later fails at once, without
@@ -35,6 +80,7 @@ export function isDatabaseBusy(error: unknown): boolean {
  */
 export function openSharedDatabase(dbPath: string): DB {
   const db = new Database(dbPath, { timeout: OPENING_BUSY_TIMEOUT_MS });
+  waitsMs.set(db, OPENING_BUSY_TIMEOUT_MS);
   try {
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
@@ -44,7 +90,7 @@ export function openSharedDatabase(dbPath: string): DB {
   }
   const transaction = db.transaction.bind(db) as DB['transaction'];
   db.transaction = ((run: (...args: unknown[]) => unknown) =>
-    transaction(run).immediate) as unknown as DB['transaction'];
+    lockFirst(db, transaction, run)) as unknown as DB['transaction'];
   return db;
 }
 
@@ -63,6 +109,7 @@ export function whileOpeningDatabase(db: DB, prepare: () => void): void {
 
 /** The database is open: from now on a statement waits as long as usual. */
 export function finishOpeningDatabase(db: DB): void {
+  waitsMs.set(db, BUSY_TIMEOUT_MS);
   db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
 }
 
