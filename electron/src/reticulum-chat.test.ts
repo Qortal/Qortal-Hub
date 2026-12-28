@@ -4379,22 +4379,43 @@ describe('reticulum chat database', () => {
       expect(left()).toHaveLength(1);
     });
 
-    it('makes room for more than one message, no more than 20 at once', () => {
-      const { db, makeRoom, left } = openWithMessages(50);
-      const oneBytes = db.getRelayCacheBytes() / 50;
-      const maxBytes = oneBytes * 50 - 1;
-      makeRoom(0, maxBytes);
-      // To 98 of 100: one makes room for the message that was too much, and
-      // one for the next.
-      expect(left()).toHaveLength(48);
-      makeRoom(oneBytes, maxBytes);
-      expect(left()).toHaveLength(48);
+    it('removes no more than 20 for one message', () => {
+      const { makeRoom, left } = openWithMessages(45);
       makeRoom(0, 0);
-      expect(left()).toHaveLength(28);
+      expect(left()).toHaveLength(25);
       makeRoom(0, 0);
-      expect(left()).toHaveLength(8);
+      expect(left()).toHaveLength(5);
       makeRoom(0, 0);
       expect(left()).toHaveLength(0);
+    });
+
+    it("keeps the channel's counts for some minutes", () => {
+      const { db, ids, makeRoom, left } = openWithMessages(3);
+      const countUp = vi.spyOn(db as any, 'computeChannelSummary');
+      const unread = () => {
+        countUp.mockClear();
+        return db.getChatSummaries('Qreader')[0]?.unreadCount;
+      };
+      expect(unread()).toBe(3);
+      makeRoom(0, db.getRelayCacheBytes() - 1);
+      expect(left()).toEqual(ids.slice(1));
+      expect(unread()).toBe(3);
+      expect(countUp).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 5 * 60_000 - 1);
+      expect(unread()).toBe(3);
+      vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+      expect(unread()).toBe(2);
+      // The one the chat list shows is gone from there at once.
+      makeRoom(0, 0);
+      expect(left()).toEqual([]);
+      expect(unread()).toBeUndefined();
+    });
+
+    it('counts again at once when a message is removed for another reason', () => {
+      const { db, ids } = openWithMessages(3);
+      expect(db.getChatSummaries('Qreader')[0].unreadCount).toBe(3);
+      (db as any).deleteCachedEvent(ids[0]);
+      expect(db.getChatSummaries('Qreader')[0].unreadCount).toBe(2);
     });
   });
 

@@ -43,13 +43,10 @@ export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
  * adds them all up again: other Hubs on this PC store and remove some too.
  */
 const RETICULUM_CHAT_CACHE_COUNT_MS = 5 * 60_000;
-/**
- * Once the space is full, it is emptied to this part. A message that goes makes
- * its channel's counts be worked out again, so that is not done for each new one.
- */
-const RETICULUM_CHAT_CACHE_EMPTY_TO = 0.98;
 /** At most so many messages go for a new one, so that storing it stays quick. */
 const RETICULUM_CHAT_CACHE_EVICT_AT_ONCE = 20;
+/** How long a channel's counts are kept, at least, after an old message went. */
+const RETICULUM_CHAT_CACHE_EVICTED_COUNTS_MS = 5 * 60_000;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 export { RETICULUM_CHAT_RELAY_EVENT_MAX_BYTES };
@@ -1903,7 +1900,6 @@ export class ReticulumChatDatabase {
   private lastDirectExpiryPruneAt = 0;
   /** What other people's messages take, counted along since `countedAt`. */
   private relayCacheBytes: { total: number; countedAt: number } | null = null;
-  private isEmptyingRelayCache = false;
   private memoryMeta = new Map<
     string,
     {
@@ -7274,7 +7270,28 @@ export class ReticulumChatDatabase {
       : 0;
   }
 
-  private deleteCachedEvent(eventId: string): void {
+  /**
+   * For an old message that made room. It changes its channel's counts by one at
+   * most, and working them out takes longer than removing it. So they are kept
+   * for some minutes, each channel's for a different time: not all at once.
+   */
+  private outdateChatSummaries(event: ReticulumChatEvent): void {
+    const channelId = normalizeReticulumChatChannelId(event.channelId);
+    const validUntil =
+      Date.now() + (1 + Math.random()) * RETICULUM_CHAT_CACHE_EVICTED_COUNTS_MS;
+    for (const [key, cached] of this.channelSummaryCache) {
+      if (cached.groupId !== event.groupId || cached.channelId !== channelId) {
+        continue;
+      }
+      if (cached.summary?.lastEvent?.eventId === event.eventId) {
+        this.channelSummaryCache.delete(key);
+      } else {
+        cached.validUntil = Math.min(cached.validUntil, validUntil);
+      }
+    }
+  }
+
+  private deleteCachedEvent(eventId: string, makesRoom = false): void {
     const event = this.getEvent(eventId);
     this.memoryMeta.delete(eventId);
     this.memoryEvents.delete(eventId);
@@ -7288,7 +7305,8 @@ export class ReticulumChatDatabase {
     this.deleteE2eDerivedForEvent(eventId);
     this.stmtDeleteEvent.run(eventId);
     if (!event) return;
-    this.invalidateChatSummaryCache(event.groupId, event.channelId);
+    if (makesRoom) this.outdateChatSummaries(event);
+    else this.invalidateChatSummaryCache(event.groupId, event.channelId);
     if (
       event.eventType === 'message' ||
       event.eventType === 'attachment_manifest'
@@ -14749,25 +14767,22 @@ export class ReticulumChatDatabase {
       };
     }
     const counted = this.relayCacheBytes;
-    if (counted.total > maxBytes) this.isEmptyingRelayCache = true;
-    if (!this.isEmptyingRelayCache) return;
-    const emptyTo = maxBytes * RETICULUM_CHAT_CACHE_EMPTY_TO;
+    if (counted.total <= maxBytes) return;
     counted.total = this.db.transaction((total: number) => {
       for (
         let evicted = 0;
-        total > emptyTo && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
+        total > maxBytes && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
         evicted += 1
       ) {
         const row = this.stmtEvictCandidate.get() as
           | { event_id?: string; wire_bytes?: number }
           | undefined;
         if (!row?.event_id) break;
-        this.deleteCachedEvent(row.event_id);
+        this.deleteCachedEvent(row.event_id, true);
         total -= Number(row.wire_bytes) || 0;
       }
       return total;
     })(counted.total);
-    this.isEmptyingRelayCache = counted.total > emptyTo;
   }
 
   private enforceOfflineRelayCacheLimit(
