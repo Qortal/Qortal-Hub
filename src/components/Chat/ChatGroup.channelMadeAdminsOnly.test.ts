@@ -25,7 +25,10 @@ import {
   groupEventScope,
   isGroupSystemChannel,
 } from './groupE2eScope';
-import { groupPublishErrorMessage } from './groupE2eUi';
+import {
+  groupPublishErrorMessage,
+  withDatabaseBusyMessage,
+} from './groupE2eUi';
 import {
   buildGroupEventPayload,
   groupEnvelopeExpiry,
@@ -247,6 +250,7 @@ function window_({
       t: (key: string) => key,
       uid: { rnd: () => 'rnd' },
       window: windowObject,
+      withDatabaseBusyMessage,
       zeroGroupSendPlan,
     }
   );

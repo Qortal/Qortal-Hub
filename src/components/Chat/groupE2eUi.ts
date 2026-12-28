@@ -130,6 +130,19 @@ export function groupPublishErrorMessage(
     : t('reticulum:chat_group.publish_failed');
 }
 
+/** Main's answer; when it is that the database is busy, in words. */
+export async function withDatabaseBusyMessage<T>(
+  answer: Promise<T> | undefined,
+  t: (key: string, options?: Record<string, unknown>) => string
+): Promise<T | undefined> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (!isReticulumChatDatabaseBusyError(error)) throw error;
+    throw new Error(groupPublishErrorMessage({ error }, t));
+  }
+}
+
 /**
  * Whether an admin may put a new key on top of this list (the key publish
  * allows it): the newest current admin's file holds them, or a newer file

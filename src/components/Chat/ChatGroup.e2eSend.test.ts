@@ -19,7 +19,6 @@ import {
   parseE2eEnvelope,
 } from '../../../electron/src/reticulum-e2e';
 import { ReticulumChatE2eKeyStore } from '../../../electron/src/reticulum-chat-e2e-keys';
-import { isReticulumChatDatabaseBusyError } from '../../../electron/src/reticulum-chat-shared';
 import type { ReticulumChatEvent } from '../../../electron/src/reticulum-chat';
 import {
   dropGroupSendingKeys,
@@ -33,7 +32,11 @@ import {
   groupEventScope,
   isGroupSystemChannel,
 } from './groupE2eScope';
-import { canCreateAdminKey, groupPublishErrorMessage } from './groupE2eUi';
+import {
+  canCreateAdminKey,
+  groupPublishErrorMessage,
+  withDatabaseBusyMessage,
+} from './groupE2eUi';
 import { buildReticulumEditReference } from './reticulumInitialHistory';
 import { buildReticulumMessageExpiryPayload } from './reticulumMessageExpiry';
 import {
@@ -240,7 +243,6 @@ function publisher(setup: Setup = {}) {
     groupPublishErrorMessage,
     isGroupSendWaitError,
     isGroupSystemChannel,
-    isReticulumChatDatabaseBusyError,
     mentionAddressHash,
     myAddress: ME,
     normalizeReticulumChannelName,
@@ -264,6 +266,7 @@ function publisher(setup: Setup = {}) {
       reticulumChat: { reserveAuthorSequence, releaseAuthorSequence },
       sendMessage: sign,
     },
+    withDatabaseBusyMessage,
     zeroGroupSendPlan,
   };
   const publish = lift('publishReticulumGroupChatEvent', scope);
