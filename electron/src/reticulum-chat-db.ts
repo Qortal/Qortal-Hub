@@ -8752,6 +8752,8 @@ export class ReticulumChatDatabase {
     const scopeClause = hideAdminScope
       ? `AND (projection.e2e_scope IS NULL OR projection.e2e_scope <> 'a')`
       : '';
+    // CROSS JOIN keeps the order: from each message to its replies by index.
+    // Left to choose, SQLite walks through the whole channel for each message.
     const rows = this.db
       .prepare(
         `
@@ -8763,15 +8765,15 @@ export class ReticulumChatDatabase {
               AND reply_to_event_id IS NULL
             UNION
             SELECT child.root_event_id, tree.discussion_root_id
-            FROM rchat_message_projection AS child
-            JOIN discussion_tree AS tree
+            FROM discussion_tree AS tree
+            CROSS JOIN rchat_message_projection AS child
               ON child.reply_to_event_id = tree.event_id
             WHERE child.group_id = ?
               AND child.channel_id = ?
           )
           SELECT tree.discussion_root_id, COUNT(*) AS reply_count
           FROM discussion_tree AS tree
-          JOIN rchat_message_projection AS projection
+          CROSS JOIN rchat_message_projection AS projection
             ON projection.root_event_id = tree.event_id
           WHERE projection.deleted_at IS NULL
             AND (projection.expires_at IS NULL OR projection.expires_at > ?)
@@ -8848,15 +8850,15 @@ export class ReticulumChatDatabase {
             SELECT ?
             UNION
             SELECT child.root_event_id
-            FROM rchat_message_projection AS child
-            JOIN descendants AS parent
+            FROM descendants AS parent
+            CROSS JOIN rchat_message_projection AS child
               ON child.reply_to_event_id = parent.event_id
             WHERE child.group_id = ?
               AND child.channel_id = ?
           )
           SELECT projection.*
           FROM descendants
-          JOIN rchat_message_projection AS projection
+          CROSS JOIN rchat_message_projection AS projection
             ON projection.root_event_id = descendants.event_id
           WHERE projection.group_id = ?
             AND projection.channel_id = ?
