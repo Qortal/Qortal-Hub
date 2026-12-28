@@ -31,6 +31,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { appHeighOffsetPx } from '../Desktop/CustomTitleBar';
 import { canPlayResource } from '../../utils/canPlayResource';
+import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
 
 const VideoContainer = styled(Box)`
   align-items: center;
@@ -111,6 +112,8 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const [mutedVolume, setMutedVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [progress, setProgress] = useState(0);
+  // The browser forgets it while it loads the video again.
+  const [duration, setDuration] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [canPlay, setCanPlay] = useState(false);
   const [startPlay, setStartPlay] = useState(false);
@@ -133,6 +136,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     setMutedVolume(1);
     setIsMuted(false);
     setProgress(0);
+    setDuration(0);
     setIsLoading(false);
     setCanPlay(false);
     setStartPlay(false);
@@ -360,6 +364,8 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     }
   }, [hasStreamFailed, isReady]);
 
+  const seekHandlers = useSeekWhileDownloading(isReady, setIsLoading);
+
   const handlePlay = () => {
     if (videoRef.current?.error) {
       // Started by the progress bar after it broke off: once it's complete.
@@ -374,7 +380,8 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     // It doesn't wait any more, and may never say that the next part is
     // there: a browser stops loading for a paused video after a while. One
     // that broke off is paused by the browser, and still waits.
-    if (canPlay && !videoRef.current?.error) {
+    // A jump still waits, and says when it ends.
+    if (canPlay && !videoRef.current?.error && !videoRef.current?.seeking) {
       setIsLoading(false);
     }
   };
@@ -493,7 +500,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     if (videoRef.current) {
       const currentTime = videoRef.current?.currentTime;
       const minTime = 0;
-      const maxTime = videoRef.current?.duration || 100;
+      const maxTime = duration || 100;
 
       let newTime = currentTime + secondsChange;
       newTime = Math.max(newTime, minTime);
@@ -507,7 +514,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     if (videoRef.current) {
       videoPercent = Math.min(videoPercent, 100);
       videoPercent = Math.max(videoPercent, 0);
-      const finalTime = (videoRef.current?.duration * videoPercent) / 100;
+      const finalTime = (duration * videoPercent) / 100;
       videoRef.current.currentTime = finalTime;
       setProgress(finalTime);
     }
@@ -764,6 +771,10 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
           onWaiting={handleWaiting}
           onPlay={handlePlay}
           onPause={handlePause}
+          onDurationChange={(event) =>
+            setDuration(event.currentTarget.duration || 0)
+          }
+          {...seekHandlers}
           preload="metadata"
           style={{
             width: '100%',
@@ -805,7 +816,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
               value={progress}
               onChange={onProgressChange}
               min={0}
-              max={videoRef.current?.duration || 100}
+              max={duration || 100}
               sx={{ flexGrow: 1, mx: 2, color: 'var(--Mail-Background)' }}
             />
 
@@ -814,17 +825,12 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
                 fontSize: '14px',
                 marginRight: '5px',
                 color: 'rgba(255, 255, 255, 0.7)',
-                visibility:
-                  !videoRef.current?.duration || !progress
-                    ? 'hidden'
-                    : 'visible',
+                visibility: !duration || !progress ? 'hidden' : 'visible',
                 flexShrink: 0,
               }}
             >
-              {progress && videoRef.current?.duration && formatTime(progress)}/
-              {progress &&
-                videoRef.current?.duration &&
-                formatTime(videoRef.current?.duration)}
+              {progress && duration && formatTime(progress)}/
+              {progress && duration && formatTime(duration)}
             </Typography>
 
             <IconButton

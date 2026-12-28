@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resourceDownloadControllerAtom } from '../../atoms/global';
+import { SEEK_WAIT_MS } from '../../hooks/useSeekWhileDownloading';
 import type { ResourceStatus } from '../../types/resources';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -80,6 +81,16 @@ const breakOff = (video: HTMLVideoElement) => {
   setError(video, { code: 2 });
   fireEvent.error(video);
 };
+
+/** jsdom's media does nothing by itself: the test says how it is. */
+const setMedia = (video: HTMLVideoElement, media: Partial<HTMLVideoElement>) =>
+  Object.entries(media).forEach(([name, value]) =>
+    Object.defineProperty(video, name, {
+      configurable: true,
+      value,
+      writable: true,
+    })
+  );
 
 const downloading = {
   localChunkCount: 12,
@@ -376,6 +387,128 @@ describe('VideoPlayer', () => {
     // The new download has started, and the node has nothing of it yet.
     player.setStatus({ ...downloading, localChunkCount: 0 });
     expect(player.view.getByText('0%')).toBeInTheDocument();
+  });
+
+  describe('after a jump to a part that isn’t there yet', () => {
+    /** It plays what the node has so far of its two hours. */
+    const renderPlaying = () => {
+      const player = renderPlayer();
+      player.pressPlay();
+      player.setStatus({ ...downloading, streamable: true });
+      const video = player.video();
+      setMedia(video, { duration: 7200, paused: false, readyState: 4 });
+      fireEvent.durationChange(video);
+      fireEvent.canPlay(video);
+      fireEvent.play(video);
+      vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+      return {
+        ...player,
+        bar: () => player.view.getAllByRole('slider')[0],
+        /** To this tenth of it. The browser waits for that part. */
+        jump: (tenth: number) => {
+          fireEvent.keyUp(video, { key: String(tenth) });
+          setMedia(video, { readyState: 1, seeking: true });
+          fireEvent.seeking(video);
+        },
+        /** The jump waited too long: the browser forgets the video. */
+        loadAgain: () => {
+          vi.mocked(HTMLMediaElement.prototype.load).mockImplementationOnce(
+            () =>
+              setMedia(video, {
+                currentTime: 0,
+                duration: NaN,
+                paused: true,
+                readyState: 0,
+                seeking: false,
+              })
+          );
+          act(() => {
+            vi.advanceTimersByTime(SEEK_WAIT_MS);
+          });
+          expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(1);
+        },
+        pause: () => {
+          fireEvent.click(player.view.getByTestId('PauseIcon'));
+          setMedia(video, { paused: true });
+          fireEvent.pause(video);
+        },
+      };
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    it('plays on at once where it goes back to', () => {
+      const player = renderPlaying();
+      player.jump(9);
+      player.jump(1);
+      player.loadAgain();
+      expect(player.video().currentTime).toBe(720);
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+      // The browser tells of the new start before it knows the video.
+      fireEvent.timeUpdate(player.video());
+      setMedia(player.video(), { paused: false });
+      fireEvent.play(player.video());
+      expect(player.view.getByTestId('PauseIcon')).toBeInTheDocument();
+      expect(player.bar()).toHaveAttribute('aria-valuenow', '720');
+
+      // Another jump counts then too.
+      fireEvent.keyDown(player.video(), { key: 'ArrowRight' });
+      expect(player.video().currentTime).toBe(725);
+      expect(player.bar()).toHaveAttribute('aria-valuenow', '725');
+      expect(player.bar()).toHaveAttribute('aria-valuemax', '7200');
+      fireEvent.keyUp(player.video(), { key: '2' });
+      expect(player.video().currentTime).toBe(1440);
+
+      fireEvent.canPlay(player.video());
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays paused where it goes back to', () => {
+      const player = renderPlaying();
+      player.pause();
+      player.jump(9);
+      // The browser doesn't say that a paused video waits.
+      expect(player.view.getByText('12%')).toBeInTheDocument();
+      player.jump(1);
+      player.loadAgain();
+      expect(player.video().currentTime).toBe(720);
+
+      fireEvent.seeked(player.video());
+      expect(player.view.queryByText('12%')).not.toBeInTheDocument();
+      fireEvent.canPlay(player.video());
+      expect(player.view.queryByTestId('PauseIcon')).not.toBeInTheDocument();
+      expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    });
+
+    it('shows the wait until it’s there, also when it’s paused then', () => {
+      const player = renderPlaying();
+      player.jump(9);
+      player.pause();
+      expect(player.view.getByText('12%')).toBeInTheDocument();
+      setMedia(player.video(), { readyState: 4, seeking: false });
+      fireEvent.seeked(player.video());
+      expect(player.view.queryByText('12%')).not.toBeInTheDocument();
+    });
+
+    it('never loads a complete video again', () => {
+      const player = renderPlaying();
+      player.setStatus({ status: 'READY' });
+      player.jump(9);
+      player.jump(1);
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(HTMLMediaElement.prototype.load).not.toHaveBeenCalled();
+      expect(player.view.queryByRole('progressbar')).not.toBeInTheDocument();
+    });
   });
 
   it('asks the node for nothing more once it’s off the page', () => {

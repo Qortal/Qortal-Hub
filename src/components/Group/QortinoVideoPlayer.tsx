@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { useEffect, useRef, useState } from 'react';
+import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
 import {
   EarbumpMusicProgressMeter,
   smallTransportButtonSx,
@@ -177,10 +178,12 @@ export const QortinoVideoPlayer = ({
   };
   const skip = (seconds: number) => {
     const video = videoRef.current;
-    if (!video || !Number.isFinite(video.duration)) return;
+    // The browser forgets it while it loads the video again.
+    const length = Number.isFinite(video?.duration) ? video.duration : duration;
+    if (!video || !length) return;
     video.currentTime = Math.min(
       Math.max(video.currentTime + seconds, 0),
-      video.duration
+      length
     );
   };
   const toggleMute = () => {
@@ -197,6 +200,7 @@ export const QortinoVideoPlayer = ({
   };
 
   const isComplete = !status;
+  const seekHandlers = useSeekWhileDownloading(isComplete, setIsWaiting);
   // One that broke off during the download is tried again once it's complete.
   const failed =
     !!src && failure?.src === src && (failure.wasComplete || !isComplete);
@@ -358,11 +362,11 @@ export const QortinoVideoPlayer = ({
                 event.currentTarget.currentTime = failure.at;
               }
             }}
-            onPause={() => {
+            onPause={(event) => {
               setIsPlaying(false);
               // The browser may stop loading, and never say that the next
-              // part is there.
-              setIsWaiting(false);
+              // part is there. It does for a jump.
+              if (!event.currentTarget.seeking) setIsWaiting(false);
             }}
             onPlay={() => {
               setIsPlaying(true);
@@ -371,6 +375,7 @@ export const QortinoVideoPlayer = ({
             }}
             onWaiting={() => setIsWaiting(true)}
             onVolumeChange={(event) => setIsMuted(event.currentTarget.muted)}
+            {...seekHandlers}
             playsInline
             poster={poster}
             ref={videoRef}
