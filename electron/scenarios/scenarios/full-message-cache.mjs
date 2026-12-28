@@ -18,7 +18,9 @@ import { join } from 'node:path';
 const GROUP = 716;
 const CHANNEL = 'general';
 const LIMIT_BYTES = 50 * 1024 * 1024;
-const LARGE_BYTES = 1024 * 1024;
+const LARGE_BYTES = 300 * 1024;
+/** So many of the large ones are the 2 % that are emptied at once. */
+const EMPTIED = 4;
 const NEW_MESSAGES = 40;
 
 function openHub(ctx, router, identity, others) {
@@ -118,7 +120,7 @@ export default {
       'the oldest messages made room, for more than these',
       () => {
         const left = old.filter(({ eventId }) => reader.db.getEvent(eventId));
-        if (left.length !== old.length - 2 || left[0] !== old[2]) {
+        if (left.length !== old.length - EMPTIED || left[0] !== old[EMPTIED]) {
           throw new Error(`${left.length} of ${old.length} old ones left`);
         }
       }
