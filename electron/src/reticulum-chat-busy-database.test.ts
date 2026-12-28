@@ -409,6 +409,31 @@ describe('Q-Chat while another Hub keeps the database busy', () => {
     });
   });
 
+  it('keeps another Hub waiting only for storing a message, not for making room', () => {
+    const { db: raw } = db as unknown as { db: { inTransaction: boolean } };
+    const locked: boolean[] = [];
+    const makeRoom = vi
+      .spyOn(db, 'getRelayCacheBytes')
+      .mockImplementation(() => {
+        locked.push(raw.inTransaction);
+        return 0;
+      });
+    const event = groupMessage(friend);
+    expect(db.insertEvent(event, false)).toBe(true);
+    expect(locked).toEqual([false]);
+    // It is stored, also when no room can be made now.
+    makeRoom.mockImplementation(() => {
+      throw busy();
+    });
+    const next = { ...event, eventId: 'group-event-2', authorSeq: 2 };
+    expect(db.insertEvent(next, false)).toBe(true);
+    makeRoom.mockImplementation(() => {
+      throw new Error('disk I/O error');
+    });
+    const last = { ...event, eventId: 'group-event-3', authorSeq: 3 };
+    expect(() => db.insertEvent(last, false)).toThrow('disk I/O error');
+  });
+
   it('shows the history while expired messages cannot be removed', async () => {
     const event = groupMessage(friend);
     expect(internals.acceptValidatedEvent(event, false)).toBe(true);

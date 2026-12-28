@@ -5523,6 +5523,17 @@ export class ReticulumChatDatabase {
       throw error;
     }
     if (failed) throw (failed as { error: unknown }).error;
+    // After the transaction: adding up all sizes takes longer than storing one
+    // event, and another Hub would wait for it.
+    if (inserted && !ownEvent) {
+      try {
+        this.enforceRelayCacheLimit();
+      } catch (error) {
+        if (!isDatabaseBusy(error)) throw error;
+        // The event is stored, and the next one makes room again.
+        logDatabaseBusy('room for new messages', error);
+      }
+    }
     return inserted;
   }
 
@@ -5679,7 +5690,6 @@ export class ReticulumChatDatabase {
         this.noteMemberReactionsChanged(event.groupId, channelId);
       }
     }
-    if (!ownEvent) this.enforceRelayCacheLimit();
     return inserted;
   }
 
