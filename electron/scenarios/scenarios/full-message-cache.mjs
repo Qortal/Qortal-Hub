@@ -114,12 +114,15 @@ export default {
       return counts;
     });
 
-    await ctx.check('the oldest message made room for them', () => {
-      const left = old.filter(({ eventId }) => reader.db.getEvent(eventId));
-      if (left.length !== old.length - 1 || left[0] !== old[1]) {
-        throw new Error(`${left.length} of ${old.length} old ones left`);
+    await ctx.check(
+      'the oldest messages made room, for more than these',
+      () => {
+        const left = old.filter(({ eventId }) => reader.db.getEvent(eventId));
+        if (left.length !== old.length - 2 || left[0] !== old[2]) {
+          throw new Error(`${left.length} of ${old.length} old ones left`);
+        }
       }
-    });
+    );
 
     reader.close();
     const next = openHub(ctx, ctx.createRouter(), readerIdentity, []);

@@ -4355,7 +4355,7 @@ describe('reticulum chat database', () => {
       vi.setSystemTime(Date.now() + 1);
       db.markServed([ids[0]]);
       const oneBytes = db.getRelayCacheBytes() / 4;
-      makeRoom(0, Math.ceil(oneBytes * 2));
+      makeRoom(0, oneBytes * 2.5);
       expect(left()).toEqual([ids[0], ids[3]]);
     });
 
@@ -4379,12 +4379,20 @@ describe('reticulum chat database', () => {
       expect(left()).toHaveLength(1);
     });
 
-    it('removes no more than 20 for one message', () => {
-      const { makeRoom, left } = openWithMessages(45);
+    it('makes room for more than one message, no more than 20 at once', () => {
+      const { db, makeRoom, left } = openWithMessages(50);
+      const oneBytes = db.getRelayCacheBytes() / 50;
+      const maxBytes = oneBytes * 50 - 1;
+      makeRoom(0, maxBytes);
+      // To 98 of 100: one makes room for the message that was too much, and
+      // one for the next.
+      expect(left()).toHaveLength(48);
+      makeRoom(oneBytes, maxBytes);
+      expect(left()).toHaveLength(48);
       makeRoom(0, 0);
-      expect(left()).toHaveLength(25);
+      expect(left()).toHaveLength(28);
       makeRoom(0, 0);
-      expect(left()).toHaveLength(5);
+      expect(left()).toHaveLength(8);
       makeRoom(0, 0);
       expect(left()).toHaveLength(0);
     });

@@ -43,7 +43,12 @@ export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
  * adds them all up again: other Hubs on this PC store and remove some too.
  */
 const RETICULUM_CHAT_CACHE_COUNT_MS = 5 * 60_000;
-/** At most so many messages make room for a new one, so that it stays quick. */
+/**
+ * Once the space is full, it is emptied to this part. A message that goes makes
+ * its channel's counts be worked out again, so that is not done for each new one.
+ */
+const RETICULUM_CHAT_CACHE_EMPTY_TO = 0.98;
+/** At most so many messages go for a new one, so that storing it stays quick. */
 const RETICULUM_CHAT_CACHE_EVICT_AT_ONCE = 20;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
@@ -1898,6 +1903,7 @@ export class ReticulumChatDatabase {
   private lastDirectExpiryPruneAt = 0;
   /** What other people's messages take, counted along since `countedAt`. */
   private relayCacheBytes: { total: number; countedAt: number } | null = null;
+  private isEmptyingRelayCache = false;
   private memoryMeta = new Map<
     string,
     {
@@ -14720,9 +14726,9 @@ export class ReticulumChatDatabase {
   }
 
   /**
-   * Makes room for a message of someone else that was just stored: the ones
-   * nobody asked for the longest go. Adding up all sizes takes longer than
-   * storing a message once there are many, so it isn't done for each.
+   * Makes room after a message of someone else was stored: the ones nobody
+   * asked for the longest go. Adding up all sizes takes longer than storing a
+   * message once there are many, so it isn't done for each.
    */
   private enforceRelayCacheLimit(
     addedBytes: number,
@@ -14743,19 +14749,25 @@ export class ReticulumChatDatabase {
       };
     }
     const counted = this.relayCacheBytes;
-    for (
-      let evicted = 0;
-      counted.total > maxBytes && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
-      evicted += 1
-    ) {
-      const row = this.stmtEvictCandidate.get() as
-        | { event_id?: string; wire_bytes?: number }
-        | undefined;
-      if (!row?.event_id) break;
-      const { event_id: eventId } = row;
-      this.db.transaction(() => this.deleteCachedEvent(eventId))();
-      counted.total -= Number(row.wire_bytes) || 0;
-    }
+    if (counted.total > maxBytes) this.isEmptyingRelayCache = true;
+    if (!this.isEmptyingRelayCache) return;
+    const emptyTo = maxBytes * RETICULUM_CHAT_CACHE_EMPTY_TO;
+    counted.total = this.db.transaction((total: number) => {
+      for (
+        let evicted = 0;
+        total > emptyTo && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
+        evicted += 1
+      ) {
+        const row = this.stmtEvictCandidate.get() as
+          | { event_id?: string; wire_bytes?: number }
+          | undefined;
+        if (!row?.event_id) break;
+        this.deleteCachedEvent(row.event_id);
+        total -= Number(row.wire_bytes) || 0;
+      }
+      return total;
+    })(counted.total);
+    this.isEmptyingRelayCache = counted.total > emptyTo;
   }
 
   private enforceOfflineRelayCacheLimit(
