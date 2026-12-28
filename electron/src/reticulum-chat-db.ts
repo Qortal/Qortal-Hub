@@ -43,7 +43,10 @@ export const RETICULUM_CHAT_CACHE_MAX_BYTES = 50 * 1024 * 1024;
  * adds them all up again: other Hubs on this PC store and remove some too.
  */
 const RETICULUM_CHAT_CACHE_COUNT_MS = 5 * 60_000;
-/** At most so many messages go for a new one, so that storing it stays quick. */
+/**
+ * At most so many messages go for a new one, so that storing it stays quick;
+ * more only as long as they are smaller than the new one together.
+ */
 const RETICULUM_CHAT_CACHE_EVICT_AT_ONCE = 20;
 /** How long a channel's counts are kept, at least, after an old message went. */
 const RETICULUM_CHAT_CACHE_EVICTED_COUNTS_MS = 5 * 60_000;
@@ -1906,7 +1909,6 @@ export class ReticulumChatDatabase {
       ownEvent: boolean;
       lastServedAt: number;
       storedAt: number;
-      wireBytes: number;
       expiresAt: number | null;
       messageExpiryDurationMs?: number | null;
     }
@@ -2642,8 +2644,9 @@ export class ReticulumChatDatabase {
     // read is stamped below a fast sender's timestamp and would be covered
     // although nobody saw it. `stored_at` is this device's own arrival record,
     // which is the same order `markChannelsRead` uses for `local_read_at`.
-    // Each time a channel is marked read this runs, so it goes to each author's
-    // newest message by index: grouping reads every message of the group.
+    // Each time a channel is marked read this runs, so it goes from each author's
+    // newest message back to the first one in the channel: for whoever writes
+    // there that is one step, while grouping reads every message of the group.
     this.stmtGetLocalAuthorCoverageAtArrival = this.db.prepare(`
       SELECT author_address, author_stream_id, (
         SELECT newest.author_seq
@@ -5700,7 +5703,6 @@ export class ReticulumChatDatabase {
         ownEvent,
         lastServedAt: now,
         storedAt: now,
-        wireBytes: eventWireBytes(event),
         expiresAt,
         ...(messageExpiryDurationMs !== undefined
           ? { messageExpiryDurationMs }
@@ -7273,7 +7275,8 @@ export class ReticulumChatDatabase {
   /**
    * For an old message that made room. It changes its channel's counts by one at
    * most, and working them out takes longer than removing it. So they are kept
-   * for some minutes, each channel's for a different time: not all at once.
+   * for some minutes, each channel's for a different time: not all at once. Only
+   * when the chat list shows that message, or an edit of it, they go at once.
    */
   private outdateChatSummaries(event: ReticulumChatEvent): void {
     const channelId = normalizeReticulumChatChannelId(event.channelId);
@@ -7283,7 +7286,8 @@ export class ReticulumChatDatabase {
       if (cached.groupId !== event.groupId || cached.channelId !== channelId) {
         continue;
       }
-      if (cached.summary?.lastEvent?.eventId === event.eventId) {
+      const shown = cached.summary?.lastEvent?.eventId;
+      if (shown && [event.eventId, event.targetEventId].includes(shown)) {
         this.channelSummaryCache.delete(key);
       } else {
         cached.validUntil = Math.min(cached.validUntil, validUntil);
@@ -14731,16 +14735,15 @@ export class ReticulumChatDatabase {
     tx(eventIds);
   }
 
+  /**
+   * What the messages of others take in the database. Not what this session
+   * remembers of them: another Hub on this PC may have removed some since.
+   */
   getRelayCacheBytes(): number {
     const row = this.stmtTotalCacheBytes.get() as
       | { total?: number }
       | undefined;
-    const sqliteTotal = typeof row?.total === 'number' ? row.total : 0;
-    let memoryTotal = 0;
-    for (const meta of this.memoryMeta.values()) {
-      if (!meta.ownEvent) memoryTotal += meta.wireBytes;
-    }
-    return Math.max(sqliteTotal, memoryTotal);
+    return typeof row?.total === 'number' ? row.total : 0;
   }
 
   /**
@@ -14769,9 +14772,11 @@ export class ReticulumChatDatabase {
     const counted = this.relayCacheBytes;
     if (counted.total <= maxBytes) return;
     counted.total = this.db.transaction((total: number) => {
+      const enough = total - addedBytes;
       for (
         let evicted = 0;
-        total > maxBytes && evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE;
+        total > maxBytes &&
+        (evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE || total > enough);
         evicted += 1
       ) {
         const row = this.stmtEvictCandidate.get() as

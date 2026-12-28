@@ -4323,8 +4323,8 @@ describe('reticulum chat database', () => {
   });
 
   describe('making room for new messages', () => {
-    const openWithMessages = (count: number) => {
-      const db = new ReticulumChatDatabase(tempDbPath());
+    const openWithMessages = (count: number, dbPath = tempDbPath()) => {
+      const db = new ReticulumChatDatabase(dbPath);
       dbs.push(db);
       const ids = Array.from({ length: count }, (_, i) => `relay-event-${i}`);
       ids.forEach((eventId, i) => {
@@ -4387,6 +4387,53 @@ describe('reticulum chat database', () => {
       expect(left()).toHaveLength(5);
       makeRoom(0, 0);
       expect(left()).toHaveLength(0);
+    });
+
+    it('removes as many small ones as a large one needs', () => {
+      const { db, makeRoom, left } = openWithMessages(45);
+      const maxBytes = db.getRelayCacheBytes();
+      makeRoom(0, maxBytes);
+      expect(left()).toHaveLength(45);
+      makeRoom(Math.floor((maxBytes / 45) * 29.5), maxBytes);
+      expect(left()).toHaveLength(15);
+    });
+
+    it('leaves out what another Hub removed from the shared database', () => {
+      const dbPath = tempDbPath();
+      const { db, ids } = openWithMessages(3, dbPath);
+      const other = new ReticulumChatDatabase(dbPath);
+      dbs.push(other);
+      const allBytes = db.getRelayCacheBytes();
+      (other as any).enforceRelayCacheLimit(0, allBytes / 2);
+      expect(ids.filter((eventId) => other.getEvent(eventId))).toHaveLength(1);
+      expect(db.getRelayCacheBytes()).toBeLessThan(allBytes / 2);
+    });
+
+    it("shows a message's first text again once its edit made room", () => {
+      const { db, makeRoom } = openWithMessages(0);
+      const byOne = { authorAddress: 'Qwriter', authorPublicKey: 'key' };
+      db.insertEvent(signedEvent({ ...byOne, eventId: 'edited' }), false);
+      const lastText = () =>
+        db.getChatSummaries('Qreader')[0]?.lastEvent?.encryptedPayload;
+      const first = lastText();
+      vi.setSystemTime(Date.now() + 1);
+      db.insertEvent(
+        signedEvent({
+          ...byOne,
+          eventId: 'edit',
+          eventType: 'edit',
+          targetEventId: 'edited',
+          encryptedPayload: 'second text',
+          authorSeq: 2,
+        }),
+        false
+      );
+      expect(lastText()).toBe('second text');
+      vi.setSystemTime(Date.now() + 1);
+      db.markServed(['edited']);
+      makeRoom(0, db.getRelayCacheBytes() - 1);
+      expect(db.getEvent('edit')).toBeNull();
+      expect(lastText()).toBe(first);
     });
 
     it("keeps the channel's counts for some minutes", () => {
