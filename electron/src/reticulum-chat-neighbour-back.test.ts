@@ -12,6 +12,8 @@ import {
   ReticulumChatManager,
   buildReticulumDmNotifySignedFields,
   buildReticulumDmProbeSignedFields,
+  hashReticulumChatPayload,
+  type ReticulumChatEvent,
   type ReticulumChatWire,
   type ReticulumDmEvent,
   verifyReticulumDmNotify,
@@ -48,6 +50,7 @@ function hub(me: Identity, accounts: Record<string, string> = {}, at = HERE) {
   const passedOn: ReticulumChatWire[] = [];
   const listeners = new Map<string, (payload: unknown) => void>();
   const link = { works: true };
+  let sequence = 0;
   const sign = vi.fn(async (fields: Record<string, any>) => {
     const all = {
       ...fields,
@@ -150,6 +153,55 @@ function hub(me: Identity, accounts: Record<string, string> = {}, at = HERE) {
     },
     fetched: (eventId: string) =>
       (manager as any).db.markDirectDeliveryStatus(eventId, 'sent'),
+    joined: async (...groupIds: number[]) => {
+      manager.setLocalGroupMemberships(
+        groupIds.map((groupId) => ({
+          groupId,
+          localAddress: me.address,
+          isAdmin: false,
+          adminStatusAuthoritative: true,
+        })) as any
+      );
+      for (const groupId of groupIds) manager.subscribeGroup(groupId);
+      await vi.advanceTimersByTimeAsync(1_000);
+      sent.length = 0;
+    },
+    /** `peer` says which groups it is in, as it does every five minutes. */
+    heardOf: async (peer: string, ...groups: number[]) => {
+      manager.handleWire(
+        { t: 'RCHAT', k: 'group_sub', groups, mode: 'summary' },
+        peer
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      sent.length = 0;
+    },
+    /** Somebody wrote in a group. */
+    groupMessage: (
+      groupId: number,
+      eventId: string,
+      timestamp = Date.now()
+    ) => {
+      const event = {
+        eventId,
+        groupId,
+        channelId: 'general',
+        authorAddress: me.address,
+        authorPublicKey: me.publicKey,
+        authorStreamId: 'c'.repeat(32),
+        authorSeq: (sequence += 1),
+        timestamp,
+        eventType: 'message',
+        encryptedPayload: eventId,
+        payloadHash: hashReticulumChatPayload(eventId),
+        signature: `signature-${eventId}`,
+      } as ReticulumChatEvent;
+      expect((manager as any).db.insertEvent(event, true)).toBe(true);
+      (manager as any).invalidateGroupDigestSnapshot(groupId);
+    },
+    shownGroups: () =>
+      sent.flatMap(({ peer, wire }) =>
+        wire.k === 'group_state_digest_v3' ? [[peer, wire.g]] : []
+      ),
   };
 }
 
@@ -310,6 +362,94 @@ describe('a neighbour whose link is back', () => {
 
     mine.manager.setLocalDmAddresses([me.address]);
     expect(await comesBack()).toBe(2);
+  });
+
+  it('is shown the groups it is in, the last one written in first', async () => {
+    const mine = hub(identity());
+    await mine.joined(1, 2, 3, 4);
+    mine.groupMessage(1, 'message-in-1', START - 60_000);
+    mine.groupMessage(2, 'message-in-2', START - 30_000);
+    mine.groupMessage(3, 'message-in-3', START - 10_000);
+    // Nobody ever wrote in 4, it isn't in 3, and this Hub isn't in 5.
+    await mine.heardOf(THERE, 1, 2, 4, 5);
+
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    expect(mine.shownGroups()).toEqual([
+      [THERE, 2],
+      [THERE, 1],
+    ]);
+  });
+
+  it('is shown no group as long as nobody knows which ones it is in', async () => {
+    const mine = hub(identity());
+    await mine.joined(1);
+    mine.groupMessage(1, 'message-in-1');
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(mine.said('dm_probe')).toHaveLength(1);
+    expect(mine.shownGroups()).toEqual([]);
+  });
+
+  it('is shown a group again after five minutes, or once somebody wrote', async () => {
+    const mine = hub(identity());
+    await mine.joined(1);
+    mine.groupMessage(1, 'first-group-message');
+    await mine.heardOf(THERE, 1);
+    let shown = 0;
+    const comesBack = async () => {
+      mine.sent.length = 0;
+      mine.gone(THERE);
+      mine.back(THERE);
+      await vi.advanceTimersByTimeAsync(3_500);
+      return (shown += mine.shownGroups().length);
+    };
+
+    expect(await comesBack()).toBe(1);
+    expect(await comesBack()).toBe(1);
+    mine.groupMessage(1, 'second-group-message');
+    expect(await comesBack()).toBe(2);
+    expect(await comesBack()).toBe(2);
+    await vi.advanceTimersByTimeAsync(FIVE_MINUTES);
+    expect(await comesBack()).toBe(3);
+  });
+
+  it('is shown eight groups at most, not at once, and none that was quiet for a day', async () => {
+    const mine = hub(identity());
+    const groups = Array.from({ length: 12 }, (_, i) => i + 1);
+    await mine.joined(...groups);
+    mine.groupMessage(12, 'old-message', START - 25 * 60 * 60_000);
+    await mine.heardOf(THERE, ...groups);
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(mine.shownGroups()).toEqual([]);
+
+    for (const groupId of groups.slice(0, 11))
+      mine.groupMessage(groupId, `message-in-${groupId}`, START + groupId);
+    mine.sent.length = 0;
+    mine.gone(THERE);
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(mine.shownGroups().map(([, groupId]) => groupId)).toEqual([
+      11, 10, 9, 8, 7, 6, 5, 4,
+    ]);
+    const times = mine.said('group_state_digest_v3').map(({ at }) => at);
+    expect(new Set(times).size).toBeGreaterThan(4);
+    expect(times.at(-1)! - times[0]).toBeLessThan(8 * 350);
+  });
+
+  it('is shown no further group once it is gone again', async () => {
+    const mine = hub(identity());
+    await mine.joined(1, 2, 3, 4);
+    for (const groupId of [1, 2, 3, 4])
+      mine.groupMessage(groupId, `message-in-${groupId}`);
+    await mine.heardOf(THERE, 1, 2, 3, 4);
+    mine.back(THERE);
+    while (mine.shownGroups().length < 2) await vi.advanceTimersByTimeAsync(1);
+    mine.gone(THERE);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(mine.shownGroups()).toHaveLength(2);
   });
 
   it('is not told about own notes when it is another device of this account', async () => {

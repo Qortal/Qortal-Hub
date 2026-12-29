@@ -3589,6 +3589,11 @@ const RETICULUM_CHAT_DM_NOTIFY_PENDING_MAX = 4096;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_SPREAD_MS = 3_000;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_INTERVAL_MS = 5 * 60_000;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_TRACKED_MAX = 2048;
+// It is also shown the state of the groups it is in: one after another, those
+// somebody wrote in last, and none that was quiet for a day.
+const RETICULUM_CHAT_NEIGHBOUR_BACK_GROUPS_MAX = 8;
+const RETICULUM_CHAT_NEIGHBOUR_BACK_GROUP_GAP_MS = 350;
+const RETICULUM_CHAT_NEIGHBOUR_BACK_GROUP_AGE_MS = 24 * 60 * 60_000;
 const RETICULUM_CHAT_DM_PULL_RETRY_DELAYS_MS = [
   500, 1_500, 4_000, 8_000, 15_000,
 ];
@@ -8877,7 +8882,7 @@ export class ReticulumChatManager extends EventEmitter {
     string,
     ReturnType<typeof setTimeout>
   >();
-  /** What was said to a neighbour that came back ("ask:peer", "tell:peer:event"), and when. */
+  /** What was said to a neighbour that came back ("ask:peer:…", "tell:peer:event", "group:peer:…"), and when. */
   private neighbourBackSaidAt = new Map<string, number>();
   private neighbourBackProbes = new Map<
     string,
@@ -34404,6 +34409,39 @@ export class ReticulumChatManager extends EventEmitter {
       if (!stillHere()) return;
       await this.askNeighbourForMissed(peer, localAddress);
     }
+    // Whoever is behind asks for the rest, whoever is ahead shows its own.
+    for (const { groupId, newest } of this.getGroupsToShowNeighbour(peer)) {
+      await new Promise<void>((resolve) => {
+        const gap = nodeCrypto.randomInt(
+          RETICULUM_CHAT_NEIGHBOUR_BACK_GROUP_GAP_MS
+        );
+        setTimeout(resolve, gap).unref?.();
+      });
+      if (!stillHere()) return;
+      await this.sayToNeighbourOnce(
+        peer,
+        `group:${peer}:${groupId}:${newest.eventId}`,
+        () => this.buildGroupStateDigestWire(groupId)
+      );
+    }
+  }
+
+  private getGroupsToShowNeighbour(
+    peer: string
+  ): Array<{ groupId: number; newest: ReticulumChatEvent }> {
+    const since = this.now() - RETICULUM_CHAT_NEIGHBOUR_BACK_GROUP_AGE_MS;
+    return this.getSubscriptions()
+      .filter(
+        (groupId) =>
+          this.localGroupIds.has(groupId) &&
+          this.hasCurrentPeerSubscription(peer, groupId)
+      )
+      .flatMap((groupId) => {
+        const [newest] = this.db.getRecentEvents(groupId, 1);
+        return newest && newest.timestamp >= since ? [{ groupId, newest }] : [];
+      })
+      .sort((a, b) => b.newest.timestamp - a.newest.timestamp)
+      .slice(0, RETICULUM_CHAT_NEIGHBOUR_BACK_GROUPS_MAX);
   }
 
   /** The newest own message to this account, if none of its devices has fetched it. */
