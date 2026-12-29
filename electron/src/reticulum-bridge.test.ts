@@ -1309,6 +1309,35 @@ describe('ReticulumBridge group audio support', () => {
     ]);
   });
 
+  it('tells of each new link to a neighbour, also while an old one still counts', () => {
+    const bridge = new ReticulumBridge();
+    const links: unknown[] = [];
+    const peers: unknown[] = [];
+    bridge.on('overlay-link-admitted', (payload) => links.push(payload));
+    bridge.on('overlay-peer-admitted', (payload) => peers.push(payload));
+    const state = (linkId: string, overlayTransportAdmitted: boolean) =>
+      (bridge as any).handleFrame({
+        type: 'event',
+        event: 'overlay_link_state',
+        payload: {
+          linkId,
+          peerPresenceHash: 'peer-hash',
+          incoming: true,
+          established: true,
+          overlayTransportAdmitted,
+        },
+      });
+
+    state('first', false);
+    expect(links).toEqual([]);
+    state('first', true);
+    state('first', true);
+    expect(links).toEqual([{ peerHash: 'peer-hash' }]);
+    state('second', true);
+    expect(links).toHaveLength(2);
+    expect(peers).toHaveLength(1);
+  });
+
   it('replays an already admitted overlay peer to a late presence subscriber', async () => {
     const bridge = new ReticulumBridge();
     const internal = bridge as any;

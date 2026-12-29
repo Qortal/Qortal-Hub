@@ -3582,6 +3582,13 @@ const RETICULUM_CHAT_DM_NOTIFY_GOSSIP_DELAY_MS = 750;
 const RETICULUM_CHAT_DM_NOTIFY_FULL_FALLBACK_MS = 3_000;
 const RETICULUM_CHAT_DM_NOTIFY_PENDING_TTL_MS = 2 * 60_000;
 const RETICULUM_CHAT_DM_NOTIFY_PENDING_MAX = 4096;
+// A neighbour whose link is back is asked for missed direct messages, and told
+// again about the newest own one nobody fetched. After a break many come back
+// at once: each waits a random part of the spread. The interval keeps a shaky
+// connection from repeating the same words.
+const RETICULUM_CHAT_NEIGHBOUR_BACK_SPREAD_MS = 3_000;
+const RETICULUM_CHAT_NEIGHBOUR_BACK_INTERVAL_MS = 5 * 60_000;
+const RETICULUM_CHAT_NEIGHBOUR_BACK_TRACKED_MAX = 2048;
 const RETICULUM_CHAT_DM_PULL_RETRY_DELAYS_MS = [
   500, 1_500, 4_000, 8_000, 15_000,
 ];
@@ -8866,6 +8873,16 @@ export class ReticulumChatManager extends EventEmitter {
     string,
     ReticulumPendingDmNotifyDelivery
   >();
+  private neighbourBackTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+  /** What was said to a neighbour that came back ("ask:peer", "tell:peer:event"), and when. */
+  private neighbourBackSaidAt = new Map<string, number>();
+  private neighbourBackProbes = new Map<
+    string,
+    Promise<Extract<ReticulumChatWire, { k: 'dm_probe' }> | null>
+  >();
   private directDmPulls = new Map<string, ReticulumDirectDmPullState>();
   private pendingReadSync = new Map<string, ReticulumChatPendingReadSync>();
   private readSyncFlushScheduled = false;
@@ -9804,6 +9821,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.publicGroupActivitySamples.clear();
     this.publicGroupActivityServedAt.clear();
     this.stopDmDigestTimer();
+    this.clearNeighbourBack();
     this.clearPendingDmNotifyDeliveries();
     this.clearDirectDmPulls();
     this.cancelAllLinkedEventPulls('manager_closed');
@@ -11073,6 +11091,7 @@ export class ReticulumChatManager extends EventEmitter {
 
     this.pendingInitialDmDiscovery = false;
     this.stopDmDigestTimer();
+    this.clearNeighbourBack();
     this.clearPendingDmNotifyDeliveries();
     this.clearDirectDmPulls();
     this.clearActiveDirectChats();
@@ -34334,6 +34353,159 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
+  /**
+   * The link to a neighbour stands again. Whatever was announced while it was
+   * dead went nowhere, and the discovery timer comes only every five minutes.
+   */
+  private noteNeighbourBack(peerHash: string): void {
+    const peer = this.normalizeResourcePeerHash(peerHash);
+    if (
+      !peer ||
+      this.isClosed ||
+      this.localDmAddresses.size === 0 ||
+      this.neighbourBackTimers.has(peer) ||
+      peer === this.getLocalResourcePeerHash()
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.neighbourBackTimers.delete(peer);
+      void this.catchUpWithNeighbour(peer).catch((err) => {
+        loggerWarn(
+          `[ReticulumChat] neighbour_back_failed peer=${peer.slice(0, 16)} reason=${err instanceof Error ? err.message : String(err)}`
+        );
+      });
+    }, nodeCrypto.randomInt(RETICULUM_CHAT_NEIGHBOUR_BACK_SPREAD_MS));
+    timer.unref?.();
+    this.neighbourBackTimers.set(peer, timer);
+  }
+
+  private async catchUpWithNeighbour(peer: string): Promise<void> {
+    const generation = this.localAccountGeneration;
+    // Gone again: its next return is a new occasion.
+    const stillHere = () =>
+      !this.isClosed &&
+      generation === this.localAccountGeneration &&
+      this.getEstablishedOverlayPeerHashes().has(peer);
+    const theirAddresses = new Set(
+      this.getAccountEndpointLeasesForRouting()
+        .filter(
+          (lease) =>
+            this.normalizeResourcePeerHash(lease.destinationHash) === peer
+        )
+        .map((lease) => lease.address)
+    );
+    for (const localAddress of [...this.localDmAddresses]) {
+      for (const theirAddress of theirAddresses) {
+        if (theirAddress === localAddress) continue;
+        if (!stillHere()) return;
+        await this.tellNeighbourAgain(peer, localAddress, theirAddress);
+      }
+      if (!stillHere()) return;
+      await this.askNeighbourForMissed(peer, localAddress);
+    }
+  }
+
+  /** The newest own message to this account, if none of its devices has fetched it. */
+  private async tellNeighbourAgain(
+    peer: string,
+    localAddress: string,
+    theirAddress: string
+  ): Promise<void> {
+    const conversationId = reticulumDmConversationId(
+      localAddress,
+      theirAddress
+    );
+    const newest = this.db.getDirectLatestEventFromSender(
+      conversationId,
+      localAddress
+    );
+    if (!newest || newest.localDeliveryStatus !== 'pending') return;
+    await this.sayToNeighbourOnce(
+      peer,
+      `tell:${peer}:${newest.eventId}`,
+      async () => {
+        const notify = await this.buildSignedDirectNotifyWire(
+          newest.senderAddress,
+          newest.recipientAddress,
+          newest
+        );
+        return (
+          notify && {
+            ...notify,
+            d: { ...notify.d, h: RETICULUM_CHAT_DM_NOTIFY_MAX_HOPS },
+          }
+        );
+      }
+    );
+  }
+
+  private async askNeighbourForMissed(
+    peer: string,
+    localAddress: string
+  ): Promise<void> {
+    await this.sayToNeighbourOnce(
+      peer,
+      `ask:${peer}:${localAddress}`,
+      async () => {
+        // One signature serves all neighbours of the same return.
+        let signing = this.neighbourBackProbes.get(localAddress);
+        if (!signing) {
+          signing = this.buildSignedDirectProbeWire(localAddress);
+          this.neighbourBackProbes.set(localAddress, signing);
+          const timer = setTimeout(() => {
+            this.neighbourBackProbes.delete(localAddress);
+          }, RETICULUM_CHAT_NEIGHBOUR_BACK_SPREAD_MS);
+          timer.unref?.();
+        }
+        const probe = await signing;
+        return (
+          probe && {
+            ...probe,
+            q: { ...probe.q, h: RETICULUM_CHAT_DM_PROBE_MAX_HOPS },
+          }
+        );
+      }
+    );
+  }
+
+  /** Meant for this neighbour alone: the wire counts as fully relayed already. */
+  private async sayToNeighbourOnce(
+    peer: string,
+    key: string,
+    build: () => Promise<ReticulumChatWire | null>
+  ): Promise<void> {
+    const now = this.now();
+    const last = this.neighbourBackSaidAt.get(key);
+    if (
+      last !== undefined &&
+      now - last < RETICULUM_CHAT_NEIGHBOUR_BACK_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.neighbourBackSaidAt.delete(key);
+    this.neighbourBackSaidAt.set(key, now);
+    while (
+      this.neighbourBackSaidAt.size > RETICULUM_CHAT_NEIGHBOUR_BACK_TRACKED_MAX
+    ) {
+      const oldest = this.neighbourBackSaidAt.keys().next().value as string;
+      this.neighbourBackSaidAt.delete(oldest);
+    }
+    const wire = await build().catch(() => null);
+    const sent = wire
+      ? await this.sendToPeerOnce(peer, wire).catch(() => null)
+      : null;
+    // Nothing left this Hub: the next return may try again.
+    if (!sent?.ok) this.neighbourBackSaidAt.delete(key);
+  }
+
+  private clearNeighbourBack(): void {
+    for (const timer of this.neighbourBackTimers.values()) clearTimeout(timer);
+    this.neighbourBackTimers.clear();
+    this.neighbourBackSaidAt.clear();
+    this.neighbourBackProbes.clear();
+  }
+
   private async broadcastDmNotificationsForLocalAddresses(): Promise<void> {
     if (this.localDmAddresses.size === 0) return;
     for (const localAddress of this.localDmAddresses) {
@@ -50527,6 +50699,7 @@ export class ReticulumChatManager extends EventEmitter {
   private attachBridge(bridge: ReticulumBridge | null): void {
     if (!bridge) return;
     bridge.on('ready', this.onBridgeReady);
+    bridge.on('overlay-link-admitted', this.onBridgeLinkAdmitted);
     bridge.on('reticulum-chat-message', this.onBridgeChatMessage);
     bridge.on('reticulum-chat-resource', this.onBridgeChatResource);
     bridge.on('reticulum-resource', this.onBridgeGenericResource);
@@ -50551,6 +50724,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.selfDmWarmLinkAppliedKey = '';
     this.clearLandStateForwardingOnBridge(this.bridge);
     this.bridge.off('ready', this.onBridgeReady);
+    this.bridge.off('overlay-link-admitted', this.onBridgeLinkAdmitted);
     this.bridge.off('reticulum-chat-message', this.onBridgeChatMessage);
     this.bridge.off('reticulum-chat-resource', this.onBridgeChatResource);
     this.bridge.off('reticulum-resource', this.onBridgeGenericResource);
@@ -50576,6 +50750,10 @@ export class ReticulumChatManager extends EventEmitter {
     this.scheduleLandStateForwardingSync(0);
     if (this.hasKnownDiscoveryGroups())
       this.schedulePublicActivityRefresh(1_000);
+  };
+
+  private onBridgeLinkAdmitted = (payload: { peerHash?: string }): void => {
+    this.noteNeighbourBack(String(payload?.peerHash ?? ''));
   };
 
   private onBridgeChatMessage = (
