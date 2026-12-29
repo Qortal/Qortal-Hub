@@ -9715,6 +9715,79 @@ class PresenceBridgeNewerLinkStaysTest(unittest.TestCase):
                 self.bridge._overlay_links_by_id.clear()
 
 
+class PresenceBridgeRenewedLinkTest(unittest.TestCase):
+    """The links for messages and files end with the neighbour's old one."""
+
+    PEER = "ab" * 16
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+        self.closed = []
+        patcher = mock.patch.object(
+            self.bridge,
+            "_resource_session_fail_state",
+            lambda state, _reason, **_options: self.closed.append(state["linkId"]),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def session(self, name, unused_for, peer=PEER, **more):
+        self.bridge._qchat_file_links_by_id[name] = {
+            "linkId": name,
+            "link": FakeLink(),
+            "peerPresenceHash": peer,
+            "sessionKey": name,
+            "remote_ready": True,
+            "last_used_at": time.time() - unused_for,
+            "active_requests": {},
+            "provider_active": 0,
+            **more,
+        }
+
+    def admit(self, link_id, **more):
+        state = self.bridge._overlay_links_by_id.setdefault(
+            link_id,
+            {
+                "link": FakeLink(),
+                "linkId": link_id,
+                "peerPresenceHash": self.PEER,
+                "established": True,
+                **more,
+            },
+        )
+        self.assertTrue(
+            self.bridge._admit_overlay_peer_from_transport(
+                self.PEER, link_id, state, "overlay_pong"
+            )
+        )
+
+    def test_idle_ones_from_before_are_closed(self):
+        self.session("before", 20.0)
+        self.session("fetching", 20.0, active_requests={"transfer": {}})
+        self.session("serving", 20.0, provider_active=1)
+        self.session("of-somebody-else", 20.0, peer="cd" * 16)
+        self.admit("new")
+        self.assertEqual(self.closed, ["before"])
+
+    def test_one_just_used_stays_when_both_sides_opened_a_link(self):
+        self.admit("mine")
+        self.session("new", 0.5)
+        self.admit("theirs")
+        self.assertEqual(self.closed, [])
+
+    def test_a_link_that_goes_on_closes_nothing(self):
+        self.admit("new")
+        self.session("idle", 20.0)
+        self.admit("new")
+        self.assertEqual(self.closed, [])
+
+    def test_trying_a_better_route_closes_nothing(self):
+        self.session("idle", 20.0)
+        self.admit("candidate", migration_candidate=True)
+        self.assertEqual(self.closed, [])
+
+
 class PresenceBridgeHubReturnTest(unittest.TestCase):
     def setUp(self):
         self.bridge = load_bridge()

@@ -487,6 +487,8 @@ _RESOURCE_SESSION_RESPONSE_INITIAL_PROGRESS_TIMEOUT_SECONDS = 15.0
 _RESOURCE_SESSION_RESPONSE_STALL_TIMEOUT_SECONDS = 30.0
 _RESOURCE_SESSION_FAILURE_BACKOFF_SECONDS = (2.0, 5.0, 15.0, 30.0, 60.0)
 _RESOURCE_SESSION_FAILURE_RECORD_MAX = 4096
+# Not used for so long, a session goes when the neighbour is back with a new link.
+_RENEWED_LINK_IDLE_SESSION_SECONDS = 5.0
 # Inbound RNS.Link: classify the shared destination by its first protocol packet.
 _INBOUND_LINK_CLASSIFY_TIMEOUT_SEC = 5.0
 # Every incoming feature Link initially shares the same destination and is
@@ -11971,6 +11973,13 @@ def _admit_overlay_peer_from_transport(
         return False
     _mark_overlay_peer_admitted_neighbor(peer_key, admitted_state, now)
     _note_overlay_peer_alive(peer_key, reason)
+    if not already_admitted:
+        # What broke the link before broke the one for messages and files too.
+        _close_idle_resource_sessions(
+            peer_key,
+            now - _RENEWED_LINK_IDLE_SESSION_SECONDS,
+            "neighbour_link_renewed",
+        )
     active_link_id = _active_overlay_link_id_by_peer_hash.get(peer_key) or link_id
     log(
         "[presence_bridge] target=presence-reticulum overlay_peer_admitted "
