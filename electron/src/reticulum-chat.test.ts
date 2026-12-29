@@ -4476,6 +4476,58 @@ describe('reticulum chat database', () => {
       expect(listed()).toBe('relay-event-0');
     });
 
+    describe('settings of channels', () => {
+      const openWithSettings = (encryptedPayload = '{}') => {
+        const { db, makeRoom } = openWithMessages(0);
+        const events = [
+          ['update', { eventType: 'channel_update', encryptedPayload }],
+          ['reorder', { eventType: 'channel_reorder', encryptedPayload }],
+          ['first', {}],
+          ['second', {}],
+        ] as const;
+        events.forEach(([eventId, more], at) => {
+          vi.setSystemTime(Date.now() + 1);
+          const event = signedEvent({ eventId, authorSeq: at + 1, ...more });
+          db.insertEvent(event, false);
+        });
+        const left = () =>
+          events.map(([id]) => id).filter((id) => db.getEvent(id));
+        const makeRoomForOne = () => makeRoom(0, db.getRelayCacheBytes() - 1);
+        return { left, makeRoom, makeRoomForOne };
+      };
+
+      it('stay, and messages go instead', () => {
+        const { left, makeRoomForOne } = openWithSettings();
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder', 'second']);
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder']);
+      });
+
+      it('stay when the clock was ahead while messages came', () => {
+        const { left, makeRoomForOne } = openWithSettings();
+        vi.setSystemTime(Date.now() - 60 * 60_000);
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder', 'second']);
+      });
+
+      it('go when nothing else is left', () => {
+        const { left, makeRoom } = openWithSettings();
+        makeRoom(0, 0);
+        expect(left()).toEqual([]);
+      });
+
+      it('go like messages while they take more than 5 MB', () => {
+        const { left, makeRoomForOne } = openWithSettings(
+          'x'.repeat(3 * 1024 * 1024)
+        );
+        makeRoomForOne();
+        expect(left()).toEqual(['reorder', 'first', 'second']);
+        makeRoomForOne();
+        expect(left()).toEqual(['reorder', 'second']);
+      });
+    });
+
     it("keeps the channel's counts for some minutes", () => {
       const { db, ids, makeRoom, left } = openWithMessages(3);
       const countUp = vi.spyOn(db as any, 'computeChannelSummary');

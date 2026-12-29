@@ -9,7 +9,8 @@
  * storing, and the whole app stands still meanwhile.
  *
  * What makes room must not change what is left: an edited message keeps its new
- * text and a deleted one stays away as long as they are stored.
+ * text and a deleted one stays away as long as they are stored, and a channel
+ * keeps its settings, which each start works out from what is stored of them.
  *
  * `QCHAT_FULL_BUILD` measures another build (a folder laid out like
  * `electron/build`), to compare.
@@ -23,6 +24,7 @@ const CHANNEL = 'general';
 const LIMIT_BYTES = 50 * 1024 * 1024;
 const LARGE_BYTES = 300 * 1024;
 const NEW_MESSAGES = 40;
+const NEWS = 'ch-news';
 
 function openHub(ctx, router, identity, others) {
   const dir = join(ctx.workDir, identity.label);
@@ -32,6 +34,7 @@ function openHub(ctx, router, identity, others) {
     bridge: router.register(identity),
     dbPath: join(dir, 'chat.db'),
     canSign: true,
+    validateGroupAdmin: async () => true,
     verifiedPeers: others,
     build: process.env.QCHAT_FULL_BUILD || undefined,
   });
@@ -39,6 +42,38 @@ function openHub(ctx, router, identity, others) {
   router.attachManager(identity, manager);
   ctx.joinGroups(manager, [GROUP], identity.address);
   return manager;
+}
+
+/** A channel of this account, which another admin changed before it was moved. */
+async function storeChannel(ctx, manager, owner) {
+  const admin = ctx.makeIdentity({ label: 'admin' });
+  const start = Date.now() - 72 * 60 * 60_000;
+  const settings = [
+    [owner, 1, 'channel_create', { name: 'News', position: 5 }],
+    [admin, 1, 'channel_update', { name: 'Weekly', writeMode: 'admins' }],
+    [owner, 2, 'channel_reorder', { position: 2 }],
+  ];
+  for (const [index, [author, authorSeq, eventType, more]] of Object.entries(
+    settings
+  )) {
+    const event = ctx.signEvent(author, ctx.chat, {
+      groupId: GROUP,
+      channelId: NEWS,
+      authorStreamId: 'd'.repeat(32),
+      authorSeq,
+      eventType,
+      timestamp: start + index * 1_000,
+      encryptedPayload: JSON.stringify({ channelId: NEWS, ...more }),
+    });
+    manager.db.insertEvent(event, author === owner);
+    manager.queueChannelMetadataProjection(event);
+    await ctx.settle(100);
+  }
+}
+
+function channelOf(manager) {
+  const { name, writeMode, position } = manager.db.getChannel(GROUP, NEWS);
+  return `${name}, ${writeMode} write, at ${position}`;
 }
 
 /**
@@ -103,7 +138,7 @@ function fill(ctx, manager) {
 export default {
   name: 'full-message-cache',
   delivery: 'resource',
-  timeoutMs: 60_000,
+  timeoutMs: 120_000,
 
   async run(ctx) {
     const [writerIdentity, readerIdentity] = ['writer', 'reader'].map((label) =>
@@ -186,6 +221,30 @@ export default {
         ({ eventId }) => !next.db.getEvent(eventId)
       );
       if (missing.length > 0) throw new Error(`${missing.length} are gone`);
+    });
+
+    await ctx.check('a channel is as its admins left it', async () => {
+      const owner = ctx.makeIdentity({ label: 'owner' });
+      const full = openHub(ctx, ctx.createRouter(), owner, []);
+      await storeChannel(ctx, full, owner);
+      const before = channelOf(full);
+      fill(ctx, full);
+      for (let authorSeq = 1; authorSeq <= NEW_MESSAGES; authorSeq += 1) {
+        const event = ctx.signEvent(writerIdentity, ctx.chat, {
+          groupId: GROUP,
+          channelId: CHANNEL,
+          authorStreamId: 'b'.repeat(32),
+          authorSeq,
+        });
+        full.db.insertEvent(event, false);
+      }
+      full.close();
+      const again = openHub(ctx, ctx.createRouter(), owner, []);
+      await ctx.settle(1_000);
+      const after = channelOf(again);
+      if (before !== 'Weekly, admins write, at 2' || after !== before) {
+        throw new Error(`${before}; after a restart ${after}`);
+      }
     });
   },
 };

@@ -2150,10 +2150,17 @@ class Statement {
         return { seq };
       }
       if (this.sql.includes('SUM(wire_bytes)')) {
+        const rows = this.store.reticulumChatEvents.filter(
+          (row) => row.own_event === 0
+        );
+        const isCounted = (row: (typeof rows)[number]) =>
+          !this.sql.includes('event_type IN') ||
+          this.sql.includes(`'${row.event_type}'`);
         return {
-          total: this.store.reticulumChatEvents
-            .filter((row) => row.own_event === 0)
+          total: rows
+            .filter(isCounted)
             .reduce((sum, row) => sum + row.wire_bytes, 0),
+          last_in_line: Math.max(...rows.map((row) => row.last_served_at)),
         };
       }
       if (this.sql.includes('WHERE own_event = 0')) {
@@ -2167,6 +2174,7 @@ class Statement {
           )
           .map((row) => ({
             event_id: row.event_id,
+            event_type: row.event_type,
             wire_bytes: row.wire_bytes,
           }))[0];
       }

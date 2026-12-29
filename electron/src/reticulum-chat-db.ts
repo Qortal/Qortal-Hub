@@ -48,6 +48,8 @@ const RETICULUM_CHAT_CACHE_COUNT_MS = 5 * 60_000;
  * more only as long as they are smaller than the new one together.
  */
 const RETICULUM_CHAT_CACHE_EVICT_AT_ONCE = 20;
+/** Other people's settings of channels stay while they take no more than this. */
+const RETICULUM_CHAT_CACHE_SETTINGS_MAX_BYTES = 5 * 1024 * 1024;
 /** How long a channel's counts are kept, at least, after an old message went. */
 const RETICULUM_CHAT_CACHE_EVICTED_COUNTS_MS = 5 * 60_000;
 export const RETICULUM_CHAT_RELAY_CACHE_MAX_BYTES = 50 * 1024 * 1024;
@@ -1995,6 +1997,7 @@ export class ReticulumChatDatabase {
   private stmtMarkServed: Statement;
   private stmtTotalCacheBytes: Statement;
   private stmtEvictCandidate: Statement;
+  private stmtCachedSettings: Statement;
   private stmtMessageChangedBy: Statement;
   private stmtDeleteEvent: Statement;
   private stmtGetRelayEventsForGroup: Statement;
@@ -2792,10 +2795,20 @@ export class ReticulumChatDatabase {
       WHERE own_event = 0
     `);
     this.stmtEvictCandidate = this.db.prepare(`
-      SELECT event_id, wire_bytes FROM reticulum_chat_events
+      SELECT event_id, event_type, wire_bytes FROM reticulum_chat_events
       WHERE own_event = 0
       ORDER BY last_served_at ASC, timestamp ASC, stored_at ASC
       LIMIT 1
+    `);
+    this.stmtCachedSettings = this.db.prepare(`
+      SELECT COALESCE(SUM(wire_bytes), 0) AS total, (
+        SELECT MAX(last_served_at) FROM reticulum_chat_events
+        WHERE own_event = 0
+      ) AS last_in_line
+      FROM reticulum_chat_events
+      INDEXED BY idx_reticulum_chat_events_metadata_recent
+      WHERE event_type IN (${RETICULUM_CHAT_METADATA_EVENT_TYPES_SQL})
+        AND own_event = 0
     `);
     this.stmtMessageChangedBy = this.db.prepare(`
       SELECT message.event_id, message.wire_bytes
@@ -14783,9 +14796,15 @@ export class ReticulumChatDatabase {
     }
     const counted = this.relayCacheBytes;
     if (counted.total <= maxBytes) return;
-    type EvictedRow = { event_id: string; wire_bytes?: number };
+    type EvictedRow = {
+      event_id: string;
+      event_type?: string;
+      wire_bytes?: number;
+    };
     counted.total = this.db.transaction((total: number) => {
       const enough = total - addedBytes;
+      const kept = new Set<string>();
+      let settings: { total: number; last_in_line: number } | undefined;
       for (
         let evicted = 0;
         total > maxBytes &&
@@ -14794,6 +14813,20 @@ export class ReticulumChatDatabase {
       ) {
         const oldest = this.stmtEvictCandidate.get() as EvictedRow | undefined;
         if (!oldest?.event_id) break;
+        // What a channel is like is worked out from its settings at each start:
+        // they go to the end of the line, as if somebody had asked for them.
+        if (
+          RETICULUM_CHAT_METADATA_EVENT_TYPES.has(oldest.event_type ?? '') &&
+          !kept.has(oldest.event_id)
+        ) {
+          settings ??= this.stmtCachedSettings.get() as typeof settings;
+          if (settings!.total <= RETICULUM_CHAT_CACHE_SETTINGS_MAX_BYTES) {
+            kept.add(oldest.event_id);
+            settings!.last_in_line += 1;
+            this.stmtMarkServed.run(settings!.last_in_line, oldest.event_id);
+            continue;
+          }
+        }
         // An edit or a deletion can be older here than its message. The message
         // goes first then, or it would show its first text, or be back, again.
         const row =
