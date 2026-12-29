@@ -1472,6 +1472,7 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
             {"hops": 2, "timestamp": time.time()},
             None,
         ]
+        daemon.get_next_hop.return_value = None
         daemon.drop_path.return_value = True
         self.bridge._reticulum = daemon
 
@@ -1528,6 +1529,59 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
             await_seconds=0.0,
         )
         nudge.assert_not_called()
+
+    def test_new_path_is_asked_for_only_once_rnsd_forgot_the_old_one(self):
+        said = []
+        table = [b"old way", b"old way", b"old way", None]
+        daemon = mock.Mock(is_connected_to_shared_instance=True)
+        daemon.drop_path.side_effect = lambda _hash: said.append("drop") or True
+        daemon.get_next_hop.side_effect = (
+            lambda _hash: said.append("look") or table.pop(0)
+        )
+        self.bridge._reticulum = daemon
+        with mock.patch.object(
+            self.bridge.RNS.Transport,
+            "request_path",
+            side_effect=lambda _hash: said.append("ask"),
+        ), mock.patch.object(
+            self.bridge.RNS.Transport, "has_path", return_value=True
+        ), mock.patch.object(self.bridge.time, "sleep") as sleep:
+            self.bridge._request_fresh_link_path(
+                self.destination_hash,
+                self.destination_hash.hex(),
+                target="test",
+                reason="test",
+                await_seconds=0.0,
+                force_refresh=True,
+            )
+
+        self.assertEqual(said, ["drop", "look", "look", "look", "look", "ask"])
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05)] * 3)
+
+    def test_a_path_that_stays_is_waited_for_a_second_and_a_half_at_most(self):
+        clock = [100.0]
+        daemon = mock.Mock(is_connected_to_shared_instance=True)
+        daemon.drop_path.return_value = True
+        daemon.get_next_hop.return_value = b"old way"
+        self.bridge._reticulum = daemon
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(
+            self.bridge.time, "monotonic", side_effect=lambda: clock[0]
+        ), mock.patch.object(self.bridge.time, "sleep", side_effect=sleep):
+            self.assertTrue(self.bridge._drop_reticulum_path(self.destination_hash))
+        self.assertAlmostEqual(clock[0], 101.5, delta=0.06)
+
+    def test_nothing_waits_where_no_rnsd_holds_the_paths(self):
+        own = mock.Mock(is_connected_to_shared_instance=False)
+        own.drop_path.return_value = True
+        self.bridge._reticulum = own
+        with mock.patch.object(self.bridge.time, "sleep") as sleep:
+            self.assertTrue(self.bridge._drop_reticulum_path(self.destination_hash))
+        own.get_next_hop.assert_not_called()
+        sleep.assert_not_called()
 
     def test_relayed_liveness_does_not_prove_a_direct_path(self):
         peer_hash = self.destination_hash.hex()

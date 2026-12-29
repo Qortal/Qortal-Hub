@@ -255,6 +255,10 @@ _UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS = 2.0
 # expiring the same path concurrently while Reticulum is installing the
 # replacement in the shared transport instance.
 _DESTINATION_PATH_REFRESH_LEASE_SECONDS = 3.0
+# rnsd removes a dropped path at its next clean-up, and answers a path request
+# with that same old path until then.
+_DROPPED_PATH_GONE_POLL_SECONDS = 0.05
+_DROPPED_PATH_GONE_MAX_SECONDS = 1.5
 _OVERLAY_LINK_FAILURE_SUPPRESS_LIMIT = 1
 _OVERLAY_LINK_FAILURE_SUPPRESS_SECONDS = 15.0
 _OVERLAY_LINK_FAILURE_SUPPRESS_MAX_SECONDS = 5 * 60.0
@@ -8055,7 +8059,26 @@ def _drop_reticulum_path(
         RNS.Transport.mark_path_unresponsive(destination_hash)
     except Exception:
         pass
+    if dropped:
+        _await_dropped_path_gone(destination_hash)
     return dropped
+
+
+def _await_dropped_path_gone(destination_hash: bytes) -> None:
+    if getattr(_reticulum, "is_connected_to_shared_instance", False) is not True:
+        return
+    deadline = time.monotonic() + _DROPPED_PATH_GONE_MAX_SECONDS
+    try:
+        while _reticulum.get_next_hop(destination_hash) is not None:
+            if time.monotonic() >= deadline:
+                log(
+                    "[presence_bridge] target=presence-reticulum dropped_path_still_there "
+                    f"peer={destination_hash_hex(destination_hash)}"
+                )
+                return
+            time.sleep(_DROPPED_PATH_GONE_POLL_SECONDS)
+    except Exception:
+        return
 
 
 def _path_snapshot_is_fresh(
