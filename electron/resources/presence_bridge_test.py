@@ -1365,6 +1365,35 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
         self.bridge = load_bridge()
         self.destination_hash = bytes.fromhex("11" * 16)
 
+    def test_wait_for_a_path_ends_although_the_clock_is_set_back(self):
+        elapsed = 0.0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            self.assertLess(elapsed, 3.0, "still waiting")
+
+        for wait in (
+            lambda: self.bridge._await_destination_path(b"\xab" * 16, 2.0),
+            lambda: self.bridge._await_fresh_destination_path(
+                b"\xab" * 16, 2.0, {}, 1_000.0
+            )[0],
+        ):
+            elapsed = 0.0
+            with mock.patch.object(
+                self.bridge, "_reticulum_local_has_path", return_value=False
+            ), mock.patch.object(
+                self.bridge, "_reticulum_path_snapshot", return_value={}
+            ), mock.patch.object(
+                self.bridge.time, "monotonic", lambda: 50.0 + elapsed
+            ), mock.patch.object(
+                self.bridge.time,
+                "time",
+                lambda: 1_000.0 + elapsed - (3_600.0 if elapsed > 1.0 else 0.0),
+            ), mock.patch.object(self.bridge.time, "sleep", sleep):
+                self.assertFalse(wait())
+            self.assertAlmostEqual(elapsed, 2.0)
+
     def test_shared_daemon_path_is_authoritative_when_local_table_misses(self):
         daemon = mock.Mock()
         daemon.is_connected_to_shared_instance = True

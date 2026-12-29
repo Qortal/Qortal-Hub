@@ -8135,7 +8135,7 @@ def _await_fresh_destination_path(
             _path_snapshot_is_fresh(before, after, refresh_started_at)
             and _reticulum_local_has_path(destination_hash)
         ), after
-    deadline = time.time() + timeout_seconds
+    deadline = time.monotonic() + timeout_seconds
     after = _reticulum_path_snapshot(destination_hash)
     while True:
         after = _reticulum_path_snapshot(destination_hash)
@@ -8144,7 +8144,7 @@ def _await_fresh_destination_path(
             and _reticulum_local_has_path(destination_hash)
         ):
             return True, after
-        remaining = deadline - time.time()
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False, after
         time.sleep(min(_PACKET_PATH_POLL_INTERVAL_SECONDS, remaining))
@@ -8724,12 +8724,12 @@ def _ensure_call_media_path(
 def _await_destination_path(destination_hash: bytes, timeout_seconds: float) -> bool:
     if timeout_seconds <= 0:
         return _reticulum_local_has_path(destination_hash)
-    deadline = time.time() + timeout_seconds
+    deadline = time.monotonic() + timeout_seconds
     while True:
         resolved = _reticulum_local_has_path(destination_hash)
         if resolved:
             return True
-        remaining = deadline - time.time()
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
         time.sleep(min(_PACKET_PATH_POLL_INTERVAL_SECONDS, remaining))
