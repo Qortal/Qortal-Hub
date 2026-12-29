@@ -16,6 +16,7 @@ import {
   getReticulumConfigDir,
   getReticulumInstanceIndex,
   getReticulumSourceEnvExtra,
+  getReticulumStampsEnv,
   persistReticulumSharedTransportState,
   resolveReticulumPythonLaunch,
   type ReticulumBridgeState,
@@ -3814,6 +3815,7 @@ export class ReticulumBridge extends EventEmitter implements PresenceTransport {
       {
         ...process.env,
         ...getReticulumSourceEnvExtra(),
+        ...getReticulumStampsEnv(),
         ...(launch.envExtra ?? {}),
         PYTHONUNBUFFERED: '1',
         QORTAL_RNS_LINK_TRACE: process.env.QORTAL_RNS_LINK_TRACE ?? '0',

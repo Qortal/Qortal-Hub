@@ -45,6 +45,7 @@ from RNS.vendor import umsgpack
 _BRIDGE_RESOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BRIDGE_RESOURCE_DIR not in sys.path:
     sys.path.insert(0, _BRIDGE_RESOURCE_DIR)
+import qortal_stamps
 from qortalland_games import QortalLandGameManager, _b58decode, _b58encode, derive_qortal_address
 
 APP_NAMESPACE = "qortal-hub-v3"
@@ -21749,6 +21750,7 @@ def ensure_started(config_dir: str):
             config_dir,
             f"logfile.bridge.{os.getpid()}",
         )
+        qortal_stamps.set_up(RNS, log=lambda text: log(f"[presence_bridge] stamps: {text}"))
         _reticulum = RNS.Reticulum(
             configdir=config_dir,
             logdest=RNS.LOG_FILE,

@@ -51,6 +51,7 @@ import {
   subscribeToReticulumRuntimeState,
 } from './reticulum-runtime-state';
 import { withReticulumPythonDiagnostics } from './reticulum-python-diagnostics';
+import { getPrivateTransportSidecarPath } from './private-transport-sidecar';
 
 /**
  * Reticulum hub mesh: listen on the mesh port with optional private-gateway discovery.
@@ -68,7 +69,6 @@ function meshListenRnsInterfaceType():
     : 'TCPServerInterface';
 }
 
-const RNS_MODULE = 'RNS.Utilities.rnsd';
 const FROZEN_DIR_NAME = 'reticulum';
 const RUNTIME_DIR_NAME = 'reticulum-runtime';
 const NESTED_VENV = 'venv';
@@ -648,9 +648,7 @@ type ReticulumProcessInfo = {
 function commandLooksLikeReticulumDaemon(command: string): boolean {
   const commandForCompare =
     process.platform === 'win32' ? command.toLowerCase() : command;
-  return (
-    commandForCompare.includes('rnsd') || commandForCompare.includes(RNS_MODULE)
-  );
+  return commandForCompare.includes('rnsd');
 }
 
 function commandUsesReticulumConfig(
@@ -2260,13 +2258,17 @@ function resolvePythonExecutable(venvRoot: string): string | null {
   return fs.existsSync(py) ? py : null;
 }
 
-function resolveRnsdScript(venvRoot: string): string | null {
-  if (process.platform === 'win32') {
-    const s = path.join(venvRoot, 'Scripts', rnsdExeName());
-    return fs.existsSync(s) ? s : null;
+/** rnsd as Hub starts it, where Python runs it and not the frozen program. */
+function getRnsdScriptPath(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'reticulum', 'qortal_rnsd.py');
   }
-  const s = path.join(venvRoot, 'bin', rnsdExeName());
-  return fs.existsSync(s) ? s : null;
+  return path.join(__dirname, '..', '..', 'resources', 'qortal_rnsd.py');
+}
+
+/** Both programs have their stamps made by it (resources/qortal_stamps.py). */
+export function getReticulumStampsEnv(): Record<string, string> {
+  return { QORTAL_STAMPS_HELPER: getPrivateTransportSidecarPath() };
 }
 
 function canImportRNS(pythonPath: string, cwd: string): boolean {
@@ -2420,30 +2422,11 @@ function resolveLaunchPlan(): LaunchPlan {
   const reticulumSourceEnv = getReticulumSourceEnvExtra();
 
   if (venvRoot) {
-    const rnsd = resolveRnsdScript(venvRoot);
     const py = resolvePythonExecutable(venvRoot);
-    if (reticulumSourceEnv.PYTHONPATH && py && canImportRNS(py, venvRoot)) {
-      return {
-        cmd: py,
-        args: ['-m', RNS_MODULE, ...extraArgs],
-        cwd: venvRoot,
-        mode: 'venv',
-        envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
-      };
-    }
-    if (rnsd) {
-      return {
-        cmd: rnsd,
-        args: [...extraArgs],
-        cwd: venvRoot,
-        mode: 'venv',
-        envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
-      };
-    }
     if (py && canImportRNS(py, venvRoot)) {
       return {
         cmd: py,
-        args: ['-m', RNS_MODULE, ...extraArgs],
+        args: [getRnsdScriptPath(), ...extraArgs],
         cwd: venvRoot,
         mode: 'venv',
         envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
@@ -2479,7 +2462,7 @@ function resolveLaunchPlan(): LaunchPlan {
     // Do not set PYTHONNOUSERSITE — dev installs use `pip install --user rns` (user site).
     return {
       cmd: name,
-      args: ['-m', RNS_MODULE, ...extraArgs],
+      args: [getRnsdScriptPath(), ...extraArgs],
       cwd: process.cwd(),
       mode: 'system',
       envExtra: getReticulumSourceEnvExtra(),
@@ -3204,6 +3187,7 @@ function startBundledReticulumDaemonLocked(): void {
       {
         ...process.env,
         ...(plan.envExtra ?? {}),
+        ...getReticulumStampsEnv(),
         QORTAL_RNS_LINK_TRACE: process.env.QORTAL_RNS_LINK_TRACE ?? '0',
       },
       'rnsd',

@@ -33,7 +33,9 @@ PIP_ENV = {
 BUILD_TARGETS = (
     {
         "name": "rnsd",
-        "entry_resolver": lambda pyexe, electron_root: resolve_rnsd_entry(pyexe),
+        "entry_resolver": lambda pyexe, electron_root: str(
+            electron_root / "resources" / "qortal_rnsd.py"
+        ),
     },
     {
         "name": "presence_bridge",
@@ -211,20 +213,6 @@ def create_build_python(pyexe: str, build_root: Path) -> tuple[str, bool]:
     return pyexe, True
 
 
-def resolve_rnsd_entry(pyexe: str) -> str:
-    proc = subprocess.run(
-        [pyexe, "-c", "import RNS.Utilities.rnsd as m; print(m.__file__)"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=os.environ,
-    )
-    rnsd_py = proc.stdout.strip()
-    if not rnsd_py or not Path(rnsd_py).is_file():
-        sys.exit(f"Could not resolve rnsd entry script (got: {rnsd_py!r})")
-    return rnsd_py
-
-
 def freeze_target(
     pyexe: str,
     electron_root: Path,
@@ -271,7 +259,7 @@ def freeze_target(
         "--hidden-import",
         "RNS",
         "--hidden-import",
-        "LXMF",
+        "qortal_stamps",
         "--hidden-import",
         "qortalland_games",
         "--hidden-import",
@@ -315,6 +303,8 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
     source_bridge = electron_root / "resources" / "presence_bridge.py"
     source_games = electron_root / "resources" / "qortalland_games.py"
     source_proximity = electron_root / "resources" / "qortalland_proximity.py"
+    source_rnsd = electron_root / "resources" / "qortal_rnsd.py"
+    source_stamps = electron_root / "resources" / "qortal_stamps.py"
     source_diagnostics = electron_root / "resources" / "qortal_python_diagnostics.py"
     source_sitecustomize = electron_root / "resources" / "sitecustomize.py"
     if not source_bridge.is_file():
@@ -323,6 +313,10 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
         sys.exit(f"Missing tracked game bridge source: {source_games}")
     if not source_proximity.is_file():
         sys.exit(f"Missing tracked proximity bridge source: {source_proximity}")
+    if not source_rnsd.is_file():
+        sys.exit(f"Missing tracked rnsd source: {source_rnsd}")
+    if not source_stamps.is_file():
+        sys.exit(f"Missing tracked stamps source: {source_stamps}")
     if not source_diagnostics.is_file():
         sys.exit(f"Missing Python diagnostics source: {source_diagnostics}")
     if not source_sitecustomize.is_file():
@@ -331,6 +325,8 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
     shutil.copy2(electron_root / "resources" / "masque_discovery_codec.py", output_dir / "masque_discovery_codec.py")
     shutil.copy2(source_games, output_dir / "qortalland_games.py")
     shutil.copy2(source_proximity, output_dir / "qortalland_proximity.py")
+    shutil.copy2(source_rnsd, output_dir / "qortal_rnsd.py")
+    shutil.copy2(source_stamps, output_dir / "qortal_stamps.py")
     shutil.copy2(source_diagnostics, output_dir / "qortal_python_diagnostics.py")
     shutil.copy2(source_sitecustomize, output_dir / "sitecustomize.py")
     print(f"Wrote {output_dir / 'presence_bridge.py'}")
