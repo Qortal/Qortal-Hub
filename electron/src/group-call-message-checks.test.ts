@@ -25,9 +25,13 @@ const recorded = JSON.parse(
   groupId: number;
   members: RecordedMember[];
   topology: Wire[];
+  clusterHeartbeat: Wire[];
+  key: Wire[];
+  keyRequest: Wire[];
 };
 const [root, second, third] = recorded.members;
 const ROOM = recorded.roomId;
+const OTHER_ROOM = `gcall-qortal-${recorded.groupId + 1}`;
 const ME = 'own-address';
 
 const presence = {
@@ -46,26 +50,26 @@ const bridge = {
 const managers: GroupCallManager[] = [];
 
 /** A Hub that is in the group call, with the recorded people in the group. */
-function inCall() {
+function inCall(me = ME) {
   const manager = new GroupCallManager(presence as never, bridge as never);
   managers.push(manager);
   const inner = manager as any;
-  const join = () => {
-    manager.setQortalGroupReticulumTargets(ROOM, [
-      ME,
+  const join = (room = ROOM) => {
+    manager.setQortalGroupReticulumTargets(room, [
+      me,
       ...recorded.members.map((member) => member.address),
     ]);
     manager.joinRoom(
-      ROOM,
-      `group:${recorded.groupId}`,
-      ME,
+      room,
+      room.replace('gcall-qortal-', 'group:'),
+      me,
       'own-signature',
       'own-key',
       Date.now(),
       'e'.repeat(32)
     );
   };
-  manager.setLocalAddresses([ME]);
+  manager.setLocalAddresses([me]);
   join();
   return {
     inner,
@@ -81,11 +85,37 @@ function inCall() {
       );
       await vi.advanceTimersByTimeAsync(0);
     },
+    receiveOnLink: async (wire: Wire, from: RecordedMember) => {
+      inner.handleReticulumGroupAudioPacket({
+        linkId: 'f'.repeat(32),
+        roomId: ROOM,
+        data: Buffer.from(`QGCCTL1\0${JSON.stringify(wire)}`),
+        peerPresenceHash: from.destination,
+        peerDestinationHash: from.destination,
+        incoming: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    },
   };
 }
 
-/** Without the id and the hop count that a message has in the overlay. */
+/**
+ * Without the id and the hop count that a message has in the overlay. With
+ * them, the filter that goes by the id stops a second message before the check.
+ */
 const plain = ({ X: _id, L: _hops, ...wire }: Wire): Wire => wire;
+
+/** A message that was sent in parts, as Hub sends it when it fits into one. */
+function whole([start, ...parts]: Wire[]): Wire {
+  const body = Buffer.concat(
+    parts.map((part) => Buffer.from(String(part.p), 'base64'))
+  );
+  return {
+    ...start,
+    ...JSON.parse(body.toString('utf8')),
+    t: String(start.t).slice(0, 2),
+  };
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ now: recorded.recordedAt + 5_000 });
@@ -183,6 +213,62 @@ describe('signature check of group call messages', () => {
     }
   );
 
+  /** What the root sends while in the call, one message of each kind. */
+  const sent = {
+    join: plain(root.join[0]),
+    identity: plain(root.join[1]),
+    topology: whole(recorded.topology),
+    heartbeat: recorded.clusterHeartbeat[0],
+    key: whole(recorded.key),
+    keyRequest: whole(recorded.keyRequest),
+  };
+  const { rk, g } = sent.identity;
+  const otherParts: [kind: string, part: string, wire: Wire, change: Wire][] = [
+    ['join on a link', 'generation', sent.join, { j: 1 }],
+    ['join identity', 'identity key', sent.identity, { rk: second.join[1].rk }],
+    ['join identity', 'type', sent.join, { rk, g }],
+    ['topology', 'root', sent.topology, { o: second.address }],
+    ['cluster heartbeat', 'number', sent.heartbeat, { s: 4 }],
+    ['key', 'session', sent.key, { S: 'another-session' }],
+    ['key request', 'session', sent.keyRequest, { S: 'another-session' }],
+    ['key request', 'room', sent.keyRequest, { R: OTHER_ROOM }],
+  ];
+
+  it.each(otherParts)(
+    'checks a %s again when its %s differs',
+    async (_kind, _part, wire, change) => {
+      const call = inCall(second.address);
+      const { join, manager, verify } = call;
+      // Hub sends all of them over a link, except for the join identity.
+      const receive = (message: Wire) =>
+        message.t === 'GI'
+          ? call.receive(message, root)
+          : call.receiveOnLink(message, root);
+      join(OTHER_ROOM);
+      const messages = Object.values(sent);
+      for (const message of [...messages, ...messages]) await receive(message);
+      expect(verify).toHaveBeenCalledTimes(messages.length);
+      const state = () =>
+        [ROOM, OTHER_ROOM].map((room) => manager.getRoomBootstrapState(room));
+      const before = state();
+      const emit = vi.spyOn(manager, 'emit');
+
+      await receive({ ...wire, ...change });
+      expect(verify).toHaveBeenCalledTimes(messages.length + 1);
+      expect(state()).toEqual(before);
+      expect(emit).not.toHaveBeenCalled();
+    }
+  );
+
+  it('checks a message again when it failed the check before', async () => {
+    const { addresses, receive, verify } = inCall();
+    const changed = { ...plain(root.join[0]), d: third.destination };
+    await receive(changed, root);
+    await receive(changed, root);
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(addresses()).toEqual([ME]);
+  });
+
   it('takes a copy of a checked message without another check', async () => {
     const { addresses, join, manager, receive, verify } = inCall();
     await receive(plain(root.join[0]), root);
@@ -225,6 +311,6 @@ describe('signature check of group call messages', () => {
     finish(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(addresses()).toEqual([ME, root.address]);
-    expect(inner.inFlightGcVerify.size).toBe(0);
+    expect(inner.inFlightGcMessageVerify.size).toBe(0);
   });
 });

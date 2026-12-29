@@ -197,5 +197,117 @@
       "n": 6,
       "p": "fQ=="
     }
+  ],
+  "clusterHeartbeat": [
+    {
+      "t": "GH",
+      "R": "gcall-qortal-987650",
+      "e": 7,
+      "i": 0,
+      "s": 3,
+      "a": "QQzyT1jyEFyoBxToX3WuijvTGyxisjg9Pk",
+      "m": 1792497605000,
+      "g": "4yMLbaQrSfDXvvG4D4Q59ZkSuMfQSP6NALR9eMznoioSSEFUu6o1QrwBudyEHPxLfrPNjjEk6Rh83KSYhWX37DQM"
+    }
+  ],
+  "key": [
+    {
+      "t": "GK0",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "n": 6,
+      "f": 555,
+      "f0": 1
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 0,
+      "n": 6,
+      "p": "eyJ5IjoiRkFJUUF1MHpoYnI2cUdWT1kwbnZYYjhKMHVUSlNIMGVIMFJ6NklwbGtHNURKSlRLc282TkZ5ZWVSanorOWlDU05QejZhN1N0Y0pNeXZtbktKa1dDUnc9PUFB"
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 1,
+      "n": 6,
+      "p": "QUFBQUFBQUFBQUFBQUEiLCJUIjoiUWN1a1FBYkZYdVZIcm5yOGU1eENjMTZzeGZLZXdxeWdybiIsImEiOiJRUXp5VDFqeUVGeW9CeFRvWDNXdWlqdlRHeXhpc2pnOVBr"
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 2,
+      "n": 6,
+      "p": "IiwiayI6IjNjUlhzR3RaaFExWkZ1NzY2UFdzRm1RQkpvS3FCR1pnMkd6Z3lzaEN4ZXpRIiwidiI6MywiUyI6IjZmMGY0ZjBlLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAw"
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 3,
+      "n": 6,
+      "p": "MDAwMSIsIkciOjEsImgiOiIyMjdiYTVmMmM2YzkxMDlmZTVjNDRhMDY5NmYzOTMzNzk2MDc0OTNhMzc3ZjUyMmVlMjdkOWE3YWUzMjI3ZDg5IiwiZCI6ImM5MDNkNmZk"
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 4,
+      "n": 6,
+      "p": "ZjcyNTQyZDM4ZGYwZmMzYjc2MmQ5MmZmODFiNDMwODQwMWZkOGExZTk1MzRmMmJkNTViYTNhYjUiLCJnIjoiNXFvdlRGN0YzUEtQYXp2aDNLdHVid2N0dkZtRkc3Z1J1"
+    },
+    {
+      "t": "GK1",
+      "R": "gcall-qortal-987650",
+      "z": "5fd5c4a57c67e1556476c5b123acb3253a827fcee46db9c86915e50802086331",
+      "x": 5,
+      "n": 6,
+      "p": "V2hSNnl5YnN5ZDJ0Q1A2TFJtaG1xTjlWRExDVGhKSGdoR1had0hHM1FFUWRnVTZUR2NqaU5WUCIsIm0iOjE3OTI0OTc2MDUwMDB9"
+    }
+  ],
+  "keyRequest": [
+    {
+      "t": "GQ0",
+      "R": "gcall-qortal-987650",
+      "z": "a036d4e110f21f664f3e40ae2a6e0a43502be33f51c71b6a6dcdc97a4c35e800",
+      "n": 4,
+      "f": 301,
+      "f0": 1
+    },
+    {
+      "t": "GQ1",
+      "R": "gcall-qortal-987650",
+      "z": "a036d4e110f21f664f3e40ae2a6e0a43502be33f51c71b6a6dcdc97a4c35e800",
+      "x": 0,
+      "n": 4,
+      "p": "eyJUIjoiUWN1a1FBYkZYdVZIcm5yOGU1eENjMTZzeGZLZXdxeWdybiIsImEiOiJRUXp5VDFqeUVGeW9CeFRvWDNXdWlqdlRHeXhpc2pnOVBrIiwiayI6IjNjUlhzR3Ra"
+    },
+    {
+      "t": "GQ1",
+      "R": "gcall-qortal-987650",
+      "z": "a036d4e110f21f664f3e40ae2a6e0a43502be33f51c71b6a6dcdc97a4c35e800",
+      "x": 1,
+      "n": 4,
+      "p": "aFExWkZ1NzY2UFdzRm1RQkpvS3FCR1pnMkd6Z3lzaEN4ZXpRIiwiUyI6IjZmMGY0ZjBlLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsIkciOjEsInYiOjMsIm0i"
+    },
+    {
+      "t": "GQ1",
+      "R": "gcall-qortal-987650",
+      "z": "a036d4e110f21f664f3e40ae2a6e0a43502be33f51c71b6a6dcdc97a4c35e800",
+      "x": 2,
+      "n": 4,
+      "p": "OjE3OTI0OTc2MDUwMDAsImciOiJ4bzduUzRUVmJkd3RxaU16VGVNNWlVUktVU0FTcTJoNWZBdWtITm1GTkVnYXZzZ254QkR1V1FzM1VhMXFEOVNpQkVWQVlMNWg2QUo0"
+    },
+    {
+      "t": "GQ1",
+      "R": "gcall-qortal-987650",
+      "z": "a036d4e110f21f664f3e40ae2a6e0a43502be33f51c71b6a6dcdc97a4c35e800",
+      "x": 3,
+      "n": 4,
+      "p": "MXJLUldGeVNIc0EifQ=="
+    }
   ]
 }
