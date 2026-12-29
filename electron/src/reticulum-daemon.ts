@@ -612,6 +612,12 @@ function writeJsonFile(filePath: string, value: unknown): void {
   const tempPath = `${filePath}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tempPath, contents, 'utf8');
+  } catch (error) {
+    // A full disk, for example: the file that is there is better than none.
+    fs.rmSync(tempPath, { force: true });
+    throw error;
+  }
+  try {
     fs.renameSync(tempPath, filePath);
   } catch {
     // Windows doesn't replace a file that somebody has open.

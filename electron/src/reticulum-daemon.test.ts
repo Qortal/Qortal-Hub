@@ -471,6 +471,21 @@ describe('reticulum-daemon managed config', () => {
     ).toEqual([101]);
   });
 
+  it('keeps the list of running Hubs when the disk is full', () => {
+    vi.spyOn(process, 'kill').mockImplementation((() => true) as never);
+    const filePath = getReticulumAppInstanceRegistryPath();
+    registerReticulumAppInstance(0, 101);
+    const before = fs.readFileSync(filePath, 'utf8');
+    // Opening a file to write it empties it, then nothing more fits.
+    vi.spyOn(fs, 'writeFileSync').mockImplementation((target) => {
+      fs.closeSync(fs.openSync(target as string, 'w'));
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    });
+    expect(() => registerReticulumAppInstance(1, 202)).toThrow('ENOSPC');
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+    expect(fs.existsSync(`${filePath}.${process.pid}.tmp`)).toBe(false);
+  });
+
   it('only looks at the list of running Hubs while all of them run', () => {
     const alivePids = new Set([101, 202]);
     vi.spyOn(process, 'kill').mockImplementation(((pid: number) => {
