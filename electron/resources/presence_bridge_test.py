@@ -9725,6 +9725,20 @@ class PresenceBridgeHubReturnTest(unittest.TestCase):
 
         self.assertEqual(self.closed, [])
 
+    def test_answers_count_although_the_clock_was_set_back(self):
+        answering = self.link(1)
+        silent = self.link(2)
+        set_back = [3_600.0]
+
+        def sleep(seconds):
+            self.clock += seconds - set_back.pop() if set_back else seconds
+            self.bridge._overlay_links_by_id[answering]["last_rx_at"] = self.clock
+
+        with mock.patch.object(self.bridge.time, "sleep", sleep):
+            self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.closed, [silent])
+
     def test_link_with_a_call_or_a_file_is_left_alone(self):
         self.link(1)
         self.bridge._active_audio_link_id_by_peer_hash[f"{1:032x}"] = "audio"

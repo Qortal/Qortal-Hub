@@ -12197,6 +12197,10 @@ def _close_overlay_links_lost_with_hub() -> None:
             if state.get("established") is True
             and state.get("migration_candidate") is not True
         }
+        # Compared with itself later: the clock may be set meanwhile.
+        heard_at = {
+            link_id: state.get("last_rx_at") for link_id, state in silent.items()
+        }
     asked = len(silent)
     for _ in range(_HUB_RETURN_QUESTIONS):
         for link_id, state in silent.items():
@@ -12209,7 +12213,7 @@ def _close_overlay_links_lost_with_hub() -> None:
             link_id: state
             for link_id, state in silent.items()
             if _overlay_link_is_current(link_id, state.get("link"))
-            and float(state.get("last_rx_at") or 0.0) < asked_at
+            and state.get("last_rx_at") == heard_at[link_id]
         }
         if not silent:
             break
