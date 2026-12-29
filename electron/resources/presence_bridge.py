@@ -720,6 +720,8 @@ _overlay_close_pending_link_ids: Set[str] = set()
 _overlay_dedup_pending_by_peer_hash: Set[str] = set()
 _overlay_delayed_duplicate_close_pending: Set[str] = set()
 _overlay_announce_retry_last_at_by_peer_hash: Dict[str, float] = {}
+# Until when a link waits for the path that comes with the peer's announcement.
+_overlay_path_awaited_until_by_peer_hash: Dict[str, float] = {}
 _overlay_route_migration_pending_by_peer_hash: Set[str] = set()
 _overlay_route_migration_last_attempt_at_by_peer_hash: Dict[str, float] = {}
 _overlay_close_diagnostics: "deque[Tuple[float, str, bool, bool]]" = deque(maxlen=512)
@@ -10117,6 +10119,9 @@ def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> No
                 "[presence_bridge] target=presence-reticulum zero_fanout_peer_open_deferred "
                 f"peer={peer_key} reason={reason} cause=fresh_path_missing"
             )
+            _overlay_path_awaited_until_by_peer_hash[peer_key] = (
+                time.monotonic() + _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS
+            )
             timer = threading.Timer(
                 _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS,
                 lambda: _overlay_enqueue_peer_recovery(
@@ -12983,6 +12988,13 @@ def _retry_pending_overlay_connect_on_announce(peer_hash: str) -> None:
         verbose_presence_log(
             "[presence_bridge] target=presence-reticulum overlay_link_retry_on_announce_suppressed "
             f"peer={peer_key} reason=peer_suppressed"
+        )
+        return
+    if time.monotonic() < _overlay_path_awaited_until_by_peer_hash.pop(peer_key, 0.0):
+        _overlay_enqueue_peer_recovery(
+            peer_key,
+            "announced_after_try",
+            force_refresh=False,
         )
         return
     existing_link_id = ""

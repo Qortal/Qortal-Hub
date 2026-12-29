@@ -9572,6 +9572,40 @@ class PresenceBridgeKnownPathTest(unittest.TestCase):
             ["close", "drop and ask", "again in 15 s"],
         )
 
+    def test_announcement_with_the_missing_path_opens_the_link_at_once(self):
+        queued = []
+        with mock.patch.object(
+            self.bridge,
+            "_overlay_enqueue_peer_recovery",
+            lambda peer, _reason, *, force_refresh: queued.append(
+                (peer, force_refresh)
+            ),
+        ):
+            announced = self.bridge._retry_pending_overlay_connect_on_announce
+            announced(self.PEER)
+            self.assertEqual(queued, [])  # nobody waits for it
+            self.recover()
+            self.clock += 14.0
+            announced("cd" * 16)
+            self.assertEqual(queued, [])
+            announced(self.PEER)
+            announced(self.PEER)
+            self.assertEqual(queued, [(self.PEER, False)])
+            self.recover()
+            self.clock += 16.0  # it has been tried again by then
+            announced(self.PEER)
+            self.assertEqual(len(queued), 1)
+
+    def test_try_after_the_announcement_asks_no_more_and_opens(self):
+        self.recover()
+        self.said.clear()
+        self.path = "announced"
+        self.bridge._overlay_recovery_job(self.PEER, "announced", False)
+        self.assertEqual(
+            [what for _at, what in self.said],
+            ["close", "open in 0.25 s", "open in 1.0 s", "open in 2.5 s"],
+        )
+
     def test_without_a_known_path_a_new_one_is_asked_for_first(self):
         self.path = ""
         self.answer_to_question = 0.1
