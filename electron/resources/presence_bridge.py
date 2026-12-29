@@ -264,6 +264,11 @@ _OVERLAY_LINK_FAILURE_SUPPRESS_SECONDS = 15.0
 _OVERLAY_LINK_FAILURE_SUPPRESS_MAX_SECONDS = 5 * 60.0
 _OVERLAY_LINK_FAILURE_RESET_SECONDS = 30 * 60.0
 _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS = 15.0
+# A link over the path known so far gets this long before the path is dropped.
+# The link over a new path opens at once then, and not after the same time.
+_OVERLAY_KNOWN_PATH_SECONDS = 0.25
+_OVERLAY_KNOWN_PATH_POLL_SECONDS = 0.05
+_OVERLAY_KNOWN_PATH_CLOSE_REASON = "known_path_unanswered"
 _OVERLAY_REPLACE_UNUSABLE_ACTIVE_MIN_AGE_SECONDS = 2.0
 _OVERLAY_LINK_CLOSE_RECENT_ACTIVITY_GRACE_SECONDS = 30.0
 _OVERLAY_DIRECT_ACTIVITY_BACKFILL_SECONDS = 15 * 60.0
@@ -8152,6 +8157,7 @@ def _force_overlay_peer_path_refresh(
     reason: str,
     cooldown_seconds: float = _OVERLAY_LINK_HARD_REFRESH_COOLDOWN_SECONDS,
     await_seconds: Optional[float] = None,
+    requester_state: Optional[Dict[str, Any]] = None,
 ) -> bool:
     peer = str(peer_hash or "").strip().lower()
     if not _valid_presence_destination_hash_hex(peer):
@@ -8178,6 +8184,7 @@ def _force_overlay_peer_path_refresh(
     refresh_started_at = time.time()
     dropped = _drop_reticulum_path(
         destination_hash,
+        requester_state=requester_state,
         reason=f"overlay_hard_refresh:{reason}",
     )
     if dropped is None:
@@ -9995,6 +10002,38 @@ def _overlay_enqueue_open_after_delay(
     return True
 
 
+def _open_overlay_link_over_known_path(
+    peer_key: str,
+    reason: str,
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Open the link over the path known so far, before that is dropped.
+
+    It is often still right, and the question for a new one can stay without
+    an answer. The link is given a moment, unless a newer path comes in.
+    Returns the link's state, and whether a newer path came in.
+    """
+    destination_hash = bytes.fromhex(peer_key)
+    if not _reticulum_local_has_path(destination_hash):
+        return None, False
+    known_path = _reticulum_path_snapshot(destination_hash).get("packet")
+    state = _ensure_overlay_link(peer_key, await_path=False, open_reason=reason)
+    if state is None:
+        return None, False
+    if state.get("established") is not True and state.get("open_reason") != reason:
+        return None, False  # somebody else is just opening one
+    state["over_known_path"] = True
+    deadline = time.monotonic() + _OVERLAY_KNOWN_PATH_SECONDS
+    while state.get("established") is not True:
+        path = _reticulum_path_snapshot(destination_hash).get("packet")
+        if path and path != known_path:
+            return state, True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(_OVERLAY_KNOWN_PATH_POLL_SECONDS, remaining))
+    return state, False
+
+
 def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> None:
     peer_key = str(peer_key or "").strip().lower()
     if not peer_key:
@@ -10023,15 +10062,49 @@ def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> No
                 f"peer={peer_key} reason={reason} link={existing_link_id}"
             )
             return
-        refresh_resolved = True
-        if force_refresh:
+        if (
+            existing is not None
+            and existing.get("over_known_path") is True
+            and existing.get("established") is not True
+        ):
+            # Left from the last try, a quarter of a minute ago.
+            _teardown_overlay_link_id(existing_link_id, _OVERLAY_KNOWN_PATH_CLOSE_REASON)
+            existing = None
+        over_known_path = None
+        newer_path = False
+        if force_refresh and existing is None:
+            over_known_path, newer_path = _open_overlay_link_over_known_path(
+                peer_key, reason
+            )
+        refresh_resolved = newer_path or not force_refresh
+        if not refresh_resolved and not (
+            over_known_path is not None and over_known_path.get("established") is True
+        ):
             refresh_resolved = _force_overlay_peer_path_refresh(
                 peer_key,
                 target="presence-reticulum",
                 reason=reason,
                 cooldown_seconds=_OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS,
                 await_seconds=_UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS,
+                requester_state=over_known_path,
             )
+        if over_known_path is not None:
+            if over_known_path.get("established") is True:
+                log(
+                    "[presence_bridge] target=presence-reticulum overlay_known_path_answered "
+                    f"peer={peer_key} reason={reason}"
+                )
+                return
+            if refresh_resolved and (
+                newer_path
+                or over_known_path.get("destinationPathGeneration")
+                != _destination_path_generation(peer_key)
+            ):
+                _teardown_overlay_link_id(
+                    str(over_known_path.get("linkId") or ""),
+                    _OVERLAY_KNOWN_PATH_CLOSE_REASON,
+                )
+                _ensure_overlay_link(peer_key, await_path=False, open_reason=reason)
         if force_refresh and not refresh_resolved:
             log(
                 "[presence_bridge] target=presence-reticulum zero_fanout_peer_open_deferred "
@@ -10052,12 +10125,13 @@ def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> No
             "[presence_bridge] target=presence-reticulum zero_fanout_peer_open "
             f"peer={peer_key} reason={reason} force_refresh={str(force_refresh).lower()}"
         )
-        _overlay_enqueue_open_after_delay(
-            peer_key,
-            reason,
-            delay_seconds=0.25,
-            await_path=False,
-        )
+        if over_known_path is None:
+            _overlay_enqueue_open_after_delay(
+                peer_key,
+                reason,
+                delay_seconds=0.25,
+                await_path=False,
+            )
         _overlay_enqueue_open_after_delay(
             peer_key,
             reason,
@@ -10930,6 +11004,7 @@ def _overlay_teardown_should_demote(reason: str) -> bool:
         "route_migrated",
         "migration_candidate_failed",
         "migration_candidate_rejected",
+        _OVERLAY_KNOWN_PATH_CLOSE_REASON,
         _HUB_RETURN_CLOSE_REASON,
     }:
         return False
