@@ -4,7 +4,8 @@ Build standalone Reticulum executables with PyInstaller (no end-user Python requ
 Must be run on each target OS/arch before packaging Electron (output is not portable).
 
 Works on minimal Debian/Ubuntu without python3-venv by bootstrapping pip with
-get-pip.py and installing rns + lxmf + pyinstaller into the user site-packages.
+get-pip.py and installing the packages Reticulum needs + pyinstaller into the
+user site-packages. Reticulum itself comes from electron/reticulum (prepare.py).
 """
 from __future__ import annotations
 
@@ -20,12 +21,7 @@ import urllib.request
 from pathlib import Path
 
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
-RETICULUM_PIP_PACKAGE = os.environ.get(
-    "QORTAL_RETICULUM_PIP_PACKAGE",
-    "git+https://github.com/Philreact/Reticulum.git@master",
-)
-LXMF_PIP_PACKAGE = os.environ.get("QORTAL_LXMF_PIP_PACKAGE", "lxmf==0.9.4")
-WEBSOCKETS_PIP_PACKAGE = "websockets==14.2"
+RETICULUM_DIR = Path(__file__).resolve().parent.parent / "reticulum"
 PIP_ENV = {
     "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     "PIP_BREAK_SYSTEM_PACKAGES": "1",
@@ -59,21 +55,6 @@ def has_module(pyexe: str, module_name: str) -> bool:
         env=os.environ,
     )
     return result.returncode == 0
-
-
-def verify_websockets_version(pyexe: str) -> None:
-    result = subprocess.run(
-        [
-            pyexe,
-            "-c",
-            "import websockets; raise SystemExit(0 if websockets.__version__ == '14.2' else 1)",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ,
-    )
-    if result.returncode != 0:
-        sys.exit("Frozen bridge build requires exactly websockets==14.2")
 
 
 def has_pip(pyexe: str) -> bool:
@@ -117,15 +98,9 @@ def pip_install(
     pyexe: str,
     packages: list[str],
     *,
-    upgrade: bool = False,
-    force_reinstall: bool = False,
     user: bool = True,
 ) -> None:
     flags = ["--prefer-binary"]
-    if upgrade:
-        flags.append("--upgrade")
-    if force_reinstall:
-        flags.append("--force-reinstall")
     if not user:
         attempts = [["-m", "pip", "install", *flags, *packages]]
     elif os.name != "nt":
@@ -144,54 +119,17 @@ def pip_install(
     sys.exit(f"Failed to install {' '.join(packages)} with pip.")
 
 
-def reticulum_install_source(pyexe: str) -> str:
-    proc = subprocess.run(
-        [
-            pyexe,
-            "-c",
-            "\n".join(
-                [
-                    "import importlib.metadata as md, json, pathlib",
-                    "dist = md.distribution('rns')",
-                    "direct_url = pathlib.Path(dist._path) / 'direct_url.json'",
-                    "source = ''",
-                    "if direct_url.exists():",
-                    "    data = json.loads(direct_url.read_text())",
-                    "    source = data.get('url', '')",
-                    "    vcs = data.get('vcs_info') or {}",
-                    "    if vcs.get('commit_id'):",
-                    "        source += '@' + vcs.get('commit_id')",
-                    "print(json.dumps({'version': dist.version, 'source': source}))",
-                ]
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        env={**os.environ, **PIP_ENV},
-    )
-    if proc.returncode != 0:
-        sys.exit(f"Failed to inspect installed Reticulum package: {proc.stderr.strip()}")
-    try:
-        return proc.stdout.strip()
-    except Exception:
-        sys.exit(f"Failed to parse installed Reticulum package metadata: {proc.stdout!r}")
-
-
-def verify_reticulum_source(pyexe: str) -> str:
-    metadata_json = reticulum_install_source(pyexe)
-    try:
-        metadata = json.loads(metadata_json)
-    except json.JSONDecodeError:
-        sys.exit(f"Failed to parse installed Reticulum package metadata: {metadata_json!r}")
-    source = str(metadata.get("source") or "")
-    expected_source = "github.com/Philreact/Reticulum"
-    if expected_source not in source:
-        sys.exit(
-            "Bundled Reticulum is not Philreact's build. "
-            f"Expected source containing {expected_source!r}, got {metadata_json}"
-        )
-    print(f"Verified Reticulum package source: {metadata_json}")
-    return metadata_json
+def prepare_reticulum(pyexe: str, folder: Path) -> str:
+    """Reticulum with Hub's changes, where PyInstaller finds it. Returns what the receipts of a build say about it."""
+    run([pyexe, str(RETICULUM_DIR / "prepare.py"), str(folder)], env_extra=PIP_ENV)
+    os.environ["PYTHONPATH"] = str(folder)
+    run([pyexe, str(RETICULUM_DIR / "prepare.py"), "--check", str(folder)])
+    source, digest = (RETICULUM_DIR / "requirements.txt").read_text(encoding="utf-8").split()
+    return json.dumps({
+        "version": source.partition("==")[2],
+        "source": f"{source} {digest}",
+        "prepared": (folder / "prepared").read_text(encoding="utf-8"),
+    })
 
 
 def venv_python(venv_dir: Path) -> Path:
@@ -252,8 +190,6 @@ def freeze_target(
         "cryptography",
         "--collect-all",
         "pyserial",
-        "--collect-all",
-        "LXMF",
         "--collect-all",
         "websockets",
         "--hidden-import",
@@ -376,19 +312,10 @@ def main() -> None:
     ensure_pip(pyexe, user=use_user_install)
     if not has_module(pyexe, "wheel"):
         pip_install(pyexe, ["wheel"], user=use_user_install)
-    pip_install(pyexe, [LXMF_PIP_PACKAGE], user=use_user_install)
-    pip_install(pyexe, [WEBSOCKETS_PIP_PACKAGE], user=use_user_install)
-    verify_websockets_version(pyexe)
+    pip_install(pyexe, ["-r", str(RETICULUM_DIR / "packages.txt")], user=use_user_install)
     if not has_module(pyexe, "PyInstaller"):
         pip_install(pyexe, ["pyinstaller"], user=use_user_install)
-    pip_install(
-        pyexe,
-        [RETICULUM_PIP_PACKAGE],
-        upgrade=True,
-        force_reinstall=True,
-        user=use_user_install,
-    )
-    reticulum_metadata = verify_reticulum_source(pyexe)
+    reticulum_metadata = prepare_reticulum(pyexe, build_root / "reticulum")
     for target in BUILD_TARGETS:
         entry_script = target["entry_resolver"](pyexe, electron_root)
         freeze_target(
@@ -404,7 +331,7 @@ def main() -> None:
 
     marker = args.output_dir / "BUNDLE_READY"
     marker.write_text(
-        f"frozen_at={datetime.datetime.now(datetime.timezone.utc).isoformat()}\npython={pyexe}\nreticulum={RETICULUM_PIP_PACKAGE}\nlxmf={LXMF_PIP_PACKAGE}\nwebsockets={WEBSOCKETS_PIP_PACKAGE}\nreticulum_metadata={reticulum_metadata}\n",
+        f"frozen_at={datetime.datetime.now(datetime.timezone.utc).isoformat()}\npython={pyexe}\nreticulum_metadata={reticulum_metadata}\n",
         encoding="utf-8",
     )
     print(f"Wrote {marker}")

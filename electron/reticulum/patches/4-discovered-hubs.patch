@@ -1,0 +1,91 @@
+Found hubs on Windows and macOS are dialled too.
+
+They listen with a TCPServerInterface, which Reticulum shows but never dials.
+
+--- a/RNS/Discovery.py
++++ b/RNS/Discovery.py
+@@ -72,6 +72,22 @@ OP_ADDR         = 0xF0
+ 
+ APP_NAME = "rnstransport"
+ 
++def discovery_connection_interface_type(interface_type):
++    if interface_type in ["BackboneInterface", "TCPServerInterface"]:
++        if RNS.vendor.platformutils.is_windows() or RNS.vendor.platformutils.is_darwin():
++            return "TCPClientInterface"
++
++        backbone_platform_supported = (
++            RNS.vendor.platformutils.is_linux()
++            or RNS.vendor.platformutils.is_android()
++        )
++        if interface_type == "BackboneInterface" and backbone_platform_supported:
++            return "BackboneInterface"
++
++        return "TCPClientInterface"
++
++    return interface_type
++
+ class InterfaceAnnouncer():
+     JOB_INTERVAL = 60
+     DEFAULT_STAMP_VALUE = 16
+@@ -389,10 +405,11 @@ class InterfaceAnnounceHandler:
+                         if IFAC_NETKEY  in unpacked and unpacked[IFAC_NETKEY]  and type(unpacked[IFAC_NETKEY])  == str: info["ifac_netkey"]  = str(unpacked[IFAC_NETKEY])
+ 
+                         if interface_type in ["BackboneInterface", "TCPServerInterface"]:
+-                            backbone_support     = not RNS.vendor.platformutils.is_windows() and not RNS.vendor.platformutils.is_darwin()
++                            connection_interface = discovery_connection_interface_type(interface_type)
++                            backbone_support     = connection_interface == "BackboneInterface"
+                             info["reachable_on"] = unpacked[REACHABLE_ON]
+                             info["port"]         = unpacked[PORT]
+-                            connection_interface = "BackboneInterface" if backbone_support else "TCPClientInterface"
++                            info["type"]         = connection_interface
+                             remote_str           = "remote" if backbone_support else "target_host"
+                             cfg_name             = info["name"]
+                             cfg_remote           = info["reachable_on"]
+@@ -490,8 +507,8 @@ class InterfaceDiscovery():
+     STATUS_UNKNOWN     = 100
+     STATUS_AVAILABLE   = 1000
+     STATUS_CODE_MAP    = {"available": STATUS_AVAILABLE, "unknown": STATUS_UNKNOWN, "stale": STATUS_STALE}
+-    AUTOCONNECT_TYPES  = ["BackboneInterface"]
+-    DISCOVERABLE_TYPES = ["BackboneInterface", "TCPServerInterface", "I2PInterface", "RNodeInterface", "WeaveInterface", "KISSInterface"]
++    AUTOCONNECT_TYPES  = ["BackboneInterface", "TCPServerInterface", "TCPClientInterface"]
++    DISCOVERABLE_TYPES = ["BackboneInterface", "TCPServerInterface", "TCPClientInterface", "I2PInterface", "RNodeInterface", "WeaveInterface", "KISSInterface"]
+ 
+     AUTOCONNECT_IMPLS  = ["RNS"]
+     AUTOCONNECT_MIN_V  = "1.6.1"
+@@ -806,7 +823,9 @@ class InterfaceDiscovery():
+             if RNS.Reticulum.should_autoconnect_discovered_interfaces():
+                 autoconnected_count = self.autoconnect_count()
+                 if autoconnected_count < RNS.Reticulum.max_autoconnected_interfaces():
+-                    interface_type = info["type"]
++                    # Re-normalise persisted discoveries as well. Records created by
++                    # older versions can still contain the advertised server type.
++                    interface_type = discovery_connection_interface_type(info["type"])
+                     has_cost_info  = "dst_cost" in info and "pr_cost" in info
+                     if interface_type in self.AUTOCONNECT_TYPES:
+                         impl = f"{info['impl_name']} {info['version']}" if ("impl_name" in info and "version" in info and info["impl_name"] and info["version"]) else "unknown implementation"
+@@ -849,7 +868,6 @@ class InterfaceDiscovery():
+ 
+                             with self.autoconnect_lock:
+                                 if self.interface_exists(info): return
+-                                backbone_support = (not RNS.vendor.platformutils.is_windows() and not RNS.vendor.platformutils.is_darwin())
+ 
+                                 interface_name = self.autoconnect_interface_name(info["name"])
+                                 if interface_name != info["name"]:
+@@ -870,15 +888,13 @@ class InterfaceDiscovery():
+                                 ifac_netkey  = info["ifac_netkey"]  if "ifac_netkey"  in info and info["ifac_netkey"]  else None
+                                 interface    = None
+ 
+-                                if interface_type == "BackboneInterface":
+-                                    if backbone_support:
++                                if interface_type in ["BackboneInterface", "TCPClientInterface"]:
++                                    if interface_type == "BackboneInterface":
+                                         from RNS.Interfaces import BackboneInterface
+                                         interface_class = BackboneInterface.BackboneClientInterface
+                                     else:
+                                         from RNS.Interfaces import TCPInterface
+                                         interface_class = TCPInterface.TCPClientInterface
+-                                        RNS.log(f"BackboneInterface is not yet supported on this operating system, auto-connecting discovered {interface_type} {interface_name} using TCPClientInterface", RNS.LOG_NOTICE)
+-
+                                     interface_config["target_host"] = info["reachable_on"]
+                                     interface_config["target_port"] = info["port"]
+                                     interface = interface_class(RNS.Transport, interface_config)

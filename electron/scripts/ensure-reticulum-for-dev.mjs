@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Before `electron:start`: make Reticulum (rns + lxmf) available without apt-installing pip/venv.
+ * Before `electron:start`: make Reticulum available without apt-installing pip/venv.
  *
  * 1. Frozen `resources/reticulum/rnsd` — no Python (use `npm run bundle:reticulum` in CI).
- * 2. Existing dev venv or system Python with RNS and LXMF (AutoInterface discovery).
- * 3. Otherwise: download PyPA `get-pip.py`, bootstrap pip into user site,
- *    and install the Qortal Reticulum fork + lxmf + websockets 14.2.
+ * 2. Existing dev venv or system Python with the packages of `reticulum/packages.txt`,
+ *    and Reticulum with Hub's changes in `.build/reticulum`.
+ * 3. Otherwise: download PyPA `get-pip.py`, bootstrap pip into user site, install these
+ *    packages, and have `reticulum/prepare.py` put Reticulum there. What else the
+ *    computer has of Reticulum stays as it is.
  *
  * Requires: Python **3.9+** on PATH (standard on Ubuntu desktop) and network once for get-pip + PyPI.
  * Skip: QORTAL_RETICULUM_SKIP_ENSURE=1
@@ -24,10 +26,9 @@ const electronRoot = path.resolve(__dirname, '..');
 const resources = path.join(electronRoot, 'resources');
 
 const GET_PIP_URL = 'https://bootstrap.pypa.io/get-pip.py';
-const RETICULUM_PIP_PACKAGE =
-  process.env.QORTAL_RETICULUM_PIP_PACKAGE ??
-  'git+https://github.com/Philreact/Reticulum.git@master';
-const RETICULUM_REQUIRED_SOURCE = 'github.com/Philreact/Reticulum';
+const prepareScript = path.join(electronRoot, 'reticulum', 'prepare.py');
+const packages = path.join(electronRoot, 'reticulum', 'packages.txt');
+const prepared = path.join(electronRoot, '.build', 'reticulum');
 const quiet = process.env.RETICULUM_ENSURE_QUIET === '1';
 
 const systemNames =
@@ -39,10 +40,15 @@ function progress(step) {
 
 function spawnPy(name, args, opts = {}) {
   const { stdio: stdioOpt, env: envExtra, ...rest } = opts;
-  return spawnSync(name, args, {
+  // A shell gets one line: what has a space in it needs its marks.
+  const shell = process.platform === 'win32';
+  const words = shell
+    ? args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
+    : args;
+  return spawnSync(name, words, {
     encoding: 'utf8',
     windowsHide: true,
-    shell: process.platform === 'win32',
+    shell,
     ...rest,
     env: envExtra ? { ...process.env, ...envExtra } : { ...process.env },
     stdio: stdioOpt ?? (quiet ? 'ignore' : 'inherit'),
@@ -54,38 +60,11 @@ const pipEnv = {
   PIP_BREAK_SYSTEM_PACKAGES: '1',
 };
 
-function canImportRNS(pythonPath) {
-  if (!pythonPath) return false;
-  return spawnPy(pythonPath, ['-c', 'import RNS']).status === 0;
-}
-
-function canImportRequiredRNS(pythonPath) {
-  if (!pythonPath) return false;
-  const code = `
-import importlib.metadata as md
-try:
-    import RNS
-    dist = md.distribution("rns")
-    direct = dist.read_text("direct_url.json") or ""
-    raise SystemExit(0 if "${RETICULUM_REQUIRED_SOURCE}" in direct else 1)
-except Exception:
-    raise SystemExit(1)
-`;
-  return spawnPy(pythonPath, ['-c', code]).status === 0;
-}
-
-function canImportLXMF(pythonPath) {
-  if (!pythonPath) return false;
-  return spawnPy(pythonPath, ['-c', 'import LXMF']).status === 0;
-}
-
-function canImportGameWebSockets(pythonPath) {
-  if (!pythonPath) return false;
+/** Everything is in place for this Python. */
+function isReady(name) {
   return (
-    spawnPy(pythonPath, [
-      '-c',
-      'import websockets; assert websockets.__version__ == "14.2"',
-    ]).status === 0
+    spawnPy(name, [prepareScript, '--check', prepared], { stdio: 'ignore' })
+      .status === 0
   );
 }
 
@@ -163,57 +142,18 @@ async function ensureUserPip(name) {
   return hasPipModule(name);
 }
 
-function reticulumInstallArgs({ user }) {
-  const base = ['-m', 'pip', 'install'];
-  if (user) base.push('--user');
-  return [base, RETICULUM_PIP_PACKAGE, 'lxmf', 'websockets==14.2'];
-}
-
-function tryPipInstallRnsAndLxmf(name, { user }) {
-  const [base, reticulumPackage, lxmfPackage, websocketsPackage] =
-    reticulumInstallArgs({ user });
-  const attempts =
-    process.platform === 'win32'
-      ? [
-          [...base, reticulumPackage, lxmfPackage, websocketsPackage],
-          [
-            ...base,
-            '--break-system-packages',
-            reticulumPackage,
-            lxmfPackage,
-            websocketsPackage,
-          ],
-        ]
-      : [
-          [
-            ...base,
-            '--break-system-packages',
-            reticulumPackage,
-            lxmfPackage,
-            websocketsPackage,
-          ],
-          [...base, reticulumPackage, lxmfPackage, websocketsPackage],
-        ];
+function installWith(name, { user }) {
+  const install = ['-m', 'pip', 'install'];
+  if (user) install.push('--user');
+  const attempts = [
+    [...install, '--break-system-packages', '-r', packages],
+    [...install, '-r', packages],
+  ];
+  if (process.platform === 'win32') attempts.reverse();
   for (const args of attempts) {
-    const pip = spawnPy(name, args, {
-      env: pipEnv,
-    });
-    if (pip.status !== 0) continue;
-    if (
-      canImportRequiredRNS(name) &&
-      canImportLXMF(name) &&
-      canImportGameWebSockets(name)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function tryPipUserInstallRnsAndLxmf() {
-  for (const name of systemNames) {
-    if (!isPython39Plus(name)) continue;
-    if (tryPipInstallRnsAndLxmf(name, { user: true })) return true;
+    if (spawnPy(name, args, { env: pipEnv }).status !== 0) continue;
+    if (spawnPy(name, [prepareScript, prepared]).status !== 0) continue;
+    if (isReady(name)) return true;
   }
   return false;
 }
@@ -241,34 +181,17 @@ async function main() {
 
   for (const p of venvPythonCandidates) {
     if (!fs.existsSync(p)) continue;
-    if (
-      canImportRequiredRNS(p) &&
-      canImportLXMF(p) &&
-      canImportGameWebSockets(p)
-    )
-      return;
-    if (canImportRNS(p)) {
-      console.log(
-        `[ensure-reticulum] Updating dev venv Reticulum to ${RETICULUM_PIP_PACKAGE}`
-      );
-      if (tryPipInstallRnsAndLxmf(p, { user: false })) return;
-    }
+    if (isReady(p)) return;
+    console.log('[ensure-reticulum] Updating the dev venv');
+    if (installWith(p, { user: false })) return;
   }
 
-  for (const name of systemNames) {
-    if (
-      canImportRequiredRNS(name) &&
-      canImportLXMF(name) &&
-      canImportGameWebSockets(name)
-    ) {
-      return;
-    }
-  }
+  if (systemNames.some(isReady)) return;
 
   progress('need_install');
   progress('get_pip_check');
   console.log(
-    `[ensure-reticulum] Ensuring pip + Reticulum fork + lxmf + websockets 14.2 (user install, no sudo): ${RETICULUM_PIP_PACKAGE}`
+    '[ensure-reticulum] Ensuring pip, the packages Reticulum needs (user install, no sudo) and Reticulum'
   );
 
   for (const name of systemNames) {
@@ -277,16 +200,18 @@ async function main() {
   }
 
   progress('pip_install_rns');
-  if (tryPipUserInstallRnsAndLxmf()) {
-    console.log(
-      '[ensure-reticulum] rns + lxmf + websockets 14.2 are ready (user site-packages).'
-    );
+  if (
+    systemNames.some(
+      (name) => isPython39Plus(name) && installWith(name, { user: true })
+    )
+  ) {
+    console.log(`[ensure-reticulum] Reticulum is ready in ${prepared}`);
     progress('done');
     return;
   }
 
   console.error(`
-[ensure-reticulum] Could not install rns + lxmf automatically.
+[ensure-reticulum] Could not set up Reticulum automatically.
 
   • Need Python 3.9+ on PATH and internet (downloads get-pip.py + PyPI once).
 
