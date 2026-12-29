@@ -12203,7 +12203,7 @@ def _close_overlay_links_lost_with_hub() -> None:
     """
     asked_at = time.time()
     with _state_lock:
-        silent = {
+        asked = {
             link_id: state
             for link_id, state in _overlay_links_by_id.items()
             if state.get("established") is True
@@ -12211,9 +12211,9 @@ def _close_overlay_links_lost_with_hub() -> None:
         }
         # Compared with itself later: the clock may be set meanwhile.
         heard_at = {
-            link_id: state.get("last_rx_at") for link_id, state in silent.items()
+            link_id: state.get("last_rx_at") for link_id, state in asked.items()
         }
-    asked = len(silent)
+    silent = dict(asked)
     for _ in range(_HUB_RETURN_QUESTIONS):
         for link_id, state in silent.items():
             _ping_overlay_link(link_id, state, "hub_returned")
@@ -12229,6 +12229,24 @@ def _close_overlay_links_lost_with_hub() -> None:
         }
         if not silent:
             break
+    given_up = [
+        state
+        for link_id, state in asked.items()
+        if link_id not in silent
+        and state.get("last_rx_at") == heard_at[link_id]
+        and _link_close_was_timeout(state.get("link"))
+    ]
+    for state in given_up:
+        # Reticulum was quicker. That counted as the neighbour's fault.
+        peer_hash = _overlay_link_peer_hash(state)
+        _clear_overlay_peer_failure_for_recovery(peer_hash, _HUB_RETURN_CLOSE_REASON)
+        _close_idle_resource_sessions(peer_hash, asked_at, _HUB_RETURN_CLOSE_REASON)
+        if (
+            state.get("incoming") is not True
+            and len(_active_overlay_neighbors) < _OVERLAY_MAX_OUTBOUND_NEIGHBORS
+        ):
+            _mark_candidate_peer(peer_hash, _HUB_RETURN_CLOSE_REASON)
+            _overlay_enqueue_peer_recovery(peer_hash, _HUB_RETURN_CLOSE_REASON)
     closed = 0
     for link_id, state in silent.items():
         if _overlay_link_carries_call_or_file(state):
@@ -12250,11 +12268,12 @@ def _close_overlay_links_lost_with_hub() -> None:
                 _HUB_RETURN_CLOSE_REASON,
                 drop_oldest=False,
             )
-    if closed:
+    if closed or given_up:
         announce_local_destination("hub_returned")
     log(
         "[presence_bridge] target=presence-reticulum hub_returned "
-        f"asked={asked} silent={len(silent)} closed={closed}"
+        f"asked={len(asked)} silent={len(silent)} closed={closed} "
+        f"given_up={len(given_up)}"
     )
 
 

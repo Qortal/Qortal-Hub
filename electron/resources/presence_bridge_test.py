@@ -9724,10 +9724,15 @@ class PresenceBridgeHubReturnTest(unittest.TestCase):
         self.answers = {}
         self.closed = []
         self.reopened = []
+        self.recovered = []
+        self.later = {}  # what happens when: moment -> job
         self.sessions_closed = []
 
         def sleep(seconds):
             self.clock += seconds
+            for at in sorted(self.later):
+                if at <= self.clock:
+                    self.later.pop(at)()
             for link_id, at in list(self.answers.items()):
                 if at <= self.clock:
                     self.bridge._overlay_links_by_id[link_id]["last_rx_at"] = at
@@ -9747,6 +9752,9 @@ class PresenceBridgeHubReturnTest(unittest.TestCase):
             )
             or True,
             "_enqueue_scheduler_task": enqueue,
+            "_overlay_enqueue_peer_recovery": (
+                lambda peer, _reason, **_options: self.recovered.append(peer)
+            ),
             "_resource_session_fail_state": lambda state, _reason, **_options: (
                 self.sessions_closed.append(state["linkId"])
             ),
@@ -9877,6 +9885,67 @@ class PresenceBridgeHubReturnTest(unittest.TestCase):
         self.bridge._close_overlay_links_lost_with_hub()
         self.assertEqual(self.closed, [silent])
         self.assertIn(f"{1:032x}", self.bridge._inbound_overlay_neighbors)
+
+    def give_up(self, link_id, at, why="TIMEOUT"):
+        """Reticulum ends the link by itself at that moment."""
+
+        def ended():
+            link = self.bridge._overlay_links_by_id[link_id]["link"]
+            link.teardown_reason = getattr(self.bridge.RNS.Link, why)
+            peer = self.bridge._overlay_links_by_id.pop(link_id)["peerPresenceHash"]
+            self.bridge._overlay_peer_failures[peer] = {
+                "count": 1,
+                "last_failure_at": at,
+                "suppress_until": at + 16.0,
+            }
+
+        self.later[at] = ended
+
+    def test_link_reticulum_gave_up_meanwhile_is_opened_again_too(self):
+        for at in (1_001.0, 1_005.0):
+            with self.subTest(at=at):
+                self.clock = 1_000.0
+                self.closed.clear()
+                self.recovered.clear()
+                self.sessions_closed.clear()
+                self.bridge.announce_local_destination.reset_mock()
+                self.give_up(self.link(1), at)
+                self.session(1, "idle")
+
+                self.bridge._close_overlay_links_lost_with_hub()
+
+                self.assertEqual(self.closed, [])
+                self.assertEqual(self.recovered, [f"{1:032x}"])
+                self.assertEqual(self.sessions_closed, ["idle"])
+                self.bridge.announce_local_destination.assert_called_once()
+                self.assertFalse(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+
+    def test_given_up_link_of_the_neighbour_only_lifts_the_bar(self):
+        self.give_up(self.link(1, incoming=True), 1_001.0)
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
+        self.assertFalse(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+        self.bridge.announce_local_destination.assert_called_once()
+
+    def test_link_the_neighbour_has_closed_itself_is_not_opened_again(self):
+        self.give_up(self.link(1), 1_001.0, "DESTINATION_CLOSED")
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
+        self.assertTrue(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+        self.bridge.announce_local_destination.assert_not_called()
+
+    def test_given_up_link_stays_away_if_others_have_taken_its_place(self):
+        self.give_up(self.link(1), 1_001.0)
+        for number in range(2, 2 + self.bridge._OVERLAY_MAX_OUTBOUND_NEIGHBORS):
+            self.bridge._active_overlay_neighbors[f"{number:032x}"] = 990.0
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
 
     def test_idle_second_link_for_files_is_closed_with_the_first(self):
         self.link(1)
