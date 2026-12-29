@@ -10028,5 +10028,128 @@ class MasqueSignedDiscoveryTest(unittest.TestCase):
             self.assertEqual(list(self.bridge._community_masque_recent_endpoints.values())[0]["protocolVersion"], 2)
 
 
+class StampedAnnouncementTest(unittest.TestCase):
+    """Reticulum 1.6 signs 18 bytes onto the end of an announcement's data."""
+
+    # Ends like text that strip() would shorten.
+    STAMP = b"\xc1\x00" + bytes(range(200, 214)) + b" \n"
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.events = []
+        patcher = mock.patch.object(
+            self.bridge, "emit_event", lambda *event: self.events.append(event)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_a_stamp_is_cut_off(self):
+        cut = self.bridge._without_announce_stamp
+        self.assertEqual(cut(b"presence" + self.STAMP), b"presence")
+        self.assertEqual(cut(self.STAMP), b"")
+        for data in (
+            None,
+            b"",
+            b"presence",
+            b"\xc1\x00",
+            self.STAMP[1:],
+            b"presence" + self.STAMP + b"!",
+            b"presence" + b"\xc1\x01" + self.STAMP[2:],
+            "presence with a good deal of text",
+        ):
+            self.assertIs(cut(data), data)
+
+    def test_presence_says_whether_there_is_room(self):
+        read = self.bridge._parse_presence_announce_capacity
+        self.assertIs(read(b"presence" + self.STAMP), False)
+        self.assertIs(read(b"presence-full" + self.STAMP), True)
+        self.assertIs(read(b'{"inboundFree":0}' + self.STAMP), True)
+        self.assertIsNone(read(self.STAMP))
+
+    def test_stun_endpoint_and_question_are_read(self):
+        handler = self.bridge.CommunityStunAnnounceHandler()
+        port = self.bridge.COMMUNITY_STUN_PORT
+        expiry = int(time.time()) + 600
+        endpoint = {"v": 1, "h": "8.8.8.8", "p": port, "x": expiry}
+        handler.received_announce(
+            b"a" * 16, None, json.dumps(endpoint).encode() + self.STAMP
+        )
+        self.assertEqual(
+            self.events,
+            [
+                (
+                    "community_stun_endpoint",
+                    {"host": "8.8.8.8", "port": port, "expiresAt": expiry * 1000},
+                )
+            ],
+        )
+        self.bridge._community_stun_local_endpoint = {
+            "host": "9.9.9.9",
+            "port": port,
+            "expiresAt": expiry * 1000,
+        }
+        with mock.patch.object(self.bridge.threading, "Timer") as timer:
+            handler.received_announce(b"b" * 16, None, b'{"v":1,"q":true}' + self.STAMP)
+        timer.return_value.start.assert_called_once_with()
+
+    def test_the_stamp_does_not_count_towards_the_size_limit(self):
+        handler = self.bridge.CommunityStunAnnounceHandler()
+        value = {
+            "v": 1,
+            "h": "8.8.8.8",
+            "p": self.bridge.COMMUNITY_STUN_PORT,
+            "x": int(time.time()) + 600,
+        }
+        payload = json.dumps(value).encode().ljust(256)
+        handler.received_announce(b"a" * 16, None, payload + b" ")
+        self.assertEqual(self.events, [])
+        handler.received_announce(b"a" * 16, None, payload + self.STAMP)
+        self.assertEqual(len(self.events), 1)
+
+    def test_relay_advertisements_are_read(self):
+        from masque_discovery_codec import MAX_PAYLOAD, encode
+
+        handler = self.bridge.CommunityMasqueRelayAnnounceHandler()
+        expiry = int(time.time()) + 600
+        relay = {"v": 1, "h": "8.8.8.8", "p": 47322, "s": "relay.test", "c": "ab" * 32}
+        handler.received_announce(
+            b"a" * 16, None, json.dumps({**relay, "x": expiry}).encode() + self.STAMP
+        )
+        name = "r" * (MAX_PAYLOAD - 205)
+        longest = encode(
+            RNS.Identity(), "8.8.4.4", 47322, name, "ab" * 32, expiry, "public", [], "cd" * 32
+        )
+        self.assertEqual(len(longest), MAX_PAYLOAD)
+        handler.received_announce(b"b" * 16, None, longest + self.STAMP)
+        self.assertEqual(
+            [event[1]["host"] for event in self.events], ["8.8.8.8", "8.8.4.4"]
+        )
+
+    def test_a_signature_that_looks_like_a_stamp_stays_whole(self):
+        import masque_discovery_codec
+
+        packet = b"\x03" + b"x" * 120 + self.STAMP
+        value = {
+            "v": 3,
+            "h": "8.8.8.8",
+            "p": 47322,
+            "s": "relay.test",
+            "c": "ab" * 32,
+            "x": int(time.time()) + 600,
+        }
+        read = []
+
+        def decode(raw):
+            read.append(raw)
+            if raw != packet:
+                raise ValueError("invalid relay advertisement")
+            return value
+
+        with mock.patch.object(masque_discovery_codec, "decode", decode):
+            self.bridge.CommunityMasqueRelayAnnounceHandler().received_payload(packet)
+        self.assertEqual(read[-1], packet)
+        self.assertEqual(len(self.events), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
