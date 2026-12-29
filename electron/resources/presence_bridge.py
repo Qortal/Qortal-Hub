@@ -324,6 +324,11 @@ _RNS_INTERNAL_TIMING_PROBES_ENABLED = (
 _OVERLAY_LINK_RX_IDLE_TIMEOUT_SECONDS = 60.0
 _OVERLAY_TRANSPORT_MAINTENANCE_INTERVAL_SECONDS = 5.0
 _OVERLAY_TRANSPORT_PING_INTERVAL_SECONDS = 15.0
+# A hub that was away has forgotten the links that ran over it. Mobile data can
+# take four seconds for one answer, so a link is asked twice before it is closed.
+_HUB_RETURN_QUESTIONS = 2
+_HUB_RETURN_ANSWER_SECONDS = 4.0
+_HUB_RETURN_CLOSE_REASON = "silent_after_hub_return"
 _OVERLAY_HELLO_WIRE_TYPE = "OVERLAY_HELLO"
 _OVERLAY_PING_WIRE_TYPE = "OVERLAY_PING"
 _OVERLAY_PONG_WIRE_TYPE = "OVERLAY_PONG"
@@ -6422,6 +6427,14 @@ def maybe_emit_transport_state(force: bool = False) -> None:
     _last_transport_state = payload
     emit_event("transport_state", payload)
     log(f"[presence_bridge] transport_state {summarize_transport_state(payload)}")
+    if previous is not None and int(
+        payload.get("onlineRemoteHubInterfaces") or 0
+    ) > int(previous.get("onlineRemoteHubInterfaces") or 0):
+        threading.Thread(
+            target=_close_overlay_links_lost_with_hub,
+            daemon=True,
+            name="reticulum-hub-return",
+        ).start()
 
 
 def transport_monitor_loop() -> None:
@@ -10917,6 +10930,7 @@ def _overlay_teardown_should_demote(reason: str) -> bool:
         "route_migrated",
         "migration_candidate_failed",
         "migration_candidate_rejected",
+        _HUB_RETURN_CLOSE_REASON,
     }:
         return False
     return True
@@ -12048,17 +12062,109 @@ def _ping_established_overlay_links(reason: str) -> int:
         last_ping = state.get("last_ping_sent_at")
         if isinstance(last_ping, (int, float)) and now - float(last_ping) < _OVERLAY_TRANSPORT_PING_INTERVAL_SECONDS:
             continue
-        if _overlay_peer_supports_route_migration(state):
-            if _send_overlay_rtt_probe(link_id, reason) is not None:
-                sent += 1
-        elif _send_overlay_transport_control(
-            link,
-            state,
-            _OVERLAY_PING_WIRE_TYPE,
-            reason,
-        ):
+        if _ping_overlay_link(link_id, state, reason):
             sent += 1
     return sent
+
+
+def _ping_overlay_link(link_id: str, state: Dict[str, Any], reason: str) -> bool:
+    if _overlay_peer_supports_route_migration(state):
+        return _send_overlay_rtt_probe(link_id, reason) is not None
+    return _send_overlay_transport_control(
+        state.get("link"),
+        state,
+        _OVERLAY_PING_WIRE_TYPE,
+        reason,
+    )
+
+
+def _link_carries_resource(link: Any) -> bool:
+    return bool(
+        getattr(link, "incoming_resources", None)
+        or getattr(link, "outgoing_resources", None)
+    )
+
+
+def _overlay_link_carries_call_or_file(state: Dict[str, Any]) -> bool:
+    peer_hash = _overlay_link_peer_hash(state)
+    with _state_lock:
+        if peer_hash in _active_audio_link_id_by_peer_hash:
+            return True
+    return _overlay_peer_is_pinned_for_call(peer_hash) or _link_carries_resource(
+        state.get("link")
+    )
+
+
+def _reopen_overlay_link_over_fresh_path(peer_hash: str, reason: str) -> None:
+    # The path kept from before still leads over what the hub has forgotten.
+    if _request_fresh_link_path(
+        bytes.fromhex(peer_hash),
+        peer_hash,
+        target="presence-reticulum",
+        reason=reason,
+        await_seconds=_UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS,
+        force_refresh=True,
+    ):
+        _overlay_enqueue_open(peer_hash, reason, await_path=False)
+
+
+def _close_overlay_links_lost_with_hub() -> None:
+    """Ask every link after a hub came back, and close those that stay silent.
+
+    Such a link looks alive for up to a minute more, and everything sent on it
+    is lost.
+    """
+    asked_at = time.time()
+    with _state_lock:
+        silent = {
+            link_id: state
+            for link_id, state in _overlay_links_by_id.items()
+            if state.get("established") is True
+            and state.get("migration_candidate") is not True
+        }
+    asked = len(silent)
+    for _ in range(_HUB_RETURN_QUESTIONS):
+        for link_id, state in silent.items():
+            _ping_overlay_link(link_id, state, "hub_returned")
+        waited_from = time.time()
+        time.sleep(_HUB_RETURN_ANSWER_SECONDS)
+        if time.time() - waited_from > 2 * _HUB_RETURN_ANSWER_SECONDS:
+            return  # the computer slept meanwhile: no answer means nothing
+        silent = {
+            link_id: state
+            for link_id, state in silent.items()
+            if _overlay_link_is_current(link_id, state.get("link"))
+            and float(state.get("last_rx_at") or 0.0) < asked_at
+        }
+        if not silent:
+            break
+    closed = 0
+    for link_id, state in silent.items():
+        if _overlay_link_carries_call_or_file(state):
+            continue
+        peer_hash = _overlay_link_peer_hash(state)
+        if not _overlay_enqueue_close(link_id, _HUB_RETURN_CLOSE_REASON):
+            continue
+        closed += 1
+        _close_idle_resource_sessions(peer_hash, asked_at, _HUB_RETURN_CLOSE_REASON)
+        if state.get("incoming") is True:
+            # The neighbour opens its own link again; its place is free until then.
+            _demote_overlay_fanout_peer(peer_hash, _HUB_RETURN_CLOSE_REASON)
+        elif peer_hash:
+            _enqueue_scheduler_task(
+                _overlay_io_lane_for_peer(peer_hash),
+                f"overlay-reopen:{peer_hash[:8]}",
+                _reopen_overlay_link_over_fresh_path,
+                peer_hash,
+                _HUB_RETURN_CLOSE_REASON,
+                drop_oldest=False,
+            )
+    if closed:
+        announce_local_destination("hub_returned")
+    log(
+        "[presence_bridge] target=presence-reticulum hub_returned "
+        f"asked={asked} silent={len(silent)} closed={closed}"
+    )
 
 
 def _retain_recent_rx_outbound_peer(peer_hash: str, state: Dict[str, Any], reason: str, now: float) -> bool:
@@ -23870,6 +23976,28 @@ def _resource_session_fail_state(
             link,
             f"target=qchat-file-reticulum resource_session_fail reason={reason}",
         )
+
+
+def _close_idle_resource_sessions(
+    peer_hash: str,
+    unused_since: float,
+    reason: str,
+) -> None:
+    with _state_lock:
+        idle = [
+            state
+            for state in _qchat_file_links_by_id.values()
+            if peer_hash
+            and str(state.get("peerPresenceHash") or "").strip().lower() == peer_hash
+            and state.get("sessionKey")
+            and state.get("remote_ready") is True
+            and float(state.get("last_used_at") or 0.0) < unused_since
+            and not state.get("active_requests")
+            and int(state.get("provider_active") or 0) <= 0
+            and not _link_carries_resource(state.get("link"))
+        ]
+    for state in idle:
+        _resource_session_fail_state(state, reason, record_failure=False)
 
 
 def _resource_session_open_timeout(state: Dict[str, Any]) -> None:
