@@ -10151,5 +10151,52 @@ class StampedAnnouncementTest(unittest.TestCase):
         self.assertEqual(len(self.events), 1)
 
 
+class MasqueRelayQueryTest(unittest.TestCase):
+    """Relays are asked for every few seconds until some have answered."""
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.announced = []
+        for patch in (
+            mock.patch.object(RNS.Transport, "register_destination"),
+            mock.patch.object(RNS.Transport, "deregister_destination"),
+            mock.patch.object(RNS.Transport, "register_announce_handler"),
+            mock.patch.object(
+                RNS.Destination,
+                "announce",
+                lambda destination, app_data=None: self.announced.append(destination),
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ask(self):
+        self.bridge.handle_get_community_masque_relays("1", {"announce": True})
+
+    def test_each_question_has_its_own_address(self):
+        self.ask()
+        self.ask()
+        first, second = self.announced
+        self.assertNotEqual(first.hash, second.hash)
+
+    def test_one_that_waits_for_its_stamp_keeps_its_address(self):
+        self.ask()
+        self.announced[0].announces_waiting = True
+        self.ask()
+        self.assertEqual(len(self.announced), 1)
+        self.announced[0].announces_waiting = False
+        self.ask()
+        self.assertEqual(len(self.announced), 2)
+
+    def test_its_stamp_is_worth_what_hubs_ask_for(self):
+        self.ask()
+        self.assertEqual(
+            self.announced[0].target_value, RNS.Transport.DESTINATION_COST
+        )
+        self.assertLess(
+            RNS.Transport.DESTINATION_COST, RNS.Transport.DESTINATION_VALUE
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

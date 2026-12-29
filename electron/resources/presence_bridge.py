@@ -9492,11 +9492,20 @@ class CommunityMasqueRelayAnnounceHandler:
             return
 
 
+class _QueryDestination(RNS.Destination):
+    """An address for one query. Its stamp is worth what hubs ask for, and not
+    more: that takes a third of the time, and the answer is waited for."""
+
+    @property
+    def target_value(self):
+        return RNS.Transport.DESTINATION_COST
+
+
 def _replace_community_masque_destination() -> None:
     global _community_masque_identity, _community_masque_destination
     previous_destination = _community_masque_destination
     identity = RNS.Identity()
-    destination = RNS.Destination(
+    destination = _QueryDestination(
         identity,
         RNS.Destination.IN,
         RNS.Destination.SINGLE,
@@ -9543,7 +9552,10 @@ def handle_get_community_masque_relays(
         endpoints = list(_community_masque_recent_endpoints.values())[:128]
     try:
         _ensure_community_masque_discovery(_reticulum_config_dir)
-        if payload.get("announce") is True:
+        # A query that still waits for its stamp goes out with the address it
+        # has: another one would need a stamp too.
+        waiting = getattr(_community_masque_destination, "announces_waiting", False)
+        if payload.get("announce") is True and not waiting:
             # Each bounded discovery operation gets one fresh anonymous return
             # destination. Reusing a prior destination causes Reticulum nodes
             # to suppress the query as a repeated announce.
