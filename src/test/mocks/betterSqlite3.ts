@@ -2061,6 +2061,18 @@ class Statement {
         (row) => row.group_id === groupId && row.channel_id === channelId
       );
     }
+    if (this.sql.includes('FROM reticulum_chat_events AS change')) {
+      const events = this.store.reticulumChatEvents;
+      const change = events.find((row) => row.event_id === args[0]);
+      const shown = this.store.reticulumChatMessages.find(
+        (row) =>
+          row.root_event_id === change?.target_event_id &&
+          [row.current_event_id, row.deleted_event_id].includes(args[0])
+      );
+      return events.find(
+        (row) => row.event_id === shown?.root_event_id && row.own_event === 0
+      );
+    }
     if (this.sql.includes('FROM reticulum_chat_events')) {
       if (
         this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&

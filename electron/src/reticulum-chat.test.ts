@@ -4409,17 +4409,55 @@ describe('reticulum chat database', () => {
       expect(db.getRelayCacheBytes()).toBeLessThan(allBytes / 2);
     });
 
-    it("shows a message's first text again once its edit made room", () => {
-      const { db, makeRoom } = openWithMessages(0);
-      const byOne = { authorAddress: 'Qwriter', authorPublicKey: 'key' };
-      db.insertEvent(signedEvent({ ...byOne, eventId: 'edited' }), false);
-      const lastText = () =>
-        db.getChatSummaries('Qreader')[0]?.lastEvent?.encryptedPayload;
-      const first = lastText();
+    it.each(['edit', 'delete'] as const)(
+      'removes a message before its %s, also when that is older here',
+      (eventType) => {
+        const { db, makeRoom } = openWithMessages(1);
+        const byOne = { authorAddress: 'Qwriter', authorPublicKey: 'key' };
+        const change = signedEvent({
+          ...byOne,
+          eventId: 'change',
+          eventType,
+          targetEventId: 'changed',
+          encryptedPayload: 'second text',
+          authorSeq: 2,
+        });
+        const message = signedEvent({ ...byOne, eventId: 'changed' });
+        // The history of a channel comes newest first.
+        for (const event of [change, message]) {
+          vi.setSystemTime(Date.now() + 1);
+          db.insertEvent(event, false);
+        }
+        const shown = () =>
+          db
+            .getRecentMessageEvents(message.groupId, 10)
+            .filter(({ eventId }) => eventId === 'changed')
+            .map(({ encryptedPayload }) => encryptedPayload);
+        const before = eventType === 'edit' ? ['second text'] : [];
+        expect(shown()).toEqual(before);
+        makeRoom(0, db.getRelayCacheBytes() - 1);
+        expect(shown()).toEqual(before);
+        makeRoom(0, db.getRelayCacheBytes() - 1);
+        expect(shown()).toEqual([]);
+        expect(db.getEvent('changed')).toBeNull();
+        expect(db.getEvent('change')).not.toBeNull();
+        makeRoom(0, 0);
+        expect(db.getEvent('change')).toBeNull();
+      }
+    );
+
+    it('shows an older message in the chat list once an edited one made room', () => {
+      const { db, makeRoom } = openWithMessages(1);
+      const newest = {
+        authorAddress: 'Qwriter',
+        authorPublicKey: 'key',
+        timestamp: db.getEvent('relay-event-0')!.timestamp + 1,
+      };
+      db.insertEvent(signedEvent({ ...newest, eventId: 'edited' }), false);
       vi.setSystemTime(Date.now() + 1);
       db.insertEvent(
         signedEvent({
-          ...byOne,
+          ...newest,
           eventId: 'edit',
           eventType: 'edit',
           targetEventId: 'edited',
@@ -4428,12 +4466,14 @@ describe('reticulum chat database', () => {
         }),
         false
       );
-      expect(lastText()).toBe('second text');
+      const listed = () =>
+        db.getChatSummaries('Qreader')[0]?.lastEvent?.eventId;
+      expect(listed()).toBe('edited');
       vi.setSystemTime(Date.now() + 1);
-      db.markServed(['edited']);
+      db.markServed(['relay-event-0', 'edited']);
       makeRoom(0, db.getRelayCacheBytes() - 1);
-      expect(db.getEvent('edit')).toBeNull();
-      expect(lastText()).toBe(first);
+      expect(db.getEvent('edited')).toBeNull();
+      expect(listed()).toBe('relay-event-0');
     });
 
     it("keeps the channel's counts for some minutes", () => {

@@ -1995,6 +1995,7 @@ export class ReticulumChatDatabase {
   private stmtMarkServed: Statement;
   private stmtTotalCacheBytes: Statement;
   private stmtEvictCandidate: Statement;
+  private stmtMessageChangedBy: Statement;
   private stmtDeleteEvent: Statement;
   private stmtGetRelayEventsForGroup: Statement;
   private stmtGetDeleteEvents: Statement;
@@ -2795,6 +2796,17 @@ export class ReticulumChatDatabase {
       WHERE own_event = 0
       ORDER BY last_served_at ASC, timestamp ASC, stored_at ASC
       LIMIT 1
+    `);
+    this.stmtMessageChangedBy = this.db.prepare(`
+      SELECT message.event_id, message.wire_bytes
+      FROM reticulum_chat_events AS change
+      JOIN rchat_message_projection AS shown
+        ON shown.root_event_id = change.target_event_id
+      JOIN reticulum_chat_events AS message
+        ON message.event_id = shown.root_event_id
+      WHERE change.event_id = ?
+        AND change.event_id IN (shown.current_event_id, shown.deleted_event_id)
+        AND message.own_event = 0
     `);
     this.stmtDeleteEvent = this.db.prepare(
       'DELETE FROM reticulum_chat_events WHERE event_id = ?'
@@ -14771,6 +14783,7 @@ export class ReticulumChatDatabase {
     }
     const counted = this.relayCacheBytes;
     if (counted.total <= maxBytes) return;
+    type EvictedRow = { event_id: string; wire_bytes?: number };
     counted.total = this.db.transaction((total: number) => {
       const enough = total - addedBytes;
       for (
@@ -14779,10 +14792,14 @@ export class ReticulumChatDatabase {
         (evicted < RETICULUM_CHAT_CACHE_EVICT_AT_ONCE || total > enough);
         evicted += 1
       ) {
-        const row = this.stmtEvictCandidate.get() as
-          | { event_id?: string; wire_bytes?: number }
-          | undefined;
-        if (!row?.event_id) break;
+        const oldest = this.stmtEvictCandidate.get() as EvictedRow | undefined;
+        if (!oldest?.event_id) break;
+        // An edit or a deletion can be older here than its message. The message
+        // goes first then, or it would show its first text, or be back, again.
+        const row =
+          (this.stmtMessageChangedBy.get(oldest.event_id) as
+            | EvictedRow
+            | undefined) ?? oldest;
         this.deleteCachedEvent(row.event_id, true);
         total -= Number(row.wire_bytes) || 0;
       }

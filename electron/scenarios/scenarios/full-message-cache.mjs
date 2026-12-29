@@ -8,6 +8,9 @@
  * of all the others either: in a real database that takes longer than the
  * storing, and the whole app stands still meanwhile.
  *
+ * What makes room must not change what is left: an edited message keeps its new
+ * text and a deleted one stays away as long as they are stored.
+ *
  * `QCHAT_FULL_BUILD` measures another build (a folder laid out like
  * `electron/build`), to compare.
  */
@@ -36,6 +39,44 @@ function openHub(ctx, router, identity, others) {
   router.attachManager(identity, manager);
   ctx.joinGroups(manager, [GROUP], identity.address);
   return manager;
+}
+
+/**
+ * The oldest of all: an edited and a deleted message, which came newest first,
+ * as a history does, with some others in between.
+ */
+function storeChangedMessages(ctx, manager) {
+  const author = ctx.makeIdentity({ label: 'changing' });
+  const start = Date.now() - 48 * 60 * 60_000;
+  let authorSeq = 0;
+  const event = (more = {}) =>
+    ctx.signEvent(author, ctx.chat, {
+      groupId: GROUP,
+      channelId: CHANNEL,
+      authorStreamId: 'c'.repeat(32),
+      authorSeq: (authorSeq += 1),
+      timestamp: start + authorSeq * 1_000,
+      ...more,
+    });
+  const edited = event({ encryptedPayload: '{"messageText":"first"}' });
+  const deleted = event();
+  const others = Array.from({ length: 10 }, () => event());
+  const changes = [
+    event({
+      eventType: 'edit',
+      targetEventId: edited.eventId,
+      encryptedPayload: '{"messageText":"second"}',
+    }),
+    event({
+      eventType: 'delete',
+      targetEventId: deleted.eventId,
+      encryptedPayload: '{}',
+    }),
+  ];
+  for (const each of [edited, deleted, ...others, ...changes].reverse()) {
+    manager.db.insertEvent(each, false);
+  }
+  return { edited, deleted };
 }
 
 /** Large messages of the day before, until not even a small one fits. */
@@ -70,6 +111,7 @@ export default {
     );
     const router = ctx.createRouter();
     const earlier = openHub(ctx, ctx.createRouter(), readerIdentity, []);
+    const { edited, deleted } = storeChangedMessages(ctx, earlier);
     const old = fill(ctx, earlier);
     earlier.close();
 
@@ -85,6 +127,7 @@ export default {
       return addUp();
     };
     const posted = [];
+    const wrong = [];
     for (let index = 0; index < NEW_MESSAGES; index += 1) {
       const event = ctx.signEvent(writerIdentity, ctx.chat, {
         groupId: GROUP,
@@ -99,7 +142,22 @@ export default {
       );
       await writer.publishEvent(event);
       await stored;
+      for (const { eventId, encryptedPayload } of reader.db
+        .getRecentMessageEvents(GROUP, 500, CHANNEL)
+        .filter(({ authorStreamId }) => authorStreamId === 'c'.repeat(32))) {
+        if (eventId === deleted.eventId) wrong.push('the deleted one is back');
+        if (eventId === edited.eventId && !/second/.test(encryptedPayload)) {
+          wrong.push('the edited one has its first text');
+        }
+      }
     }
+
+    await ctx.check('no changed message was shown as it was before', () => {
+      if (wrong.length > 0) throw new Error([...new Set(wrong)].join(', '));
+      for (const { eventId } of [edited, deleted]) {
+        if (reader.db.getEvent(eventId)) throw new Error('nothing made room');
+      }
+    });
 
     await ctx.check('the sizes are not added up for each new message', () => {
       if (addedUp > 1) throw new Error(`${addedUp} times`);
