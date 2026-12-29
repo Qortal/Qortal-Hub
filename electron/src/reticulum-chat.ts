@@ -3589,6 +3589,10 @@ const RETICULUM_CHAT_DM_NOTIFY_PENDING_MAX = 4096;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_SPREAD_MS = 3_000;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_INTERVAL_MS = 5 * 60_000;
 const RETICULUM_CHAT_NEIGHBOUR_BACK_TRACKED_MAX = 2048;
+// Whose account it is stands in its sign of life, every 25 seconds. One lost in
+// the break is waited for, so that it can still be told.
+const RETICULUM_CHAT_NEIGHBOUR_BACK_ACCOUNT_LOOK_MS = 5_000;
+const RETICULUM_CHAT_NEIGHBOUR_BACK_ACCOUNT_LOOKS = 9;
 // It is also shown the state of the groups it is in: one after another, those
 // somebody wrote in last, and none that was quiet for a day.
 const RETICULUM_CHAT_NEIGHBOUR_BACK_GROUPS_MAX = 8;
@@ -34392,20 +34396,18 @@ export class ReticulumChatManager extends EventEmitter {
       !this.isClosed &&
       generation === this.localAccountGeneration &&
       this.getEstablishedOverlayPeerHashes().has(peer);
-    const theirAddresses = new Set(
-      this.getAccountEndpointLeasesForRouting()
-        .filter(
-          (lease) =>
-            this.normalizeResourcePeerHash(lease.destinationHash) === peer
-        )
-        .map((lease) => lease.address)
-    );
-    for (const localAddress of [...this.localDmAddresses]) {
-      for (const theirAddress of theirAddresses) {
-        if (theirAddress === localAddress) continue;
-        if (!stillHere()) return;
-        await this.tellNeighbourAgain(peer, localAddress, theirAddress);
+    const tellAgain = async (theirAddresses: Set<string>) => {
+      for (const localAddress of [...this.localDmAddresses]) {
+        for (const theirAddress of theirAddresses) {
+          if (theirAddress === localAddress) continue;
+          if (!stillHere()) return;
+          await this.tellNeighbourAgain(peer, localAddress, theirAddress);
+        }
       }
+    };
+    let theirAddresses = this.getNeighbourAccounts(peer);
+    await tellAgain(theirAddresses);
+    for (const localAddress of [...this.localDmAddresses]) {
       if (!stillHere()) return;
       await this.askNeighbourForMissed(peer, localAddress);
     }
@@ -34424,6 +34426,35 @@ export class ReticulumChatManager extends EventEmitter {
         () => this.buildGroupStateDigestWire(groupId)
       );
     }
+    if (theirAddresses.size > 0) return;
+    for (
+      let looks = 0;
+      looks < RETICULUM_CHAT_NEIGHBOUR_BACK_ACCOUNT_LOOKS &&
+      theirAddresses.size === 0;
+      looks += 1
+    ) {
+      await new Promise<void>((resolve) => {
+        setTimeout(
+          resolve,
+          RETICULUM_CHAT_NEIGHBOUR_BACK_ACCOUNT_LOOK_MS
+        ).unref?.();
+      });
+      if (!stillHere()) return;
+      theirAddresses = this.getNeighbourAccounts(peer);
+    }
+    await tellAgain(theirAddresses);
+  }
+
+  /** The accounts signed in at this neighbour, as far as it has said so. */
+  private getNeighbourAccounts(peer: string): Set<string> {
+    return new Set(
+      this.getAccountEndpointLeasesForRouting()
+        .filter(
+          (lease) =>
+            this.normalizeResourcePeerHash(lease.destinationHash) === peer
+        )
+        .map((lease) => lease.address)
+    );
   }
 
   private getGroupsToShowNeighbour(

@@ -264,6 +264,45 @@ describe('a neighbour whose link is back', () => {
     ).toEqual(['dm_notify', 'dm_probe']);
   });
 
+  it('is told once it says whose it is, if that was lost in the break', async () => {
+    const [me, friend] = [identity(), identity()];
+    const accounts: Record<string, string> = {};
+    const mine = hub(me, accounts);
+    mine.wrote(friend, 'unread-message');
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(mine.said('dm_probe')).toHaveLength(1);
+    expect(mine.said('dm_notify')).toEqual([]);
+
+    accounts[THERE] = friend.address;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mine.said('dm_notify')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mine.said('dm_notify')).toHaveLength(1);
+    expect(mine.said('dm_probe')).toHaveLength(1);
+  });
+
+  it('is waited for in vain for less than a minute, and not once it is gone', async () => {
+    const [me, friend] = [identity(), identity()];
+    const accounts: Record<string, string> = {};
+    const mine = hub(me, accounts);
+    mine.wrote(friend, 'unread-message');
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(60_000);
+    accounts[THERE] = friend.address;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(mine.said('dm_notify')).toEqual([]);
+
+    delete accounts[THERE];
+    mine.gone(THERE);
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(8_000);
+    mine.gone(THERE);
+    accounts[THERE] = friend.address;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mine.said('dm_notify')).toEqual([]);
+  });
+
   it('hears the same again after five minutes at the earliest, a new message at once', async () => {
     const [me, friend] = [identity(), identity()];
     const mine = hub(me, { [THERE]: friend.address });
