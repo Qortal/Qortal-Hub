@@ -7398,6 +7398,13 @@ def _demote_overlay_fanout_peer(peer_hash: str, reason: str) -> bool:
     was_inbound = peer_key in _inbound_overlay_neighbors
     if not was_outbound and not was_inbound:
         return False
+    with _state_lock:
+        if any(
+            _overlay_link_peer_hash(state) == peer_key
+            and _overlay_link_is_fanout_usable(state)
+            for state in _overlay_links_by_id.values()
+        ):
+            return False  # it has opened a new link already, which stays
     _active_overlay_neighbors.pop(peer_key, None)
     _inbound_overlay_neighbors.pop(peer_key, None)
     _note_overlay_peer_failure(peer_key, reason)

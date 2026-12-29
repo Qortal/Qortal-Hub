@@ -9613,6 +9613,74 @@ class PresenceBridgeKnownPathTest(unittest.TestCase):
         self.assertNotIn("close", [what for _at, what in self.said])
 
 
+class PresenceBridgeNewerLinkStaysTest(unittest.TestCase):
+    """A dead link closes after the neighbour has opened a new one."""
+
+    PEER = "ab" * 16
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+
+    def link(self, link_id, **more):
+        link = FakeLink()
+        link.teardown_reason = RNS.Link.TIMEOUT
+        self.bridge._overlay_links_by_id[link_id] = {
+            "link": link,
+            "linkId": link_id,
+            "peerPresenceHash": self.PEER,
+            "incoming": True,
+            "established": True,
+            "established_at": time.time(),
+            "overlay_transport_admitted": True,
+            **more,
+        }
+        self.bridge._overlay_link_ids_by_object[id(link)] = link_id
+        self.bridge._active_overlay_link_id_by_peer_hash[self.PEER] = link_id
+        self.bridge._inbound_overlay_neighbors[self.PEER] = time.time()
+        return link
+
+    def assert_neighbour(self, expected):
+        self.assertEqual(self.PEER in self.bridge._inbound_overlay_neighbors, expected)
+        # Whoever failed isn't asked for a link for a while.
+        self.assertEqual(self.PEER in self.bridge._overlay_peer_failures, not expected)
+
+    def test_reticulum_closes_the_dead_link(self):
+        dead = self.link("dead")
+        self.link("new")
+        self.bridge.on_overlay_link_closed(dead)
+        self.assert_neighbour(True)
+        self.assertEqual(
+            self.bridge._active_overlay_link_id_by_peer_hash[self.PEER], "new"
+        )
+
+    def test_the_bridge_closes_the_dead_link(self):
+        self.link("dead")
+        self.link("new")
+        self.bridge._teardown_overlay_link_id("dead", "rx_idle_timeout")
+        self.assert_neighbour(True)
+
+    def test_neighbour_goes_with_its_only_link(self):
+        self.bridge.on_overlay_link_closed(self.link("dead"))
+        self.assert_neighbour(False)
+
+    def test_neighbour_goes_if_the_other_link_is_no_good_either(self):
+        for number, other in enumerate(
+            (
+                {"established": False},
+                {"overlay_transport_admitted": False},
+                {"manager_state": self.bridge._LINK_STATE_CLOSING},
+            )
+        ):
+            with self.subTest(other=other):
+                self.bridge._overlay_peer_failures.clear()
+                dead = self.link(f"dead-{number}")
+                self.link(f"other-{number}", **other)
+                self.bridge.on_overlay_link_closed(dead)
+                self.assert_neighbour(False)
+                self.bridge._overlay_links_by_id.clear()
+
+
 class PresenceBridgeHubReturnTest(unittest.TestCase):
     def setUp(self):
         self.bridge = load_bridge()
@@ -9765,6 +9833,16 @@ class PresenceBridgeHubReturnTest(unittest.TestCase):
         self.assertEqual(self.closed, [incoming])
         self.assertEqual(self.reopened, [])
         self.assertEqual(self.bridge._inbound_overlay_neighbors, {})
+
+    def test_neighbour_that_has_opened_it_again_already_stays(self):
+        silent = self.link(1, incoming=True)
+        new = self.link(2, incoming=True, overlay_transport_admitted=True)
+        self.bridge._overlay_links_by_id[new]["peerPresenceHash"] = f"{1:032x}"
+        self.bridge._inbound_overlay_neighbors[f"{1:032x}"] = 990.0
+        self.answers = {new: 1_000.2}
+        self.bridge._close_overlay_links_lost_with_hub()
+        self.assertEqual(self.closed, [silent])
+        self.assertIn(f"{1:032x}", self.bridge._inbound_overlay_neighbors)
 
     def test_idle_second_link_for_files_is_closed_with_the_first(self):
         self.link(1)
