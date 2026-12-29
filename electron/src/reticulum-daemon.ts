@@ -1944,6 +1944,12 @@ rpc_key = ${rpcKeyHex}
 discover_interfaces = Yes
 autoconnect_discovered_interfaces = ${RETICULUM_AUTOCONNECT_DISCOVERED_INTERFACES}
 `;
+  // Since 1.6 Reticulum changes its transport identity with each start where it
+  // relays for nobody, and then tells nobody about an interface to be found.
+  if (meshSlice?.listenEnabled && meshSlice.meshPrivateGateway) {
+    block += `static_transport_identity = yes
+`;
+  }
   if (hasNetworkIdentity) {
     block += `network_identity = ${meshSlice.networkIdentityPath}
 `;
