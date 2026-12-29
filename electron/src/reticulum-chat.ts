@@ -34479,6 +34479,7 @@ export class ReticulumChatManager extends EventEmitter {
     const last = this.neighbourBackSaidAt.get(key);
     if (
       last !== undefined &&
+      last <= now && // else the clock was set back
       now - last < RETICULUM_CHAT_NEIGHBOUR_BACK_INTERVAL_MS
     ) {
       return;

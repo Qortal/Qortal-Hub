@@ -232,6 +232,19 @@ describe('a neighbour whose link is back', () => {
     expect(await comesBack()).toEqual([2, 3]);
   });
 
+  it('hears it again although the clock was set back meanwhile', async () => {
+    const mine = hub(identity());
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(mine.said('dm_probe')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+    mine.gone(THERE);
+    mine.back(THERE);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(mine.said('dm_probe')).toHaveLength(2);
+  });
+
   it('is not told about fetched messages, nor about those for others', async () => {
     const [me, friend, other] = [identity(), identity(), identity()];
     const mine = hub(me, { [THERE]: friend.address });
