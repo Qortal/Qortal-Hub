@@ -174,12 +174,15 @@ describe('the stream of a registered video', () => {
     }
   });
 
-  it('is not kept in the cache', async () => {
-    const { streamUrl } = await registerMedia(film());
-    for (const headers of [{}, { Range: 'bytes=32768-' }]) {
-      const answer = await ask(streamUrl, { headers });
-      expect(answer.headers['cache-control']).toBe('no-store');
-    }
+  it.each([
+    ['whole', 200, {}],
+    ['from the middle', 206, { headers: { Range: 'bytes=32768-' } }],
+    ['asked about', 204, { method: 'OPTIONS' }],
+    ['not to be had this way', 405, { method: 'POST' }],
+  ])('is not kept in the cache, %s', async (_, status, request) => {
+    const answer = await ask((await registerMedia(film())).streamUrl, request);
+    expect(answer.status).toBe(status);
+    expect(answer.headers['cache-control']).toBe('no-store');
   });
 
   it('answers with an error when the node does not have the file', async () => {
@@ -191,6 +194,7 @@ describe('the stream of a registered video', () => {
     const answer = await ask(streamUrl, { headers: { Origin: PAGE } });
     expect(answer.status).toBe(500);
     expect(answer.headers['access-control-allow-origin']).toBe(PAGE);
+    expect(answer.headers['cache-control']).toBe('no-store');
   });
 
   it('has an address of its own in every tab, and keeps it for the same file', async () => {
@@ -213,9 +217,10 @@ describe('the stream of a registered video', () => {
 
 describe('the video server', () => {
   it('answers only at the address of a stream', async () => {
-    const { port } = await registerMedia(film());
+    const { port, streamUrl } = await registerMedia(film());
     const unknown = '0'.repeat(64);
     for (const address of [
+      `${new URL(streamUrl).pathname}s`,
       '/',
       '/film',
       '/film/stream',
@@ -227,6 +232,7 @@ describe('the video server', () => {
           method,
         });
         expect(answer.status).toBe(404);
+        expect(answer.headers['cache-control']).toBe('no-store');
         expect(answer.body.toString()).toBe('');
       }
     }
@@ -272,10 +278,30 @@ describe('the video server', () => {
     expect((await ask(streamUrl)).status).toBe(200);
   });
 
-  it('stops again when the tab closes while it starts', async () => {
+  it('stops again when the tab closes while it starts, and gives no address', async () => {
+    const listen = vi.spyOn(http.Server.prototype, 'listen');
     const starting = registerMedia(film());
     unregisterMedia('tab-1');
-    await stopped((await starting).port);
+    await expect(starting).rejects.toThrow('The tab is closed');
+    const servers = listen.mock.contexts as http.Server[];
+    expect(servers.length).toBeGreaterThan(0);
+    await vi.waitFor(() =>
+      expect(servers.some((server) => server.listening)).toBe(false)
+    );
+  });
+
+  it('goes on for another tab when one closes while it starts', async () => {
+    const closing = registerMedia(film());
+    const staying = registerMedia(film({ tabId: 'tab-2' }));
+    unregisterMedia('tab-1');
+    await expect(closing).rejects.toThrow('The tab is closed');
+    const { port, streamUrl } = await staying;
+    expect((await ask(streamUrl)).status).toBe(200);
+    // It is still the one that the next video uses, and that stops at the end.
+    expect((await registerMedia(film())).port).toBe(port);
+    unregisterMedia('tab-1');
+    unregisterMedia('tab-2');
+    await stopped(port);
   });
 
   it('ends what is still playing when it stops', async () => {
@@ -390,6 +416,15 @@ describe("what Hub's page registers", () => {
     expect(listen).not.toHaveBeenCalled();
   });
 
+  it('is refused when its tab closes while the server starts', async () => {
+    const answer = setUp().register();
+    unregisterMedia('tab-1');
+    await expect(answer).resolves.toEqual({
+      success: false,
+      error: 'The tab is closed',
+    });
+  });
+
   it('comes over the channel that the preload calls', () => {
     const preload = fs.readFileSync(path.join(__dirname, 'preload.ts'), 'utf8');
     const called = preload.matchAll(/invoke\('(videoServer:\w+)'/g);
@@ -404,8 +439,11 @@ describe("what Hub's page registers", () => {
     };
     const registration = part('registerVideoServerIpc({', '\n});');
     expect(registration).toContain('checkSender: requireMainShellEvent,');
-    expect(registration).toContain('isAllowedNodeEndpoint(');
+    expect(registration).toContain('allowEndpoint: allowNodeEndpoint,');
     expect(registration).toContain('attached.prepared?.owner.tabId === tabId');
+    const allowed = part('const allowNodeEndpoint =', '\n  );');
+    expect(allowed).toContain('isAllowedNodeEndpoint(');
+    expect(allowed).toContain('domainHolder.allowedDomains,');
     expect(part('function cleanupQAppOwner(', '\n}')).toContain(
       'unregisterMedia(owner.tabId);'
     );

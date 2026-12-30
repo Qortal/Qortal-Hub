@@ -679,6 +679,14 @@ export function isAllowedNodeUrl(url: string): boolean {
   return isUrlOnAllowedOrigin(url, domainHolder.allowedDomains);
 }
 
+/** The node origins the main window's CSP connects to, and no others. */
+const allowNodeEndpoint = (endpoint: string): boolean =>
+  isAllowedNodeEndpoint(
+    endpoint,
+    domainHolder.allowedDomains,
+    isLocalPrivateHost
+  );
+
 /** Same path layout as `getSharedSettingsFilePath('wallet-storage.json')` (preload `walletStorage`). */
 function getWalletStorageJsonPathSync(): string {
   return path.join(app.getPath('appData'), 'qortal-hub', 'wallet-storage.json');
@@ -1868,13 +1876,7 @@ export const videoTool = new VideoToolService({
     }
   },
   fetch: (url, init) => net.fetch(url, init),
-  // The node origins the main window's CSP connects to, and no others.
-  allowEndpoint: (endpoint) =>
-    isAllowedNodeEndpoint(
-      endpoint,
-      domainHolder.allowedDomains,
-      isLocalPrivateHost
-    ),
+  allowEndpoint: allowNodeEndpoint,
   showSaveDialog: (options) => {
     const mainWindow = myCapacitorApp?.getMainWindow?.();
     return mainWindow && !mainWindow.isDestroyed()
@@ -2957,13 +2959,7 @@ ipcMain.handle('coreSetup:pickQortalDirectory', async () => {
 registerVideoServerIpc({
   ipcMain,
   checkSender: requireMainShellEvent,
-  // The node origins the main window's CSP connects to, as for the video tool.
-  allowEndpoint: (endpoint) =>
-    isAllowedNodeEndpoint(
-      endpoint,
-      domainHolder.allowedDomains,
-      isLocalPrivateHost
-    ),
+  allowEndpoint: allowNodeEndpoint,
   isTabOpen: (tabId) =>
     [...attachedQAppGuests.values()].some(
       (attached) => attached.prepared?.owner.tabId === tabId

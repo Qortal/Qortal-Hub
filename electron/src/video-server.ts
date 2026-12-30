@@ -29,7 +29,8 @@ interface RegisteredMedia extends MediaRegistration {
 /** The registered media, by the random part of their stream address. */
 const mediaByToken = new Map<string, RegisteredMedia>();
 
-const STREAM_PATH = /^\/api\/video\/([0-9a-f]{64})\/stream/;
+// A player may add a query or a file ending.
+const STREAM_PATH = /^\/api\/video\/([0-9a-f]{64})\/stream(?:[./?]|$)/;
 
 // Helper: Derive CTR counter
 function deriveCtrCounter(iv: Buffer, blockOffset: bigint): Buffer {
@@ -101,13 +102,14 @@ function fetchRange(url: string, start: number, end: number): Promise<Buffer> {
   });
 }
 
-/** Lets the page that asks play the file and read the answer. */
+/** Lets the page that asks play the file and read the answer, uncached. */
 function pageHeaders(req: http.IncomingMessage): http.OutgoingHttpHeaders {
   const { origin } = req.headers;
   return {
     ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
     // A page with a Cross-Origin-Embedder-Policy plays only with this.
     'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Cache-Control': 'no-store',
     Vary: 'Origin',
   };
 }
@@ -143,7 +145,6 @@ async function sendStream(
       'Content-Type': mimeType,
       'Content-Length': decryptedData.length,
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-store',
     };
 
     if (range) {
@@ -259,19 +260,22 @@ export async function registerMedia(
   const token = known ?? crypto.randomBytes(32).toString('hex');
   mediaByToken.set(token, media);
   const started = (running ??= listen(FIRST_PORT));
+  let port: number;
   try {
-    const { port } = await started;
-    loggerLog(`[Register] Video registered: ${mediaId}`);
-    return {
-      port,
-      streamUrl: `http://127.0.0.1:${port}/api/video/${token}/stream`,
-    };
+    ({ port } = await started);
   } catch (error) {
     // The next file tries to start the server again.
     mediaByToken.delete(token);
     if (running === started) running = null;
     throw error;
   }
+  // Closed while the server was starting: the address went with the tab.
+  if (!mediaByToken.has(token)) throw new Error('The tab is closed');
+  loggerLog(`[Register] Video registered: ${mediaId}`);
+  return {
+    port,
+    streamUrl: `http://127.0.0.1:${port}/api/video/${token}/stream`,
+  };
 }
 
 /** Takes a tab's media away. */
