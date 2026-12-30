@@ -17,6 +17,7 @@ import {
 import { alpha, type Theme } from '@mui/material/styles';
 import { useEffect, useRef, useState } from 'react';
 import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
+import { getVideoLength, releaseVideo } from '../../utils/videoElement';
 import {
   EarbumpMusicProgressMeter,
   smallTransportButtonSx,
@@ -179,7 +180,7 @@ export const QortinoVideoPlayer = ({
   const skip = (seconds: number) => {
     const video = videoRef.current;
     // The browser forgets it while it loads the video again.
-    const length = Number.isFinite(video?.duration) ? video.duration : duration;
+    const length = getVideoLength(video) ?? duration;
     if (!video || !length) return;
     video.currentTime = Math.min(
       Math.max(video.currentTime + seconds, 0),
@@ -214,10 +215,7 @@ export const QortinoVideoPlayer = ({
   // Left while it waits for data, a video would go on asking the node for it.
   useEffect(() => {
     const video = videoRef.current;
-    return () => {
-      video?.removeAttribute('src');
-      video?.load();
-    };
+    return () => releaseVideo(video);
   }, [ready]);
   const startsByItself =
     autoPlay || (failure?.src === src && failure.wasPlaying);
@@ -333,10 +331,8 @@ export const QortinoVideoPlayer = ({
             onClick={togglePlay}
             onDoubleClick={toggleFullScreen}
             onDurationChange={(event) => {
-              const length = event.currentTarget.duration;
-              // Not known while the video is loaded again.
-              if (Number.isNaN(length)) return;
-              setDuration(Number.isFinite(length) ? length : 0);
+              const length = getVideoLength(event.currentTarget);
+              if (length) setDuration(length);
             }}
             onCanPlay={(event) => {
               setIsWaiting(false);

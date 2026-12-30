@@ -324,7 +324,10 @@ describe('QortinoVideoPlayer, while the node still downloads the video', () => {
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
     expect(video.currentTime).toBe(60);
     // Its length isn't known to the browser now.
-    fireEvent.durationChange(video);
+    [0, Infinity, NaN].forEach((duration) => {
+      setMedia({ duration });
+      fireEvent.durationChange(video);
+    });
     // Still playing for the viewer, and the buttons work.
     expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Forward 10 seconds' }));

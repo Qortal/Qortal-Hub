@@ -504,9 +504,12 @@ describe('VideoPlayer', () => {
       player.jump(9);
       player.jump(1);
       player.loadAgain();
-      fireEvent.durationChange(player.video());
-      fireEvent.timeUpdate(player.video());
-      expect(player.bar()).toHaveAttribute('aria-valuemax', '7200');
+      [NaN, 0, Infinity].forEach((duration) => {
+        setMedia(player.video(), { duration });
+        fireEvent.durationChange(player.video());
+        fireEvent.timeUpdate(player.video());
+        expect(player.bar()).toHaveAttribute('aria-valuemax', '7200');
+      });
       fireEvent.keyUp(player.video(), { key: '2' });
       expect(player.video().currentTime).toBe(1440);
     });

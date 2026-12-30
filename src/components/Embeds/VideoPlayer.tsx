@@ -32,6 +32,11 @@ import { useTranslation } from 'react-i18next';
 import { appHeighOffsetPx } from '../Desktop/CustomTitleBar';
 import { canPlayResource } from '../../utils/canPlayResource';
 import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
+import {
+  getVideoLength,
+  loadVideoAgain,
+  releaseVideo,
+} from '../../utils/videoElement';
 
 const VideoContainer = styled(Box)`
   align-items: center;
@@ -182,10 +187,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   // Left while it waits for data, it would go on asking the node for it.
   useEffect(() => {
     const video = videoRef.current;
-    return () => {
-      video?.removeAttribute('src');
-      video?.load();
-    };
+    return () => releaseVideo(video);
   }, [keyIdentifier]);
 
   const minSpeed = 0.25;
@@ -354,10 +356,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     const video = videoRef.current;
     if (!video || !hasStreamFailed || !isReady) return;
     setHasStreamFailed(false);
-    const { currentTime, playbackRate } = video;
-    video.load();
-    video.currentTime = currentTime;
-    video.playbackRate = playbackRate;
+    loadVideoAgain(video);
     if (startsByItself.current) {
       startsByItself.current = false;
       void playVideo();
@@ -775,8 +774,8 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
           onPlay={handlePlay}
           onPause={handlePause}
           onDurationChange={(event) => {
-            const length = event.currentTarget.duration;
-            if (!Number.isNaN(length)) setDuration(length);
+            const length = getVideoLength(event.currentTarget);
+            if (length) setDuration(length);
           }}
           {...seekHandlers}
           preload="metadata"

@@ -1,4 +1,5 @@
 import { type SyntheticEvent, useEffect, useRef } from 'react';
+import { loadVideoAgain } from '../utils/videoElement';
 
 type VideoEvent = SyntheticEvent<HTMLVideoElement>;
 
@@ -36,14 +37,10 @@ export const useSeekWhileDownloading = (
 
   const loadAgain = (video: HTMLVideoElement) => {
     if (!video.seeking || video.error || isCompleteRef.current) return;
-    const { currentTime, paused, playbackRate } = video;
+    const { paused } = video;
     // The attribute would start a paused video.
     video.autoplay = false;
-    video.load();
-    // The browser keeps these until it knows the video again. Another jump or
-    // a pause before that counts instead.
-    video.currentTime = currentTime;
-    video.playbackRate = playbackRate;
+    loadVideoAgain(video);
     if (!paused) void video.play().catch(() => undefined);
   };
 
