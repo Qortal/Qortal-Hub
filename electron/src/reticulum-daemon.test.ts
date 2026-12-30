@@ -372,6 +372,29 @@ describe('reticulum-daemon managed config', () => {
     }
   });
 
+  it('passes on what others announce more often than once an hour', () => {
+    const relays = (enableTransport: boolean) =>
+      sectionBody(
+        buildManagedReticulumConfig(DEFAULT_RETICULUM_HUBS, {
+          listenEnabled: true,
+          listenPort: 4243,
+          outbound: [],
+          meshDiscoveryClient: false,
+          autoconnectDiscoveredMax: 0,
+          meshPrivateGateway: false,
+          networkIdentityPath: '/nowhere/mesh-network.identity',
+          networkPassphrase: null,
+          enableTransport,
+          reachableOn: null,
+        }),
+        '[reticulum]'
+      );
+    // In seconds, for all its interfaces. 0 doesn't switch it off.
+    expect(relays(true)).toContain('default_ar_target = 1\n');
+    // Who relays for nobody has no limit.
+    expect(relays(false)).not.toContain('default_ar_');
+  });
+
   it('computeManagedReticulumConfigFingerprint matches sha256 of buildCurrentManagedReticulumConfig', () => {
     const body = buildCurrentManagedReticulumConfig();
     const fp = computeManagedReticulumConfigFingerprint();

@@ -1950,6 +1950,13 @@ autoconnect_discovered_interfaces = ${RETICULUM_AUTOCONNECT_DISCOVERED_INTERFACE
     block += `static_transport_identity = yes
 `;
   }
+  // Since 1.6 a relay passes on six announcements of an address and then one an
+  // hour, and with those it holds back it forgets the way to who has sent them:
+  // after its next restart nobody finds them. An app announces itself more often.
+  if (meshSlice?.enableTransport === true) {
+    block += `default_ar_target = 1
+`;
+  }
   if (hasNetworkIdentity) {
     block += `network_identity = ${meshSlice.networkIdentityPath}
 `;
