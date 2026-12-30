@@ -358,11 +358,14 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     video.load();
     video.currentTime = currentTime;
     video.playbackRate = playbackRate;
-    if (!startsByItself.current) {
+    if (startsByItself.current) {
+      startsByItself.current = false;
+      void playVideo();
+    } else {
       // Or the autoplay attribute would start a paused video.
       video.pause();
     }
-  }, [hasStreamFailed, isReady]);
+  }, [hasStreamFailed, isReady, playVideo]);
 
   const seekHandlers = useSeekWhileDownloading(isReady, setIsLoading);
 
@@ -771,9 +774,10 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
           onWaiting={handleWaiting}
           onPlay={handlePlay}
           onPause={handlePause}
-          onDurationChange={(event) =>
-            setDuration(event.currentTarget.duration || 0)
-          }
+          onDurationChange={(event) => {
+            const length = event.currentTarget.duration;
+            if (!Number.isNaN(length)) setDuration(length);
+          }}
           {...seekHandlers}
           preload="metadata"
           style={{

@@ -323,6 +323,8 @@ describe('QortinoVideoPlayer, while the node still downloads the video', () => {
     expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(1);
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
     expect(video.currentTime).toBe(60);
+    // Its length isn't known to the browser now.
+    fireEvent.durationChange(video);
     // Still playing for the viewer, and the buttons work.
     expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Forward 10 seconds' }));
@@ -375,6 +377,11 @@ describe('QortinoVideoPlayer, while the node still downloads the video', () => {
     expect(player.video().currentTime).toBe(42);
     expect(player.video()).not.toHaveAttribute('autoplay');
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+
+    // It goes there once: after that, the viewer's own jumps count.
+    placeVideo(player.video(), 70, 100);
+    fireEvent.loadedMetadata(player.video());
+    expect(player.video().currentTime).toBe(70);
   });
 });
 

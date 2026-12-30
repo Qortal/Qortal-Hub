@@ -332,13 +332,12 @@ export const QortinoVideoPlayer = ({
             muted={isMuted}
             onClick={togglePlay}
             onDoubleClick={toggleFullScreen}
-            onDurationChange={(event) =>
-              setDuration(
-                Number.isFinite(event.currentTarget.duration)
-                  ? event.currentTarget.duration
-                  : 0
-              )
-            }
+            onDurationChange={(event) => {
+              const length = event.currentTarget.duration;
+              // Not known while the video is loaded again.
+              if (Number.isNaN(length)) return;
+              setDuration(Number.isFinite(length) ? length : 0);
+            }}
             onCanPlay={(event) => {
               setIsWaiting(false);
               // The attribute alone would wait until the browser expects to
@@ -360,6 +359,7 @@ export const QortinoVideoPlayer = ({
             onLoadedMetadata={(event) => {
               if (failure?.src === src && failure.at > 0) {
                 event.currentTarget.currentTime = failure.at;
+                setFailure({ ...failure, at: 0 });
               }
             }}
             onPause={(event) => {

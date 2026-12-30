@@ -325,6 +325,34 @@ describe('VideoPlayer', () => {
     expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(1);
   });
 
+  it('goes on by itself then, without waiting for the browser', () => {
+    const player = renderPlayer();
+    player.pressPlay();
+    player.setStatus({ ...downloading, streamable: true });
+    fireEvent.canPlay(player.video());
+    fireEvent.play(player.video());
+    breakOff(player.video());
+    fireEvent.pause(player.video());
+    // As a jump during the download leaves it.
+    player.video().autoplay = false;
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+
+    vi.mocked(HTMLMediaElement.prototype.load).mockImplementationOnce(function (
+      this: HTMLMediaElement
+    ) {
+      setError(this, null);
+    });
+    player.setStatus({ status: 'READY' });
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    // Paused before there's enough of it, it stays paused.
+    fireEvent.play(player.video());
+    fireEvent.click(player.view.getByTestId('PauseIcon'));
+    fireEvent.pause(player.video());
+    fireEvent.canPlay(player.video());
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
   it('doesn’t start a paused video that broke off, until Play is pressed', () => {
     const breakOffPaused = () => {
       const player = renderPlayer();
@@ -469,6 +497,18 @@ describe('VideoPlayer', () => {
 
       fireEvent.canPlay(player.video());
       expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    });
+
+    it('knows its length while the browser doesn’t', () => {
+      const player = renderPlaying();
+      player.jump(9);
+      player.jump(1);
+      player.loadAgain();
+      fireEvent.durationChange(player.video());
+      fireEvent.timeUpdate(player.video());
+      expect(player.bar()).toHaveAttribute('aria-valuemax', '7200');
+      fireEvent.keyUp(player.video(), { key: '2' });
+      expect(player.video().currentTime).toBe(1440);
     });
 
     it('stays paused where it goes back to', () => {
