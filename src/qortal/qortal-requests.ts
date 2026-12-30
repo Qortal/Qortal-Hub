@@ -79,8 +79,6 @@ import {
   transferAssetRequest,
   reEncryptQortalKeys,
   playEncryptedMedia,
-  cleanupEncryptedMedia,
-  cleanupEncryptedMediaByTabId,
   addNotificationSubscriptions,
   getNotificationPermission,
   getNotificationSubscriptions,
@@ -805,15 +803,6 @@ export function clearSessionPermissionsByTabId(tabId) {
     }
     sessionPermissionsChanged();
     clearRnsDestinationPermissionsByTabId(tabId);
-
-    // Also cleanup any encrypted media associated with this tab
-    cleanupEncryptedMediaByTabId(tabId).catch((error) => {
-      console.error(
-        'Error cleaning up encrypted media for tabId:',
-        tabId,
-        error
-      );
-    });
   } catch (error) {
     console.error('Error clearing session permissions by tabId:', error);
     throw error;

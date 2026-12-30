@@ -2,47 +2,35 @@ import * as http from 'http';
 import * as https from 'https';
 import * as crypto from 'crypto';
 import { URL } from 'url';
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 
 import { log as loggerLog, error as loggerError } from './logger';
 import { isLocalPrivateHost } from './local-https-cert';
 
-interface EncryptionConfig {
-  key: Buffer;
-  iv: Buffer;
+/** An encrypted media file that a Q-App plays, as Hub's page registers it. */
+interface MediaRegistration {
+  /** The app's tab: its media goes when the tab goes. */
+  tabId: string;
+  /** The app's own name for the file. */
+  mediaId: string;
+  key: Uint8Array;
+  iv: Uint8Array;
+  /** The file on the node. */
   resourceUrl: string;
   totalSize: number;
   mimeType: string;
 }
 
-// Store encryption configs temporarily
-const encryptionConfigs = new Map<string, EncryptionConfig>();
-
-// Helper: Parse JSON body
-function parseBody(req: http.IncomingMessage): Promise<any> {
-  return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', (chunk) => (body += chunk.toString()));
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(body));
-      } catch (e) {
-        reject(e);
-      }
-    });
-    req.on('error', reject);
-  });
+interface RegisteredMedia extends MediaRegistration {
+  key: Buffer;
+  iv: Buffer;
 }
 
-// Helper: Send JSON response
-function sendJSON(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Range',
-  });
-  res.end(JSON.stringify(data));
-}
+/** The registered media, by the random part of their stream address. */
+const mediaByToken = new Map<string, RegisteredMedia>();
+
+// A player may add a query or a file ending.
+const STREAM_PATH = /^\/api\/video\/([0-9a-f]{64})\/stream(?:[./?]|$)/;
 
 // Helper: Derive CTR counter
 function deriveCtrCounter(iv: Buffer, blockOffset: bigint): Buffer {
@@ -114,216 +102,223 @@ function fetchRange(url: string, start: number, end: number): Promise<Buffer> {
   });
 }
 
-// Route handlers
-type RouteHandler = (
+/** Lets the page that asks play the file and read the answer, uncached. */
+function pageHeaders(req: http.IncomingMessage): http.OutgoingHttpHeaders {
+  const { origin } = req.headers;
+  return {
+    ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
+    // A page with a Cross-Origin-Embedder-Policy plays only with this.
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Cache-Control': 'no-store',
+    Vary: 'Origin',
+  };
+}
+
+async function sendStream(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  videoId?: string
-) => Promise<void>;
+  media: RegisteredMedia
+): Promise<void> {
+  const { key, iv, resourceUrl, totalSize, mimeType } = media;
+  const range = req.headers.range;
 
-const routes: Record<string, RouteHandler> = {
-  // POST /api/video/register
-  'POST /api/video/register': async (req, res) => {
-    try {
-      const body = await parseBody(req);
-      const { videoId, key, iv, resourceUrl, totalSize, mimeType } = body;
+  try {
+    let start = 0;
+    let end = totalSize - 1;
 
-      if (!videoId || !key || !iv || !resourceUrl || !totalSize) {
-        return sendJSON(res, 400, {
-          error:
-            'Missing required fields: videoId, key, iv, resourceUrl, totalSize',
-        });
-      }
-
-      const keyBuffer = Buffer.from(key);
-      const ivBuffer = Buffer.from(iv);
-
-      if (keyBuffer.length !== 32) {
-        return sendJSON(res, 400, { error: 'Key must be 32 bytes' });
-      }
-      if (ivBuffer.length !== 16) {
-        return sendJSON(res, 400, { error: 'IV must be 16 bytes' });
-      }
-
-      encryptionConfigs.set(videoId, {
-        key: keyBuffer,
-        iv: ivBuffer,
-        resourceUrl,
-        totalSize,
-        mimeType: mimeType || 'video/mp4',
-      });
-
-      loggerLog(`[Register] Video registered: ${videoId}`);
-      sendJSON(res, 200, { success: true, videoId });
-    } catch (error) {
-      loggerError('[Register] Error:', error);
-      sendJSON(res, 500, { error: 'Registration failed' });
-    }
-  },
-
-  // DELETE /api/video/:videoId
-  'DELETE /api/video': async (req, res, videoId) => {
-    const existed = encryptionConfigs.has(videoId!);
-    encryptionConfigs.delete(videoId!);
-
-    loggerLog(`[Cleanup] Video unregistered: ${videoId} (existed: ${existed})`);
-    sendJSON(res, 200, { success: true, existed });
-  },
-
-  // GET /api/video/:videoId/stream
-  'GET /api/video/stream': async (req, res, videoId) => {
-    const config = encryptionConfigs.get(videoId!);
-
-    if (!config) {
-      loggerError(`[Stream] Video config not found: ${videoId}`);
-      return sendJSON(res, 404, { error: 'Video config not found' });
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      start = parseInt(parts[0], 10);
+      end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
     }
 
-    const { key, iv, resourceUrl, totalSize, mimeType } = config;
-    const range = req.headers.range;
+    // Fetch encrypted data
+    const encryptedData = await fetchRange(resourceUrl, start, end);
 
-    try {
-      let start = 0;
-      let end = totalSize - 1;
+    // Decrypt
+    const blockOffset = BigInt(start >> 4);
+    const decryptedData = decryptChunk(key, iv, blockOffset, encryptedData);
 
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        start = parseInt(parts[0], 10);
-        end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
-      }
+    // Send response
+    const headers: http.OutgoingHttpHeaders = {
+      ...pageHeaders(req),
+      'Content-Type': mimeType,
+      'Content-Length': decryptedData.length,
+      'Accept-Ranges': 'bytes',
+    };
 
-      // Fetch encrypted data
-      const encryptedData = await fetchRange(resourceUrl, start, end);
-
-      // Decrypt
-      const blockOffset = BigInt(start >> 4);
-      const decryptedData = decryptChunk(key, iv, blockOffset, encryptedData);
-
-      // Send response
-      const statusCode = range ? 206 : 200;
-      const headers: http.OutgoingHttpHeaders = {
-        'Content-Type': mimeType,
-        'Content-Length': decryptedData.length,
-        'Accept-Ranges': 'bytes',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Range',
-        'Cache-Control': 'no-cache',
-      };
-
-      if (range) {
-        headers['Content-Range'] = `bytes ${start}-${end}/${totalSize}`;
-      }
-
-      res.writeHead(statusCode, headers);
-      res.end(decryptedData);
-    } catch (error) {
-      loggerError('[Stream] Error:', error);
-      if (!res.headersSent) {
-        sendJSON(res, 500, { error: 'Streaming failed' });
-      }
+    if (range) {
+      headers['Content-Range'] = `bytes ${start}-${end}/${totalSize}`;
     }
-  },
 
-  // GET /api/health
-  'GET /api/health': async (req, res) => {
-    sendJSON(res, 200, {
-      status: 'ok',
-      activeVideos: encryptionConfigs.size,
-      uptime: process.uptime(),
+    res.writeHead(range ? 206 : 200, headers);
+    res.end(decryptedData);
+  } catch (error) {
+    loggerError('[Stream] Error:', error);
+    if (!res.headersSent) {
+      res.writeHead(500, pageHeaders(req));
+      res.end();
+    }
+  }
+}
+
+/** Answers a player's request for a registered file. */
+function handleRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse
+): void {
+  const token = STREAM_PATH.exec(req.url ?? '')?.[1];
+  const media = token ? mediaByToken.get(token) : undefined;
+
+  if (!media) {
+    res.writeHead(404, pageHeaders(req));
+    res.end();
+  } else if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      ...pageHeaders(req),
+      'Access-Control-Allow-Methods': 'GET',
+      'Access-Control-Allow-Headers': 'Content-Type, Range',
     });
-  },
+    res.end();
+  } else if (req.method === 'GET') {
+    void sendStream(req, res, media);
+  } else {
+    res.writeHead(405, { ...pageHeaders(req), Allow: 'GET, OPTIONS' });
+    res.end();
+  }
+}
+
+const FIRST_PORT = 57000;
+
+/** The running server, or the one being started. */
+let running: Promise<{ server: http.Server; port: number }> | null = null;
+
+function listen(port: number): Promise<{ server: http.Server; port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handleRequest);
+    server.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE' && port < 65535) {
+        loggerLog(`Port ${port} in use, trying ${port + 1}`);
+        listen(port + 1).then(resolve, reject);
+      } else {
+        reject(error);
+      }
+    });
+    server.listen(port, '127.0.0.1', () => {
+      loggerLog(`Video decryption server running on port ${port}`);
+      resolve({ server, port });
+    });
+  });
+}
+
+function stopWhenUnused(): void {
+  if (mediaByToken.size > 0 || !running) return;
+  const stopping = running;
+  running = null;
+  void stopping.then(
+    ({ server }) => {
+      server.close(() => loggerLog('Video server stopped'));
+      server.closeAllConnections();
+    },
+    () => undefined
+  );
+}
+
+const byteArray = (value: unknown, length: number, name: string): Buffer => {
+  if (!(value instanceof Uint8Array) || value.length !== length) {
+    throw new Error(`${name} must be ${length} bytes`);
+  }
+  return Buffer.from(value);
 };
 
-let server: http.Server | null = null;
-let serverPort: number | null = null;
+/**
+ * Takes a file to play and answers with the address of its stream. The same
+ * file of the same tab keeps its address.
+ */
+export async function registerMedia(
+  registration: MediaRegistration
+): Promise<{ port: number; streamUrl: string }> {
+  const { tabId, mediaId, resourceUrl, mimeType } = registration;
+  http.validateHeaderValue('Content-Type', mimeType);
+  const totalSize = Number(registration.totalSize);
+  if (!Number.isSafeInteger(totalSize) || totalSize <= 0) {
+    throw new Error('totalSize must be a whole number above 0');
+  }
+  const media: RegisteredMedia = {
+    tabId,
+    mediaId,
+    key: byteArray(registration.key, 32, 'Key'),
+    iv: byteArray(registration.iv, 16, 'IV'),
+    resourceUrl,
+    totalSize,
+    mimeType,
+  };
 
-export function startVideoServer(port: number = 57000): Promise<number> {
-  return new Promise((resolve, reject) => {
-    if (server) {
-      loggerLog(`Video server already running on port ${serverPort}`);
-      resolve(serverPort!);
-      return;
+  const known = [...mediaByToken].find(
+    ([, other]) => other.tabId === tabId && other.mediaId === mediaId
+  )?.[0];
+  const token = known ?? crypto.randomBytes(32).toString('hex');
+  mediaByToken.set(token, media);
+  const started = (running ??= listen(FIRST_PORT));
+  let port: number;
+  try {
+    ({ port } = await started);
+  } catch (error) {
+    // The next file tries to start the server again.
+    mediaByToken.delete(token);
+    if (running === started) running = null;
+    throw error;
+  }
+  // Closed while the server was starting: the address went with the tab.
+  if (!mediaByToken.has(token)) throw new Error('The tab is closed');
+  loggerLog(`[Register] Video registered: ${mediaId}`);
+  return {
+    port,
+    streamUrl: `http://127.0.0.1:${port}/api/video/${token}/stream`,
+  };
+}
+
+/** Takes a tab's media away. */
+export function unregisterMedia(tabId: string): void {
+  for (const [token, media] of mediaByToken) {
+    if (media.tabId === tabId) mediaByToken.delete(token);
+  }
+  stopWhenUnused();
+}
+
+export function registerVideoServerIpc({
+  ipcMain,
+  checkSender,
+  allowEndpoint,
+  isTabOpen,
+}: {
+  ipcMain: Pick<IpcMain, 'handle'>;
+  checkSender: (event: IpcMainInvokeEvent) => void;
+  /** Whether the file's address can be a node's. */
+  allowEndpoint: (endpoint: string) => boolean;
+  isTabOpen: (tabId: string) => boolean;
+}): void {
+  ipcMain.handle(
+    'videoServer:register',
+    async (event, registration: MediaRegistration) => {
+      checkSender(event);
+      try {
+        const tabId = String(registration?.tabId ?? '');
+        const mediaId = String(registration?.mediaId ?? '');
+        if (!mediaId) throw new Error('mediaId is missing');
+        // Closed while Hub's page was still asking the node about the file.
+        if (!isTabOpen(tabId)) throw new Error('The tab is closed');
+        if (!allowEndpoint(registration.resourceUrl)) {
+          throw new Error('The media is not on a node that Hub uses');
+        }
+        return {
+          success: true,
+          ...(await registerMedia({ ...registration, tabId, mediaId })),
+        };
+      } catch (error) {
+        loggerError('[Register] Error:', error);
+        return { success: false, error: (error as Error).message };
+      }
     }
-
-    // Main request handler
-    server = http.createServer(async (req, res) => {
-      // Handle CORS preflight
-      if (req.method === 'OPTIONS') {
-        res.writeHead(200, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Range',
-        });
-        res.end();
-        return;
-      }
-
-      const url = new URL(req.url!, `http://${req.headers.host}`);
-      const pathname = url.pathname;
-
-      // Route matching
-      if (req.method === 'POST' && pathname === '/api/video/register') {
-        await routes['POST /api/video/register'](req, res);
-      } else if (
-        req.method === 'DELETE' &&
-        pathname.startsWith('/api/video/')
-      ) {
-        const videoId = pathname.split('/')[3];
-        await routes['DELETE /api/video'](req, res, videoId);
-      } else if (req.method === 'GET' && pathname.includes('/stream')) {
-        const videoId = pathname.split('/')[3];
-        await routes['GET /api/video/stream'](req, res, videoId);
-      } else if (req.method === 'GET' && pathname === '/api/health') {
-        await routes['GET /api/health'](req, res);
-      } else {
-        sendJSON(res, 404, { error: 'Not found' });
-      }
-    });
-
-    server.on('error', (err: any) => {
-      if (err.code === 'EADDRINUSE') {
-        loggerLog(`Port ${port} in use, trying ${port + 1}`);
-        // Try next port
-        server = null;
-        startVideoServer(port + 1)
-          .then(resolve)
-          .catch(reject);
-      } else {
-        reject(err);
-      }
-    });
-
-    server.listen(port, '127.0.0.1', () => {
-      serverPort = port;
-      loggerLog(`Video decryption proxy server running on port ${port}`);
-      loggerLog(`Health check: http://localhost:${port}/api/health`);
-      resolve(port);
-    });
-  });
-}
-
-export function stopVideoServer(): Promise<void> {
-  return new Promise((resolve) => {
-    if (!server) {
-      resolve();
-      return;
-    }
-
-    server.close(() => {
-      loggerLog('Video server stopped');
-      server = null;
-      serverPort = null;
-      encryptionConfigs.clear();
-      resolve();
-    });
-  });
-}
-
-export function getVideoServerPort(): number | null {
-  return serverPort;
-}
-
-export function isVideoServerRunning(): boolean {
-  return server !== null && serverPort !== null;
+  );
 }

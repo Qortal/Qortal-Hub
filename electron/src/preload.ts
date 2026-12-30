@@ -1437,17 +1437,8 @@ try {
 
   // Video Server API
   contextBridge.exposeInMainWorld('videoServer', {
-    start: async (port?: number) => {
-      return await ipcRenderer.invoke('videoServer:start', port);
-    },
-    stop: async () => {
-      return await ipcRenderer.invoke('videoServer:stop');
-    },
-    getPort: async () => {
-      return await ipcRenderer.invoke('videoServer:getPort');
-    },
-    isRunning: async () => {
-      return await ipcRenderer.invoke('videoServer:isRunning');
+    register: async (registration: unknown) => {
+      return await ipcRenderer.invoke('videoServer:register', registration);
     },
   });
 
