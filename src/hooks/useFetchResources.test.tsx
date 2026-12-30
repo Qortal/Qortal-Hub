@@ -155,19 +155,74 @@ describe('useFetchResources, a video that plays during its download', () => {
     expect(statusRequests()).toBe(75);
   });
 
-  it('goes on with the polls when a check gets no answer', async () => {
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+  it('looks again a second later when a check gets no answer', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
     const requests = startNode([
       { status: 'PUBLISHED' },
       new Error('no answer'),
+      // What a node says when something went wrong: nothing about the video.
+      { error: 5, message: 'repository issue' } as Answer,
       { ...downloading, streamable: true },
     ]);
     const download = await startDownload();
-    await wait(4900);
-    expect(requests).toEqual([STATUS, START, STATUS]);
-    await wait(100);
+    await wait(2000);
+    expect(requests).toEqual([STATUS, START, STATUS, STATUS]);
+    expect(download.entry().status.streamable).toBeUndefined();
+    await wait(1000);
     expect(download.entry().status.streamable).toBe(true);
-    vi.mocked(console.debug).mockRestore();
+    debug.mockRestore();
+  });
+
+  it('stops looking after a minute too when no check gets an answer', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const requests = startNode([
+      { status: 'PUBLISHED' },
+      new Error('no answer'),
+    ]);
+    const download = await startDownload();
+    await wait(60_000);
+    const asked = requests.length;
+    expect(asked).toBe(74);
+    await wait(10_000);
+    expect(requests).toHaveLength(asked + 2);
+
+    await download.cancel();
+    await wait(10_000);
+    expect(requests).toHaveLength(asked + 2);
+    debug.mockRestore();
+    failed.mockRestore();
+  });
+
+  it('keeps no request of a check that failed', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const abort = vi.spyOn(AbortController.prototype, 'abort');
+    startNode([{ status: 'PUBLISHED' }, new Error('no answer')]);
+    const download = await startDownload();
+    await wait(3000);
+    abort.mockClear();
+    await download.cancel();
+    expect(abort).not.toHaveBeenCalled();
+    abort.mockRestore();
+    debug.mockRestore();
+  });
+
+  it('looks for the start also when the node didn’t answer the request for it', async () => {
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const requests = startNode([
+      { status: 'PUBLISHED' },
+      { ...downloading, streamable: true },
+    ]);
+    const answer = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('?async=true')) throw new Error('no answer');
+      return answer(url, init);
+    });
+    const download = await startDownload();
+    expect(requests).toEqual([STATUS]);
+    await wait(1000);
+    expect(download.entry().status.streamable).toBe(true);
+    failed.mockRestore();
   });
 
   it('forgets it when the node says so no more', async () => {

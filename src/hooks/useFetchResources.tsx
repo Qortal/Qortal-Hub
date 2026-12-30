@@ -430,6 +430,12 @@ export const useFetchResources = () => {
         });
       };
 
+      const checkStartLater = () => {
+        if (isCancelled || startChecks >= MAX_START_CHECKS) return;
+        startChecks += 1;
+        startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
+      };
+
       // A node that streams can serve a video soon after its download has
       // started. The polls below would notice it up to 5 seconds late.
       const checkStart = async () => {
@@ -444,15 +450,23 @@ export const useFetchResources = () => {
           }
 
           const startRequest = createAbortSignal();
-          const response = await fetch(
-            `${getBaseApiReact()}/arbitrary/resource/status/${service}/${name}/${identifier}`,
-            { signal: startRequest.signal }
-          );
-          const { streamable } = await readStatus(response);
-          releaseAbortController(startRequest.controller);
+          let answer: Awaited<ReturnType<typeof readStatus>>;
+          try {
+            const response = await fetch(
+              `${getBaseApiReact()}/arbitrary/resource/status/${service}/${name}/${identifier}`,
+              { signal: startRequest.signal }
+            );
+            answer = await readStatus(response);
+          } finally {
+            releaseAbortController(startRequest.controller);
+          }
           if (isCancelled) {
             return;
           }
+          if (!answer?.status) {
+            throw new Error('The node answered without a status');
+          }
+          const { streamable } = answer;
 
           if (streamable === true) {
             // Only this: the polls keep the rest, and may be further by now.
@@ -471,14 +485,12 @@ export const useFetchResources = () => {
             return;
           }
 
-          startChecks += 1;
           // Without the field, the node doesn't stream this video.
-          if (streamable === false && startChecks < MAX_START_CHECKS) {
-            startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
-          }
+          if (streamable === false) checkStartLater();
         } catch (error) {
           if (!isCancelled) {
             console.debug('Failed to check the start of a video:', error);
+            checkStartLater();
           }
         }
       };
@@ -631,16 +643,19 @@ export const useFetchResources = () => {
             calledFirstTime = true;
             const url = `${getBaseApiReact()}/arbitrary/${service}/${name}/${identifier}?async=true`;
             const asyncRequest = createAbortSignal();
-            const resCall = await fetch(url, {
-              method: 'GET',
-              headers: { 'Content-Type': 'application/json' },
-              signal: asyncRequest.signal,
-            });
-            releaseAbortController(asyncRequest.controller);
-            if (isFirstCall && !isCancelled && service === 'VIDEO') {
-              startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
+            let resCall: Response;
+            try {
+              resCall = await fetch(url, {
+                method: 'GET',
+                headers: { 'Content-Type': 'application/json' },
+                signal: asyncRequest.signal,
+              });
+            } finally {
+              releaseAbortController(asyncRequest.controller);
+              // Also without an answer: the node may have started it.
+              if (isFirstCall && service === 'VIDEO') checkStartLater();
             }
-            res = await resCall.json();
+            res = await readStatus(resCall);
           }
 
           if (res.localChunkCount) {
