@@ -264,6 +264,12 @@ export const useFetchResources = () => {
         abortControllers.delete(controller);
       };
 
+      // Also for one that waits for its answer: it starts no other.
+      const stopStartChecks = () => {
+        clearTimeout(startCheckTimeout);
+        startChecks = MAX_START_CHECKS;
+      };
+
       const cancelDownload = () => {
         isCancelled = true;
         abortControllers.forEach((controller) => controller.abort());
@@ -272,7 +278,7 @@ export const useFetchResources = () => {
         if (timeoutMap[resourceId]) clearTimeout(timeoutMap[resourceId]);
         if (retryTimeoutMap[resourceId])
           clearTimeout(retryTimeoutMap[resourceId]);
-        clearTimeout(startCheckTimeout);
+        stopStartChecks();
       };
 
       // Track progress for ETA calculation
@@ -431,7 +437,7 @@ export const useFetchResources = () => {
       };
 
       const checkStartLater = () => {
-        if (isCancelled || startChecks >= MAX_START_CHECKS) return;
+        if (startChecks >= MAX_START_CHECKS) return;
         startChecks += 1;
         startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
       };
@@ -517,6 +523,7 @@ export const useFetchResources = () => {
             if (timeoutMap[resourceId]) clearTimeout(timeoutMap[resourceId]);
             if (retryTimeoutMap[resourceId])
               clearTimeout(retryTimeoutMap[resourceId]);
+            stopStartChecks();
             stopGlobalDownload(resourceId);
             isCalling = false;
             return;
@@ -628,6 +635,7 @@ export const useFetchResources = () => {
               if (timeoutMap[resourceId]) clearTimeout(timeoutMap[resourceId]);
               if (retryTimeoutMap[resourceId])
                 clearTimeout(retryTimeoutMap[resourceId]);
+              stopStartChecks();
               stopGlobalDownload(resourceId);
               setResourceStatus({
                 ...res,
@@ -639,7 +647,6 @@ export const useFetchResources = () => {
           }
 
           if (build || (calledFirstTime === false && res?.status !== 'READY')) {
-            const isFirstCall = !calledFirstTime;
             calledFirstTime = true;
             const url = `${getBaseApiReact()}/arbitrary/${service}/${name}/${identifier}?async=true`;
             const asyncRequest = createAbortSignal();
@@ -650,10 +657,14 @@ export const useFetchResources = () => {
                 headers: { 'Content-Type': 'application/json' },
                 signal: asyncRequest.signal,
               });
+            } catch (error) {
+              // The next poll asks again, or the download might never start.
+              if (!build) calledFirstTime = false;
+              throw error;
             } finally {
               releaseAbortController(asyncRequest.controller);
               // Also without an answer: the node may have started it.
-              if (isFirstCall && service === 'VIDEO') checkStartLater();
+              if (service === 'VIDEO' && !startChecks) checkStartLater();
             }
             res = await readStatus(resCall);
           }
@@ -705,6 +716,7 @@ export const useFetchResources = () => {
             if (timeoutMap[resourceId]) clearTimeout(timeoutMap[resourceId]);
             if (retryTimeoutMap[resourceId])
               clearTimeout(retryTimeoutMap[resourceId]);
+            stopStartChecks();
             stopGlobalDownload(resourceId);
             setResourceStatus(res);
             isCalling = false;
@@ -734,6 +746,7 @@ export const useFetchResources = () => {
                     clearTimeout(timeoutMap[resourceId]);
                   if (retryTimeoutMap[resourceId])
                     clearTimeout(retryTimeoutMap[resourceId]);
+                  stopStartChecks();
                   stopGlobalDownload(resourceId);
                   setResourceStatus(res);
                   isCalling = false;

@@ -60,6 +60,7 @@ const startDownload = async (service = 'VIDEO', before?: Answer) => {
     await vi.advanceTimersByTimeAsync(0);
   });
   return {
+    again: () => act(() => result.current(metadata)),
     cancel: () => act(() => result.current.cancelResourceDownload(metadata)),
     entry: () =>
       (
@@ -86,6 +87,7 @@ describe('useFetchResources, a video that plays during its download', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -156,7 +158,7 @@ describe('useFetchResources, a video that plays during its download', () => {
   });
 
   it('looks again a second later when a check gets no answer', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
     const requests = startNode([
       { status: 'PUBLISHED' },
       new Error('no answer'),
@@ -170,12 +172,11 @@ describe('useFetchResources, a video that plays during its download', () => {
     expect(download.entry().status.streamable).toBeUndefined();
     await wait(1000);
     expect(download.entry().status.streamable).toBe(true);
-    debug.mockRestore();
   });
 
   it('stops looking after a minute too when no check gets an answer', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const requests = startNode([
       { status: 'PUBLISHED' },
       new Error('no answer'),
@@ -190,12 +191,10 @@ describe('useFetchResources, a video that plays during its download', () => {
     await download.cancel();
     await wait(10_000);
     expect(requests).toHaveLength(asked + 2);
-    debug.mockRestore();
-    failed.mockRestore();
   });
 
   it('keeps no request of a check that failed', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
     const abort = vi.spyOn(AbortController.prototype, 'abort');
     startNode([{ status: 'PUBLISHED' }, new Error('no answer')]);
     const download = await startDownload();
@@ -203,12 +202,10 @@ describe('useFetchResources, a video that plays during its download', () => {
     abort.mockClear();
     await download.cancel();
     expect(abort).not.toHaveBeenCalled();
-    abort.mockRestore();
-    debug.mockRestore();
   });
 
   it('looks for the start also when the node didn’t answer the request for it', async () => {
-    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const requests = startNode([
       { status: 'PUBLISHED' },
       { ...downloading, streamable: true },
@@ -222,7 +219,58 @@ describe('useFetchResources, a video that plays during its download', () => {
     expect(requests).toEqual([STATUS]);
     await wait(1000);
     expect(download.entry().status.streamable).toBe(true);
-    failed.mockRestore();
+  });
+
+  it('asks again for a download when the first request gets no answer', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const requests = startNode([{ status: 'PUBLISHED', streamable: false }]);
+    const answer = vi.mocked(fetch).getMockImplementation();
+    let starts = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('?async=true')) {
+        starts += 1;
+        if (starts === 1) throw new Error('no answer');
+      }
+      return answer(url, init);
+    });
+    await startDownload();
+    await wait(4900);
+    expect(starts).toBe(1);
+    await wait(100);
+    expect(starts).toBe(2);
+
+    // Once it's asked for, no more, and nothing is looked for twice.
+    const asked = requests.length;
+    await wait(10_000);
+    expect(starts).toBe(2);
+    expect(requests).toHaveLength(asked + 12);
+  });
+
+  it('looks no more for the start of a download that has ended', async () => {
+    let status: Answer = { status: 'PUBLISHED' };
+    const requests = startNode([status]);
+    const answer = vi.mocked(fetch).getMockImplementation();
+    // A node that takes a moment to say how far it is.
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).includes('/resource/status/')) return answer(url, init);
+      requests.push(STATUS);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { json: async () => status } as Response;
+    });
+    const download = await startDownload();
+    status = { ...downloading, streamable: false };
+    // A check is on its way while a poll says that it's complete.
+    await wait(4950);
+    status = { status: 'READY' };
+    await wait(450);
+    expect(download.entry()).toMatchObject({ isFetching: false });
+
+    // Asked for again, it has its own checks only: at 1.3, 2.6 and 3.9 seconds.
+    status = { ...downloading, streamable: false };
+    requests.length = 0;
+    await download.again();
+    await wait(4900);
+    expect(requests.filter((path) => path === STATUS)).toHaveLength(4);
   });
 
   it('forgets it when the node says so no more', async () => {
@@ -314,7 +362,6 @@ describe('useFetchResources, a video that plays during its download', () => {
       isFetching: false,
       status: { status: 'READY' },
     });
-    vi.mocked(console.error).mockRestore();
   });
 
   it('leaves a complete video as it is', async () => {
