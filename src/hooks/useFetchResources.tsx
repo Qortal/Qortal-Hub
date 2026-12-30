@@ -249,6 +249,7 @@ export const useFetchResources = () => {
       let isCancelled = false;
       let startCheckTimeout: ReturnType<typeof setTimeout> | undefined;
       let startChecks = 0;
+      let areStartChecksOver = false;
       const abortControllers = new Set<AbortController>();
 
       const createAbortSignal = () => {
@@ -264,10 +265,10 @@ export const useFetchResources = () => {
         abortControllers.delete(controller);
       };
 
-      // Also for one that waits for its answer: it starts no other.
       const stopStartChecks = () => {
         clearTimeout(startCheckTimeout);
-        startChecks = MAX_START_CHECKS;
+        // For one that still waits for its answer.
+        areStartChecksOver = true;
       };
 
       const cancelDownload = () => {
@@ -437,7 +438,7 @@ export const useFetchResources = () => {
       };
 
       const checkStartLater = () => {
-        if (startChecks >= MAX_START_CHECKS) return;
+        if (areStartChecksOver || startChecks >= MAX_START_CHECKS) return;
         startChecks += 1;
         startCheckTimeout = setTimeout(checkStart, START_CHECK_INTERVAL);
       };
@@ -448,7 +449,7 @@ export const useFetchResources = () => {
         try {
           const resource = await getResourceStatusRef.current(resourceId);
           if (
-            isCancelled ||
+            areStartChecksOver ||
             !resource?.isFetching ||
             resource.status?.streamable
           ) {
@@ -466,7 +467,7 @@ export const useFetchResources = () => {
           } finally {
             releaseAbortController(startRequest.controller);
           }
-          if (isCancelled) {
+          if (areStartChecksOver) {
             return;
           }
           if (!answer?.status) {
@@ -494,7 +495,7 @@ export const useFetchResources = () => {
           // Without the field, the node doesn't stream this video.
           if (streamable === false) checkStartLater();
         } catch (error) {
-          if (!isCancelled) {
+          if (!areStartChecksOver) {
             console.debug('Failed to check the start of a video:', error);
             checkStartLater();
           }

@@ -246,31 +246,48 @@ describe('useFetchResources, a video that plays during its download', () => {
     expect(requests).toHaveLength(asked + 12);
   });
 
-  it('looks no more for the start of a download that has ended', async () => {
-    let status: Answer = { status: 'PUBLISHED' };
-    const requests = startNode([status]);
-    const answer = vi.mocked(fetch).getMockImplementation();
-    // A node that takes a moment to say how far it is.
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (!String(url).includes('/resource/status/')) return answer(url, init);
-      requests.push(STATUS);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return { json: async () => status } as Response;
-    });
-    const download = await startDownload();
-    status = { ...downloading, streamable: false };
-    // A check is on its way while a poll says that it's complete.
-    await wait(4950);
-    status = { status: 'READY' };
-    await wait(450);
-    expect(download.entry()).toMatchObject({ isFetching: false });
+  describe('a check that is on its way when the download ends', () => {
+    /** It ends after 5.3 seconds; the check gets its answer after 5.5. */
+    const endDuringCheck = async (streamable: boolean) => {
+      let status: Answer = { status: 'PUBLISHED' };
+      const requests = startNode([status]);
+      const answer = vi.mocked(fetch).getMockImplementation();
+      // The node takes a moment, and says how it was when it was asked.
+      vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (!String(url).includes('/resource/status/'))
+          return answer(url, init);
+        requests.push(STATUS);
+        const asked = status;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return { json: async () => asked } as Response;
+      });
+      const download = await startDownload();
+      status = { ...downloading, streamable: false };
+      await wait(4950);
+      status = { status: 'READY' };
+      await wait(150);
+      status = { ...downloading, streamable };
+      await wait(300);
+      expect(download.entry()).toMatchObject({ isFetching: false });
+      status = { ...downloading, streamable: false };
+      requests.length = 0;
+      await download.again();
+      return { ...download, requests };
+    };
 
-    // Asked for again, it has its own checks only: at 1.3, 2.6 and 3.9 seconds.
-    status = { ...downloading, streamable: false };
-    requests.length = 0;
-    await download.again();
-    await wait(4900);
-    expect(requests.filter((path) => path === STATUS)).toHaveLength(4);
+    it('starts no other, also when the video is asked for again', async () => {
+      const { requests } = await endDuringCheck(false);
+      // The new download's own: at once, and after 1.3, 2.6 and 3.9 seconds.
+      await wait(4900);
+      expect(requests.filter((path) => path === STATUS)).toHaveLength(4);
+    });
+
+    it('says nothing about the next download of that video', async () => {
+      const { entry } = await endDuringCheck(true);
+      await wait(200);
+      expect(entry()).toMatchObject({ isFetching: true });
+      expect(entry().status.streamable).toBeUndefined();
+    });
   });
 
   it('forgets it when the node says so no more', async () => {
