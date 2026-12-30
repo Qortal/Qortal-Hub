@@ -85,7 +85,7 @@
     "@electron/rebuild": "^4.2.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/write-file-atomic": "^4.0.3",
-    "electron": "^44.1.1",
+    "electron": "^44.13.3",
     "electron-builder": "^26.15.3",
     "shelljs": "^0.8.5",
     "typescript": "^5.0.4"

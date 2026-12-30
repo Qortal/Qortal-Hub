@@ -35,7 +35,7 @@ session response hook must preserve its restrictive CSP.
 
 Chromium can read a Blob reference received from another session, but constructing
 dependent Blobs there (`slice`, `new Blob`, multipart construction) triggered
-`Bad blob references` renderer termination in Electron 44.1.1. Therefore the
+`Bad blob references` renderer termination in Electron 44.13.3. Therefore the
 read-only reference accessor is restricted to FileReader and the PDF viewer.
 Never pass its result into multipart construction or slice it in Hub.
 
