@@ -197,6 +197,8 @@ def freeze_target(
         "--hidden-import",
         "qortal_stamps",
         "--hidden-import",
+        "qortal_old_hubs",
+        "--hidden-import",
         "qortalland_games",
         "--hidden-import",
         "qortalland_proximity",
@@ -241,6 +243,7 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
     source_proximity = electron_root / "resources" / "qortalland_proximity.py"
     source_rnsd = electron_root / "resources" / "qortal_rnsd.py"
     source_stamps = electron_root / "resources" / "qortal_stamps.py"
+    source_old_hubs = electron_root / "resources" / "qortal_old_hubs.py"
     source_diagnostics = electron_root / "resources" / "qortal_python_diagnostics.py"
     source_sitecustomize = electron_root / "resources" / "sitecustomize.py"
     if not source_bridge.is_file():
@@ -253,6 +256,8 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
         sys.exit(f"Missing tracked rnsd source: {source_rnsd}")
     if not source_stamps.is_file():
         sys.exit(f"Missing tracked stamps source: {source_stamps}")
+    if not source_old_hubs.is_file():
+        sys.exit(f"Missing tracked source for old hubs: {source_old_hubs}")
     if not source_diagnostics.is_file():
         sys.exit(f"Missing Python diagnostics source: {source_diagnostics}")
     if not source_sitecustomize.is_file():
@@ -263,6 +268,7 @@ def copy_runtime_sources(electron_root: Path, output_dir: Path) -> None:
     shutil.copy2(source_proximity, output_dir / "qortalland_proximity.py")
     shutil.copy2(source_rnsd, output_dir / "qortal_rnsd.py")
     shutil.copy2(source_stamps, output_dir / "qortal_stamps.py")
+    shutil.copy2(source_old_hubs, output_dir / "qortal_old_hubs.py")
     shutil.copy2(source_diagnostics, output_dir / "qortal_python_diagnostics.py")
     shutil.copy2(source_sitecustomize, output_dir / "sitecustomize.py")
     print(f"Wrote {output_dir / 'presence_bridge.py'}")

@@ -28,6 +28,10 @@
       "to": "reticulum/qortal_stamps.py"
     },
     {
+      "from": "resources/qortal_old_hubs.py",
+      "to": "reticulum/qortal_old_hubs.py"
+    },
+    {
       "from": "resources/masque_discovery_codec.py",
       "to": "reticulum/masque_discovery_codec.py"
     },
@@ -68,6 +72,7 @@
         "!presence_bridge.py",
         "!qortal_rnsd.py",
         "!qortal_stamps.py",
+        "!qortal_old_hubs.py",
         "!masque_discovery_codec.py",
         "!qortal_python_diagnostics.py",
         "!sitecustomize.py",

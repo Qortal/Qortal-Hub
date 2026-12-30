@@ -17,6 +17,10 @@ Since 1.6 Reticulum proves some work with each announcement, path request and li
 - **They are made** by the private transport program (`qortal-private-transport stamps`), which is about a hundred times as fast as Python and gets out of the way of everything else. Without it Python searches.
 - **Nobody is asked for one** (`Transport.STAMPS_ENFORCED` and `LR_STAMPS_ENFORCED` are off): everybody with an older Hub or GO makes none.
 
+## Hubs from before 1.6
+
+An app tells its hub who it is once it has connected, and by that the hub finds the way to it after a break without a new announcement. Reticulum 1.6 has made this message longer, and older hubs drop the long one. `electron/resources/qortal_old_hubs.py`, set up in `rnsd` before Reticulum starts, sends such a hub the short form too: 5 seconds after a connection that got no answer, and from then on together with the long one, before the first announcement. It knows them from `storage/old_hubs` in Reticulum's folder (a hash each, for 30 days); an answer to the long one deletes the note.
+
 End users **do not install Python**. Ship **PyInstaller one-file** executables built **on the same OS and CPU architecture** you release for:
 
 - `rnsd` / `rnsd.exe`
