@@ -450,7 +450,8 @@ describe('a neighbour whose link is back', () => {
     mine.groupMessage(1, 'second-group-message');
     expect(await comesBack()).toBe(2);
     expect(await comesBack()).toBe(2);
-    await vi.advanceTimersByTimeAsync(FIVE_MINUTES);
+    // A minute more: until then everybody is shown it once by itself.
+    await vi.advanceTimersByTimeAsync(FIVE_MINUTES + 60_000);
     expect(await comesBack()).toBe(3);
   });
 
