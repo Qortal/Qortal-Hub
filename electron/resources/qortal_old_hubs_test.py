@@ -97,6 +97,16 @@ class Timer:
         self.waiting.append(self)
 
 
+class AtOnce:
+    """A thread that is done when it was started."""
+
+    def __init__(self, target, **_):
+        self.start = target
+
+
+FAKE_THREADS = types.SimpleNamespace(Lock=threading.Lock, Timer=Timer, Thread=AtOnce)
+
+
 def _setup():
     """rnsd has just been started, with the notes it has."""
     Transport._qortal_old_hubs._notes = None
@@ -134,8 +144,7 @@ class OldHubs(unittest.TestCase):
                 "get_instance": staticmethod(lambda: reticulum),
                 "transport_enabled": staticmethod(lambda: False),
             }),
-            (qortal_old_hubs, {
-                "threading": types.SimpleNamespace(Lock=threading.Lock, Timer=Timer)}),
+            (qortal_old_hubs, {"threading": FAKE_THREADS}),
         ):
             self.enterContext(mock.patch.multiple(what, **names))
         for name, value in (
@@ -200,6 +209,7 @@ class OldHubs(unittest.TestCase):
         before, now = Timer.waiting
         before.ends()
         assert _forms(hub) == ["long"]
+        assert not _notes().exists()
         now.ends()
         assert _forms(hub) == ["long", "short"]
 
@@ -262,6 +272,91 @@ class OldHubs(unittest.TestCase):
             while len(hub.got) < 2 and time.monotonic() < until:
                 time.sleep(0.01)
         assert _forms(hub) == ["long", "short"]
+
+    def test_nothing_slow_comes_after_the_message(self):
+        """What a hub nearby answers before the connection counts as online is lost."""
+        order = []
+
+        def noted(what, real):
+            def call(*args, **kwargs):
+                order.append(what)
+                return real(*args, **kwargs)
+
+            return call
+
+        hubs = Transport._qortal_old_hubs
+        for forms in (["read", "wait", "sent"], ["read", "sign", "sent", "sent"]):
+            order.clear()
+            hub = Hub()
+            hub.early_synthesis = noted("sent", hub.early_synthesis)
+            with mock.patch.object(hubs, "_is_noted", noted("read", hubs._is_noted)), mock.patch.object(
+                hubs, "_in_short", noted("sign", hubs._in_short)
+            ), mock.patch.object(
+                Timer, "start", lambda timer: (order.append("wait"), Timer.waiting.append(timer))
+            ):
+                hub.connects()
+            assert order == forms
+            _after_the_wait(hub)
+
+    def test_an_answer_that_comes_just_then(self):
+        hub = Hub().connects()
+        hubs, note = Transport._qortal_old_hubs, Transport._qortal_old_hubs._note
+
+        def note_and_answer(interface, is_old):
+            note(interface, is_old)
+            if is_old:
+                interface.answers()
+
+        with mock.patch.object(hubs, "_note", note_and_answer):
+            assert _after_the_wait(hub) == ["long"]
+        assert _forms(hub.connects()) == ["long"]
+
+    def test_a_message_that_was_not_sent_is_not_waited_for(self):
+        hub = Hub()
+        with mock.patch.object(Transport, "identity", None):
+            hub.connects()
+            assert hub.wants_tunnel and _after_the_wait(hub) == []
+        assert not _notes().exists()
+        Transport.synthesize_tunnel(hub)  # RNS's own next look
+        assert _after_the_wait(hub) == ["long", "short"]
+
+    def test_no_thread_to_be_had(self):
+        with mock.patch.object(Timer, "start", side_effect=RuntimeError("can't start new thread")):
+            assert _forms(Hub().connects()) == ["long"]
+
+    def test_nobody_waits_while_the_notes_are_saved(self):
+        goes_on, saving = threading.Event(), threading.Event()
+
+        def fsync(_):
+            saving.set()
+            goes_on.wait(20)
+
+        hub = Hub(port=1).connects()
+        fake = types.SimpleNamespace(**{**vars(FAKE_THREADS), "Thread": threading.Thread})
+        with mock.patch.object(qortal_old_hubs, "threading", fake), mock.patch.object(
+            qortal_old_hubs.os, "fsync", fsync
+        ):
+            done = threading.Thread(
+                target=lambda: (_after_the_wait(hub), hub.answers(), Hub(port=2).connects()), daemon=True
+            )
+            done.start()
+            assert saving.wait(20)
+            done.join(20)
+            assert not done.is_alive() and not goes_on.is_set()
+            goes_on.set()
+            hubs = Transport._qortal_old_hubs
+            for thread in threading.enumerate():
+                if thread.name == "old-hubs-save":
+                    thread.join(20)
+        hubs._notes = None
+        assert not hubs._read(), "the newest are saved last"
+
+    def test_a_way_through_i2p_is_not_the_hub(self):
+        hub = Hub(port=1).connects()
+        _after_the_wait(hub)
+        tunnel = Hub(port=1)
+        tunnel.i2p_tunneled = True
+        assert _forms(tunnel.connects()) == ["long"]
 
     def test_rnsd_does_it_before_reticulum_starts(self):
         installed = []

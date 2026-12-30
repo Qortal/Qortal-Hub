@@ -39,6 +39,7 @@ class _OldHubs:
         self._rns = rns
         self._log = log
         self._lock = threading.Lock()
+        self._saving = threading.Lock()
         self._notes = None  # hub -> when it was noted, oldest first
         self._tell = rns.Transport.synthesize_tunnel
         self._hear = rns.Transport.tunnel_synthesize_handler
@@ -49,17 +50,16 @@ class _OldHubs:
         if reverse or not interface.wants_tunnel:
             self._tell(interface, reverse)
             return
+        # Everything that takes time comes before the message. Reticulum throws
+        # away what comes in until the connection counts as online, right after
+        # this, and a hub nearby answers at once.
         interface._qortal_told = told = object()
+        short = self._in_short(interface) if self._is_noted(interface) else None
+        if short is None:
+            self._wait_for_an_answer(interface, told)
         self._tell(interface)
-        if interface.wants_tunnel:
-            return  # it could not be sent yet
-        if self._is_noted(interface):
-            self._tell_in_short(interface)
-            return
-        timer = threading.Timer(ANSWER_SECONDS, self._no_answer, (interface, told))
-        timer.name = "old-hubs"
-        timer.daemon = True
-        timer.start()
+        if short is not None and not interface.wants_tunnel:
+            self._send(interface, short)
 
     def hear(self, data, packet):
         self._hear(data, packet)
@@ -69,15 +69,29 @@ class _OldHubs:
 
     # ── the short form ──
 
+    def _wait_for_an_answer(self, interface, told):
+        try:
+            timer = threading.Timer(ANSWER_SECONDS, self._no_answer, (interface, told))
+            timer.name = "old-hubs"
+            timer.daemon = True
+            timer.start()
+        except Exception as exc:  # noqa: BLE001 - as without this
+            self._log(f"nobody waits for a hub's answer: {exc!r}")
+
     def _no_answer(self, interface, told):
-        if interface._qortal_told is not told or interface.remote_transport:
-            return  # another connection by now, or it has answered
-        if not interface.online or interface.detached:
+        if interface.wants_tunnel or interface._qortal_told is not told:
+            return  # it wasn't sent, or this is another connection by now
+        if interface.remote_transport or interface.detached or not interface.online:
             return
         self._note(interface, True)
-        self._tell_in_short(interface)
+        if interface.remote_transport:  # just now
+            self._note(interface, False)
+        elif interface._qortal_told is told:
+            short = self._in_short(interface)
+            if short is not None:
+                self._send(interface, short)
 
-    def _tell_in_short(self, interface):
+    def _in_short(self, interface):
         try:
             rns = self._rns
             me = rns.Transport.identity
@@ -94,6 +108,14 @@ class _OldHubs:
                 who + me.sign(who),
                 attached_interface=interface,
             )
+            packet.pack()
+            return packet
+        except Exception as exc:  # noqa: BLE001 - as without this
+            self._log(f"there is no short form for a hub: {exc!r}")
+            return None
+
+    def _send(self, interface, packet):
+        try:
             if interface.online:
                 packet.send()
             else:
@@ -119,12 +141,15 @@ class _OldHubs:
             for name in list(notes):
                 if len(notes) > NOTES_KEPT or not _is_fresh(notes[name]):
                     del notes[name]
-            self._save()
         self._log(
             f"{interface} is from before Reticulum 1.6"
             if is_old
-            else f"{interface} has Reticulum 1.6 or later now"
+            else f"{interface} has Reticulum 1.6 or later"
         )
+        try:  # this may be the thread that reads all packets
+            threading.Thread(target=self._save, name="old-hubs-save", daemon=True).start()
+        except Exception as exc:  # noqa: BLE001 - known until the app ends
+            self._log(f"the notes about old hubs aren't saved: {exc!r}")
 
     def _read(self):
         if self._notes is None:
@@ -141,14 +166,17 @@ class _OldHubs:
 
     def _save(self):
         path = self._path()
-        try:
-            with open(path + ".new", "w", encoding="utf-8") as fh:
-                json.dump(self._notes, fh)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(path + ".new", path)
-        except Exception as exc:  # noqa: BLE001 - known until the app ends
-            self._log(f"the notes about old hubs can't be saved: {exc!r}")
+        with self._saving:
+            with self._lock:
+                notes = dict(self._notes)
+            try:
+                with open(path + ".new", "w", encoding="utf-8") as fh:
+                    json.dump(notes, fh)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(path + ".new", path)
+            except Exception as exc:  # noqa: BLE001 - known until the app ends
+                self._log(f"the notes about old hubs can't be saved: {exc!r}")
 
     def _path(self):
         return os.path.join(self._rns.Reticulum.storagepath, NOTES_FILE)
@@ -156,6 +184,8 @@ class _OldHubs:
 
 def _name_of(interface):
     host, port = (getattr(interface, name, None) for name in ("target_ip", "target_port"))
+    if getattr(interface, "i2p_tunneled", False):
+        host = None  # that is this computer's own way to it, another one each time
     hub = f"{host}:{port}".lower() if host and port else str(interface)
     return hashlib.sha256(hub.encode()).hexdigest()[:16]
 
