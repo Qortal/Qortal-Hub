@@ -57,7 +57,7 @@ notification.setResident(hints.maybeGet('resident') == true);
 ```
 
 Electron's `NotificationConstructorOptions` has no field for it — verified by
-searching `electron.d.ts` for both Electron 32.3.1 and 44.1.1.
+searching `electron.d.ts` for both Electron 32.3.1 and 44.13.3.
 
 `timeoutType: 'never'` is a near-miss and does **not** help. It maps to
 `expire_timeout`, which only feeds the `expires` calculation. It has no effect
