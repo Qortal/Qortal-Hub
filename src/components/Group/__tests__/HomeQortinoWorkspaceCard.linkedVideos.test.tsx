@@ -334,6 +334,62 @@ describe('the Workspace player with linked videos and files', () => {
     expect(playButton()).toBeEnabled();
   });
 
+  it('plays a video while the node still downloads it', async () => {
+    const card = renderCard();
+    await playLink(QTUBE_LINK);
+    const setStatus = (status: Record<string, unknown>) =>
+      act(() => {
+        card.store.set(resourceDownloadControllerAtom, {
+          [VIDEO_KEY]: { status },
+        });
+      });
+    setStatus({ percentLoaded: 12, status: 'DOWNLOADING', streamable: false });
+    expect(
+      await card
+        .workspace()
+        .findByText('Preparing the video on your node... 12%')
+    ).toBeInTheDocument();
+    expect(document.querySelector('video')).toBeNull();
+
+    setStatus({ percentLoaded: 13, status: 'DOWNLOADING', streamable: true });
+    const video = document.querySelector('video');
+    expect(video).toHaveAttribute(
+      'src',
+      'http://localhost:12391/arbitrary/VIDEO/BigPicture/qtube_vid_gold'
+    );
+    expect(card.workspace().queryByText(/Preparing the video/)).toBeNull();
+
+    // The same one goes on when the download is given up, or complete.
+    setStatus({ percentLoaded: 40, status: 'FAILED_TO_DOWNLOAD' });
+    expect(document.querySelector('video')).toBe(video);
+    setStatus({ percentLoaded: 100, status: 'READY' });
+    expect(document.querySelector('video')).toBe(video);
+  });
+
+  it('stops getting a video that plays during its download when it’s left', async () => {
+    const card = renderCard();
+    act(() => {
+      card.store.set(resourceDownloadControllerAtom, {
+        [VIDEO_KEY]: { status: { status: 'DOWNLOADING', streamable: true } },
+      });
+    });
+    await playLink(QTUBE_LINK);
+    await waitFor(() => {
+      expect(document.querySelector('video')).not.toBeNull();
+    });
+
+    fireEvent.click(closePlayerButton(card));
+    await waitFor(() => {
+      expect(lastSaved()).toMatchObject({ mode: 'empty' });
+    });
+    expect(downloadResource.cancelResourceDownload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identifier: 'qtube_vid_gold',
+        service: 'VIDEO',
+      })
+    );
+  });
+
   it('still shows a video’s big picture after Home was left', async () => {
     const card = renderCard();
     await playLink(QTUBE_LINK);

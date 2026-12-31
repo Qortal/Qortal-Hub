@@ -30,6 +30,13 @@ import {
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { appHeighOffsetPx } from '../Desktop/CustomTitleBar';
+import { canPlayResource } from '../../utils/canPlayResource';
+import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
+import {
+  getVideoLength,
+  loadVideoAgain,
+  releaseVideo,
+} from '../../utils/videoElement';
 
 const VideoContainer = styled(Box)`
   align-items: center;
@@ -110,11 +117,20 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const [mutedVolume, setMutedVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [progress, setProgress] = useState(0);
+  // The browser forgets it while it loads the video again.
+  const [duration, setDuration] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [canPlay, setCanPlay] = useState(false);
   const [startPlay, setStartPlay] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [anchorEl, setAnchorEl] = useState(null);
+  // The address it was given to play. It keeps it from then on: a complete
+  // download is served at the same address, and a new load would interrupt it.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  // It gave up while the video was still downloading.
+  const [hasStreamFailed, setHasStreamFailed] = useState(false);
+  // Play was pressed: it starts by itself as soon as there's enough of it.
+  const startsByItself = useRef<boolean>(false);
   const reDownload = useRef<boolean>(false);
   const setResources = useSetAtom(resourceDownloadControllerAtom);
 
@@ -125,11 +141,13 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     setMutedVolume(1);
     setIsMuted(false);
     setProgress(0);
+    setDuration(0);
     setIsLoading(false);
     setCanPlay(false);
     setStartPlay(false);
     setPlaybackRate(1);
     setAnchorEl(null);
+    setHasStreamFailed(false);
 
     // Reset refs to their initial values
     if (videoRef.current) {
@@ -137,6 +155,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
       videoRef.current.currentTime = 0; // Reset video progress
     }
     reDownload.current = false;
+    startsByItself.current = false;
   };
 
   const src = useMemo(() => {
@@ -153,6 +172,23 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const resourceStatus = useMemo(() => {
     return download?.status || {};
   }, [download]);
+  const isReady = resourceStatus?.status === 'READY';
+  const canLoad = canPlayResource(resourceStatus);
+  const isLoaded = startPlay && !!src && loadedSrc === src;
+
+  useEffect(() => {
+    if (!startPlay) {
+      setLoadedSrc(null);
+    } else if (canLoad) {
+      setLoadedSrc(src);
+    }
+  }, [canLoad, src, startPlay]);
+
+  // Left while it waits for data, it would go on asking the node for it.
+  useEffect(() => {
+    const video = videoRef.current;
+    return () => releaseVideo(video);
+  }, [keyIdentifier]);
 
   const minSpeed = 0.25;
   const maxSpeed = 4.0;
@@ -210,15 +246,22 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const togglePlay = async () => {
     if (!videoRef.current) return;
     setStartPlay(true);
-    if (!src || resourceStatus?.status !== 'READY') {
-      ReactDOM.flushSync(() => {
-        setIsLoading(true);
-      });
+    if (!isReady) {
+      // Also while it plays: a download that was given up goes on.
       getSrc();
+    }
+    if (!isLoaded || hasStreamFailed) {
+      startsByItself.current = true;
+      if (!isReady || hasStreamFailed) {
+        ReactDOM.flushSync(() => {
+          setIsLoading(true);
+        });
+      }
       setPlaying(false);
       return;
     }
     if (playing) {
+      startsByItself.current = false;
       videoRef.current.pause();
       setPlaying(false);
     } else {
@@ -284,14 +327,65 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
   const handleCanPlay = () => {
     setIsLoading(false);
     setCanPlay(true);
+    setHasStreamFailed(false);
+    if (startsByItself.current) {
+      startsByItself.current = false;
+      // The autoplay attribute alone would wait until the browser expects to
+      // get to the end without a break, which can be long during a download.
+      void playVideo();
+    }
   };
 
+  // It has come to a part that isn't downloaded yet.
+  const handleWaiting = () => {
+    if (!isReady) {
+      setIsLoading(true);
+    }
+  };
+
+  const handleError = () => {
+    if (!isLoaded || isReady) return;
+    startsByItself.current = startsByItself.current || playing;
+    setHasStreamFailed(true);
+    setPlaying(false);
+    setIsLoading(true);
+  };
+
+  // The complete video goes on where the stream broke off.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !hasStreamFailed || !isReady) return;
+    setHasStreamFailed(false);
+    loadVideoAgain(video);
+    if (startsByItself.current) {
+      startsByItself.current = false;
+      void playVideo();
+    } else {
+      // Or the autoplay attribute would start a paused video.
+      video.pause();
+    }
+  }, [hasStreamFailed, isReady, playVideo]);
+
+  const seekHandlers = useSeekWhileDownloading(isReady, setIsLoading);
+
   const handlePlay = () => {
+    if (videoRef.current?.error) {
+      // Started by the progress bar after it broke off: once it's complete.
+      startsByItself.current = true;
+      return;
+    }
     setPlaying(true);
   };
 
   const handlePause = () => {
     setPlaying(false);
+    // It doesn't wait any more, and may never say that the next part is
+    // there: a browser stops loading for a paused video after a while. One
+    // that broke off is paused by the browser, and still waits.
+    // A jump still waits, and says when it ends.
+    if (canPlay && !videoRef.current?.error && !videoRef.current?.seeking) {
+      setIsLoading(false);
+    }
   };
 
   const getSrc = useCallback(async () => {
@@ -408,7 +502,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     if (videoRef.current) {
       const currentTime = videoRef.current?.currentTime;
       const minTime = 0;
-      const maxTime = videoRef.current?.duration || 100;
+      const maxTime = duration || 100;
 
       let newTime = currentTime + secondsChange;
       newTime = Math.max(newTime, minTime);
@@ -422,7 +516,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
     if (videoRef.current) {
       videoPercent = Math.min(videoPercent, 100);
       videoPercent = Math.max(videoPercent, 0);
-      const finalTime = (videoRef.current?.duration * videoPercent) / 100;
+      const finalTime = (duration * videoPercent) / 100;
       videoRef.current.currentTime = finalTime;
       setProgress(finalTime);
     }
@@ -555,7 +649,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
           top={0}
           left={0}
           right={0}
-          bottom={resourceStatus?.status === 'READY' ? '55px ' : 0}
+          bottom={isReady || isLoaded ? '55px ' : 0}
           display="flex"
           justifyContent="center"
           alignItems="center"
@@ -668,17 +762,22 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
         <VideoElement
           id={identifier}
           ref={videoRef}
-          src={
-            !startPlay ? null : resourceStatus?.status === 'READY' ? src : null
-          }
+          src={isLoaded ? src : null}
           poster={!startPlay ? poster : ''}
           onTimeUpdate={updateProgress}
           autoPlay={autoplay}
           onClick={togglePlay}
           onEnded={handleEnded}
           onCanPlay={handleCanPlay}
+          onError={handleError}
+          onWaiting={handleWaiting}
           onPlay={handlePlay}
           onPause={handlePause}
+          onDurationChange={(event) => {
+            const length = getVideoLength(event.currentTarget);
+            if (length) setDuration(length);
+          }}
+          {...seekHandlers}
           preload="metadata"
           style={{
             width: '100%',
@@ -720,7 +819,7 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
               value={progress}
               onChange={onProgressChange}
               min={0}
-              max={videoRef.current?.duration || 100}
+              max={duration || 100}
               sx={{ flexGrow: 1, mx: 2, color: 'var(--Mail-Background)' }}
             />
 
@@ -729,17 +828,12 @@ export const VideoPlayer: FC<VideoPlayerProps> = ({
                 fontSize: '14px',
                 marginRight: '5px',
                 color: 'rgba(255, 255, 255, 0.7)',
-                visibility:
-                  !videoRef.current?.duration || !progress
-                    ? 'hidden'
-                    : 'visible',
+                visibility: !duration || !progress ? 'hidden' : 'visible',
                 flexShrink: 0,
               }}
             >
-              {progress && videoRef.current?.duration && formatTime(progress)}/
-              {progress &&
-                videoRef.current?.duration &&
-                formatTime(videoRef.current?.duration)}
+              {progress && duration && formatTime(progress)}/
+              {progress && duration && formatTime(duration)}
             </Typography>
 
             <IconButton

@@ -73,6 +73,7 @@ import {
   subscribeToEvent,
   unsubscribeFromEvent,
 } from '../../utils/events';
+import { canPlayResource } from '../../utils/canPlayResource';
 import { openHttpUrlExternally } from '../../utils/openExternalHttp';
 import {
   dashboardPanelSx,
@@ -4897,8 +4898,8 @@ export const HomeQortinoWorkspaceCard = ({
     ]
   );
 
-  // A video a link plays: the node gets it ready, then it plays in the
-  // player's window.
+  // A video a link plays: the node gets it, and it plays in the player's
+  // window as soon as there's enough of it.
   const videoLink = mediaLink?.kind === 'video' ? mediaLink : null;
   const videoResourceKey = videoLink
     ? `${videoLink.service}-${videoLink.name}-${videoLink.identifier}`
@@ -5026,7 +5027,12 @@ export const HomeQortinoWorkspaceCard = ({
         );
       }}
       poster={videoPicture}
-      src={videoReadyState === 'ready' ? qortinoMediaUrl(videoLink) : null}
+      // It may play before it's ready, while the node gets the rest of it.
+      src={
+        canPlayResource(videoResource?.status)
+          ? qortinoMediaUrl(videoLink)
+          : null
+      }
       status={
         videoReadyState === 'ready'
           ? null
