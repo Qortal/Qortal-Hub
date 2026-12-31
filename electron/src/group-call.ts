@@ -29,6 +29,7 @@ import {
   error as loggerError,
   warn as loggerWarn,
 } from './logger';
+import { canonicalizeForSigning } from './presence';
 import type { PresenceManager } from './presence';
 import type {
   ReticulumBridge,
@@ -216,7 +217,7 @@ const GC_JOIN_TTL_MS = 120_000;
 /**
  * Extra wall-clock slack for GC_JOIN vs peer timestamps (honest skew). Effective max age is
  * `GC_JOIN_TTL_MS + GC_JOIN_SKEW_ALLOWANCE_MS`. Replay window widens slightly; mitigated by
- * Ed25519 + verifiedGcSignatures.
+ * Ed25519 + verifiedGcMessages.
  */
 const GC_JOIN_SKEW_ALLOWANCE_MS = 90_000;
 /** Keep in sync with presence `MAX_FUTURE_SKEW_MS` (reject implausibly future join timestamps). */
@@ -1810,7 +1811,7 @@ export function isAuthorizedMainRootTransition(opts: {
   return incomingRoot === opts.currentStandby.trim();
 }
 
-function sha256Hex(input: string): string {
+function sha256Hex(input: string | Uint8Array): string {
   return nodeCrypto.createHash('sha256').update(input).digest('hex');
 }
 
@@ -1947,7 +1948,7 @@ type GcVerifyPending =
 const GC_VERIFY_WORKER_COUNT = 6;
 const GC_MAX_PENDING_VERIFY = 4096;
 /** Same signed GC_* envelope may arrive on many P2P outer ids; skip re-verify after first success. */
-const GC_VERIFIED_SIGNATURE_CACHE_MAX = 4096;
+const GC_VERIFIED_MESSAGE_CACHE_MAX = 4096;
 /** Rate-limit stale topology logs (hot path under mesh relay). */
 const GC_STALE_TOPOLOGY_LOG_MIN_MS = 5_000;
 /** Must match the renderer's root-heartbeat failover window. */
@@ -2199,10 +2200,10 @@ export class GroupCallManager extends EventEmitter {
     GC_MAX_PENDING_VERIFY
   );
 
-  /** Verified Ed25519 signatures for signed GC_* envelopes (LRU by insertion order). */
-  private verifiedGcSignatures = new Map<string, true>();
-  /** In-flight verify promises keyed by type+signature — coalesce duplicate envelopes before cache is warm. */
-  private inFlightGcVerify = new Map<string, Promise<void>>();
+  /** Signed GC_* envelopes that passed the Ed25519 check, by `gcMessageCacheKey` (LRU by insertion order). */
+  private verifiedGcMessages = new Map<string, true>();
+  /** In-flight verify promises, by `gcMessageCacheKey` — coalesce duplicate envelopes before cache is warm. */
+  private inFlightGcMessageVerify = new Map<string, Promise<void>>();
   private lastStaleTopologyLogAt = 0;
   /** Key `reason:fromAddress` → last log time for throttled GC_JOIN drop messages */
   private joinDropLogAt = new Map<string, number>();
@@ -2747,24 +2748,27 @@ export class GroupCallManager extends EventEmitter {
     }
   }
 
-  private gcSignatureCacheKey(type: string, signature: string): string {
-    return `${type}:${signature}`;
+  /** Stands for one exact message: a signature and everything it covers. */
+  private gcMessageCacheKey(
+    fields: Record<string, unknown>,
+    signature: string
+  ): string {
+    return `${sha256Hex(canonicalizeForSigning(fields))}:${signature}`;
   }
 
   /** Remember after a successful verify; LRU-evict when over cap. */
-  private rememberVerifiedGcSignature(type: string, signature: string): void {
-    const key = this.gcSignatureCacheKey(type, signature);
-    if (this.verifiedGcSignatures.has(key)) {
-      this.verifiedGcSignatures.delete(key);
+  private rememberVerifiedGcMessage(key: string): void {
+    if (this.verifiedGcMessages.has(key)) {
+      this.verifiedGcMessages.delete(key);
     }
-    while (this.verifiedGcSignatures.size >= GC_VERIFIED_SIGNATURE_CACHE_MAX) {
-      const first = this.verifiedGcSignatures.keys().next().value as
+    while (this.verifiedGcMessages.size >= GC_VERIFIED_MESSAGE_CACHE_MAX) {
+      const first = this.verifiedGcMessages.keys().next().value as
         | string
         | undefined;
       if (first === undefined) break;
-      this.verifiedGcSignatures.delete(first);
+      this.verifiedGcMessages.delete(first);
     }
-    this.verifiedGcSignatures.set(key, true);
+    this.verifiedGcMessages.set(key, true);
   }
 
   private enqueueVerify(
@@ -2781,9 +2785,8 @@ export class GroupCallManager extends EventEmitter {
       return;
     }
     const accountGeneration = this.localAccountGeneration;
-    const env = job.env;
-    const cacheKey = this.gcSignatureCacheKey(env.type, env.signature);
-    if (this.verifiedGcSignatures.has(cacheKey)) {
+    const cacheKey = this.gcMessageCacheKey(fields, signature);
+    if (this.verifiedGcMessages.has(cacheKey)) {
       if (
         job.kind === 'join' ||
         job.kind === 'join_rk' ||
@@ -2800,7 +2803,7 @@ export class GroupCallManager extends EventEmitter {
       }
       return;
     }
-    if (this.inFlightGcVerify.has(cacheKey)) {
+    if (this.inFlightGcMessageVerify.has(cacheKey)) {
       return;
     }
 
@@ -2819,7 +2822,7 @@ export class GroupCallManager extends EventEmitter {
           this.logVerifyFailure(job);
           return;
         }
-        this.rememberVerifiedGcSignature(env.type, env.signature);
+        this.rememberVerifiedGcMessage(cacheKey);
         try {
           this.applyVerifiedJobSync(job);
         } catch (err) {
@@ -2827,9 +2830,9 @@ export class GroupCallManager extends EventEmitter {
         }
       })
       .finally(() => {
-        this.inFlightGcVerify.delete(cacheKey);
+        this.inFlightGcMessageVerify.delete(cacheKey);
       });
-    this.inFlightGcVerify.set(cacheKey, p);
+    this.inFlightGcMessageVerify.set(cacheKey, p);
   }
 
   private applyVerifiedJobSync(job: GcVerifyPending): void {
@@ -2994,10 +2997,10 @@ export class GroupCallManager extends EventEmitter {
     this.reticulumLeaveLinkDrainTimers.clear();
     this.reticulumAudioFlushCursor = 0;
     this.rooms.clear();
-    this.verifiedGcSignatures.clear();
+    this.verifiedGcMessages.clear();
     this.rtcSignalReassemblies.clear();
     this.receivedRtcSignalIds.clear();
-    this.inFlightGcVerify.clear();
+    this.inFlightGcMessageVerify.clear();
     this.lastStaleTopologyLogAt = 0;
     this.joinDropLogAt.clear();
     this.broadcastTopologyNoRoomLogAt.clear();

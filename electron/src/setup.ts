@@ -178,12 +178,7 @@ import {
   persistedLocalNodeCaExists,
   setLocalNodeHttpsReady,
 } from './local-https-cert';
-import {
-  startVideoServer,
-  stopVideoServer,
-  getVideoServerPort,
-  isVideoServerRunning,
-} from './video-server';
+import { registerVideoServerIpc, unregisterMedia } from './video-server';
 import {
   startP2PNetwork,
   stopP2PNetwork,
@@ -683,6 +678,14 @@ const domainHolder = {
 export function isAllowedNodeUrl(url: string): boolean {
   return isUrlOnAllowedOrigin(url, domainHolder.allowedDomains);
 }
+
+/** The node origins the main window's CSP connects to, and no others. */
+const allowNodeEndpoint = (endpoint: string): boolean =>
+  isAllowedNodeEndpoint(
+    endpoint,
+    domainHolder.allowedDomains,
+    isLocalPrivateHost
+  );
 
 /** Same path layout as `getSharedSettingsFilePath('wallet-storage.json')` (preload `walletStorage`). */
 function getWalletStorageJsonPathSync(): string {
@@ -1873,13 +1876,7 @@ export const videoTool = new VideoToolService({
     }
   },
   fetch: (url, init) => net.fetch(url, init),
-  // The node origins the main window's CSP connects to, and no others.
-  allowEndpoint: (endpoint) =>
-    isAllowedNodeEndpoint(
-      endpoint,
-      domainHolder.allowedDomains,
-      isLocalPrivateHost
-    ),
+  allowEndpoint: allowNodeEndpoint,
   showSaveDialog: (options) => {
     const mainWindow = myCapacitorApp?.getMainWindow?.();
     return mainWindow && !mainWindow.isDestroyed()
@@ -2959,33 +2956,14 @@ ipcMain.handle('coreSetup:pickQortalDirectory', async () => {
   }
 });
 
-// Video Server IPC Handlers
-ipcMain.handle('videoServer:start', async (_event, port?: number) => {
-  try {
-    const serverPort = await startVideoServer(port);
-    return { success: true, port: serverPort };
-  } catch (error) {
-    loggerError('Failed to start video server:', error);
-    return { success: false, error: (error as Error).message };
-  }
-});
-
-ipcMain.handle('videoServer:stop', async () => {
-  try {
-    await stopVideoServer();
-    return { success: true };
-  } catch (error) {
-    loggerError('Failed to stop video server:', error);
-    return { success: false, error: (error as Error).message };
-  }
-});
-
-ipcMain.handle('videoServer:getPort', async () => {
-  return getVideoServerPort();
-});
-
-ipcMain.handle('videoServer:isRunning', async () => {
-  return isVideoServerRunning();
+registerVideoServerIpc({
+  ipcMain,
+  checkSender: requireMainShellEvent,
+  allowEndpoint: allowNodeEndpoint,
+  isTabOpen: (tabId) =>
+    [...attachedQAppGuests.values()].some(
+      (attached) => attached.prepared?.owner.tabId === tabId
+    ),
 });
 
 // ── P2P Network IPC Handlers ─────────────────────────────────────────────────
@@ -3473,6 +3451,7 @@ async function cleanupQAppOwner(owner: QAppReticulumOwner): Promise<void> {
     )
       qappFileWorkers.releaseGuest(attached.contents);
   }
+  unregisterMedia(owner.tabId);
   // All managers snapshot their old resources before any shutdown is awaited.
   await Promise.allSettled([
     privateChannelManager?.cleanupOwner(owner),
