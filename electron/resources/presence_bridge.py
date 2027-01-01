@@ -9554,6 +9554,15 @@ class _QueryDestination(RNS.Destination):
     def target_value(self):
         return RNS.Transport.DESTINATION_COST
 
+    def _await_stamp(self):
+        stamped = super()._await_stamp()
+        # Reticulum keeps a file for the next start, and this address has none.
+        try:
+            os.unlink(RNS.Stamps.destination_stamp_file(self.hash))
+        except (OSError, TypeError):
+            pass
+        return stamped
+
 
 def _replace_community_masque_destination() -> None:
     global _community_masque_identity, _community_masque_destination

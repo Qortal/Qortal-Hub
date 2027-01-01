@@ -10927,6 +10927,19 @@ class MasqueRelayQueryTest(unittest.TestCase):
             RNS.Transport.DESTINATION_COST, RNS.Transport.DESTINATION_VALUE
         )
 
+    def test_its_stamp_leaves_no_file(self):
+        """Each address is used once: thousands of files would stay for good."""
+        self.ask()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            RNS.Reticulum, "storagepath", folder
+        ), mock.patch.object(RNS.Transport, "DESTINATION_COST", 4.0):
+            query = self.announced[0]
+            self.assertTrue(query._await_stamp())
+            self.assertTrue(query.stamped())
+            self.assertEqual(
+                [name for _, _, names in os.walk(folder) for name in names], []
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
