@@ -255,11 +255,20 @@ _UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS = 2.0
 # expiring the same path concurrently while Reticulum is installing the
 # replacement in the shared transport instance.
 _DESTINATION_PATH_REFRESH_LEASE_SECONDS = 3.0
+# rnsd removes a dropped path at its next clean-up, and answers a path request
+# with that same old path until then.
+_DROPPED_PATH_GONE_POLL_SECONDS = 0.05
+_DROPPED_PATH_GONE_MAX_SECONDS = 1.5
 _OVERLAY_LINK_FAILURE_SUPPRESS_LIMIT = 1
 _OVERLAY_LINK_FAILURE_SUPPRESS_SECONDS = 15.0
 _OVERLAY_LINK_FAILURE_SUPPRESS_MAX_SECONDS = 5 * 60.0
 _OVERLAY_LINK_FAILURE_RESET_SECONDS = 30 * 60.0
 _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS = 15.0
+# A link over the path known so far gets this long before the path is dropped.
+# The link over a new path opens at once then, and not after the same time.
+_OVERLAY_KNOWN_PATH_SECONDS = 0.25
+_OVERLAY_KNOWN_PATH_POLL_SECONDS = 0.05
+_OVERLAY_KNOWN_PATH_CLOSE_REASON = "known_path_unanswered"
 _OVERLAY_REPLACE_UNUSABLE_ACTIVE_MIN_AGE_SECONDS = 2.0
 _OVERLAY_LINK_CLOSE_RECENT_ACTIVITY_GRACE_SECONDS = 30.0
 _OVERLAY_DIRECT_ACTIVITY_BACKFILL_SECONDS = 15 * 60.0
@@ -320,6 +329,11 @@ _RNS_INTERNAL_TIMING_PROBES_ENABLED = (
 _OVERLAY_LINK_RX_IDLE_TIMEOUT_SECONDS = 60.0
 _OVERLAY_TRANSPORT_MAINTENANCE_INTERVAL_SECONDS = 5.0
 _OVERLAY_TRANSPORT_PING_INTERVAL_SECONDS = 15.0
+# A hub that was away has forgotten the links that ran over it. Mobile data can
+# take four seconds for one answer, so a link is asked twice before it is closed.
+_HUB_RETURN_QUESTIONS = 2
+_HUB_RETURN_ANSWER_SECONDS = 4.0
+_HUB_RETURN_CLOSE_REASON = "silent_after_hub_return"
 _OVERLAY_HELLO_WIRE_TYPE = "OVERLAY_HELLO"
 _OVERLAY_PING_WIRE_TYPE = "OVERLAY_PING"
 _OVERLAY_PONG_WIRE_TYPE = "OVERLAY_PONG"
@@ -473,6 +487,8 @@ _RESOURCE_SESSION_RESPONSE_INITIAL_PROGRESS_TIMEOUT_SECONDS = 15.0
 _RESOURCE_SESSION_RESPONSE_STALL_TIMEOUT_SECONDS = 30.0
 _RESOURCE_SESSION_FAILURE_BACKOFF_SECONDS = (2.0, 5.0, 15.0, 30.0, 60.0)
 _RESOURCE_SESSION_FAILURE_RECORD_MAX = 4096
+# Not used for so long, a session goes when the neighbour is back with a new link.
+_RENEWED_LINK_IDLE_SESSION_SECONDS = 5.0
 # Inbound RNS.Link: classify the shared destination by its first protocol packet.
 _INBOUND_LINK_CLASSIFY_TIMEOUT_SEC = 5.0
 # Every incoming feature Link initially shares the same destination and is
@@ -706,6 +722,8 @@ _overlay_close_pending_link_ids: Set[str] = set()
 _overlay_dedup_pending_by_peer_hash: Set[str] = set()
 _overlay_delayed_duplicate_close_pending: Set[str] = set()
 _overlay_announce_retry_last_at_by_peer_hash: Dict[str, float] = {}
+# Until when a link waits for the path that comes with the peer's announcement.
+_overlay_path_awaited_until_by_peer_hash: Dict[str, float] = {}
 _overlay_route_migration_pending_by_peer_hash: Set[str] = set()
 _overlay_route_migration_last_attempt_at_by_peer_hash: Dict[str, float] = {}
 _overlay_close_diagnostics: "deque[Tuple[float, str, bool, bool]]" = deque(maxlen=512)
@@ -6418,6 +6436,14 @@ def maybe_emit_transport_state(force: bool = False) -> None:
     _last_transport_state = payload
     emit_event("transport_state", payload)
     log(f"[presence_bridge] transport_state {summarize_transport_state(payload)}")
+    if previous is not None and int(
+        payload.get("onlineRemoteHubInterfaces") or 0
+    ) > int(previous.get("onlineRemoteHubInterfaces") or 0):
+        threading.Thread(
+            target=_close_overlay_links_lost_with_hub,
+            daemon=True,
+            name="reticulum-hub-return",
+        ).start()
 
 
 def transport_monitor_loop() -> None:
@@ -7376,6 +7402,13 @@ def _demote_overlay_fanout_peer(peer_hash: str, reason: str) -> bool:
     was_inbound = peer_key in _inbound_overlay_neighbors
     if not was_outbound and not was_inbound:
         return False
+    with _state_lock:
+        if any(
+            _overlay_link_peer_hash(state) == peer_key
+            and _overlay_link_is_fanout_usable(state)
+            for state in _overlay_links_by_id.values()
+        ):
+            return False  # it has opened a new link already, which stays
     _active_overlay_neighbors.pop(peer_key, None)
     _inbound_overlay_neighbors.pop(peer_key, None)
     _note_overlay_peer_failure(peer_key, reason)
@@ -8055,7 +8088,26 @@ def _drop_reticulum_path(
         RNS.Transport.mark_path_unresponsive(destination_hash)
     except Exception:
         pass
+    if dropped:
+        _await_dropped_path_gone(destination_hash)
     return dropped
+
+
+def _await_dropped_path_gone(destination_hash: bytes) -> None:
+    if getattr(_reticulum, "is_connected_to_shared_instance", False) is not True:
+        return
+    deadline = time.monotonic() + _DROPPED_PATH_GONE_MAX_SECONDS
+    try:
+        while _reticulum.get_next_hop(destination_hash) is not None:
+            if time.monotonic() >= deadline:
+                log(
+                    "[presence_bridge] target=presence-reticulum dropped_path_still_there "
+                    f"peer={destination_hash_hex(destination_hash)}"
+                )
+                return
+            time.sleep(_DROPPED_PATH_GONE_POLL_SECONDS)
+    except Exception:
+        return
 
 
 def _path_snapshot_is_fresh(
@@ -8094,7 +8146,7 @@ def _await_fresh_destination_path(
             _path_snapshot_is_fresh(before, after, refresh_started_at)
             and _reticulum_local_has_path(destination_hash)
         ), after
-    deadline = time.time() + timeout_seconds
+    deadline = time.monotonic() + timeout_seconds
     after = _reticulum_path_snapshot(destination_hash)
     while True:
         after = _reticulum_path_snapshot(destination_hash)
@@ -8103,7 +8155,7 @@ def _await_fresh_destination_path(
             and _reticulum_local_has_path(destination_hash)
         ):
             return True, after
-        remaining = deadline - time.time()
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False, after
         time.sleep(min(_PACKET_PATH_POLL_INTERVAL_SECONDS, remaining))
@@ -8116,6 +8168,7 @@ def _force_overlay_peer_path_refresh(
     reason: str,
     cooldown_seconds: float = _OVERLAY_LINK_HARD_REFRESH_COOLDOWN_SECONDS,
     await_seconds: Optional[float] = None,
+    requester_state: Optional[Dict[str, Any]] = None,
 ) -> bool:
     peer = str(peer_hash or "").strip().lower()
     if not _valid_presence_destination_hash_hex(peer):
@@ -8142,6 +8195,7 @@ def _force_overlay_peer_path_refresh(
     refresh_started_at = time.time()
     dropped = _drop_reticulum_path(
         destination_hash,
+        requester_state=requester_state,
         reason=f"overlay_hard_refresh:{reason}",
     )
     if dropped is None:
@@ -8681,12 +8735,12 @@ def _ensure_call_media_path(
 def _await_destination_path(destination_hash: bytes, timeout_seconds: float) -> bool:
     if timeout_seconds <= 0:
         return _reticulum_local_has_path(destination_hash)
-    deadline = time.time() + timeout_seconds
+    deadline = time.monotonic() + timeout_seconds
     while True:
         resolved = _reticulum_local_has_path(destination_hash)
         if resolved:
             return True
-        remaining = deadline - time.time()
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
         time.sleep(min(_PACKET_PATH_POLL_INTERVAL_SECONDS, remaining))
@@ -9959,6 +10013,38 @@ def _overlay_enqueue_open_after_delay(
     return True
 
 
+def _open_overlay_link_over_known_path(
+    peer_key: str,
+    reason: str,
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Open the link over the path known so far, before that is dropped.
+
+    It is often still right, and the question for a new one can stay without
+    an answer. The link is given a moment, unless a newer path comes in.
+    Returns the link's state, and whether a newer path came in.
+    """
+    destination_hash = bytes.fromhex(peer_key)
+    if not _reticulum_local_has_path(destination_hash):
+        return None, False
+    known_path = _reticulum_path_snapshot(destination_hash).get("packet")
+    state = _ensure_overlay_link(peer_key, await_path=False, open_reason=reason)
+    if state is None:
+        return None, False
+    if state.get("established") is not True and state.get("open_reason") != reason:
+        return None, False  # somebody else is just opening one
+    state["over_known_path"] = True
+    deadline = time.monotonic() + _OVERLAY_KNOWN_PATH_SECONDS
+    while state.get("established") is not True:
+        path = _reticulum_path_snapshot(destination_hash).get("packet")
+        if path and path != known_path:
+            return state, True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(_OVERLAY_KNOWN_PATH_POLL_SECONDS, remaining))
+    return state, False
+
+
 def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> None:
     peer_key = str(peer_key or "").strip().lower()
     if not peer_key:
@@ -9987,19 +10073,56 @@ def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> No
                 f"peer={peer_key} reason={reason} link={existing_link_id}"
             )
             return
-        refresh_resolved = True
-        if force_refresh:
+        if (
+            existing is not None
+            and existing.get("over_known_path") is True
+            and existing.get("established") is not True
+        ):
+            # Left from the last try, a quarter of a minute ago.
+            _teardown_overlay_link_id(existing_link_id, _OVERLAY_KNOWN_PATH_CLOSE_REASON)
+            existing = None
+        over_known_path = None
+        newer_path = False
+        if force_refresh and existing is None:
+            over_known_path, newer_path = _open_overlay_link_over_known_path(
+                peer_key, reason
+            )
+        refresh_resolved = newer_path or not force_refresh
+        if not refresh_resolved and not (
+            over_known_path is not None and over_known_path.get("established") is True
+        ):
             refresh_resolved = _force_overlay_peer_path_refresh(
                 peer_key,
                 target="presence-reticulum",
                 reason=reason,
                 cooldown_seconds=_OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS,
                 await_seconds=_UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS,
+                requester_state=over_known_path,
             )
+        if over_known_path is not None:
+            if over_known_path.get("established") is True:
+                log(
+                    "[presence_bridge] target=presence-reticulum overlay_known_path_answered "
+                    f"peer={peer_key} reason={reason}"
+                )
+                return
+            if refresh_resolved and (
+                newer_path
+                or over_known_path.get("destinationPathGeneration")
+                != _destination_path_generation(peer_key)
+            ):
+                _teardown_overlay_link_id(
+                    str(over_known_path.get("linkId") or ""),
+                    _OVERLAY_KNOWN_PATH_CLOSE_REASON,
+                )
+                _ensure_overlay_link(peer_key, await_path=False, open_reason=reason)
         if force_refresh and not refresh_resolved:
             log(
                 "[presence_bridge] target=presence-reticulum zero_fanout_peer_open_deferred "
                 f"peer={peer_key} reason={reason} cause=fresh_path_missing"
+            )
+            _overlay_path_awaited_until_by_peer_hash[peer_key] = (
+                time.monotonic() + _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS
             )
             timer = threading.Timer(
                 _OVERLAY_ZERO_FANOUT_RECOVERY_COOLDOWN_SECONDS,
@@ -10016,12 +10139,13 @@ def _overlay_recovery_job(peer_key: str, reason: str, force_refresh: bool) -> No
             "[presence_bridge] target=presence-reticulum zero_fanout_peer_open "
             f"peer={peer_key} reason={reason} force_refresh={str(force_refresh).lower()}"
         )
-        _overlay_enqueue_open_after_delay(
-            peer_key,
-            reason,
-            delay_seconds=0.25,
-            await_path=False,
-        )
+        if over_known_path is None:
+            _overlay_enqueue_open_after_delay(
+                peer_key,
+                reason,
+                delay_seconds=0.25,
+                await_path=False,
+            )
         _overlay_enqueue_open_after_delay(
             peer_key,
             reason,
@@ -10894,6 +11018,8 @@ def _overlay_teardown_should_demote(reason: str) -> bool:
         "route_migrated",
         "migration_candidate_failed",
         "migration_candidate_rejected",
+        _OVERLAY_KNOWN_PATH_CLOSE_REASON,
+        _HUB_RETURN_CLOSE_REASON,
     }:
         return False
     return True
@@ -11847,6 +11973,13 @@ def _admit_overlay_peer_from_transport(
         return False
     _mark_overlay_peer_admitted_neighbor(peer_key, admitted_state, now)
     _note_overlay_peer_alive(peer_key, reason)
+    if not already_admitted:
+        # What broke the link before broke the one for messages and files too.
+        _close_idle_resource_sessions(
+            peer_key,
+            now - _RENEWED_LINK_IDLE_SESSION_SECONDS,
+            "neighbour_link_renewed",
+        )
     active_link_id = _active_overlay_link_id_by_peer_hash.get(peer_key) or link_id
     log(
         "[presence_bridge] target=presence-reticulum overlay_peer_admitted "
@@ -12025,17 +12158,132 @@ def _ping_established_overlay_links(reason: str) -> int:
         last_ping = state.get("last_ping_sent_at")
         if isinstance(last_ping, (int, float)) and now - float(last_ping) < _OVERLAY_TRANSPORT_PING_INTERVAL_SECONDS:
             continue
-        if _overlay_peer_supports_route_migration(state):
-            if _send_overlay_rtt_probe(link_id, reason) is not None:
-                sent += 1
-        elif _send_overlay_transport_control(
-            link,
-            state,
-            _OVERLAY_PING_WIRE_TYPE,
-            reason,
-        ):
+        if _ping_overlay_link(link_id, state, reason):
             sent += 1
     return sent
+
+
+def _ping_overlay_link(link_id: str, state: Dict[str, Any], reason: str) -> bool:
+    if _overlay_peer_supports_route_migration(state):
+        return _send_overlay_rtt_probe(link_id, reason) is not None
+    return _send_overlay_transport_control(
+        state.get("link"),
+        state,
+        _OVERLAY_PING_WIRE_TYPE,
+        reason,
+    )
+
+
+def _link_carries_resource(link: Any) -> bool:
+    return bool(
+        getattr(link, "incoming_resources", None)
+        or getattr(link, "outgoing_resources", None)
+    )
+
+
+def _overlay_link_carries_call_or_file(state: Dict[str, Any]) -> bool:
+    peer_hash = _overlay_link_peer_hash(state)
+    with _state_lock:
+        if peer_hash in _active_audio_link_id_by_peer_hash:
+            return True
+    return _overlay_peer_is_pinned_for_call(peer_hash) or _link_carries_resource(
+        state.get("link")
+    )
+
+
+def _reopen_overlay_link_over_fresh_path(peer_hash: str, reason: str) -> None:
+    # The path kept from before still leads over what the hub has forgotten.
+    if _request_fresh_link_path(
+        bytes.fromhex(peer_hash),
+        peer_hash,
+        target="presence-reticulum",
+        reason=reason,
+        await_seconds=_UNESTABLISHED_LINK_HARD_REFRESH_AWAIT_SECONDS,
+        force_refresh=True,
+    ):
+        _overlay_enqueue_open(peer_hash, reason, await_path=False)
+
+
+def _close_overlay_links_lost_with_hub() -> None:
+    """Ask every link after a hub came back, and close those that stay silent.
+
+    Such a link looks alive for up to a minute more, and everything sent on it
+    is lost.
+    """
+    asked_at = time.time()
+    with _state_lock:
+        asked = {
+            link_id: state
+            for link_id, state in _overlay_links_by_id.items()
+            if state.get("established") is True
+            and state.get("migration_candidate") is not True
+        }
+        # Compared with itself later: the clock may be set meanwhile.
+        heard_at = {
+            link_id: state.get("last_rx_at") for link_id, state in asked.items()
+        }
+    silent = dict(asked)
+    for _ in range(_HUB_RETURN_QUESTIONS):
+        for link_id, state in silent.items():
+            _ping_overlay_link(link_id, state, "hub_returned")
+        waited_from = time.time()
+        time.sleep(_HUB_RETURN_ANSWER_SECONDS)
+        if time.time() - waited_from > 2 * _HUB_RETURN_ANSWER_SECONDS:
+            return  # the computer slept meanwhile: no answer means nothing
+        silent = {
+            link_id: state
+            for link_id, state in silent.items()
+            if _overlay_link_is_current(link_id, state.get("link"))
+            and state.get("last_rx_at") == heard_at[link_id]
+        }
+        if not silent:
+            break
+    given_up = [
+        state
+        for link_id, state in asked.items()
+        if link_id not in silent
+        and state.get("last_rx_at") == heard_at[link_id]
+        and _link_close_was_timeout(state.get("link"))
+    ]
+    for state in given_up:
+        # Reticulum was quicker. That counted as the neighbour's fault.
+        peer_hash = _overlay_link_peer_hash(state)
+        _clear_overlay_peer_failure_for_recovery(peer_hash, _HUB_RETURN_CLOSE_REASON)
+        _close_idle_resource_sessions(peer_hash, asked_at, _HUB_RETURN_CLOSE_REASON)
+        if (
+            state.get("incoming") is not True
+            and len(_active_overlay_neighbors) < _OVERLAY_MAX_OUTBOUND_NEIGHBORS
+        ):
+            _mark_candidate_peer(peer_hash, _HUB_RETURN_CLOSE_REASON)
+            _overlay_enqueue_peer_recovery(peer_hash, _HUB_RETURN_CLOSE_REASON)
+    closed = 0
+    for link_id, state in silent.items():
+        if _overlay_link_carries_call_or_file(state):
+            continue
+        peer_hash = _overlay_link_peer_hash(state)
+        if not _overlay_enqueue_close(link_id, _HUB_RETURN_CLOSE_REASON):
+            continue
+        closed += 1
+        _close_idle_resource_sessions(peer_hash, asked_at, _HUB_RETURN_CLOSE_REASON)
+        if state.get("incoming") is True:
+            # The neighbour opens its own link again; its place is free until then.
+            _demote_overlay_fanout_peer(peer_hash, _HUB_RETURN_CLOSE_REASON)
+        elif peer_hash:
+            _enqueue_scheduler_task(
+                _overlay_io_lane_for_peer(peer_hash),
+                f"overlay-reopen:{peer_hash[:8]}",
+                _reopen_overlay_link_over_fresh_path,
+                peer_hash,
+                _HUB_RETURN_CLOSE_REASON,
+                drop_oldest=False,
+            )
+    if closed or given_up:
+        announce_local_destination("hub_returned")
+    log(
+        "[presence_bridge] target=presence-reticulum hub_returned "
+        f"asked={len(asked)} silent={len(silent)} closed={closed} "
+        f"given_up={len(given_up)}"
+    )
 
 
 def _retain_recent_rx_outbound_peer(peer_hash: str, state: Dict[str, Any], reason: str, now: float) -> bool:
@@ -12768,6 +13016,13 @@ def _retry_pending_overlay_connect_on_announce(peer_hash: str) -> None:
         verbose_presence_log(
             "[presence_bridge] target=presence-reticulum overlay_link_retry_on_announce_suppressed "
             f"peer={peer_key} reason=peer_suppressed"
+        )
+        return
+    if time.monotonic() < _overlay_path_awaited_until_by_peer_hash.pop(peer_key, 0.0):
+        _overlay_enqueue_peer_recovery(
+            peer_key,
+            "announced_after_try",
+            force_refresh=False,
         )
         return
     existing_link_id = ""
@@ -23847,6 +24102,28 @@ def _resource_session_fail_state(
             link,
             f"target=qchat-file-reticulum resource_session_fail reason={reason}",
         )
+
+
+def _close_idle_resource_sessions(
+    peer_hash: str,
+    unused_since: float,
+    reason: str,
+) -> None:
+    with _state_lock:
+        idle = [
+            state
+            for state in _qchat_file_links_by_id.values()
+            if peer_hash
+            and str(state.get("peerPresenceHash") or "").strip().lower() == peer_hash
+            and state.get("sessionKey")
+            and state.get("remote_ready") is True
+            and float(state.get("last_used_at") or 0.0) < unused_since
+            and not state.get("active_requests")
+            and int(state.get("provider_active") or 0) <= 0
+            and not _link_carries_resource(state.get("link"))
+        ]
+    for state in idle:
+        _resource_session_fail_state(state, reason, record_failure=False)
 
 
 def _resource_session_open_timeout(state: Dict[str, Any]) -> None:

@@ -5346,6 +5346,8 @@ export class ReticulumBridge extends EventEmitter implements PresenceTransport {
             : false;
           this.overlayEstablishedLinkIds.add(linkId);
           const existing = this.overlayLinkSnapshots.get(linkId);
+          const linkWasAlreadyAdmitted =
+            existing?.overlayTransportAdmitted === true;
           const lastRxAt =
             typeof frame.payload?.lastRxAt === 'number' &&
             Number.isFinite(frame.payload.lastRxAt)
@@ -5380,6 +5382,17 @@ export class ReticulumBridge extends EventEmitter implements PresenceTransport {
             this.emitBridgeFrameEvent('overlay-peer-admitted', {
               peerHash: peerPresenceHash,
               source: reason || 'overlay-link-state',
+            });
+          }
+          // Every new link counts here, also one that stands in for a link
+          // that is dead without this side having noticed yet.
+          if (
+            overlayTransportAdmitted &&
+            peerPresenceHash &&
+            !linkWasAlreadyAdmitted
+          ) {
+            this.emitBridgeFrameEvent('overlay-link-admitted', {
+              peerHash: peerPresenceHash,
             });
           }
         } else {
