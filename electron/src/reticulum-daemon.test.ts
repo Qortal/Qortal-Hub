@@ -260,6 +260,8 @@ describe('reticulum-daemon managed config', () => {
       expect(meshListenSection).toContain('listen_port = 4243');
     }
     expect(meshListenSection).not.toContain('announce_interval =');
+    // Nobody is told about it, so its identity need not stay the same.
+    expect(config).not.toContain('static_transport_identity');
     expect(meshListenSection).not.toContain('network_name =');
     expect(config).not.toContain('[[Default Interface]]');
     expect(config).not.toContain('type = AutoInterface');
@@ -306,6 +308,26 @@ describe('reticulum-daemon managed config', () => {
     }
   });
 
+  it('keeps its identity where it is to be found but relays for nobody', () => {
+    const config = buildManagedReticulumConfig(DEFAULT_RETICULUM_HUBS, {
+      listenEnabled: true,
+      listenPort: 4243,
+      outbound: [],
+      meshDiscoveryClient: false,
+      autoconnectDiscoveredMax: 0,
+      meshPrivateGateway: true,
+      networkIdentityPath: '',
+      networkPassphrase: 'qortal-hub-community-mesh-v1',
+      enableTransport: false,
+      reachableOn: '203.0.113.7',
+    });
+    expect(config).toContain('enable_transport = False');
+    expect(config).toContain('discoverable = yes');
+    expect(sectionBody(config, '[reticulum]')).toContain(
+      'static_transport_identity = yes'
+    );
+  });
+
   it('emits reachable_on and enable_transport when private gateway slice includes reachableOn', () => {
     const spy = vi
       .spyOn(fs, 'existsSync')
@@ -348,6 +370,29 @@ describe('reticulum-daemon managed config', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('passes on what others announce more often than once an hour', () => {
+    const relays = (enableTransport: boolean) =>
+      sectionBody(
+        buildManagedReticulumConfig(DEFAULT_RETICULUM_HUBS, {
+          listenEnabled: true,
+          listenPort: 4243,
+          outbound: [],
+          meshDiscoveryClient: false,
+          autoconnectDiscoveredMax: 0,
+          meshPrivateGateway: false,
+          networkIdentityPath: '/nowhere/mesh-network.identity',
+          networkPassphrase: null,
+          enableTransport,
+          reachableOn: null,
+        }),
+        '[reticulum]'
+      );
+    // In seconds, for all its interfaces. 0 doesn't switch it off.
+    expect(relays(true)).toContain('default_ar_target = 1\n');
+    // Who relays for nobody has no limit.
+    expect(relays(false)).not.toContain('default_ar_');
   });
 
   it('computeManagedReticulumConfigFingerprint matches sha256 of buildCurrentManagedReticulumConfig', () => {

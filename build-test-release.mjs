@@ -143,6 +143,8 @@ export function builderConfig(
       },
       ...[
         'presence_bridge.py',
+        'qortal_rnsd.py',
+        'qortal_stamps.py',
         'masque_discovery_codec.py',
         'qortal_python_diagnostics.py',
         'sitecustomize.py',

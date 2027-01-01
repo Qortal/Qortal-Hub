@@ -174,7 +174,7 @@ export type ReticulumMeshStatus = {
   meshListenEnabled: boolean;
   upnpMapped: boolean;
   reachableSelf: boolean;
-  /** RNS interface discovery + autoconnect; LXMF is bundled with the Reticulum runtime. */
+  /** RNS interface discovery + autoconnect. */
   meshDiscoveryClient: boolean;
   /** Private gateway fields on the mesh listener (requires bundled mesh identity + passphrase). */
   meshPrivateGateway: boolean;

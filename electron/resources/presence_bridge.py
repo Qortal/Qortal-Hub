@@ -45,6 +45,7 @@ from RNS.vendor import umsgpack
 _BRIDGE_RESOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BRIDGE_RESOURCE_DIR not in sys.path:
     sys.path.insert(0, _BRIDGE_RESOURCE_DIR)
+import qortal_stamps
 from qortalland_games import QortalLandGameManager, _b58decode, _b58encode, derive_qortal_address
 
 APP_NAMESPACE = "qortal-hub-v3"
@@ -6761,6 +6762,26 @@ def _overlay_peer_is_suppressed(peer_key: str) -> bool:
     return _overlay_peer_suppressed_until(peer_key) > time.time()
 
 
+# Reticulum 1.6 ends the data of an announcement with a proof of work, and
+# Reticulum before 1.6 hands that on as if the sender had written it.
+_ANNOUNCE_STAMP_MARK = b"\xc1\x00"
+_ANNOUNCE_STAMP_BYTES = len(_ANNOUNCE_STAMP_MARK) + 16
+
+
+def _without_announce_stamp(app_data: Any) -> Any:
+    """An announcement's data as its sender wrote it.
+
+    0xC1 occurs in no UTF-8 text, so text never looks stamped by accident.
+    Binary data can (1 in 65,536): read that whole first.
+    """
+    if not isinstance(app_data, (bytes, bytearray)):
+        return app_data
+    end = app_data[-_ANNOUNCE_STAMP_BYTES:]
+    if len(end) < _ANNOUNCE_STAMP_BYTES or not end.startswith(_ANNOUNCE_STAMP_MARK):
+        return app_data
+    return app_data[: -len(end)]
+
+
 def _parse_presence_announce_capacity(app_data: Any) -> Optional[bool]:
     if app_data is None:
         return None
@@ -6775,7 +6796,7 @@ def _parse_presence_announce_capacity(app_data: Any) -> Optional[bool]:
     if isinstance(app_data, str):
         raw = app_data.strip().encode("utf-8", errors="ignore")
     elif isinstance(app_data, (bytes, bytearray)):
-        raw = bytes(app_data).strip()
+        raw = bytes(_without_announce_stamp(app_data)).strip()
     else:
         return None
     if raw == _PRESENCE_ANNOUNCE_APP_DATA_FULL:
@@ -9174,7 +9195,7 @@ class CommunityStunAnnounceHandler:
         if destination_hash in _community_stun_local_hashes:
             return
         try:
-            raw = bytes(app_data or b"")
+            raw = bytes(_without_announce_stamp(app_data) or b"")
             if not raw or len(raw) > 256:
                 return
             value = json.loads(raw.decode("utf-8"))
@@ -9439,9 +9460,12 @@ class CommunityMasqueRelayAnnounceHandler:
                 return
             if raw[0] in (2, 3):
                 from masque_discovery_codec import decode
-                value = decode(raw)
+                try:
+                    value = decode(raw)
+                except Exception:
+                    value = decode(_without_announce_stamp(raw))
             else:
-                value = json.loads(raw.decode("utf-8"))
+                value = json.loads(_without_announce_stamp(raw).decode("utf-8"))
                 # V2 is accepted only through the signature-verifying codec.
                 if not isinstance(value, dict) or value.get("v") != 1:
                     return
@@ -9522,11 +9546,20 @@ class CommunityMasqueRelayAnnounceHandler:
             return
 
 
+class _QueryDestination(RNS.Destination):
+    """An address for one query. Its stamp is worth what hubs ask for, and not
+    more: that takes a third of the time, and the answer is waited for."""
+
+    @property
+    def target_value(self):
+        return RNS.Transport.DESTINATION_COST
+
+
 def _replace_community_masque_destination() -> None:
     global _community_masque_identity, _community_masque_destination
     previous_destination = _community_masque_destination
     identity = RNS.Identity()
-    destination = RNS.Destination(
+    destination = _QueryDestination(
         identity,
         RNS.Destination.IN,
         RNS.Destination.SINGLE,
@@ -9573,7 +9606,10 @@ def handle_get_community_masque_relays(
         endpoints = list(_community_masque_recent_endpoints.values())[:128]
     try:
         _ensure_community_masque_discovery(_reticulum_config_dir)
-        if payload.get("announce") is True:
+        # A query that still waits for its stamp goes out with the address it
+        # has: another one would need a stamp too.
+        waiting = getattr(_community_masque_destination, "announces_waiting", False)
+        if payload.get("announce") is True and not waiting:
             # Each bounded discovery operation gets one fresh anonymous return
             # destination. Reusing a prior destination causes Reticulum nodes
             # to suppress the query as a repeated announce.
@@ -21981,6 +22017,7 @@ def ensure_started(config_dir: str):
             config_dir,
             f"logfile.bridge.{os.getpid()}",
         )
+        qortal_stamps.set_up(RNS, log=lambda text: log(f"[presence_bridge] stamps: {text}"))
         _reticulum = RNS.Reticulum(
             configdir=config_dir,
             logdest=RNS.LOG_FILE,

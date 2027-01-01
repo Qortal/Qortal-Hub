@@ -4,7 +4,7 @@
  * Priority:
  * 1. PyInstaller one-file binary under resources/reticulum/ (packaged apps only; dev skips this)
  * 2. Dev / optional: venv under resources/reticulum-runtime/venv/
- * 3. Dev: system Python on PATH if `rns` is installed (`pip install rns`) — no env var needed
+ * 3. Dev: system Python on PATH with Reticulum in .build/reticulum (ensure-reticulum-for-dev.mjs) — no env var needed
  * 4. Any build: system Python if QORTAL_RETICULUM_SYSTEM=1 (e.g. forced testing)
  * Opt out of (3) and (4) in dev: QORTAL_RETICULUM_NO_SYSTEM=1
  *
@@ -51,6 +51,7 @@ import {
   subscribeToReticulumRuntimeState,
 } from './reticulum-runtime-state';
 import { withReticulumPythonDiagnostics } from './reticulum-python-diagnostics';
+import { getPrivateTransportSidecarPath } from './private-transport-sidecar';
 
 /**
  * Reticulum hub mesh: listen on the mesh port with optional private-gateway discovery.
@@ -68,11 +69,17 @@ function meshListenRnsInterfaceType():
     : 'TCPServerInterface';
 }
 
-const RNS_MODULE = 'RNS.Utilities.rnsd';
 const FROZEN_DIR_NAME = 'reticulum';
 const RUNTIME_DIR_NAME = 'reticulum-runtime';
 const NESTED_VENV = 'venv';
-const DEV_RETICULUM_SOURCE_DIR = '/home/qortal/Desktop/Reticulum';
+/** Reticulum with Hub's changes, as scripts/ensure-reticulum-for-dev.mjs puts it there. */
+export const DEV_RETICULUM_SOURCE_DIR = path.join(
+  __dirname,
+  '..',
+  '..',
+  '.build',
+  'reticulum'
+);
 const RETICULUM_SHARED_INSTANCE_BASE_PORT = 37428;
 const RETICULUM_CONTROL_BASE_PORT = 37429;
 const RETICULUM_CONFIG_FILENAME = 'config';
@@ -648,9 +655,7 @@ type ReticulumProcessInfo = {
 function commandLooksLikeReticulumDaemon(command: string): boolean {
   const commandForCompare =
     process.platform === 'win32' ? command.toLowerCase() : command;
-  return (
-    commandForCompare.includes('rnsd') || commandForCompare.includes(RNS_MODULE)
-  );
+  return commandForCompare.includes('rnsd');
 }
 
 function commandUsesReticulumConfig(
@@ -1939,6 +1944,19 @@ rpc_key = ${rpcKeyHex}
 discover_interfaces = Yes
 autoconnect_discovered_interfaces = ${RETICULUM_AUTOCONNECT_DISCOVERED_INTERFACES}
 `;
+  // Since 1.6 Reticulum changes its transport identity with each start where it
+  // relays for nobody, and then tells nobody about an interface to be found.
+  if (meshSlice?.listenEnabled && meshSlice.meshPrivateGateway) {
+    block += `static_transport_identity = yes
+`;
+  }
+  // Since 1.6 a relay passes on six announcements of an address and then one an
+  // hour, and with those it holds back it forgets the way to who has sent them:
+  // after its next restart nobody finds them. An app announces itself more often.
+  if (meshSlice?.enableTransport === true) {
+    block += `default_ar_target = 1
+`;
+  }
   if (hasNetworkIdentity) {
     block += `network_identity = ${meshSlice.networkIdentityPath}
 `;
@@ -2260,19 +2278,24 @@ function resolvePythonExecutable(venvRoot: string): string | null {
   return fs.existsSync(py) ? py : null;
 }
 
-function resolveRnsdScript(venvRoot: string): string | null {
-  if (process.platform === 'win32') {
-    const s = path.join(venvRoot, 'Scripts', rnsdExeName());
-    return fs.existsSync(s) ? s : null;
+/** rnsd as Hub starts it, where Python runs it and not the frozen program. */
+function getRnsdScriptPath(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'reticulum', 'qortal_rnsd.py');
   }
-  const s = path.join(venvRoot, 'bin', rnsdExeName());
-  return fs.existsSync(s) ? s : null;
+  return path.join(__dirname, '..', '..', 'resources', 'qortal_rnsd.py');
+}
+
+/** Both programs have their stamps made by it (resources/qortal_stamps.py). */
+export function getReticulumStampsEnv(): Record<string, string> {
+  return { QORTAL_STAMPS_HELPER: getPrivateTransportSidecarPath() };
 }
 
 function canImportRNS(pythonPath: string, cwd: string): boolean {
   const r = spawnSync(pythonPath, ['-c', 'import RNS'], {
     cwd,
     encoding: 'utf8',
+    env: { ...process.env, ...getReticulumSourceEnvExtra() },
     windowsHide: true,
   });
   return r.status === 0;
@@ -2420,30 +2443,11 @@ function resolveLaunchPlan(): LaunchPlan {
   const reticulumSourceEnv = getReticulumSourceEnvExtra();
 
   if (venvRoot) {
-    const rnsd = resolveRnsdScript(venvRoot);
     const py = resolvePythonExecutable(venvRoot);
-    if (reticulumSourceEnv.PYTHONPATH && py && canImportRNS(py, venvRoot)) {
-      return {
-        cmd: py,
-        args: ['-m', RNS_MODULE, ...extraArgs],
-        cwd: venvRoot,
-        mode: 'venv',
-        envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
-      };
-    }
-    if (rnsd) {
-      return {
-        cmd: rnsd,
-        args: [...extraArgs],
-        cwd: venvRoot,
-        mode: 'venv',
-        envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
-      };
-    }
     if (py && canImportRNS(py, venvRoot)) {
       return {
         cmd: py,
-        args: ['-m', RNS_MODULE, ...extraArgs],
+        args: [getRnsdScriptPath(), ...extraArgs],
         cwd: venvRoot,
         mode: 'venv',
         envExtra: { ...reticulumSourceEnv, PYTHONNOUSERSITE: '1' },
@@ -2472,14 +2476,15 @@ function resolveLaunchPlan(): LaunchPlan {
   for (const name of tryNames) {
     const probe = spawnSync(name, ['-c', 'import RNS'], {
       encoding: 'utf8',
+      env: { ...process.env, ...getReticulumSourceEnvExtra() },
       windowsHide: true,
       shell: process.platform === 'win32',
     });
     if (probe.status !== 0) continue;
-    // Do not set PYTHONNOUSERSITE — dev installs use `pip install --user rns` (user site).
+    // Do not set PYTHONNOUSERSITE — what Reticulum needs is in the user site.
     return {
       cmd: name,
-      args: ['-m', RNS_MODULE, ...extraArgs],
+      args: [getRnsdScriptPath(), ...extraArgs],
       cwd: process.cwd(),
       mode: 'system',
       envExtra: getReticulumSourceEnvExtra(),
@@ -2487,7 +2492,7 @@ function resolveLaunchPlan(): LaunchPlan {
   }
 
   const hint = electronIsDev
-    ? 'Dev: install Reticulum once — pip install rns (or npm run bundle:reticulum-venv / npm run bundle:reticulum).'
+    ? 'Dev: set up Reticulum once — node scripts/ensure-reticulum-for-dev.mjs (or npm run bundle:reticulum-venv / npm run bundle:reticulum).'
     : 'Set QORTAL_RETICULUM_SYSTEM=1 with pip install rns, or ship a frozen rnsd.';
   return {
     error: `No Python on PATH with RNS installed. ${hint}`,
@@ -2532,6 +2537,7 @@ export function resolveReticulumPythonLaunch(
   for (const name of tryNames) {
     const probe = spawnSync(name, ['-c', 'import RNS'], {
       encoding: 'utf8',
+      env: { ...process.env, ...getReticulumSourceEnvExtra() },
       windowsHide: true,
       shell: process.platform === 'win32',
     });
@@ -3204,6 +3210,7 @@ function startBundledReticulumDaemonLocked(): void {
       {
         ...process.env,
         ...(plan.envExtra ?? {}),
+        ...getReticulumStampsEnv(),
         QORTAL_RNS_LINK_TRACE: process.env.QORTAL_RNS_LINK_TRACE ?? '0',
       },
       'rnsd',
