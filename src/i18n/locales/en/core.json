@@ -932,6 +932,7 @@
       "app_already_voted": "you have already voted for this app",
       "app_need_name": "your app needs a name",
       "build_app": "unable to build private app",
+      "chat_database_busy": "Another Qortal Hub on this computer is still saving, so nothing was sent. Please try again.",
       "decrypt_app": "unable to decrypt private app'",
       "devmode_server_failed": "couldn't open your dev server through your node: {{detail}}",
       "devmode_server_needs_api_key": "your node needs its API key to open your dev server. Check the key in Connection Mode.",
@@ -1911,6 +1912,16 @@
   "receiver": "receiver",
   "remaining_to_level": "Remaining to level {{level}}",
   "retry": "retry",
+  "runtime_fault": {
+    "close": "Close this notice",
+    "copied": "Details copied",
+    "copy_details": "Copy details",
+    "copy_failed": "Couldn't copy",
+    "crash_body": "This page can't be shown any more. Reload Hub to go on; if it happens again, copy the details and send them to the developers.",
+    "crash_title": "Hub ran into an error",
+    "notice": "Hub ran into an error. You can go on; if something no longer responds, reload Hub.",
+    "reload": "Reload Hub"
+  },
   "saved_layouts": {
     "confirm_home": "Use the Home layout saved to QDN? It replaces this device's layout.",
     "confirm_home_when": "Use the Home layout saved to QDN on {{when}}? It replaces this device's layout.",

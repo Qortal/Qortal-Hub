@@ -932,6 +932,7 @@
       "app_already_voted": "Olet jo äänestänyt tätä sovellusta",
       "app_need_name": "sovelluksella täytyy olla nimi",
       "build_app": "yksityisen sovelluksen luonti epäonnistui",
+      "chat_database_busy": "Toinen Qortal Hub tällä tietokoneella tallentaa vielä, joten mitään ei lähetetty. Yritä uudelleen.",
       "decrypt_app": "sovelluksen salauksen purku epäonnistui",
       "devmode_server_failed": "kehityspalvelintasi ei voitu avata solmusi kautta: {{detail}}",
       "devmode_server_needs_api_key": "solmusi tarvitsee API-avaimensa kehityspalvelimesi avaamiseen. Tarkista avain Yhteystapa-asetuksissa.",
@@ -1911,6 +1912,16 @@
   "receiver": "vastaanottaja",
   "remaining_to_level": "Jäljellä tasolle {{level}}",
   "retry": "yritä uudelleen",
+  "runtime_fault": {
+    "close": "Sulje tämä ilmoitus",
+    "copied": "Tiedot kopioitu",
+    "copy_details": "Kopioi tiedot",
+    "copy_failed": "Kopiointi epäonnistui",
+    "crash_body": "Tätä sivua ei voi enää näyttää. Jatka lataamalla Hub uudelleen; jos näin käy taas, kopioi tiedot ja lähetä ne kehittäjille.",
+    "crash_title": "Hubissa tapahtui virhe",
+    "notice": "Hubissa tapahtui virhe. Voit jatkaa; jos jokin ei enää vastaa, lataa Hub uudelleen.",
+    "reload": "Lataa Hub uudelleen"
+  },
   "saved_layouts": {
     "confirm_home": "Käytetäänkö QDN:ään tallennettua etusivun asettelua? Se korvaa tämän laitteen asettelun.",
     "confirm_home_when": "Käytetäänkö {{when}} QDN:ään tallennettua etusivun asettelua? Se korvaa tämän laitteen asettelun.",

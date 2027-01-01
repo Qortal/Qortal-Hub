@@ -9,11 +9,13 @@ export type ReadinessStatus = {
 type SingleFlightReadinessOptions = {
   isReady: () => boolean;
   onStatusChange?: (status: ReadinessStatus) => void;
-  start: () => Promise<void>;
+  /** Calls `onlyWaiting` when all that is left is waiting for another program. */
+  start: (onlyWaiting: () => void) => Promise<void>;
 };
 
 export class SingleFlightReadiness {
   private activeStart: Promise<void> | null = null;
+  private activeStartOnlyWaits: Promise<void> | null = null;
   private generation = 0;
   private status: ReadinessStatus = { state: 'idle', revision: 0 };
 
@@ -41,8 +43,12 @@ export class SingleFlightReadiness {
 
     this.setStatus({ state: 'starting' });
     const generation = this.generation;
+    let onlyWaiting!: () => void;
+    this.activeStartOnlyWaits = new Promise<void>((resolve) => {
+      onlyWaiting = resolve;
+    });
     const start = Promise.resolve()
-      .then(() => this.options.start())
+      .then(() => this.options.start(onlyWaiting))
       .then(() => {
         if (generation !== this.generation) return;
         if (!this.options.isReady()) {
@@ -69,6 +75,16 @@ export class SingleFlightReadiness {
       });
     this.activeStart = start;
     return start;
+  }
+
+  /**
+   * As `ensureReady()`, but doesn't wait together with a start that only waits
+   * for another program: the target then comes by itself, later.
+   */
+  ensureStarted(): Promise<void> {
+    const ready = this.ensureReady();
+    if (!this.activeStart || !this.activeStartOnlyWaits) return ready;
+    return Promise.race([ready, this.activeStartOnlyWaits]);
   }
 
   reset(): void {

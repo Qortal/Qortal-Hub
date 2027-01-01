@@ -12,6 +12,11 @@ export function getReticulumRuntimeGeneration(): number {
   return generation;
 }
 
+/** Whether Reticulum is on and wasn't stopped since `sinceGeneration`. */
+export function isReticulumRuntimeSince(sinceGeneration: number): boolean {
+  return enabled && sinceGeneration === generation;
+}
+
 export function setReticulumRuntimeEnabled(nextEnabled: boolean): void {
   if (enabled === nextEnabled) return;
   enabled = nextEnabled;

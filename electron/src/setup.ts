@@ -206,6 +206,7 @@ import {
 } from './chat';
 import {
   startReticulumChatManager,
+  RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
   stopReticulumChatManager,
   getReticulumChatManager,
   readReticulumChatHistoryFromDb,
@@ -285,10 +286,13 @@ import {
   SingleFlightReadiness,
   type ReadinessStatus,
 } from './single-flight-readiness';
+import { isDatabaseBusy, retryWhileBusy, saveInOrder } from './shared-database';
+import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from './reticulum-chat-shared';
 import {
   getReticulumRuntimeGeneration,
   invalidateReticulumRuntimeGeneration,
   isReticulumRuntimeEnabled,
+  isReticulumRuntimeSince,
   setReticulumRuntimeEnabled,
 } from './reticulum-runtime-state';
 import {
@@ -503,6 +507,24 @@ const reticulumResourceUrlTokens = new Map<
   string,
   { fileHash: string; expiresAt: number }
 >();
+
+/**
+ * Saves something the user did, and waits while another Hub of this PC writes
+ * to the same database. It fails when that takes too long, so the window never
+ * says that something is saved when it isn't. Saves of the same `thing` go one
+ * after another, so the newest choice stays.
+ */
+function saveForUser<T>(
+  label: string,
+  save: () => T | Promise<T>,
+  thing?: string
+): Promise<T> {
+  const saveIt = () =>
+    retryWhileBusy(label, save, {
+      giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
+    });
+  return thing ? saveInOrder(thing, saveIt) : saveIt();
+}
 
 function getReticulumResourceStore(): ReticulumResourceStore {
   if (!reticulumResourceStore) {
@@ -3064,7 +3086,34 @@ export async function startDecentralizedStunAfterP2P(
   void opts;
 }
 
-async function startReticulumManagers(): Promise<void> {
+function startReticulumChat(
+  resourceStore: ReticulumResourceStore
+): ReturnType<typeof startReticulumChatManager> {
+  return startReticulumChatManager(getReticulumBridge() ?? null, undefined, {
+    signLocalFields: signReticulumChatControlFields,
+    validateGroupMember: validateQortalGroupMember,
+    validateGroupMembers: validateQortalGroupMembers,
+    validateGroupAdmin: validateQortalGroupAdmin,
+    validateGroupJoinRequest: validateQortalGroupJoinRequest,
+    getVerifiedReticulumPeers: () =>
+      getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
+    getAccountEndpointLeases: () =>
+      getPresenceManager()?.getReticulumAccountEndpointLeases() ?? [],
+    hasGoodOverlayHealth: () => {
+      const manager = getPresenceManager();
+      if (!manager) return false;
+      return (
+        manager.getReticulumActiveNeighborHashes().length > 0 ||
+        manager.getReticulumVerifiedTransportPeers().length > 0
+      );
+    },
+    resourceStore,
+  });
+}
+
+async function startReticulumManagers(
+  onlyQChatWaits: () => void
+): Promise<void> {
   const lifecycleGeneration = getReticulumRuntimeGeneration();
   const globalSettings = await readAppSettings();
   if (
@@ -3154,37 +3203,6 @@ async function startReticulumManagers(): Promise<void> {
     pm = startPresenceManager(transports);
     attachPresenceListeners(pm);
   }
-  const resourceStore = getReticulumResourceStore();
-  resourceStore.setStoragePolicy({
-    limitBytes:
-      Number(appSettings.reticulumResourceLimitBytes) ||
-      RETICULUM_RESOURCE_DEFAULT_LIMIT_BYTES,
-  });
-  const reticulumChat = startReticulumChatManager(
-    bridgeTransport ?? null,
-    undefined,
-    {
-      signLocalFields: signReticulumChatControlFields,
-      validateGroupMember: validateQortalGroupMember,
-      validateGroupMembers: validateQortalGroupMembers,
-      validateGroupAdmin: validateQortalGroupAdmin,
-      validateGroupJoinRequest: validateQortalGroupJoinRequest,
-      getVerifiedReticulumPeers: () =>
-        getPresenceManager()?.getReticulumVerifiedTransportPeers() ?? [],
-      getAccountEndpointLeases: () =>
-        getPresenceManager()?.getReticulumAccountEndpointLeases() ?? [],
-      hasGoodOverlayHealth: () => {
-        const manager = getPresenceManager();
-        if (!manager) return false;
-        return (
-          manager.getReticulumActiveNeighborHashes().length > 0 ||
-          manager.getReticulumVerifiedTransportPeers().length > 0
-        );
-      },
-      resourceStore,
-    }
-  );
-  attachReticulumChatListeners(reticulumChat);
   startReticulumOverlayMaintenanceSync();
 
   const callMgr = getCallManager();
@@ -3205,6 +3223,39 @@ async function startReticulumManagers(): Promise<void> {
 
   stopReticulumMeshCoordinator();
   startReticulumMeshCoordinator(getReticulumBridge());
+
+  // Q-Chat comes last: every Hub of this PC writes to its two databases, so it
+  // may have to wait for another one, and nothing above waits with it.
+  const waiting = {
+    isWanted: () => isReticulumRuntimeSince(lifecycleGeneration),
+    onBusy: onlyQChatWaits,
+  };
+  try {
+    const resourceStore = await retryWhileBusy(
+      'opening the files of Q-Chat',
+      () => {
+        const store = getReticulumResourceStore();
+        store.setStoragePolicy({
+          limitBytes:
+            Number(appSettings.reticulumResourceLimitBytes) ||
+            RETICULUM_RESOURCE_DEFAULT_LIMIT_BYTES,
+        });
+        return store;
+      },
+      waiting
+    );
+    const reticulumChat = await retryWhileBusy(
+      'opening Q-Chat',
+      () => startReticulumChat(resourceStore),
+      waiting
+    );
+    attachReticulumChatListeners(reticulumChat);
+  } catch (error) {
+    if (isDatabaseBusy(error) && !waiting.isWanted()) {
+      throw new Error('Reticulum was disabled during startup');
+    }
+    throw error;
+  }
 }
 
 const reticulumChatReadiness = new SingleFlightReadiness({
@@ -3219,6 +3270,14 @@ export function getReticulumChatReadinessStatus(): ReadinessStatus {
 
 export function ensureReticulumManagersStarted(): Promise<void> {
   return reticulumChatReadiness.ensureReady();
+}
+
+/**
+ * As `ensureReticulumManagersStarted()`, but doesn't wait for Q-Chat while
+ * another Hub of this PC keeps its databases busy.
+ */
+export function ensureReticulumStarted(): Promise<void> {
+  return reticulumChatReadiness.ensureStarted();
 }
 
 export function stopReticulumManagers(): void {
@@ -3266,7 +3325,7 @@ let qAppMoqTransportManager: QAppMoqTransportManager | null = null;
 function getQAppReticulumManager(): QAppReticulumManager {
   if (qAppReticulumManager) return qAppReticulumManager;
   const transport = new QAppReticulumBridgeTransport(async () => {
-    await ensureReticulumManagersStarted();
+    await ensureReticulumStarted();
     return getReticulumBridge() ?? (await startReticulumBridge());
   });
   qAppReticulumManager = new QAppReticulumManager(transport);
@@ -5634,12 +5693,17 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = manager.setSilence(
-        ownerAddress,
-        targetAddress,
-        scopeType,
-        durationMs,
-        groupId
+      const silence = await saveForUser(
+        'silencing somebody',
+        () =>
+          manager.setSilence(
+            ownerAddress,
+            targetAddress,
+            scopeType,
+            durationMs,
+            groupId
+          ),
+        `silence:${ownerAddress}:${targetAddress}:${scopeType}:${groupId ?? ''}`
       );
       return { success: true, silence };
     } catch (error) {
@@ -5665,11 +5729,11 @@ ipcMain.handle(
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
     try {
-      const silence = manager.clearSilence(
-        ownerAddress,
-        targetAddress,
-        scopeType,
-        groupId
+      const silence = await saveForUser(
+        'ending a silence',
+        () =>
+          manager.clearSilence(ownerAddress, targetAddress, scopeType, groupId),
+        `silence:${ownerAddress}:${targetAddress}:${scopeType}:${groupId ?? ''}`
       );
       return { success: true, silence };
     } catch (error) {
@@ -5726,7 +5790,14 @@ ipcMain.handle(
   async (_event, authorAddress: string) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return manager.getDirectAuthorStreamId(authorAddress);
+    try {
+      return await saveForUser('the numbering of direct messages', () =>
+        manager.getDirectAuthorStreamId(authorAddress)
+      );
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      throw new Error(RETICULUM_CHAT_DATABASE_BUSY_ERROR);
+    }
   }
 );
 
@@ -5759,10 +5830,17 @@ ipcMain.handle(
     if (!manager) {
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
-    const preference = manager.setDirectExpiryPreference(
-      String(ownerAddress || '').trim(),
-      String(peerAddress || '').trim(),
-      durationMs == null ? null : Number(durationMs)
+    const owner = String(ownerAddress || '').trim();
+    const peer = String(peerAddress || '').trim();
+    const preference = await saveForUser(
+      'when direct messages expire',
+      () =>
+        manager.setDirectExpiryPreference(
+          owner,
+          peer,
+          durationMs == null ? null : Number(durationMs)
+        ),
+      `expiry:${owner}:${peer}`
     );
     return preference
       ? { success: true, preference }
@@ -5854,11 +5932,17 @@ ipcMain.handle(
   ) => {
     const manager = getReticulumChatManager();
     if (!manager) throw new Error('Reticulum chat manager is not running');
-    return manager.setCalendarReminder(
-      String(ownerAddress || '').trim(),
-      Number(groupId),
-      String(eventId || ''),
-      offsetMs == null ? null : Number(offsetMs)
+    const owner = String(ownerAddress || '').trim();
+    return saveForUser(
+      'a calendar reminder',
+      () =>
+        manager.setCalendarReminder(
+          owner,
+          Number(groupId),
+          String(eventId || ''),
+          offsetMs == null ? null : Number(offsetMs)
+        ),
+      `reminder:${owner}:${groupId}:${eventId}`
     );
   }
 );
@@ -5956,7 +6040,9 @@ ipcMain.handle(
     if (!manager) {
       return { success: false, error: 'Reticulum chat manager is not running' };
     }
-    manager.markDirectRead(myAddress, peerAddress, Number(upToTimestamp));
+    await saveForUser('read direct messages', () =>
+      manager.markDirectRead(myAddress, peerAddress, Number(upToTimestamp))
+    );
     return { success: true };
   }
 );
@@ -6191,11 +6277,13 @@ ipcMain.handle(
     });
     const manager = getReticulumChatManager();
     if (!manager) return false;
-    return manager.releaseAuthorSequence(
-      groupId,
-      authorAddress,
-      authorStreamId,
-      authorSeq
+    return saveForUser('the number of a message', () =>
+      manager.releaseAuthorSequence(
+        groupId,
+        authorAddress,
+        authorStreamId,
+        authorSeq
+      )
     );
   }
 );
@@ -6834,21 +6922,23 @@ ipcMain.handle(
     try {
       await fs.promises.mkdir(tempDir, { recursive: true });
       await fs.promises.writeFile(tempPath, Buffer.from(base64, 'base64'));
-      const manifest = await getReticulumResourceStore().importLocalFileAsync({
-        sourcePath: tempPath,
-        namespace,
-        ownerId:
-          typeof payload?.ownerId === 'string' && payload.ownerId.trim()
-            ? payload.ownerId.trim()
-            : undefined,
-        fileName,
-        mimeType,
-        encrypted: payload?.encrypted === true,
-        metadata:
-          payload?.metadata && typeof payload.metadata === 'object'
-            ? payload.metadata
-            : undefined,
-      });
+      const manifest = await saveForUser('a file to send', () =>
+        getReticulumResourceStore().importLocalFileAsync({
+          sourcePath: tempPath,
+          namespace,
+          ownerId:
+            typeof payload?.ownerId === 'string' && payload.ownerId.trim()
+              ? payload.ownerId.trim()
+              : undefined,
+          fileName,
+          mimeType,
+          encrypted: payload?.encrypted === true,
+          metadata:
+            payload?.metadata && typeof payload.metadata === 'object'
+              ? payload.metadata
+              : undefined,
+        })
+      );
       return { success: true, manifest };
     } catch (err) {
       return {
@@ -6904,21 +6994,23 @@ ipcMain.handle(
       );
       if (!namespace)
         return { success: false, error: 'Invalid chat resource namespace' };
-      const manifest = await getReticulumResourceStore().importLocalFileAsync({
-        sourcePath,
-        namespace,
-        ownerId:
-          typeof payload?.ownerId === 'string' && payload.ownerId.trim()
-            ? payload.ownerId.trim()
-            : undefined,
-        fileName,
-        mimeType,
-        encrypted: payload?.encrypted === true,
-        metadata:
-          payload?.metadata && typeof payload.metadata === 'object'
-            ? payload.metadata
-            : undefined,
-      });
+      const manifest = await saveForUser('a file to send', () =>
+        getReticulumResourceStore().importLocalFileAsync({
+          sourcePath,
+          namespace,
+          ownerId:
+            typeof payload?.ownerId === 'string' && payload.ownerId.trim()
+              ? payload.ownerId.trim()
+              : undefined,
+          fileName,
+          mimeType,
+          encrypted: payload?.encrypted === true,
+          metadata:
+            payload?.metadata && typeof payload.metadata === 'object'
+              ? payload.metadata
+              : undefined,
+        })
+      );
       return { success: true, manifest };
     } catch (err) {
       return {
@@ -7347,9 +7439,11 @@ ipcMain.handle(
     // Main reads the settings from its own stored copy of the event.
     if (typeof eventId !== 'string' || !eventId) return { success: false };
     const manager = getReticulumChatManager();
-    const applied = manager
-      ? await manager.applyChannelMetadataEvent(eventId)
-      : await applyReticulumChatChannelMetadataInDb(eventId);
+    const applied = await saveForUser('settings of a channel', () =>
+      manager
+        ? manager.applyChannelMetadataEvent(eventId)
+        : applyReticulumChatChannelMetadataInDb(eventId)
+    );
     return { success: applied };
   }
 );
@@ -7480,9 +7574,14 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const indexed = manager
-      ? manager.indexSearchText(eventId, text)
-      : indexReticulumChatSearchTextInDb(eventId, text);
+    const indexed = await saveForUser(
+      'text to search',
+      () =>
+        manager
+          ? manager.indexSearchText(eventId, text)
+          : indexReticulumChatSearchTextInDb(eventId, text),
+      `search:${eventId}`
+    );
     return { success: indexed };
   }
 );
@@ -7494,9 +7593,14 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = manager
-      ? manager.deleteSearchText(eventId)
-      : deleteReticulumChatSearchTextInDb(eventId);
+    const deleted = await saveForUser(
+      'text to search',
+      () =>
+        manager
+          ? manager.deleteSearchText(eventId)
+          : deleteReticulumChatSearchTextInDb(eventId),
+      `search:${eventId}`
+    );
     return { success: deleted };
   }
 );
@@ -7508,9 +7612,14 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const replaced = manager
-      ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
-      : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses);
+    const replaced = await saveForUser(
+      'mentions',
+      () =>
+        manager
+          ? manager.replaceMentionsForEvent(eventId, mentionedAddresses)
+          : replaceReticulumChatMentionsInDb(eventId, mentionedAddresses),
+      `mentions:${eventId}`
+    );
     return { success: replaced };
   }
 );
@@ -7522,9 +7631,14 @@ ipcMain.handle(
       return { success: false };
     }
     const manager = getReticulumChatManager();
-    const deleted = manager
-      ? manager.deleteMentionsForEvent(eventId)
-      : deleteReticulumChatMentionsInDb(eventId);
+    const deleted = await saveForUser(
+      'mentions',
+      () =>
+        manager
+          ? manager.deleteMentionsForEvent(eventId)
+          : deleteReticulumChatMentionsInDb(eventId),
+      `mentions:${eventId}`
+    );
     return { success: deleted };
   }
 );
@@ -7554,16 +7668,16 @@ ipcMain.handle(
         : myAddress;
     const normalizedAddress = typeof address === 'string' ? address : '';
     const manager = getReticulumChatManager();
-    if (manager) {
-      manager.markRead(groupId, channelId, timestamp, normalizedAddress);
-    } else {
-      markReticulumChatReadInDb(
-        groupId,
-        channelId,
-        timestamp,
-        normalizedAddress
-      );
-    }
+    await saveForUser('read messages', () =>
+      manager
+        ? manager.markRead(groupId, channelId, timestamp, normalizedAddress)
+        : markReticulumChatReadInDb(
+            groupId,
+            channelId,
+            timestamp,
+            normalizedAddress
+          )
+    );
     return { success: true };
   }
 );
@@ -7586,7 +7700,9 @@ ipcMain.handle(
           .filter((groupId) => Number.isInteger(groupId) && groupId > 0)
       : [];
     const address = typeof myAddress === 'string' ? myAddress.trim() : '';
-    const result = manager.markGroupsRead(normalizedGroupIds, address);
+    const result = await saveForUser('read groups', () =>
+      manager.markGroupsRead(normalizedGroupIds, address)
+    );
     return { success: true, ...result };
   }
 );

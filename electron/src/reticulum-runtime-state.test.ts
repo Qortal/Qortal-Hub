@@ -3,6 +3,7 @@ import {
   getReticulumRuntimeGeneration,
   invalidateReticulumRuntimeGeneration,
   isReticulumRuntimeEnabled,
+  isReticulumRuntimeSince,
   setReticulumRuntimeEnabled,
   subscribeToReticulumRuntimeState,
 } from './reticulum-runtime-state';
@@ -30,5 +31,15 @@ describe('Reticulum runtime state', () => {
     expect(getReticulumRuntimeGeneration()).toBe(initialGeneration + 3);
     expect(listener).toHaveBeenLastCalledWith(true);
     unsubscribe();
+  });
+
+  it('knows whether it was stopped since, also when it is on again', () => {
+    const generation = getReticulumRuntimeGeneration();
+    expect(isReticulumRuntimeSince(generation)).toBe(true);
+    setReticulumRuntimeEnabled(false);
+    expect(isReticulumRuntimeSince(generation)).toBe(false);
+    setReticulumRuntimeEnabled(true);
+    expect(isReticulumRuntimeSince(generation)).toBe(false);
+    expect(isReticulumRuntimeSince(getReticulumRuntimeGeneration())).toBe(true);
   });
 });

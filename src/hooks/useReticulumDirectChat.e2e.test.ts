@@ -645,6 +645,39 @@ describe('the "Not encrypted" mark', () => {
   });
 });
 
+describe('when another Hub keeps the database busy', () => {
+  it('says so with a code of its own, and sends nothing again by itself', async () => {
+    const hook = await mountHook();
+    (window as any).reticulumChat.publishDirectEvent = vi.fn(async () => ({
+      success: false,
+      error: 'database_busy',
+    }));
+    await expect(send(hook)).resolves.toMatchObject({
+      success: false,
+      code: 'database_busy',
+    });
+    expect(
+      (window as any).reticulumChat.publishDirectEvent
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the same when it was busy before the message had its number', async () => {
+    const hook = await mountHook();
+    const chat = (window as any).reticulumChat;
+    chat.publishDirectEvent = vi.fn();
+    chat.getDirectAuthorStreamId.mockRejectedValueOnce(
+      new Error(
+        "Error invoking remote method 'reticulumChat:getDirectAuthorStreamId': Error: database_busy"
+      )
+    );
+    await expect(send(hook)).resolves.toMatchObject({
+      success: false,
+      code: 'database_busy',
+    });
+    expect(chat.publishDirectEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe('when main says the conversation turned encrypted', () => {
   it('sends again sealed, never plain', async () => {
     const hook = await mountHook();

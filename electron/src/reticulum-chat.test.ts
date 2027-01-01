@@ -1,5 +1,5 @@
 import { assertAllowedReticulumSigningPayload } from '../../src/background/reticulum-signing-policy';
-import { describe, expect, it, afterEach, vi } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -4322,6 +4322,242 @@ describe('reticulum chat database', () => {
     expect(db.getRelayCacheBytes()).toBeGreaterThan(0);
   });
 
+  describe('making room for new messages', () => {
+    const openWithMessages = (count: number, dbPath = tempDbPath()) => {
+      const db = new ReticulumChatDatabase(dbPath);
+      dbs.push(db);
+      const ids = Array.from({ length: count }, (_, i) => `relay-event-${i}`);
+      ids.forEach((eventId, i) => {
+        vi.setSystemTime(Date.now() + 1);
+        db.insertEvent(signedEvent({ eventId, authorSeq: i + 1 }), false);
+      });
+      const { enforceRelayCacheLimit } = db as unknown as {
+        enforceRelayCacheLimit: (added: number, maxBytes?: number) => void;
+      };
+      return {
+        db,
+        ids,
+        makeRoom: enforceRelayCacheLimit.bind(db),
+        left: () => ids.filter((eventId) => db.getEvent(eventId)),
+      };
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('removes the ones nobody asked for the longest, not the newest of this session', () => {
+      const { db, ids, makeRoom, left } = openWithMessages(4);
+      vi.setSystemTime(Date.now() + 1);
+      db.markServed([ids[0]]);
+      const oneBytes = db.getRelayCacheBytes() / 4;
+      makeRoom(0, oneBytes * 2.5);
+      expect(left()).toEqual([ids[0], ids[3]]);
+    });
+
+    it('counts along, and adds up again after five minutes', () => {
+      const { db, makeRoom, left } = openWithMessages(3);
+      const maxBytes = db.getRelayCacheBytes() + 10;
+      const addUp = vi.spyOn(db, 'getRelayCacheBytes');
+      makeRoom(10, maxBytes);
+      expect(left()).toHaveLength(3);
+      makeRoom(1, maxBytes);
+      expect(left()).toHaveLength(2);
+      expect(addUp).not.toHaveBeenCalled();
+      // Another Hub on this PC filled the database meanwhile.
+      addUp.mockReturnValue(maxBytes + 1);
+      vi.setSystemTime(Date.now() + 5 * 60_000 - 10);
+      makeRoom(0, maxBytes);
+      expect(left()).toHaveLength(2);
+      vi.setSystemTime(Date.now() + 10);
+      makeRoom(0, maxBytes);
+      expect(addUp).toHaveBeenCalledTimes(1);
+      expect(left()).toHaveLength(1);
+    });
+
+    it('removes no more than 20 for one message', () => {
+      const { makeRoom, left } = openWithMessages(45);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(25);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(5);
+      makeRoom(0, 0);
+      expect(left()).toHaveLength(0);
+    });
+
+    it('removes as many small ones as a large one needs', () => {
+      const { db, makeRoom, left } = openWithMessages(45);
+      const maxBytes = db.getRelayCacheBytes();
+      makeRoom(0, maxBytes);
+      expect(left()).toHaveLength(45);
+      makeRoom(Math.floor((maxBytes / 45) * 29.5), maxBytes);
+      expect(left()).toHaveLength(15);
+    });
+
+    it('leaves out what another Hub removed from the shared database', () => {
+      const dbPath = tempDbPath();
+      const { db, ids } = openWithMessages(3, dbPath);
+      const other = new ReticulumChatDatabase(dbPath);
+      dbs.push(other);
+      const allBytes = db.getRelayCacheBytes();
+      (other as any).enforceRelayCacheLimit(0, allBytes / 2);
+      expect(ids.filter((eventId) => other.getEvent(eventId))).toHaveLength(1);
+      expect(db.getRelayCacheBytes()).toBeLessThan(allBytes / 2);
+    });
+
+    it.each(['edit', 'delete'] as const)(
+      'removes a message before its %s, also when that is older here',
+      (eventType) => {
+        const { db, makeRoom } = openWithMessages(1);
+        const byOne = { authorAddress: 'Qwriter', authorPublicKey: 'key' };
+        const change = signedEvent({
+          ...byOne,
+          eventId: 'change',
+          eventType,
+          targetEventId: 'changed',
+          encryptedPayload: 'second text',
+          authorSeq: 2,
+        });
+        const message = signedEvent({ ...byOne, eventId: 'changed' });
+        // The history of a channel comes newest first.
+        for (const event of [change, message]) {
+          vi.setSystemTime(Date.now() + 1);
+          db.insertEvent(event, false);
+        }
+        const shown = () =>
+          db
+            .getRecentMessageEvents(message.groupId, 10)
+            .filter(({ eventId }) => eventId === 'changed')
+            .map(({ encryptedPayload }) => encryptedPayload);
+        const before = eventType === 'edit' ? ['second text'] : [];
+        expect(shown()).toEqual(before);
+        makeRoom(0, db.getRelayCacheBytes() - 1);
+        expect(shown()).toEqual(before);
+        makeRoom(0, db.getRelayCacheBytes() - 1);
+        expect(shown()).toEqual([]);
+        expect(db.getEvent('changed')).toBeNull();
+        expect(db.getEvent('change')).not.toBeNull();
+        makeRoom(0, 0);
+        expect(db.getEvent('change')).toBeNull();
+      }
+    );
+
+    it('shows an older message in the chat list once an edited one made room', () => {
+      const { db, makeRoom } = openWithMessages(1);
+      const newest = {
+        authorAddress: 'Qwriter',
+        authorPublicKey: 'key',
+        timestamp: db.getEvent('relay-event-0')!.timestamp + 1,
+      };
+      db.insertEvent(signedEvent({ ...newest, eventId: 'edited' }), false);
+      vi.setSystemTime(Date.now() + 1);
+      db.insertEvent(
+        signedEvent({
+          ...newest,
+          eventId: 'edit',
+          eventType: 'edit',
+          targetEventId: 'edited',
+          encryptedPayload: 'second text',
+          authorSeq: 2,
+        }),
+        false
+      );
+      const listed = () =>
+        db.getChatSummaries('Qreader')[0]?.lastEvent?.eventId;
+      expect(listed()).toBe('edited');
+      vi.setSystemTime(Date.now() + 1);
+      db.markServed(['relay-event-0', 'edited']);
+      makeRoom(0, db.getRelayCacheBytes() - 1);
+      expect(db.getEvent('edited')).toBeNull();
+      expect(listed()).toBe('relay-event-0');
+    });
+
+    describe('settings of channels', () => {
+      const openWithSettings = (encryptedPayload = '{}') => {
+        const { db, makeRoom } = openWithMessages(0);
+        const events = [
+          ['update', { eventType: 'channel_update', encryptedPayload }],
+          ['reorder', { eventType: 'channel_reorder', encryptedPayload }],
+          ['first', {}],
+          ['second', {}],
+        ] as const;
+        events.forEach(([eventId, more], at) => {
+          vi.setSystemTime(Date.now() + 1);
+          const event = signedEvent({ eventId, authorSeq: at + 1, ...more });
+          db.insertEvent(event, false);
+        });
+        const left = () =>
+          events.map(([id]) => id).filter((id) => db.getEvent(id));
+        const makeRoomForOne = () => makeRoom(0, db.getRelayCacheBytes() - 1);
+        return { left, makeRoom, makeRoomForOne };
+      };
+
+      it('stay, and messages go instead', () => {
+        const { left, makeRoomForOne } = openWithSettings();
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder', 'second']);
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder']);
+      });
+
+      it('stay when the clock was ahead while messages came', () => {
+        const { left, makeRoomForOne } = openWithSettings();
+        vi.setSystemTime(Date.now() - 60 * 60_000);
+        makeRoomForOne();
+        expect(left()).toEqual(['update', 'reorder', 'second']);
+      });
+
+      it('go when nothing else is left', () => {
+        const { left, makeRoom } = openWithSettings();
+        makeRoom(0, 0);
+        expect(left()).toEqual([]);
+      });
+
+      it('go like messages while they take more than 5 MB', () => {
+        const { left, makeRoomForOne } = openWithSettings(
+          'x'.repeat(3 * 1024 * 1024)
+        );
+        makeRoomForOne();
+        expect(left()).toEqual(['reorder', 'first', 'second']);
+        makeRoomForOne();
+        expect(left()).toEqual(['reorder', 'second']);
+      });
+    });
+
+    it("keeps the channel's counts for some minutes", () => {
+      const { db, ids, makeRoom, left } = openWithMessages(3);
+      const countUp = vi.spyOn(db as any, 'computeChannelSummary');
+      const unread = () => {
+        countUp.mockClear();
+        return db.getChatSummaries('Qreader')[0]?.unreadCount;
+      };
+      expect(unread()).toBe(3);
+      makeRoom(0, db.getRelayCacheBytes() - 1);
+      expect(left()).toEqual(ids.slice(1));
+      expect(unread()).toBe(3);
+      expect(countUp).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 5 * 60_000 - 1);
+      expect(unread()).toBe(3);
+      vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+      expect(unread()).toBe(2);
+      // The one the chat list shows is gone from there at once.
+      makeRoom(0, 0);
+      expect(left()).toEqual([]);
+      expect(unread()).toBeUndefined();
+    });
+
+    it('counts again at once when a message is removed for another reason', () => {
+      const { db, ids } = openWithMessages(3);
+      expect(db.getChatSummaries('Qreader')[0].unreadCount).toBe(3);
+      (db as any).deleteCachedEvent(ids[0]);
+      expect(db.getChatSummaries('Qreader')[0].unreadCount).toBe(2);
+    });
+  });
+
   it('creates built-in channels with their fixed expiry policies', () => {
     const db = new ReticulumChatDatabase(tempDbPath());
     dbs.push(db);
@@ -6818,6 +7054,38 @@ describe('reticulum chat database', () => {
       mentionCount: 0,
       hasUnreadMention: false,
     });
+  });
+
+  it('looks up whether a mention of all is allowed only for messages that have one', () => {
+    const db = new ReticulumChatDatabase(tempDbPath());
+    dbs.push(db);
+    const reader = deriveAddressFromPublicKey(
+      base58Encode(nacl.sign.keyPair().publicKey)
+    );
+    const plain = ['one', 'two', 'three'].map((name, index) =>
+      signedEvent({
+        eventId: `event-plain-${name}`,
+        groupId: 166,
+        authorSeq: index + 1,
+      })
+    );
+    const toAll = signedEvent({
+      eventId: 'event-to-everyone',
+      groupId: 166,
+      authorSeq: 4,
+      mentionTargets: [{ type: 'everyone', groupId: 166 }],
+    });
+    for (const event of plain) db.insertEvent(event, false);
+    db.insertEvent(toAll, false, 1);
+    const lookUp = vi.spyOn(db, 'getPrivilegedMentionStatus');
+
+    expect(db.getChatSummaries(reader)[0]).toMatchObject({
+      unreadCount: 4,
+      mentionCount: 1,
+    });
+    expect(new Set(lookUp.mock.calls.map(([eventId]) => eventId))).toEqual(
+      new Set([toAll.eventId])
+    );
   });
 
   it('tracks authorized semantic @everyone mention targets', () => {

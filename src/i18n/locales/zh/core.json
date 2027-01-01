@@ -932,6 +932,7 @@
       "app_already_voted": "您已经为此应用投过票了",
       "app_need_name": "您的应用需要一个名称",
       "build_app": "无法构建私人应用",
+      "chat_database_busy": "此电脑上的另一个 Qortal Hub 仍在保存数据，因此未发送任何内容。请重试。",
       "decrypt_app": "无法解密私人应用程序'",
       "devmode_server_failed": "无法通过你的节点打开你的开发服务器：{{detail}}",
       "devmode_server_needs_api_key": "你的节点需要它的 API 密钥才能打开你的开发服务器。请在连接模式中检查密钥。",
@@ -1911,6 +1912,16 @@
   "receiver": "接收者",
   "remaining_to_level": "距等级 {{level}} 剩余",
   "retry": "重试",
+  "runtime_fault": {
+    "close": "关闭此通知",
+    "copied": "详情已复制",
+    "copy_details": "复制详情",
+    "copy_failed": "无法复制",
+    "crash_body": "此页面已无法显示。请重新加载 Hub 以继续；如果再次发生，请复制详情并发送给开发者。",
+    "crash_title": "Hub 遇到错误",
+    "notice": "Hub 遇到错误。您可以继续使用；如果有内容不再响应，请重新加载 Hub。",
+    "reload": "重新加载 Hub"
+  },
   "saved_layouts": {
     "confirm_home": "使用保存在 QDN 上的首页布局吗？它将替换此设备的布局。",
     "confirm_home_when": "使用 {{when}} 保存在 QDN 上的首页布局吗？它将替换此设备的布局。",

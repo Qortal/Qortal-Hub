@@ -3,6 +3,7 @@ import {
   RETICULUM_CHAT_ADMIN_NOTICE_UNDELIVERED_ERROR,
   RETICULUM_CHAT_CHANNEL_ADMINS_ONLY_ERROR,
 } from '../../../electron/src/reticulum-chat';
+import { RETICULUM_CHAT_DATABASE_BUSY_ERROR } from '../../../electron/src/reticulum-chat-shared';
 import {
   ADMIN_NOTICE_UNDELIVERED_ERROR,
   CHANNEL_ADMINS_ONLY_ERROR,
@@ -33,6 +34,19 @@ describe('groupPublishErrorMessage', () => {
         't:reticulum:chat_group.publish_failed'
       );
     }
+  });
+
+  it('says that another Hub on this computer is still saving', () => {
+    expect(
+      groupPublishErrorMessage({ error: RETICULUM_CHAT_DATABASE_BUSY_ERROR }, t)
+    ).toBe('t:core:message.error.chat_database_busy');
+    // As `invoke` hands over what main threw.
+    const thrown = new Error(
+      `Error invoking remote method 'reticulumChat:reserveAuthorSequence': Error: ${RETICULUM_CHAT_DATABASE_BUSY_ERROR}`
+    );
+    expect(groupPublishErrorMessage({ error: thrown }, t)).toBe(
+      't:core:message.error.chat_database_busy'
+    );
   });
 
   it('keeps the other answers as before', () => {

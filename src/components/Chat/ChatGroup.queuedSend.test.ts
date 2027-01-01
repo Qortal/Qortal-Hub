@@ -34,6 +34,7 @@ import {
   groupEventScope,
   isGroupSystemChannel,
 } from './groupE2eScope';
+import { withDatabaseBusyMessage } from './groupE2eUi';
 import {
   buildGroupEventPayload,
   groupEnvelopeExpiry,
@@ -218,6 +219,7 @@ function chatGroup(setup: Setup) {
         signature: `sig:${String(fields.payloadHash).slice(0, 8)}`,
       }),
     },
+    withDatabaseBusyMessage,
     zeroGroupSendPlan,
   });
 

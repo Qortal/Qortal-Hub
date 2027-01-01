@@ -732,6 +732,7 @@ export const ChatDirect = ({
   const [reticulumDirectExpiryLoading, setReticulumDirectExpiryLoading] =
     useState(false);
   const reticulumDirectExpiryLoadRef = useRef(0);
+  const reticulumDirectExpiryChangeRef = useRef(0);
   const [reticulumPeerSilence, setReticulumPeerSilence] =
     useState<ReticulumDirectSilenceState | null>(null);
   const [reticulumSilenceBusy, setReticulumSilenceBusy] = useState(false);
@@ -1656,11 +1657,37 @@ export const ChatDirect = ({
       const normalized = durationMs ?? null;
       setReticulumDirectExpiryDurationMs(normalized);
       if (!myAddress || !reticulumDirectExpiryPeerAddress) return;
-      void window.reticulumChat?.setDirectExpiryPreference?.(
-        myAddress,
-        reticulumDirectExpiryPeerAddress,
-        normalized
-      );
+      const change = reticulumDirectExpiryChangeRef.current + 1;
+      reticulumDirectExpiryChangeRef.current = change;
+      const conversation = reticulumDirectExpiryLoadRef.current;
+      const save = async () => {
+        const chat = window.reticulumChat;
+        const saved = await chat
+          ?.setDirectExpiryPreference?.(
+            myAddress,
+            reticulumDirectExpiryPeerAddress,
+            normalized
+          )
+          .catch(() => null);
+        if (saved?.success) return;
+        // Not saved: show what is, unless something newer was chosen or
+        // another conversation is open by now.
+        const stored = await chat
+          ?.getDirectExpiryPreference?.(
+            myAddress,
+            reticulumDirectExpiryPeerAddress
+          )
+          .catch(() => null);
+        if (
+          stored?.success &&
+          stored.preference &&
+          reticulumDirectExpiryChangeRef.current === change &&
+          reticulumDirectExpiryLoadRef.current === conversation
+        ) {
+          setReticulumDirectExpiryDurationMs(stored.preference.durationMs);
+        }
+      };
+      void save();
     },
     [myAddress, reticulumDirectExpiryPeerAddress]
   );
@@ -1948,6 +1975,8 @@ export const ChatDirect = ({
         return result?.keyFailure === 'locked'
           ? t('core:message.error.dm_encrypt_locked')
           : t('core:message.error.dm_encrypt_failed');
+      case 'database_busy':
+        return t('core:message.error.chat_database_busy');
       default:
         return result?.error || t('group:dm.message_failed');
     }
@@ -3120,11 +3149,13 @@ export const ChatDirect = ({
             reticulumDmOutboxRef.current.some((c) => c.id === sentId),
         });
         if (result?.code === 'withdrawn') break;
-        // Still no key, main can't answer, or Hub is locked: keep waiting.
+        // Still no key, main can't answer or store it, or Hub is locked: keep
+        // waiting.
         if (
           result?.success === false &&
           (result.code === 'peer_key_unknown' ||
             result.code === 'e2e_state_unavailable' ||
+            result.code === 'database_busy' ||
             (result.code === 'e2e_key_failed' &&
               result.keyFailure === 'locked'))
         ) {

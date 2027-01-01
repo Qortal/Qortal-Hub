@@ -602,9 +602,28 @@ function readJsonFile<T>(filePath: string): T | null {
   }
 }
 
+/**
+ * Replaces the file in one step: another Hub of this PC may be reading it, and
+ * half a file reads as none.
+ */
 function writeJsonFile(filePath: string, value: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8');
+  const contents = JSON.stringify(value, null, 2);
+  const tempPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, contents, 'utf8');
+  } catch (error) {
+    // A full disk, for example: the file that is there is better than none.
+    fs.rmSync(tempPath, { force: true });
+    throw error;
+  }
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch {
+    // Windows doesn't replace a file that somebody has open.
+    fs.rmSync(tempPath, { force: true });
+    fs.writeFileSync(filePath, contents, 'utf8');
+  }
 }
 
 function sleepSync(ms: number): void {
@@ -1323,8 +1342,13 @@ function pruneReticulumAppInstances(
 }
 
 export function getReticulumActiveAppInstances(): ReticulumAppInstanceRecord[] {
-  const pruned = pruneReticulumAppInstances(readReticulumAppInstanceRegistry());
-  writeReticulumAppInstanceRegistry(pruned);
+  const entries = readReticulumAppInstanceRegistry();
+  const pruned = pruneReticulumAppInstances(entries);
+  // Looking alone writes nothing: a Hub that starts right now may be adding
+  // itself.
+  if (pruned.length !== entries.length) {
+    writeReticulumAppInstanceRegistry(pruned);
+  }
   return pruned;
 }
 

@@ -932,6 +932,7 @@
       "app_already_voted": "Oled selle rakenduse poolt juba hääletanud",
       "app_need_name": "sinu rakendus vajab nime",
       "build_app": "privaatset rakendust ei saa koostada",
+      "chat_database_busy": "Teine Qortal Hub selles arvutis alles salvestab, seega midagi ei saadetud. Proovi uuesti.",
       "decrypt_app": "privaatset rakendust ei saa dekrüpteerida",
       "devmode_server_failed": "sinu arendusserverit ei õnnestunud sinu sõlme kaudu avada: {{detail}}",
       "devmode_server_needs_api_key": "sinu sõlm vajab arendusserveri avamiseks oma API võtit. Kontrolli võtit ühendusrežiimis.",
@@ -1911,6 +1912,16 @@
   "receiver": "saaja",
   "remaining_to_level": "Jäänud tasemeni {{level}}",
   "retry": "proovi uuesti",
+  "runtime_fault": {
+    "close": "Sulge see teade",
+    "copied": "Üksikasjad kopeeritud",
+    "copy_details": "Kopeeri üksikasjad",
+    "copy_failed": "Kopeerimine ebaõnnestus",
+    "crash_body": "Seda lehte ei saa enam kuvada. Jätkamiseks laadi Hub uuesti; kui see kordub, kopeeri üksikasjad ja saada need arendajatele.",
+    "crash_title": "Hubis tekkis viga",
+    "notice": "Hubis tekkis viga. Võid jätkata; kui miski enam ei reageeri, laadi Hub uuesti.",
+    "reload": "Laadi Hub uuesti"
+  },
   "saved_layouts": {
     "confirm_home": "Kas kasutada QDN-i salvestatud avalehe paigutust? See asendab selle seadme paigutuse.",
     "confirm_home_when": "Kas kasutada {{when}} QDN-i salvestatud avalehe paigutust? See asendab selle seadme paigutuse.",

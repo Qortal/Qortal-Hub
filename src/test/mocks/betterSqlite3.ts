@@ -600,18 +600,20 @@ class Statement {
           .reverse();
       }
     }
+    const byArrival = this.sql.includes('newest.stored_at <= ?');
     if (
-      this.sql.includes('MAX(author_seq) AS covered_seq') &&
-      this.sql.includes('GROUP BY author_address, author_stream_id')
+      byArrival ||
+      (this.sql.includes('MAX(author_seq) AS covered_seq') &&
+        this.sql.includes('GROUP BY author_address, author_stream_id'))
     ) {
       // Per-author read coverage for a receipt: highest seq per author stream at
       // or below the read timestamp, or the read moment for the arrival variant.
       // Must precede the generic headers branch, which would otherwise treat the
       // args as a page query.
-      const [groupId, channelId, upTo] = args;
-      const position = this.sql.includes('stored_at <= ?')
-        ? 'stored_at'
-        : 'timestamp';
+      const [groupId, channelId, upTo] = byArrival
+        ? [args[2], args[0], args[1]]
+        : args;
+      const position = byArrival ? 'stored_at' : 'timestamp';
       const byAuthor = new Map<
         string,
         {
@@ -2059,6 +2061,18 @@ class Statement {
         (row) => row.group_id === groupId && row.channel_id === channelId
       );
     }
+    if (this.sql.includes('FROM reticulum_chat_events AS change')) {
+      const events = this.store.reticulumChatEvents;
+      const change = events.find((row) => row.event_id === args[0]);
+      const shown = this.store.reticulumChatMessages.find(
+        (row) =>
+          row.root_event_id === change?.target_event_id &&
+          [row.current_event_id, row.deleted_event_id].includes(args[0])
+      );
+      return events.find(
+        (row) => row.event_id === shown?.root_event_id && row.own_event === 0
+      );
+    }
     if (this.sql.includes('FROM reticulum_chat_events')) {
       if (
         this.sql.includes("(e2e_scope IS NULL OR e2e_scope <> 'a')") &&
@@ -2136,10 +2150,17 @@ class Statement {
         return { seq };
       }
       if (this.sql.includes('SUM(wire_bytes)')) {
+        const rows = this.store.reticulumChatEvents.filter(
+          (row) => row.own_event === 0
+        );
+        const isCounted = (row: (typeof rows)[number]) =>
+          !this.sql.includes('event_type IN') ||
+          this.sql.includes(`'${row.event_type}'`);
         return {
-          total: this.store.reticulumChatEvents
-            .filter((row) => row.own_event === 0)
+          total: rows
+            .filter(isCounted)
             .reduce((sum, row) => sum + row.wire_bytes, 0),
+          last_in_line: Math.max(...rows.map((row) => row.last_served_at)),
         };
       }
       if (this.sql.includes('WHERE own_event = 0')) {
@@ -2151,7 +2172,11 @@ class Statement {
               a.timestamp - b.timestamp ||
               a.stored_at - b.stored_at
           )
-          .map((row) => ({ event_id: row.event_id }))[0];
+          .map((row) => ({
+            event_id: row.event_id,
+            event_type: row.event_type,
+            wire_bytes: row.wire_bytes,
+          }))[0];
       }
     }
     return undefined;
@@ -4395,8 +4420,19 @@ class MockDatabase {
     return undefined;
   }
 
+  inTransaction = false;
+
   transaction<T extends (...args: any[]) => any>(fn: T): T {
-    return ((...args: Parameters<T>) => fn(...args)) as T;
+    const run = (...args: Parameters<T>) => {
+      const outer = this.inTransaction;
+      this.inTransaction = true;
+      try {
+        return fn(...args);
+      } finally {
+        this.inTransaction = outer;
+      }
+    };
+    return Object.assign(run, { deferred: run, immediate: run }) as any;
   }
 
   private applySchemaSql(sql: string): void {

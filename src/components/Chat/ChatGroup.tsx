@@ -312,6 +312,7 @@ import {
   groupPublishErrorMessage,
   threadReplyE2eState,
   useHasRegisteredName,
+  withDatabaseBusyMessage,
 } from './groupE2eUi';
 import { useNoLongerGroupMember } from './groupMembership';
 import { useMainHoldsGroupMembership } from './reticulumMainMemberships';
@@ -5367,12 +5368,14 @@ export const ChatGroup = ({
         // An event sealed with the admin key goes on this account's admin
         // stream for the group, so the stream members' Hubs see has no gap
         // for it (main refuses it anywhere else).
-        const authorSequence =
-          await window.reticulumChat?.reserveAuthorSequence?.(
+        const authorSequence = await withDatabaseBusyMessage(
+          window.reticulumChat?.reserveAuthorSequence?.(
             groupId,
             myAddress,
             built.scope === 'a' ? 'a' : null
-          );
+          ),
+          t
+        );
         if (
           !authorSequence ||
           !/^[0-9a-f]{32}$/.test(authorSequence.authorStreamId) ||

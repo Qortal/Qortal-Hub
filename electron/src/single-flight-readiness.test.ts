@@ -123,4 +123,43 @@ describe('SingleFlightReadiness', () => {
 
     expect(readiness.getStatus()).toEqual({ state: 'idle', revision: 2 });
   });
+
+  it('does not hold up others while a start only waits for another program', async () => {
+    const startup = deferred();
+    let ready = false;
+    const readiness = new SingleFlightReadiness({
+      isReady: () => ready,
+      start: (onlyWaiting) => {
+        onlyWaiting();
+        return startup.promise;
+      },
+    });
+    const isReady = vi.fn();
+    void readiness.ensureReady().then(isReady);
+
+    await expect(readiness.ensureStarted()).resolves.toBeUndefined();
+    expect(isReady).not.toHaveBeenCalled();
+    expect(readiness.getStatus().state).toBe('starting');
+
+    ready = true;
+    startup.resolve();
+    await vi.waitFor(() => expect(isReady).toHaveBeenCalled());
+    await expect(readiness.ensureStarted()).resolves.toBeUndefined();
+  });
+
+  it('waits for a start that has work left, and passes on why it failed', async () => {
+    const startup = deferred();
+    const readiness = new SingleFlightReadiness({
+      isReady: () => false,
+      start: () => startup.promise,
+    });
+    const settled = vi.fn();
+    const started = readiness.ensureStarted();
+    void started.then(settled, settled);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(settled).not.toHaveBeenCalled();
+
+    startup.reject(new Error('no such column'));
+    await expect(started).rejects.toThrow('no such column');
+  });
 });

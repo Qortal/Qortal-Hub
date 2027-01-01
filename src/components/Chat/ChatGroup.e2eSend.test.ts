@@ -32,7 +32,11 @@ import {
   groupEventScope,
   isGroupSystemChannel,
 } from './groupE2eScope';
-import { canCreateAdminKey, groupPublishErrorMessage } from './groupE2eUi';
+import {
+  canCreateAdminKey,
+  groupPublishErrorMessage,
+  withDatabaseBusyMessage,
+} from './groupE2eUi';
 import { buildReticulumEditReference } from './reticulumInitialHistory';
 import { buildReticulumMessageExpiryPayload } from './reticulumMessageExpiry';
 import {
@@ -262,6 +266,7 @@ function publisher(setup: Setup = {}) {
       reticulumChat: { reserveAuthorSequence, releaseAuthorSequence },
       sendMessage: sign,
     },
+    withDatabaseBusyMessage,
     zeroGroupSendPlan,
   };
   const publish = lift('publishReticulumGroupChatEvent', scope);
@@ -935,6 +940,30 @@ describe('ChatGroup seal point', () => {
       expect(mock.reserveAuthorSequence).not.toHaveBeenCalled();
     }
   );
+
+  it('says that nothing was sent when another Hub keeps the database busy', async () => {
+    const refuse = (message: string) => {
+      const mock = publisher({ keyState: { g: covered() } });
+      mock.reserveAuthorSequence.mockRejectedValueOnce(
+        new Error(
+          `Error invoking remote method 'reticulumChat:reserveAuthorSequence': Error: ${message}`
+        )
+      );
+      return mock;
+    };
+    holdKey('g', 3, GROUP_KEY);
+    const payload = '{"messageText":"x"}';
+    const busy = refuse('database_busy');
+    await expect(
+      busy.publish({ payload, eventType: 'message' })
+    ).rejects.toThrow(/^core:message\.error\.chat_database_busy$/);
+    expect(busy.publishReticulumChatEvent).not.toHaveBeenCalled();
+    // Anything else keeps its own words.
+    const closed = refuse('Reticulum chat manager is closed');
+    await expect(
+      closed.publish({ payload, eventType: 'message' })
+    ).rejects.toThrow('Reticulum chat manager is closed');
+  });
 
   it('stays plain in a group that does not encrypt, as today', async () => {
     const setups: Setup[] = [

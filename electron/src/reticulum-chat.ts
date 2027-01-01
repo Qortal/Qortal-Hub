@@ -66,6 +66,11 @@ import {
   type ReticulumChatE2ePendingRow,
 } from './reticulum-chat-db';
 import {
+  isDatabaseBusy,
+  logDatabaseBusy,
+  retryWhileBusy,
+} from './shared-database';
+import {
   ReticulumChatE2eKeyStore,
   type ReticulumChatE2eKeysAdded,
   type ReticulumChatE2eKeysInput,
@@ -178,6 +183,7 @@ import type {
 import {
   RETICULUM_DM_E2E_READY_WINDOW_MS,
   RETICULUM_DM_E2E_REQUIRED_ERROR,
+  RETICULUM_CHAT_DATABASE_BUSY_ERROR,
 } from './reticulum-chat-shared';
 
 const RETICULUM_CHAT_TRACE = process.env.QORTAL_RNS_LOCAL_TRACE === '1';
@@ -1351,6 +1357,15 @@ export type ReticulumChatAdminDigestWire = {
  * isn't: a code the window turns into its own words.
  */
 export const RETICULUM_CHAT_CHANNEL_ADMINS_ONLY_ERROR = 'channel_admins_only';
+
+/**
+ * How long what a user does (a message, an edit, a setting) is tried again
+ * while another Hub keeps the database busy.
+ */
+export const RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS = 30_000;
+
+/** The pause before a background job tries a busy database again. */
+const RETICULUM_CHAT_DATABASE_BUSY_RETRY_MS = 5_000;
 
 /**
  * The error an admins-only event's notice answers when no admin's Hub took
@@ -8964,10 +8979,12 @@ export class ReticulumChatManager extends EventEmitter {
     this.db.setMemberReactionsListener((groupId, channelId) =>
       this.onMemberReactionsChanged(groupId, channelId)
     );
-    this.db.maintainRejectedEventMarkers(
-      this.now(),
-      RETICULUM_CHAT_REJECTED_EVENT_RETENTION_MS
-    );
+    this.runBackgroundJob('old markers', () => {
+      this.db.maintainRejectedEventMarkers(
+        this.now(),
+        RETICULUM_CHAT_REJECTED_EVENT_RETENTION_MS
+      );
+    });
     this.scheduleNextDirectExpiry();
     for (const record of this.db.getPublicGroupActivityRecords(1000)) {
       if (!record.localStateJson) continue;
@@ -8976,10 +8993,7 @@ export class ReticulumChatManager extends EventEmitter {
         parseReticulumPublicGroupActivityState(record.localStateJson)
       );
     }
-    this.db.prunePublicGroupActivityCache(
-      this.now() - RETICULUM_PUBLIC_ACTIVITY_SAMPLE_TTL_MS,
-      RETICULUM_PUBLIC_ACTIVITY_CACHE_MAX
-    );
+    this.prunePublicGroupActivityCache(this.now());
     this.resourceTransfer = this.createResourceTransfer();
     this.directResourceTransfer = this.createDirectResourceTransfer();
     fs.mkdirSync(this.localNotifyDir, { recursive: true });
@@ -9777,6 +9791,37 @@ export class ReticulumChatManager extends EventEmitter {
     if (this.signLocalFields) this.retryPendingSignedResourceAuthOffers();
   }
 
+  /**
+   * Work nobody waits for. When another Hub of this PC keeps the database
+   * busy, it leaves a line in the log and `again` runs a little later.
+   */
+  private runBackgroundJob(
+    label: string,
+    job: () => void | Promise<unknown>,
+    again?: () => void
+  ): void {
+    const onError = (error: unknown): void => {
+      if (!isDatabaseBusy(error)) throw error;
+      logDatabaseBusy(label, error);
+      if (!again || this.isClosed) return;
+      const timer = setTimeout(() => {
+        if (!this.isClosed) again();
+      }, RETICULUM_CHAT_DATABASE_BUSY_RETRY_MS);
+      timer.unref?.();
+    };
+    try {
+      const running = job();
+      if (running) void running.catch(onError);
+    } catch (error) {
+      onError(error);
+    }
+  }
+
+  /** A write that has to happen, however long the database stays busy. */
+  private writeWhenFree(label: string, write: () => void): void {
+    this.runBackgroundJob(label, write, () => this.writeWhenFree(label, write));
+  }
+
   close(): void {
     this.isClosed = true;
     if (this.e2eBackfillTimer) clearTimeout(this.e2eBackfillTimer);
@@ -9790,7 +9835,9 @@ export class ReticulumChatManager extends EventEmitter {
     this.readSyncRetryTimer = null;
     this.pendingReadSync.clear();
     this.readSyncFlushScheduled = false;
-    this.flushPublicGroupActivityStates();
+    this.runBackgroundJob('group activity', () =>
+      this.flushPublicGroupActivityStates()
+    );
     if (this.publicGroupActivityRefreshTimer) {
       clearTimeout(this.publicGroupActivityRefreshTimer);
       this.publicGroupActivityRefreshTimer = null;
@@ -10345,18 +10392,20 @@ export class ReticulumChatManager extends EventEmitter {
         void this.forgetAdminScopeIfRemoved(groupId, previousAddress);
       }
     }
-    let wokeKnownUnavailableRanges = false;
     for (const groupId of groupsWithExpandedHistoryAccess) {
-      wokeKnownUnavailableRanges =
-        this.db.wakeKnownUnavailableRangesForGroup(groupId, this.now()) > 0 ||
-        wokeKnownUnavailableRanges;
-    }
-    if (wokeKnownUnavailableRanges) {
-      this.scheduleBackgroundAuthorGapRepair(1);
+      this.writeWhenFree('history to ask for again', () => {
+        if (
+          this.db.wakeKnownUnavailableRangesForGroup(groupId, this.now()) > 0
+        ) {
+          this.scheduleBackgroundAuthorGapRepair(1);
+        }
+      });
     }
     for (const groupId of previousGroupIds) {
       if (!this.localGroupIds.has(groupId)) {
-        this.reconcileCalendarCoverReferencesForGroup(groupId, false);
+        this.writeWhenFree('calendar pictures', () =>
+          this.reconcileCalendarCoverReferencesForGroup(groupId)
+        );
       }
     }
     this.cancelCalendarTransfersForRemovedGroups();
@@ -10368,7 +10417,9 @@ export class ReticulumChatManager extends EventEmitter {
       if (nextActivityGroupIds.has(groupId)) continue;
       this.publicGroupActivityStates.delete(groupId);
       this.publicGroupActivityDirty.delete(groupId);
-      this.db.deletePublicGroupActivity(groupId);
+      this.writeWhenFree('group activity', () =>
+        this.db.deletePublicGroupActivity(groupId)
+      );
     }
     const authMembershipGroups = new Set([
       ...previousGroupIds,
@@ -10439,7 +10490,9 @@ export class ReticulumChatManager extends EventEmitter {
   private initializeMembershipGroup(groupId: number): void {
     if (this.isClosed || !this.localGroupIds.has(groupId)) return;
     try {
-      this.reconcileCalendarCoverReferencesForGroup(groupId);
+      this.writeWhenFree('calendar pictures', () =>
+        this.reconcileCalendarCoverReferencesForGroup(groupId)
+      );
       this.queueChannelMetadataProjectionRepair(groupId);
       const [latestEvent] = this.db.getRecentEvents(groupId, 1, null);
       if (latestEvent) {
@@ -10622,7 +10675,11 @@ export class ReticulumChatManager extends EventEmitter {
     if (this.publicGroupActivityFlushTimer || this.isClosed) return;
     this.publicGroupActivityFlushTimer = setTimeout(() => {
       this.publicGroupActivityFlushTimer = null;
-      this.flushPublicGroupActivityStates();
+      this.runBackgroundJob(
+        'group activity',
+        () => this.flushPublicGroupActivityStates(),
+        () => this.schedulePublicGroupActivityFlush()
+      );
     }, RETICULUM_PUBLIC_ACTIVITY_FLUSH_MS);
     this.publicGroupActivityFlushTimer.unref?.();
   }
@@ -10770,6 +10827,15 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
+  private prunePublicGroupActivityCache(now: number): void {
+    this.runBackgroundJob('old group activity', () =>
+      this.db.prunePublicGroupActivityCache(
+        now - RETICULUM_PUBLIC_ACTIVITY_SAMPLE_TTL_MS,
+        RETICULUM_PUBLIC_ACTIVITY_CACHE_MAX
+      )
+    );
+  }
+
   private async runPublicActivityRefresh(): Promise<void> {
     if (
       this.isClosed ||
@@ -10781,10 +10847,7 @@ export class ReticulumChatManager extends EventEmitter {
     this.publicGroupActivityRefreshInFlight = true;
     const now = this.now();
     this.prunePublicGroupActivityRuntime(now);
-    this.db.prunePublicGroupActivityCache(
-      now - RETICULUM_PUBLIC_ACTIVITY_SAMPLE_TTL_MS,
-      RETICULUM_PUBLIC_ACTIVITY_CACHE_MAX
-    );
+    this.prunePublicGroupActivityCache(now);
     try {
       const seen = new Set<string>();
       const peers = (this.getVerifiedReticulumPeers?.() ?? [])
@@ -11575,25 +11638,33 @@ export class ReticulumChatManager extends EventEmitter {
         this.directExpiryTimer = null;
         this.directExpiryAt = 0;
         if (this.isClosed) return;
-        const pruned = this.db.pruneExpiredDirectMessages(this.now());
-        for (const conversation of pruned.conversations) {
-          for (const localAddress of this.localDmAddresses) {
-            if (!conversation.peerAddresses.includes(localAddress)) continue;
-            const peerAddress = conversation.peerAddresses.find(
-              (address) => address !== localAddress
-            );
-            this.emit('directSummaryChanged', {
-              conversationId: conversation.conversationId,
-              ...(peerAddress ? { peerAddress } : {}),
-              reason: 'expiry',
-            });
-          }
-        }
-        this.scheduleNextDirectExpiry();
+        this.runBackgroundJob(
+          'expired direct messages',
+          () => this.removeExpiredDirectMessages(),
+          () => this.scheduleNextDirectExpiry()
+        );
       },
       Math.max(1, Math.min(2_147_000_000, nextExpiry - now))
     );
     this.directExpiryTimer.unref?.();
+  }
+
+  private removeExpiredDirectMessages(): void {
+    const pruned = this.db.pruneExpiredDirectMessages(this.now());
+    for (const conversation of pruned.conversations) {
+      for (const localAddress of this.localDmAddresses) {
+        if (!conversation.peerAddresses.includes(localAddress)) continue;
+        const peerAddress = conversation.peerAddresses.find(
+          (address) => address !== localAddress
+        );
+        this.emit('directSummaryChanged', {
+          conversationId: conversation.conversationId,
+          ...(peerAddress ? { peerAddress } : {}),
+          reason: 'expiry',
+        });
+      }
+    }
+    this.scheduleNextDirectExpiry();
   }
 
   getDirectExpiryPreference(
@@ -11778,11 +11849,10 @@ export class ReticulumChatManager extends EventEmitter {
     });
   }
 
-  private reconcileCalendarCoverReferencesForGroup(
-    groupId: number,
-    active = true
-  ): void {
+  private reconcileCalendarCoverReferencesForGroup(groupId: number): void {
     if (!this.resourceStore) return;
+    // Asked for now: this may run again later, and the group may be back.
+    const active = this.localGroupIds.has(groupId);
     for (const mutation of this.db.getCalendarProjectionMutations(groupId)) {
       this.tryReconcileCalendarCoverReference(
         groupId,
@@ -11807,6 +11877,7 @@ export class ReticulumChatManager extends EventEmitter {
         projectedMutation
       );
     } catch (error) {
+      if (isDatabaseBusy(error)) throw error;
       // The signed mutation is already committed. A resource-store failure
       // must not hide the event or stop its network announcement; membership
       // initialization will retry the reference reconciliation.
@@ -11899,9 +11970,19 @@ export class ReticulumChatManager extends EventEmitter {
     if (!mutation) throw new Error('Invalid signed calendar event');
     const blob = JSON.stringify(mutation);
     const resourceHash = hashReticulumCalendarResource(blob);
-    const applied = this.db.upsertCalendarMutation(mutation, resourceHash);
+    const applied = await retryWhileBusy(
+      'saving a calendar event',
+      () => this.db.upsertCalendarMutation(mutation, resourceHash),
+      { giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS }
+    );
     if (!applied.projected) throw new Error('Calendar event was superseded');
-    this.tryReconcileCalendarCoverReference(groupId, mutation.eventId);
+    this.writeWhenFree('calendar pictures', () =>
+      this.tryReconcileCalendarCoverReference(
+        groupId,
+        mutation.eventId,
+        this.localGroupIds.has(groupId)
+      )
+    );
     this.calendarStateFingerprintCache.delete(groupId);
     this.writeLocalCalendarNotification(groupId);
     this.emit('calendarChanged', {
@@ -12071,30 +12152,41 @@ export class ReticulumChatManager extends EventEmitter {
     const delay = Math.max(1, Math.min(2_147_000_000, nearest.dueAt - now));
     this.calendarReminderTimer = setTimeout(() => {
       this.calendarReminderTimer = null;
-      const firedAt = this.now();
-      if (
-        nearest &&
-        nearest.dueAt <= firedAt + 1_000 &&
-        nearest.dueAt >= firedAt - 60 * 60_000 &&
-        this.localGroupAddresses.get(nearest.reminder.groupId) ===
-          nearest.reminder.ownerAddress
-      ) {
-        const updated: ReticulumCalendarReminder = {
-          ...nearest.reminder,
-          lastFiredOccurrenceId: nearest.occurrence.occurrenceId,
-          updatedAt: firedAt,
-        };
-        this.db.setCalendarReminder(updated);
-        this.emit('calendarReminderDue', {
-          ownerAddress: updated.ownerAddress,
-          groupId: updated.groupId,
-          eventId: updated.eventId,
-          occurrence: nearest.occurrence,
-        });
-      }
-      this.scheduleNextCalendarReminder();
+      this.runBackgroundJob(
+        'a calendar reminder',
+        () => this.fireCalendarReminder(nearest),
+        () => this.scheduleNextCalendarReminder()
+      );
     }, delay);
     this.calendarReminderTimer.unref?.();
+  }
+
+  private fireCalendarReminder(nearest: {
+    dueAt: number;
+    reminder: ReticulumCalendarReminder;
+    occurrence: ReticulumCalendarOccurrence;
+  }): void {
+    const firedAt = this.now();
+    if (
+      nearest.dueAt <= firedAt + 1_000 &&
+      nearest.dueAt >= firedAt - 60 * 60_000 &&
+      this.localGroupAddresses.get(nearest.reminder.groupId) ===
+        nearest.reminder.ownerAddress
+    ) {
+      const updated: ReticulumCalendarReminder = {
+        ...nearest.reminder,
+        lastFiredOccurrenceId: nearest.occurrence.occurrenceId,
+        updatedAt: firedAt,
+      };
+      this.db.setCalendarReminder(updated);
+      this.emit('calendarReminderDue', {
+        ownerAddress: updated.ownerAddress,
+        groupId: updated.groupId,
+        eventId: updated.eventId,
+        occurrence: nearest.occurrence,
+      });
+    }
+    this.scheduleNextCalendarReminder();
   }
 
   getDirectAuthorStreamId(authorAddress: string): string {
@@ -13127,6 +13219,7 @@ export class ReticulumChatManager extends EventEmitter {
         if (marked > 0) this.scheduleE2eReprocess();
       } catch (error) {
         loggerWarn('[ReticulumChat] e2e_backfill_failed', error);
+        if (isDatabaseBusy(error)) this.scheduleE2eBackfill();
       }
     }, RETICULUM_CHAT_E2E_BACKFILL_DELAY_MS);
     this.e2eBackfillTimer.unref?.();
@@ -13142,7 +13235,11 @@ export class ReticulumChatManager extends EventEmitter {
     this.e2eReprocessScheduled = true;
     setTimeout(() => {
       this.e2eReprocessScheduled = false;
-      void this.runE2eReprocess();
+      this.runBackgroundJob(
+        'messages that waited for a key',
+        () => this.runE2eReprocess(),
+        () => this.scheduleE2eReprocess()
+      );
     }, 0);
   }
 
@@ -13478,12 +13575,19 @@ export class ReticulumChatManager extends EventEmitter {
         unanswered = true;
         continue;
       }
-      this.db.setMemberReactionAuthor(
-        groupId,
-        channelId,
-        author,
-        status === 'not_admin'
-      );
+      try {
+        this.db.setMemberReactionAuthor(
+          groupId,
+          channelId,
+          author,
+          status === 'not_admin'
+        );
+      } catch (error) {
+        if (!isDatabaseBusy(error)) throw error;
+        logDatabaseBusy('a reaction', error);
+        unanswered = true;
+        break;
+      }
     }
     if (unanswered) {
       this.scheduleMemberReactionCheck(
@@ -14179,9 +14283,16 @@ export class ReticulumChatManager extends EventEmitter {
           projectedEventIds.add(acceptedMutations[index].mutation.eventId);
         }
       });
-      for (const eventId of projectedEventIds) {
-        this.tryReconcileCalendarCoverReference(offer.groupId, eventId);
-      }
+      this.writeWhenFree('calendar pictures', () => {
+        const active = this.localGroupIds.has(offer.groupId);
+        for (const eventId of projectedEventIds) {
+          this.tryReconcileCalendarCoverReference(
+            offer.groupId,
+            eventId,
+            active
+          );
+        }
+      });
       const changed = projectedEventIds.size > 0;
       if (changed) {
         this.calendarStateFingerprintCache.delete(offer.groupId);
@@ -14497,7 +14608,11 @@ export class ReticulumChatManager extends EventEmitter {
       )
     )
       return;
-    const stored = this.db.upsertDirectCallHistory(record);
+    const stored = await retryWhileBusy(
+      'saving a call',
+      () => this.db.upsertDirectCallHistory(record),
+      { isWanted: () => !this.isClosed }
+    );
     if (!stored?.changed) return;
     this.emit('directCallHistory', { record: stored.record });
     this.emit('directSummaryChanged', {
@@ -14717,24 +14832,34 @@ export class ReticulumChatManager extends EventEmitter {
       };
     }
     const selfDm = event.senderAddress === event.recipientAddress;
-    const stored = this.db.hasDirectEvent(event.eventId);
-    // A conversation that has held an envelope never gets a plain event
-    // again, also when it turned encrypted after the renderer looked.
-    if (
-      !stored &&
-      !parseE2eEnvelope(event.payload) &&
-      this.db.isE2eDirectConversation(event.conversationId)
-    ) {
-      return {
-        ok: false,
-        reason: 'send-command-failed',
-        error: RETICULUM_DM_E2E_REQUIRED_ERROR,
-      };
-    }
-    if (!stored) {
-      this.acceptDirectEvent(event, true, {
-        deliveryStatus: selfDm ? 'sent' : 'pending',
+    let refusal: string | null;
+    try {
+      refusal = await this.saveOwnEvent(() => {
+        const stored = this.db.hasDirectEvent(event.eventId);
+        // A conversation that has held an envelope never gets a plain event
+        // again, also when it turned encrypted after the renderer looked.
+        if (
+          !stored &&
+          !parseE2eEnvelope(event.payload) &&
+          this.db.isE2eDirectConversation(event.conversationId)
+        ) {
+          return RETICULUM_DM_E2E_REQUIRED_ERROR;
+        }
+        // Looked at again each time: the account may have changed while this
+        // waited for another Hub.
+        const saved =
+          stored ||
+          this.acceptDirectEvent(event, true, {
+            deliveryStatus: selfDm ? 'sent' : 'pending',
+          });
+        return saved ? null : 'Invalid direct event';
       });
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      refusal = RETICULUM_CHAT_DATABASE_BUSY_ERROR;
+    }
+    if (refusal) {
+      return { ok: false, reason: 'send-command-failed', error: refusal };
     }
     if (selfDm) {
       await this.announceDirectNotifyForEvent(event);
@@ -14992,6 +15117,14 @@ export class ReticulumChatManager extends EventEmitter {
       this.activeChannelSubscriptions.delete(groupId);
   }
 
+  /** Stores what the user sends, and waits while another Hub writes. */
+  private saveOwnEvent<T>(save: () => T | Promise<T>): Promise<T> {
+    return retryWhileBusy('saving a message', save, {
+      giveUpAfterMs: RETICULUM_CHAT_DATABASE_BUSY_GIVE_UP_MS,
+      isWanted: () => !this.isClosed,
+    });
+  }
+
   async publishEvent(
     rendererEvent: ReticulumChatEvent
   ): Promise<ReticulumSendResult> {
@@ -15143,9 +15276,19 @@ export class ReticulumChatManager extends EventEmitter {
         };
       }
     }
-    const accepted = await this.acceptEvent(event, true, 'live', {
-      memberReaction,
-    });
+    let accepted: boolean;
+    try {
+      accepted = await this.saveOwnEvent(() =>
+        this.acceptEvent(event, true, 'live', { memberReaction })
+      );
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      return {
+        ok: false,
+        reason: 'send-command-failed',
+        error: RETICULUM_CHAT_DATABASE_BUSY_ERROR,
+      };
+    }
     if (!accepted) {
       return {
         ok: false,
@@ -15190,12 +15333,17 @@ export class ReticulumChatManager extends EventEmitter {
     const deadline = Date.now() + 65_000;
     while (!this.isClosed) {
       try {
-        return this.db.reserveAuthorSequence(
-          groupId,
-          address,
-          scope === 'a' ? 'a' : null
+        return await this.saveOwnEvent(() =>
+          this.db.reserveAuthorSequence(
+            groupId,
+            address,
+            scope === 'a' ? 'a' : null
+          )
         );
       } catch (error) {
+        if (isDatabaseBusy(error)) {
+          throw new Error(RETICULUM_CHAT_DATABASE_BUSY_ERROR);
+        }
         if (!(error instanceof ReticulumChatSequenceLeaseBusyError))
           throw error;
         if (Date.now() >= deadline) {
@@ -18349,21 +18497,27 @@ export class ReticulumChatManager extends EventEmitter {
         }))
         .filter((target) => target.timestamp > 0);
     });
-    const channelsMarked = this.db.markChannelsRead(readTargets, myAddress);
+    // In one go: a second try finds nothing unread any more, so it would leave
+    // out what the first one didn't queue for the account's other devices.
+    const channelsMarked = this.db.runTransaction(() => {
+      const marked = this.db.markChannelsRead(readTargets, myAddress);
+      for (const target of readTargets) {
+        const ownerAddress = this.localGroupAddresses.get(target.groupId) || '';
+        if (!ownerAddress || (myAddress && myAddress !== ownerAddress))
+          continue;
+        this.queueReadSync({
+          scopeType: 'group',
+          ownerAddress,
+          groupId: target.groupId,
+          channelId: normalizeReticulumChatChannelId(target.channelId),
+          upToTimestamp: Math.floor(target.timestamp),
+        });
+      }
+      return marked;
+    });
     const markedGroupIds = new Set(readTargets.map((target) => target.groupId));
     for (const groupId of markedGroupIds) {
       this.emitSummaryChanged(groupId);
-    }
-    for (const target of readTargets) {
-      const ownerAddress = this.localGroupAddresses.get(target.groupId) || '';
-      if (!ownerAddress || (myAddress && myAddress !== ownerAddress)) continue;
-      this.queueReadSync({
-        scopeType: 'group',
-        ownerAddress,
-        groupId: target.groupId,
-        channelId: normalizeReticulumChatChannelId(target.channelId),
-        upToTimestamp: Math.floor(target.timestamp),
-      });
     }
     return { groupsMarked: markedGroupIds.size, channelsMarked };
   }
@@ -18402,7 +18556,11 @@ export class ReticulumChatManager extends EventEmitter {
     this.readSyncFlushScheduled = true;
     queueMicrotask(() => {
       this.readSyncFlushScheduled = false;
-      void this.flushReadSyncQueue();
+      this.runBackgroundJob(
+        'read messages for your other devices',
+        () => this.flushReadSyncQueue(),
+        () => this.scheduleReadSyncRetry()
+      );
     });
   }
 
@@ -18973,12 +19131,18 @@ export class ReticulumChatManager extends EventEmitter {
       this.scheduleReadSyncRetry();
       return;
     }
-    for (const ownerAddress of new Set([
-      ...this.localDmAddresses,
-      ...this.localGroupAddresses.values(),
-    ])) {
-      this.hydratePendingReadSync(ownerAddress);
-    }
+    this.runBackgroundJob(
+      'read messages for your other devices',
+      () => {
+        for (const ownerAddress of new Set([
+          ...this.localDmAddresses,
+          ...this.localGroupAddresses.values(),
+        ])) {
+          this.hydratePendingReadSync(ownerAddress);
+        }
+      },
+      () => this.scheduleReadSyncRetry()
+    );
   }
 
   private peerKey(
@@ -19889,7 +20053,7 @@ export class ReticulumChatManager extends EventEmitter {
     }
   }
 
-  private scheduleChannelExpiryReconciliationQueue(): void {
+  private scheduleChannelExpiryReconciliationQueue(delayMs = 0): void {
     if (
       this.channelExpiryReconciliationScheduled ||
       this.channelExpiryReconciliationActive ||
@@ -19898,16 +20062,19 @@ export class ReticulumChatManager extends EventEmitter {
       return;
     }
     this.channelExpiryReconciliationScheduled = true;
-    setImmediate(() => {
+    const run = () => {
       this.channelExpiryReconciliationScheduled = false;
       this.processChannelExpiryReconciliationQueue();
-    });
+    };
+    if (delayMs > 0) setTimeout(run, delayMs).unref?.();
+    else setImmediate(run);
   }
 
   private processChannelExpiryReconciliationQueue(): void {
     if (this.channelExpiryReconciliationActive || this.isClosed) return;
     this.channelExpiryReconciliationActive = true;
     const pumpStartedAt = Date.now();
+    let nextRunDelayMs = 0;
     try {
       while (this.channelExpiryReconciliationQueue.length > 0) {
         const key = this.channelExpiryReconciliationQueue.shift();
@@ -19915,12 +20082,23 @@ export class ReticulumChatManager extends EventEmitter {
         const item = this.channelExpiryReconciliationItems.get(key);
         if (!item) continue;
         const startedAt = Date.now();
-        const batch = this.db.reconcileChannelMessageExpiries(
-          item.groupId,
-          item.channelId,
-          RETICULUM_CHAT_CHANNEL_EXPIRY_RECONCILIATION_BATCH_SIZE,
-          this.now()
-        );
+        let batch: ReturnType<
+          ReticulumChatDatabase['reconcileChannelMessageExpiries']
+        >;
+        try {
+          batch = this.db.reconcileChannelMessageExpiries(
+            item.groupId,
+            item.channelId,
+            RETICULUM_CHAT_CHANNEL_EXPIRY_RECONCILIATION_BATCH_SIZE,
+            this.now()
+          );
+        } catch (error) {
+          if (!isDatabaseBusy(error)) throw error;
+          logDatabaseBusy('when messages of a channel expire', error);
+          this.channelExpiryReconciliationQueue.push(key);
+          nextRunDelayMs = RETICULUM_CHAT_DATABASE_BUSY_RETRY_MS;
+          break;
+        }
         item.changed = item.changed || batch.resolutions.length > 0;
         if (batch.resolutions.length > 0) {
           // Reconciliation changes the visibility deadline used by both the
@@ -19928,11 +20106,13 @@ export class ReticulumChatManager extends EventEmitter {
           // instead of retaining state calculated from the previous policy.
           this.invalidateGroupDigestSnapshot(item.groupId);
           this.invalidateStateHeadsCache(item.groupId);
-          this.resourceStore?.setReferenceExpiries({
-            scopeType: 'group',
-            scopeId: item.groupId,
-            references: batch.resolutions,
-          });
+          this.writeWhenFree('when files of a channel expire', () =>
+            this.resourceStore?.setReferenceExpiries({
+              scopeType: 'group',
+              scopeId: item.groupId,
+              references: batch.resolutions,
+            })
+          );
         }
         if (batch.pruned > 0) {
           this.emitSummaryChanged(item.groupId);
@@ -19961,7 +20141,7 @@ export class ReticulumChatManager extends EventEmitter {
     } finally {
       this.channelExpiryReconciliationActive = false;
       if (this.channelExpiryReconciliationQueue.length > 0 && !this.isClosed) {
-        this.scheduleChannelExpiryReconciliationQueue();
+        this.scheduleChannelExpiryReconciliationQueue(nextRunDelayMs);
       }
     }
   }
@@ -29451,7 +29631,11 @@ export class ReticulumChatManager extends EventEmitter {
     this.backgroundAuthorGapRepairTimer = setTimeout(() => {
       this.backgroundAuthorGapRepairTimer = null;
       this.backgroundAuthorGapRepairDueAt = 0;
-      this.processBackgroundAuthorGapRepair();
+      this.runBackgroundJob(
+        'missing messages to ask for',
+        () => this.processBackgroundAuthorGapRepair(),
+        () => this.scheduleBackgroundAuthorGapRepair(1)
+      );
     }, safeDelayMs);
     this.backgroundAuthorGapRepairTimer.unref?.();
   }
@@ -31561,17 +31745,21 @@ export class ReticulumChatManager extends EventEmitter {
       this.noteDirectEnvelopeConversation(event);
       return false;
     }
-    const inserted = this.db.insertDirectEvent(
-      event,
-      ownEvent,
-      options.deliveryStatus
-    );
-    if (!inserted) {
-      // Already expired when it came: kept only as a marker, but an envelope
-      // still means the conversation encrypts.
-      this.noteDirectEnvelopeConversation(event);
-    }
-    if (inserted) {
+    let storedEvent: ReticulumDmEvent = event;
+    // All of it or nothing, so an event that met a busy database can be
+    // stored again.
+    const inserted = this.db.runTransaction(() => {
+      const isNew = this.db.insertDirectEvent(
+        event,
+        ownEvent,
+        options.deliveryStatus
+      );
+      if (!isNew) {
+        // Already expired when it came: kept only as a marker, but an envelope
+        // still means the conversation encrypts.
+        this.noteDirectEnvelopeConversation(event);
+        return false;
+      }
       if (event.senderAddress === event.recipientAddress) {
         this.db.markDirectRead(
           event.conversationId,
@@ -31579,14 +31767,17 @@ export class ReticulumChatManager extends EventEmitter {
           event.timestamp
         );
       }
-      this.scheduleNextDirectExpiry();
-      const storedEvent = this.db.getDirectEvent(event.eventId) ?? event;
+      storedEvent = this.db.getDirectEvent(event.eventId) ?? event;
       if (parseE2eEnvelope(storedEvent.payload)) {
         this.db.recordDirectEnvelope(
           storedEvent,
           this.openDirectEventPayload(storedEvent).state === 'waiting_key'
         );
       }
+      return true;
+    });
+    if (inserted) {
+      this.scheduleNextDirectExpiry();
       this.syncDirectResourceReferences(storedEvent, ownEvent);
       const emittedEvent: ReticulumDmEvent = {
         ...storedEvent,
@@ -31656,7 +31847,9 @@ export class ReticulumChatManager extends EventEmitter {
         this.noteE2eKeyNeeded(event);
       }
       if (ReticulumChatManager.isAdminScopeEvent(event)) {
-        this.refuseStoredPlainEventsOn(event);
+        this.writeWhenFree('replies to an admins-only message', () =>
+          this.refuseStoredPlainEventsOn(event)
+        );
       }
       this.syncGroupResourceReferences(event, ownEvent);
       this.invalidateGroupDigestSnapshot(event.groupId);
@@ -31737,7 +31930,9 @@ export class ReticulumChatManager extends EventEmitter {
     this.privilegedMentionValidationRetryTimer = setTimeout(
       () => {
         this.privilegedMentionValidationRetryTimer = null;
-        void this.retryPendingPrivilegedMentionValidations();
+        this.runBackgroundJob('mentions of everyone', () =>
+          this.retryPendingPrivilegedMentionValidations()
+        );
       },
       Math.max(0, delayMs)
     );
@@ -31766,8 +31961,12 @@ export class ReticulumChatManager extends EventEmitter {
           statusByAuthor.set(authorKey, status);
         }
         if (status === 2) continue;
+        const updated = this.db.updatePrivilegedMentionStatus(
+          event.eventId,
+          status
+        );
         this.pendingPrivilegedMentionValidationEvents.delete(event.eventId);
-        if (this.db.updatePrivilegedMentionStatus(event.eventId, status)) {
+        if (updated) {
           this.emitSummaryChanged(event.groupId, event);
           this.emitGroupEventIfVisible(event);
         }
@@ -32360,6 +32559,18 @@ export class ReticulumChatManager extends EventEmitter {
   private async tryApplyPublicChannelMetadata(
     event: ReticulumChatEvent
   ): Promise<ReticulumChatMetadataProjectionResult> {
+    try {
+      return await this.applyPublicChannelMetadata(event);
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      logDatabaseBusy('settings of a channel', error);
+      return 'deferred';
+    }
+  }
+
+  private async applyPublicChannelMetadata(
+    event: ReticulumChatEvent
+  ): Promise<ReticulumChatMetadataProjectionResult> {
     if (!CHANNEL_METADATA_EVENT_TYPES.has(event.eventType)) return 'skipped';
     const opened = this.openGroupEventPayload(event);
     if (opened.state === 'unreadable') return 'skipped';
@@ -32380,7 +32591,8 @@ export class ReticulumChatManager extends EventEmitter {
         event.eventId,
         JSON.parse(opened.text ?? '')
       );
-    } catch {
+    } catch (error) {
+      if (isDatabaseBusy(error)) throw error;
       // Invalid or legacy-encrypted metadata cannot be projected without a parsed payload.
       return 'skipped';
     }
@@ -38631,6 +38843,12 @@ export class ReticulumChatManager extends EventEmitter {
     // differs (kf).
     this.e2eKeysNeededAt.delete(`${groupId}|a`);
     this.e2eKeysNeededAt.delete(`${groupId}|a|kf`);
+    this.writeWhenFree('admins-only messages to close', () =>
+      this.forgetOpenedAdminScopeEvents(groupId)
+    );
+  }
+
+  private forgetOpenedAdminScopeEvents(groupId: number): void {
     const messages = this.db.forgetOpenedAdminScopeEvents(groupId);
     if (this.resourceStore) {
       for (const eventId of messages) {
@@ -44339,7 +44557,17 @@ export class ReticulumChatManager extends EventEmitter {
     };
   }
 
+  /** Notes which files a message uses, in the files' own database. */
   private syncGroupResourceReferences(
+    event: ReticulumChatEvent,
+    ownEvent: boolean
+  ): void {
+    this.writeWhenFree('the files of a message', () =>
+      this.writeGroupResourceReferences(event, ownEvent)
+    );
+  }
+
+  private writeGroupResourceReferences(
     event: ReticulumChatEvent,
     ownEvent: boolean
   ): void {
@@ -44407,6 +44635,15 @@ export class ReticulumChatManager extends EventEmitter {
   }
 
   private syncDirectResourceReferences(
+    event: ReticulumDmEvent,
+    ownEvent: boolean
+  ): void {
+    this.writeWhenFree('the files of a direct message', () =>
+      this.writeDirectResourceReferences(event, ownEvent)
+    );
+  }
+
+  private writeDirectResourceReferences(
     event: ReticulumDmEvent,
     ownEvent: boolean
   ): void {

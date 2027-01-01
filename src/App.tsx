@@ -27,6 +27,9 @@ import PhraseWallet from './utils/generateWallet/phrase-wallet';
 import { AppContainer } from './styles/App-styles.ts';
 import { Loader } from './components/Loader';
 import ErrorBoundary from './common/ErrorBoundary';
+import { HubCrashPage } from './components/RuntimeFault/HubCrashPage';
+import { RuntimeFaultNotice } from './components/RuntimeFault/RuntimeFaultNotice';
+import { useRuntimeFaults } from './components/RuntimeFault/useRuntimeFaults';
 import { AuthenticationForm } from './components/AuthenticationForm';
 import {
   BuyOrderRequestScreen,
@@ -178,99 +181,6 @@ export {
 } from './utils/globalApi';
 export { isMainWindow } from './constants/app';
 
-const formatRuntimeFaultMessage = (
-  value: unknown,
-  fallbackMessage: string
-): string => {
-  if (value instanceof Error) {
-    return value.stack || value.message || fallbackMessage;
-  }
-
-  if (typeof value === 'string' && value.trim()) {
-    return value;
-  }
-
-  if (
-    value &&
-    typeof value === 'object' &&
-    'message' in value &&
-    typeof (value as { message?: unknown }).message === 'string' &&
-    (value as { message: string }).message.trim()
-  ) {
-    return (value as { message: string }).message;
-  }
-
-  if (
-    value &&
-    typeof value === 'object' &&
-    'reason' in value &&
-    typeof (value as { reason?: unknown }).reason === 'string' &&
-    (value as { reason: string }).reason.trim()
-  ) {
-    return (value as { reason: string }).reason;
-  }
-
-  if (value != null) {
-    try {
-      const serialized = JSON.stringify(value, null, 2);
-      if (serialized && serialized !== '{}') {
-        return `${fallbackMessage}\n${serialized}`;
-      }
-    } catch {
-      // Fall through to String(value) below.
-    }
-
-    const stringified = String(value);
-    if (
-      stringified &&
-      stringified !== '[object Object]' &&
-      stringified !== 'undefined'
-    ) {
-      return `${fallbackMessage}\n${stringified}`;
-    }
-  }
-
-  return fallbackMessage;
-};
-
-/** Chromium reports this when resize work spans the same frame; not an app fault. */
-const RESIZE_OBSERVER_LOOP_MESSAGE =
-  /ResizeObserver loop completed with undelivered notifications/i;
-
-const isIgnorableRuntimeFault = (value: unknown): boolean => {
-  const extractMessage = (): string => {
-    if (typeof value === 'string') return value;
-    if (value instanceof Error) return value.message || '';
-    if (
-      value &&
-      typeof value === 'object' &&
-      'message' in value &&
-      typeof (value as { message?: unknown }).message === 'string'
-    ) {
-      return (value as { message: string }).message;
-    }
-    return '';
-  };
-
-  const message = extractMessage().trim();
-  if (RESIZE_OBSERVER_LOOP_MESSAGE.test(message)) {
-    return true;
-  }
-
-  const errorCode =
-    value &&
-    typeof value === 'object' &&
-    'error' in value &&
-    typeof (value as { error?: unknown }).error === 'string'
-      ? (value as { error: string }).error
-      : '';
-
-  return (
-    errorCode === 'timeout' &&
-    /^Request timed out after \d+ ms\b/i.test(message)
-  );
-};
-
 function App() {
   type SendQortOriginRect = {
     left: number;
@@ -338,10 +248,6 @@ function App() {
   const [paymentTo, setPaymentTo] = useState<string>('');
   const [sendPaymentError, setSendPaymentError] = useState<string>('');
   const [countdown, setCountdown] = useState<null | number>(null);
-  const [globalRuntimeFault, setGlobalRuntimeFault] = useState<{
-    message: string;
-    source: 'boundary' | 'error' | 'promise';
-  } | null>(null);
   const [authUnlockTransition, setAuthUnlockTransition] =
     useState<AuthUnlockTransitionSnapshot | null>(null);
   const [walletToBeDownloaded, setWalletToBeDownloaded] = useState<any>(null);
@@ -625,63 +531,8 @@ function App() {
 
   const [storeAccount, setStoredAccount] = useState<boolean>(true);
 
-  useEffect(() => {
-    const handleWindowError = (event: ErrorEvent) => {
-      if (isIgnorableRuntimeFault(event.error ?? event.message)) {
-        console.warn(
-          'Ignoring non-fatal runtime fault',
-          event.error || event.message,
-          event
-        );
-        return;
-      }
-      console.error(
-        'Global runtime error',
-        event.error || event.message,
-        event
-      );
-      setGlobalRuntimeFault({
-        message: formatRuntimeFaultMessage(
-          event.error ?? event.message,
-          'Unknown runtime error'
-        ),
-        source: 'error',
-      });
-    };
-
-    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-      const reason = event.reason;
-      if (isIgnorableRuntimeFault(reason)) {
-        console.warn('Ignoring non-fatal runtime fault', reason, event);
-        return;
-      }
-      console.error('Unhandled promise rejection', reason, event);
-      setGlobalRuntimeFault({
-        message: formatRuntimeFaultMessage(
-          reason,
-          'Unhandled promise rejection'
-        ),
-        source: 'promise',
-      });
-    };
-
-    window.addEventListener('error', handleWindowError);
-    window.addEventListener('unhandledrejection', handleUnhandledRejection);
-
-    return () => {
-      window.removeEventListener('error', handleWindowError);
-      window.removeEventListener(
-        'unhandledrejection',
-        handleUnhandledRejection
-      );
-    };
-  }, []);
-
-  useEffect(() => {
-    if (extState !== 'authenticated' && globalRuntimeFault) {
-      setGlobalRuntimeFault(null);
-    }
-  }, [extState, globalRuntimeFault]);
+  const { faults: runtimeFaults, dismiss: dismissRuntimeFaults } =
+    useRuntimeFaults(extState === 'authenticated' && isMainWindow);
 
   const contextValue = useMemo(
     () => ({
@@ -1701,71 +1552,7 @@ function App() {
           <Suspense fallback={<Loader />}>
             <ErrorBoundary
               fallback={({ error, componentStack }) => (
-                <Box
-                  sx={{
-                    alignItems: 'flex-start',
-                    backdropFilter: 'blur(18px)',
-                    background:
-                      theme.palette.mode === 'dark'
-                        ? 'linear-gradient(180deg, rgba(18,22,29,0.92) 0%, rgba(11,14,20,0.96) 100%)'
-                        : 'linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(244,247,252,0.96) 100%)',
-                    border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(20,24,32,0.08)'}`,
-                    borderRadius: '24px',
-                    boxShadow:
-                      theme.palette.mode === 'dark'
-                        ? '0 24px 48px rgba(0,0,0,0.3)'
-                        : '0 18px 36px rgba(15,20,30,0.12)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '12px',
-                    m: '24px',
-                    maxWidth: '560px',
-                    p: '22px',
-                  }}
-                >
-                  <Typography sx={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                    Hub runtime error
-                  </Typography>
-                  <Typography
-                    sx={{
-                      color: theme.palette.text.secondary,
-                      fontSize: '0.85rem',
-                      lineHeight: 1.55,
-                    }}
-                  >
-                    The authenticated shell crashed during render.
-                  </Typography>
-                  {error?.message ? (
-                    <Typography
-                      sx={{
-                        color: 'rgba(246,248,252,0.9)',
-                        fontFamily:
-                          'ui-monospace, SFMono-Regular, SF Mono, Menlo, monospace',
-                        fontSize: '0.78rem',
-                        lineHeight: 1.5,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {error.message}
-                    </Typography>
-                  ) : null}
-                  {componentStack ? (
-                    <Typography
-                      sx={{
-                        color: 'rgba(214,221,233,0.55)',
-                        fontFamily:
-                          'ui-monospace, SFMono-Regular, SF Mono, Menlo, monospace',
-                        fontSize: '0.7rem',
-                        lineHeight: 1.45,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {componentStack.trim()}
-                    </Typography>
-                  ) : null}
-                </Box>
+                <HubCrashPage error={error} componentStack={componentStack} />
               )}
             >
               <GroupCallProvider>
@@ -2182,87 +1969,14 @@ function App() {
           overflow: 'clip',
         }}
       >
-        {globalRuntimeFault && extState === 'authenticated' && isMainWindow ? (
-          <Box
-            sx={{
-              alignItems: 'center',
-              display: 'flex',
-              justifyContent: 'center',
-              p: 3,
-              width: '100%',
-            }}
-          >
-            <Box
-              sx={{
-                alignItems: 'flex-start',
-                backdropFilter: 'blur(18px)',
-                background:
-                  theme.palette.mode === 'dark'
-                    ? 'linear-gradient(180deg, rgba(18,22,29,0.92) 0%, rgba(11,14,20,0.96) 100%)'
-                    : 'linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(244,247,252,0.96) 100%)',
-                border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(20,24,32,0.08)'}`,
-                borderRadius: '24px',
-                boxShadow:
-                  theme.palette.mode === 'dark'
-                    ? '0 24px 48px rgba(0,0,0,0.3)'
-                    : '0 18px 36px rgba(15,20,30,0.12)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '12px',
-                maxWidth: '620px',
-                p: '22px',
-                width: '100%',
-              }}
-            >
-              <Typography sx={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                Hub runtime error
-              </Typography>
-              <Typography
-                sx={{
-                  color: theme.palette.text.secondary,
-                  fontSize: '0.85rem',
-                  lineHeight: 1.55,
-                }}
-              >
-                The authenticated app hit a runtime fault after login. We are
-                surfacing it here instead of leaving a white screen.
-              </Typography>
-              <Box
-                sx={{
-                  background:
-                    theme.palette.mode === 'dark'
-                      ? 'rgba(255,255,255,0.03)'
-                      : 'rgba(24,32,44,0.04)',
-                  border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(24,32,44,0.08)'}`,
-                  borderRadius: '16px',
-                  px: 1.5,
-                  py: 1.2,
-                }}
-              >
-                <Typography
-                  sx={{ fontSize: '0.78rem', fontWeight: 700, mb: 0.45 }}
-                >
-                  {globalRuntimeFault.source}
-                </Typography>
-                <Typography
-                  sx={{
-                    color: theme.palette.text.primary,
-                    fontFamily: 'monospace',
-                    fontSize: '0.8rem',
-                    lineHeight: 1.5,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {globalRuntimeFault.message}
-                </Typography>
-              </Box>
-            </Box>
-          </Box>
-        ) : (
-          mainContent
-        )}
+        {mainContent}
       </Box>
+      {!isAppLocked && (
+        <RuntimeFaultNotice
+          faults={runtimeFaults}
+          onDismiss={dismissRuntimeFaults}
+        />
+      )}
       {isAuthenticated && isMainWindow && isAppLocked && (
         <AuthenticatedLockScreen
           accountLabel={userInfo?.name || address || null}

@@ -932,6 +932,7 @@
       "app_already_voted": "Você já votou neste aplicativo",
       "app_need_name": "seu aplicativo precisa de um nome",
       "build_app": "não foi possível construir o aplicativo privado",
+      "chat_database_busy": "Outro Qortal Hub neste computador ainda está salvando dados, por isso nada foi enviado. Tente novamente.",
       "decrypt_app": "não foi possível descriptografar o aplicativo privado",
       "devmode_server_failed": "não foi possível abrir seu servidor de desenvolvimento pelo seu nó: {{detail}}",
       "devmode_server_needs_api_key": "seu nó precisa da chave API dele para abrir seu servidor de desenvolvimento. Verifique a chave no Modo de conexão.",
@@ -1911,6 +1912,16 @@
   "receiver": "destinatário",
   "remaining_to_level": "Restante para nível {{level}}",
   "retry": "tentar novamente",
+  "runtime_fault": {
+    "close": "Fechar este aviso",
+    "copied": "Detalhes copiados",
+    "copy_details": "Copiar detalhes",
+    "copy_failed": "Não foi possível copiar",
+    "crash_body": "Esta página não pode mais ser exibida. Recarregue o Hub para continuar; se acontecer de novo, copie os detalhes e envie-os aos desenvolvedores.",
+    "crash_title": "O Hub encontrou um erro",
+    "notice": "O Hub encontrou um erro. Você pode continuar; se algo parar de responder, recarregue o Hub.",
+    "reload": "Recarregar o Hub"
+  },
   "saved_layouts": {
     "confirm_home": "Usar a disposição do Início guardada no QDN? Substitui a deste dispositivo.",
     "confirm_home_when": "Usar a disposição do Início guardada no QDN em {{when}}? Substitui a deste dispositivo.",
