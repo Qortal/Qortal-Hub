@@ -128,7 +128,7 @@ const throwError = (error: Error) =>
   });
 
 const copied = () =>
-  vi.mocked(navigator.clipboard.writeText).mock.calls.at(-1)?.[0];
+  vi.mocked(navigator.clipboard.writeText).mock.calls.slice(-1)[0]?.[0];
 
 describe('an error after login', () => {
   beforeEach(() => {
