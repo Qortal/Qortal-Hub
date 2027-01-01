@@ -29,6 +29,8 @@ export const RuntimeFaultActions = ({ faults }: { faults: RuntimeFault[] }) => {
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
       <Button
+        // The light theme's blue is too pale for words on paper.
+        color="inherit"
         dir="auto"
         onClick={() => void copyDetails()}
         size="small"

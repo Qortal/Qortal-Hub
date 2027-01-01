@@ -38,6 +38,9 @@ export const HubCrashPage = ({ error, componentStack }: HubCrashPageProps) => {
         gap: 1.5,
         m: 3,
         maxWidth: 560,
+        // The room around it doesn't scroll: in a low or zoomed window the
+        // details give way, then this does, so Reload stays in reach.
+        overflow: 'auto',
         p: '22px',
       }}
     >
@@ -58,6 +61,7 @@ export const HubCrashPage = ({ error, componentStack }: HubCrashPageProps) => {
           fontSize: '0.78rem',
           lineHeight: 1.5,
           maxHeight: 240,
+          minHeight: '3em',
           overflow: 'auto',
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',

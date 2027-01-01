@@ -97,6 +97,104 @@ describe('the details of an error', () => {
   });
 
   it.each([
+    // Quotes and brackets are not written differently in a link.
+    [
+      `Core answered 500 for http://127.0.0.1:12391/names/${encodeURIComponent("Bob's tea (club)")}?limit=1`,
+      'Core answered 500 for <link>',
+    ],
+    ['See (http://node/a), then wait', 'See (<link>), then wait'],
+    [
+      "Looked in: C:\\Users\\O'Brien\\qortal\\apikey.txt (refused by Core), D:\\Some Body (work)\\qortal\\apikey.txt (empty).",
+      'Looked in: <path> (refused by Core), <path> (empty).',
+    ],
+    [
+      'spawn C:\\Program Files (x86)\\Some Body\\ffmpeg.exe ENOENT',
+      'spawn <path> ENOENT',
+    ],
+    [
+      'ffmpeg: /home/Some Body/My holiday (old).mp4: No such file',
+      'ffmpeg: <path>: No such file',
+    ],
+    [
+      "ENOENT: no such file or directory, rename '/home/a/The boys' night.mp4' -> '/home/a/b'",
+      "ENOENT: no such file or directory, rename '…'",
+    ],
+    ['Answer: {"error":1,"message":"see you at no', 'Answer: {"…"'],
+    ["Not sent: 'see you at no", "Not sent: '…'"],
+  ])(
+    'hold nothing of a link, path or quote that has quotes, brackets or no end: %s',
+    (message, title) => {
+      expect(titleOf(new Error(message))).toBe(`Error: ${title}`);
+    }
+  );
+
+  it('hold no value that the engine puts in without quotes', () => {
+    const text: unknown = 'see you (at noon';
+    const errorOf = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return error;
+      }
+    };
+    expect(titleOf(errorOf(() => 'message' in (text as object)))).toBe(
+      "TypeError: Cannot use '…' operator"
+    );
+    expect(titleOf(errorOf(() => BigInt(text as string)))).toBe(
+      'SyntaxError: Cannot convert <…> to a BigInt'
+    );
+    expect(titleOf(errorOf(() => new RegExp(text as string)))).toBe(
+      'SyntaxError: Invalid regular expression: <…>: Unterminated group'
+    );
+    expect(
+      titleOf(
+        new TypeError(
+          "Failed to execute 'fetch' on 'Window': Failed to parse URL from http:/names/Some Body"
+        )
+      )
+    ).toBe(
+      "TypeError: Failed to execute 'fetch' on 'Window': Failed to parse URL from <link>"
+    );
+  });
+
+  it('say which request to Electron failed, and how', () => {
+    expect(
+      titleOf(
+        new Error(
+          "Error invoking remote method 'reticulum:chat-send': Error: EACCES: permission denied, open '/home/some body/x'"
+        )
+      )
+    ).toBe(
+      "Error: Error invoking remote method 'reticulum:chat-send': Error: EACCES: permission denied, open '…'"
+    );
+  });
+
+  it('take no name of an object for a kind of error', () => {
+    expect(titleOf({ name: 'Somebody', message: 'not found' })).toBe(
+      'Error: not found'
+    );
+    expect(titleOf(new DOMException('gone', 'AbortError'))).toBe(
+      'AbortError: gone'
+    );
+  });
+
+  it('are found at once in a message of any length, and cut no address in two', () => {
+    const start = performance.now();
+    const long = describeRuntimeFault(
+      new Error('ab12'.repeat(20_000)),
+      'promise'
+    );
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(long.title).toBe('Error: …');
+
+    const address = `Q${'a1B2c3D4e'.repeat(4)}`.slice(0, 34);
+    const title = titleOf(
+      new Error(`${'x1'.repeat(990)} ${address} ${'y'.repeat(50)}`)
+    );
+    expect(title).toBe('Error: <…> …');
+  });
+
+  it.each([
     'e.map is not a function',
     'Failed to fetch',
     'Group and/or channel is closed',

@@ -10,6 +10,8 @@ export type RuntimeFault = {
 };
 
 const MAX_MESSAGE_LENGTH = 300;
+/** How much of a message is looked through; the rest is left out unseen. */
+const MAX_SEARCHED_LENGTH = 2000;
 const MAX_PLACE_LINES = 20;
 
 /** Chromium reports this when resize work spans the same frame; not an app fault. */
@@ -35,6 +37,36 @@ export const isIgnorableRuntimeFault = (value: unknown): boolean => {
   );
 };
 
+/** Engine messages that end in, or hold, a value without quotes around it. */
+const withoutUnquotedValues = (message: string): string =>
+  message
+    .replace(/\b(Cannot use 'in' operator) to search for .*/, '$1')
+    .replace(/\b(Cannot convert) .* (to a BigInt)\b/, '$1 <…> $2')
+    .replace(/\b(Failed to parse URL from) .*/, '$1 <link>')
+    .replace(
+      /\b(Invalid regular expression:) \/.*\/[a-z]*: (?=[^/]*$)/,
+      '$1 <…>: '
+    );
+
+/** Stands for the quotes around a name of code while other quotes are emptied. */
+const KEPT_QUOTE = '\uE000';
+
+/** What an engine or Electron itself quotes is a name of code, and helps. */
+const keepNamesOfCode = (message: string): string =>
+  message
+    .replace(
+      /\((reading|setting) '([A-Za-z_$][\w$]*)'\)/g,
+      `($1 ${KEPT_QUOTE}$2${KEPT_QUOTE})`
+    )
+    .replace(
+      /\bexecute '(\w+)' on '(\w+)'/g,
+      `execute ${KEPT_QUOTE}$1${KEPT_QUOTE} on ${KEPT_QUOTE}$2${KEPT_QUOTE}`
+    )
+    .replace(
+      /\b(invoking remote method) '([\w:.-]+)'/g,
+      `$1 ${KEPT_QUOTE}$2${KEPT_QUOTE}`
+    );
+
 /**
  * An error's message without what it may hold of a person: quoted texts, links,
  * paths, network and account addresses and keys. A name that isn't quoted can't
@@ -42,27 +74,35 @@ export const isIgnorableRuntimeFault = (value: unknown): boolean => {
  * quote stay.
  */
 const withoutPrivateParts = (message: string): string => {
-  const text = message
-    .replace(/\s+/g, ' ')
-    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`)]+/gi, (link) =>
+  // Cut first: searching a text of megabytes would hold Hub up. The word that
+  // the cut goes through goes too, as half an address isn't known for one.
+  const start =
+    message.length > MAX_SEARCHED_LENGTH
+      ? message.slice(0, MAX_SEARCHED_LENGTH).replace(/(?<!\S)\S*$/, '…')
+      : message;
+  const text = keepNamesOfCode(
+    withoutUnquotedValues(start.replace(/\s+/g, ' '))
+  )
+    // A link may hold quotes and brackets; those after it are not its own.
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"`]*[^\s"'`)\].,:;]/gi, (link) =>
       /^https:\/\/react\.dev\/errors\/\d+/.test(link)
         ? link.split('?')[0]
         : '<link>'
     )
-    // Up to the last quote: the quoted text may have quotes of its own. Hub's
-    // languages quote in different ways.
-    .replace(/["“”„`«「『‘].*["“”`»」』’]/g, '"…"')
+    // Up to the last quote: the quoted text may have quotes of its own. Without
+    // a last one, up to the end: the text was cut. Hub's languages quote in
+    // different ways.
     .replace(
-      /(\b[a-z]+ )?(?<!\w)'(.*?)'(?!\w)/gi,
-      (whole, before: string | undefined, quoted: string) =>
-        /^(reading|setting|execute|on) $/.test(before ?? '') &&
-        /^[A-Za-z_$][\w$]*$/.test(quoted)
-          ? whole
-          : `${before ?? ''}'…'`
+      /["“”„`«「『‘].*/,
+      (rest) =>
+        `"…"${(rest.split('"').length - 1) % 2 ? '' : (/^.+["“”`»」』’](.*)$/.exec(rest)?.[1] ?? '')}`
     )
-    // Folders may have spaces in their names.
+    .replace(/(?<!\w)'(?:.*'(?!\w)|.*)/g, "'…'")
+    .replace(new RegExp(KEPT_QUOTE, 'g'), "'")
+    // Folders and files may have spaces, quotes and brackets in their names. A
+    // file's name ends with its ending, or else at the next space.
     .replace(
-      /(?<![\w</]|:(?=\/\/))(?:[a-z]:)?(?:[\\/][^\\/:"'()]*)*[\\/][^\s\\/:"'()]+/gi,
+      /(?<![\w</]|:(?=\/\/))(?:[a-z]:)?[\\/](?:[^\\/:"]*[\\/])*(?:[^\\/:"]*\.[a-z0-9]{1,8}(?![\w.])|[^\s\\/:"()]+)/gi,
       '<path>'
     )
     .replace(
@@ -109,7 +149,9 @@ export const describeRuntimeFault = (
   const code = fieldOf(value, 'code') ?? fieldOf(value, 'error');
   const message = messageOf(value) || (typeof code === 'string' ? code : '');
   const kind =
-    typeof name === 'string' && /^[A-Z]\w{0,60}$/.test(name) ? name : 'Error';
+    typeof name === 'string' && /^[A-Z]\w{0,60}(?<=Error|Exception)$/.test(name)
+      ? name
+      : 'Error';
   return {
     source,
     title: `${kind}: ${withoutPrivateParts(message) || 'no message'}`,
