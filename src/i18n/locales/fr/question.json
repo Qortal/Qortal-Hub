@@ -114,6 +114,7 @@
       "invalid_fullcontent": "le champ fullContent est au format invalide. Utilisez une chaîne, base64 ou un objet",
       "invalid_list_name": "nom de liste invalide",
       "invalid_receiver": "adresse ou nom de destinataire invalide",
+      "invalid_service": "nom de service invalide",
       "invalid_type": "type invalide",
       "max_size_publish": "la taille maximale autorisée est de {{size}} Go par fichier.",
       "max_size_publish_public": "la taille maximale autorisée sur le nœud public est de {{size}} Mo. Utilisez votre nœud local pour les fichiers plus volumineux.",

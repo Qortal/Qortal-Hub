@@ -114,6 +114,7 @@
       "invalid_fullcontent": "field fullContent is in an invalid format. Either use a string, base64 or an object",
       "invalid_list_name": "invalid list name",
       "invalid_receiver": "invalid receiver address or name",
+      "invalid_service": "invalid service name",
       "invalid_type": "invalid type",
       "max_size_publish": "maximum file size allowed is {{size}} GB per file.",
       "max_size_publish_public": "maximum file size allowed on the public node is {{size}} MB. Please use your local node for larger files.",

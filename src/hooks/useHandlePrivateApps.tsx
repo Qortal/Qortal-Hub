@@ -15,6 +15,7 @@ import {
 } from '../components/Apps/launcherTabs';
 import { base64ToUint8Array } from '../qdn/encryption/group-encryption';
 import { uint8ArrayToObject } from '../encryption/encryption.ts';
+import { nodePathSegment } from '../utils/nodeEndpointPath';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -32,6 +33,7 @@ import {
 } from '../utils/pinnedAppsStorage';
 import { upsertPrivatePinnedApp } from './privatePinnedApps';
 import { privateAppPreviewUrl } from './privateAppPreview';
+import { requireServiceName } from '../qdn/serviceName';
 
 export type OpenPrivateAppOptions = {
   /**
@@ -124,13 +126,13 @@ export const useHandlePrivateApps = () => {
         duration: null,
         sourceId,
       });
-      const urlData = `${getBaseApiReact()}/arbitrary/${
-        privateAppProperties?.service
-      }/${privateAppProperties?.name}/${
-        privateAppProperties?.identifier
-      }?encoding=base64`;
       let data;
       try {
+        const urlData = `${getBaseApiReact()}/arbitrary/${requireServiceName(
+          privateAppProperties?.service
+        )}/${nodePathSegment(privateAppProperties?.name)}/${nodePathSegment(
+          privateAppProperties?.identifier
+        )}?encoding=base64`;
         const responseData = await fetch(urlData, {
           method: 'GET',
           headers: {
@@ -224,7 +226,7 @@ export const useHandlePrivateApps = () => {
 
           const buildPrivatePreview = async () => {
             const endpoint = await createEndpoint(
-              `/arbitrary/APP/${privateAppProperties?.name}/zip?preview=true`
+              `/arbitrary/APP/${nodePathSegment(privateAppProperties?.name)}/zip?preview=true`
             );
             const response = await fetch(endpoint, {
               method: 'POST',

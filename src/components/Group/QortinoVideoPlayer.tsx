@@ -16,6 +16,8 @@ import {
 } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { useEffect, useRef, useState } from 'react';
+import { useSeekWhileDownloading } from '../../hooks/useSeekWhileDownloading';
+import { getVideoLength, releaseVideo } from '../../utils/videoElement';
 import {
   EarbumpMusicProgressMeter,
   smallTransportButtonSx,
@@ -35,12 +37,18 @@ export type QortinoVideoLabels = {
 };
 
 type Props = {
-  /** Where the node serves it, once it has it; null until then. */
+  /**
+   * Where the node serves it, once it has enough of it to play; null until
+   * then. The player keeps it from then on, also when this is null again.
+   */
   src: string | null;
   poster?: string;
   /** Starts by itself once it's there (right after its link was played). */
   autoPlay: boolean;
-  /** Until it's there: how far the node has got, or why it can't. */
+  /**
+   * Until the node has all of it: how far it has got, or why it can't. It
+   * may play before that.
+   */
   status?: { error: boolean; message: string } | null;
   labels: QortinoVideoLabels;
   /** It started playing. */
@@ -109,7 +117,7 @@ export const QortinoVideoPlayer = ({
   labels,
   onPlay,
   poster,
-  src,
+  src: givenSrc,
   status,
 }: Props) => {
   const theme = useTheme();
@@ -123,8 +131,21 @@ export const QortinoVideoPlayer = ({
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isPointerResting, setIsPointerResting] = useState(true);
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
+  const [isWaiting, setIsWaiting] = useState(false);
+  // A complete download is served at the same address, so nothing changes
+  // for a video that plays already.
+  const [keptSrc, setKeptSrc] = useState(givenSrc);
+  if (givenSrc && givenSrc !== keptSrc) setKeptSrc(givenSrc);
+  const src = givenSrc ?? keptSrc;
   // The address the browser couldn't play; another one is tried afresh.
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    /** Where it was, in seconds. */
+    at: number;
+    src: string;
+    /** The node had all of it: trying again wouldn't help. */
+    wasComplete: boolean;
+    wasPlaying: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const onChange = () =>
@@ -158,10 +179,12 @@ export const QortinoVideoPlayer = ({
   };
   const skip = (seconds: number) => {
     const video = videoRef.current;
-    if (!video || !Number.isFinite(video.duration)) return;
+    // The browser forgets it while it loads the video again.
+    const length = getVideoLength(video) ?? duration;
+    if (!video || !length) return;
     video.currentTime = Math.min(
       Math.max(video.currentTime + seconds, 0),
-      video.duration
+      length
     );
   };
   const toggleMute = () => {
@@ -177,13 +200,25 @@ export const QortinoVideoPlayer = ({
     else void frame.requestFullscreen?.().catch(() => undefined);
   };
 
-  const failed = !!src && failedSrc === src;
+  const isComplete = !status;
+  const seekHandlers = useSeekWhileDownloading(isComplete, setIsWaiting);
+  // One that broke off during the download is tried again once it's complete.
+  const failed =
+    !!src && failure?.src === src && (failure.wasComplete || !isComplete);
   const ready = !!src && !failed;
-  const shownStatus = failed
-    ? labels.failed
-      ? { error: true, message: labels.failed }
-      : null
-    : status;
+  const shownStatus =
+    failed && failure.wasComplete
+      ? labels.failed
+        ? { error: true, message: labels.failed }
+        : null
+      : status;
+  // Left while it waits for data, a video would go on asking the node for it.
+  useEffect(() => {
+    const video = videoRef.current;
+    return () => releaseVideo(video);
+  }, [ready]);
+  const startsByItself =
+    autoPlay || (failure?.src === src && failure.wasPlaying);
   const floatingSx = floatingControlsSx(theme);
   const smallButton = smallTransportButtonSx(theme);
   const keyboardFocusProps = {
@@ -215,6 +250,29 @@ export const QortinoVideoPlayer = ({
       </span>
     </Tooltip>
   );
+
+  const statusLine = shownStatus ? (
+    <Box
+      sx={{
+        alignItems: 'center',
+        background: alpha(theme.palette.common.black, 0.62),
+        borderRadius: '999px',
+        color: theme.palette.common.white,
+        display: 'flex',
+        gap: 1,
+        maxWidth: '100%',
+        px: 1.5,
+        py: 0.75,
+      }}
+    >
+      {shownStatus.error ? null : (
+        <CircularProgress color="inherit" size={14} thickness={5} />
+      )}
+      <Typography sx={{ fontSize: '0.7rem', fontWeight: 600 }}>
+        {shownStatus.message}
+      </Typography>
+    </Box>
+  ) : null;
 
   return (
     <Box
@@ -267,26 +325,53 @@ export const QortinoVideoPlayer = ({
       >
         {ready ? (
           <video
-            autoPlay={autoPlay}
+            autoPlay={startsByItself}
+            // Also for the one that goes on after a failure.
+            muted={isMuted}
             onClick={togglePlay}
             onDoubleClick={toggleFullScreen}
-            onDurationChange={(event) =>
-              setDuration(
-                Number.isFinite(event.currentTarget.duration)
-                  ? event.currentTarget.duration
-                  : 0
-              )
-            }
-            onError={() => {
-              setFailedSrc(src);
-              setIsPlaying(false);
+            onDurationChange={(event) => {
+              const length = getVideoLength(event.currentTarget);
+              if (length) setDuration(length);
             }}
-            onPause={() => setIsPlaying(false)}
+            onCanPlay={(event) => {
+              setIsWaiting(false);
+              // The attribute alone would wait until the browser expects to
+              // get to the end without a break.
+              if (startsByItself) {
+                void event.currentTarget.play().catch(() => undefined);
+              }
+            }}
+            onError={(event) => {
+              setFailure({
+                at: event.currentTarget.currentTime,
+                src,
+                wasComplete: isComplete,
+                wasPlaying: isPlaying || startsByItself,
+              });
+              setIsPlaying(false);
+              setIsWaiting(false);
+            }}
+            onLoadedMetadata={(event) => {
+              if (failure?.src === src && failure.at > 0) {
+                event.currentTarget.currentTime = failure.at;
+                setFailure({ ...failure, at: 0 });
+              }
+            }}
+            onPause={(event) => {
+              setIsPlaying(false);
+              // The browser may stop loading, and never say that the next
+              // part is there. It does for a jump.
+              if (!event.currentTarget.seeking) setIsWaiting(false);
+            }}
             onPlay={() => {
               setIsPlaying(true);
+              setFailure(null);
               onPlay?.();
             }}
+            onWaiting={() => setIsWaiting(true)}
             onVolumeChange={(event) => setIsMuted(event.currentTarget.muted)}
+            {...seekHandlers}
             playsInline
             poster={poster}
             ref={videoRef}
@@ -319,30 +404,25 @@ export const QortinoVideoPlayer = ({
               p: 1,
             }}
           >
-            {shownStatus ? (
-              <Box
-                sx={{
-                  alignItems: 'center',
-                  background: alpha(theme.palette.common.black, 0.62),
-                  borderRadius: '999px',
-                  color: theme.palette.common.white,
-                  display: 'flex',
-                  gap: 1,
-                  maxWidth: '100%',
-                  px: 1.5,
-                  py: 0.75,
-                }}
-              >
-                {shownStatus.error ? null : (
-                  <CircularProgress color="inherit" size={14} thickness={5} />
-                )}
-                <Typography sx={{ fontSize: '0.7rem', fontWeight: 600 }}>
-                  {shownStatus.message}
-                </Typography>
-              </Box>
-            ) : null}
+            {statusLine}
           </Box>
         )}
+        {ready && isWaiting && statusLine ? (
+          <Box
+            sx={{
+              alignItems: 'center',
+              display: 'flex',
+              inset: 0,
+              justifyContent: 'center',
+              p: 1,
+              // A click still goes to the picture.
+              pointerEvents: 'none',
+              position: 'absolute',
+            }}
+          >
+            {statusLine}
+          </Box>
+        ) : null}
       </Box>
 
       <Box
@@ -428,7 +508,8 @@ export const QortinoVideoPlayer = ({
             durationLabel={duration > 0 ? formatTime(duration) : '--:--'}
             durationSeconds={duration}
             isTrackPlayable={ready}
-            playbackUrl={src ?? ''}
+            // Another one after a failure, so that it follows the new video.
+            playbackUrl={ready ? src : ''}
             theme={theme}
             trackId={src ?? ''}
           />

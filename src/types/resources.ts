@@ -33,6 +33,11 @@ export interface ResourceStatus {
   peers?: PeerDetail[];
   estimatedTimeRemaining?: number; // in seconds
   isFetching?: boolean;
+  /**
+   * The node has enough of this video to play it while the rest downloads.
+   * Left out by nodes that don't stream, and once the status is READY.
+   */
+  streamable?: boolean;
 }
 
 export interface GlobalDownloadEntry {

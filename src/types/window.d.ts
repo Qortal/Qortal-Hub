@@ -625,12 +625,19 @@ declare global {
     /** Home's Video publisher: ffmpeg in Electron main (desktop only). */
     videoTool?: VideoToolBridge;
     videoServer?: {
-      start: (
-        port?: number
-      ) => Promise<{ success: boolean; port?: number; error?: string }>;
-      stop: () => Promise<{ success: boolean; error?: string }>;
-      getPort: () => Promise<number | null>;
-      isRunning: () => Promise<boolean>;
+      /** Takes a file of a Q-App's tab to play, and answers its address. */
+      register: (registration: {
+        tabId: string;
+        mediaId: string;
+        key: Uint8Array;
+        iv: Uint8Array;
+        resourceUrl: string;
+        totalSize: number;
+        mimeType: string;
+      }) => Promise<
+        | { success: true; port: number; streamUrl: string }
+        | { success: false; error: string }
+      >;
     };
 
     // ── P2P Network ──────────────────────────────────────────────────────────

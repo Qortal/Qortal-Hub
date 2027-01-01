@@ -6,6 +6,7 @@ vi.mock('../background/background.ts', () => ({
   createEndpoint: async (path) => path,
 }));
 vi.mock('../i18n/i18n', () => ({ default: { t: (key) => key } }));
+vi.mock('i18next', () => ({ default: { t: (key) => key } }));
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -83,3 +84,21 @@ it.each(['electron', 'browser'])(
     if (platform === 'browser') expect(close).toHaveBeenCalledOnce();
   }
 );
+
+it('downloads nothing for a service that is not one', async () => {
+  const fetchMock = vi.fn();
+  const startStreamSave = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('electron', { startStreamSave });
+  await expect(
+    downloadFromLocation({
+      filename: 'plain.bin',
+      location: { service: 'File', name: 'Publisher' },
+    })
+  ).resolves.toEqual({
+    success: false,
+    error: 'question:message.error.invalid_service',
+  });
+  expect(startStreamSave).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});

@@ -114,6 +114,7 @@
       "invalid_fullcontent": "Feld 'fullContent' hat ein ungültiges Format. Verwenden Sie String, base64 oder ein Objekt",
       "invalid_list_name": "Ungültiger Listenname",
       "invalid_receiver": "Ungültige Empfängeradresse oder Name",
+      "invalid_service": "Ungültiger Dienstname",
       "invalid_type": "Ungültiger Typ",
       "max_size_publish": "Maximale Dateigröße pro Datei beträgt {{size}} GB.",
       "max_size_publish_public": "Maximale Dateigröße auf dem öffentlichen Node beträgt {{size}} MB. Bitte lokalen Node für größere Dateien verwenden.",

@@ -114,6 +114,7 @@
       "invalid_fullcontent": "字段 fullContent 格式无效。请使用字符串、base64 或对象",
       "invalid_list_name": "无效的列表名称",
       "invalid_receiver": "无效的收件人地址或名称",
+      "invalid_service": "无效的服务名称",
       "invalid_type": "无效的类型",
       "max_size_publish": "每个文件允许的最大大小为 {{size}} GB。",
       "max_size_publish_public": "公共节点允许的最大文件大小为 {{size}} MB。请使用本地节点上传更大文件。",
