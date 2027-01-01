@@ -73,7 +73,7 @@ Electron development with Reticulum networking:
 - install Electron dependencies: `npm install`
 - start the desktop app: `npm run electron:start`
 
-On first run, Electron installs the Qortal Reticulum runtime from `https://github.com/Philreact/Reticulum.git@master` plus LXMF into `electron/resources/reticulum-runtime/venv`. If that runtime gets stale or broken, rebuild it with:
+On first run, Electron installs what Reticulum needs and puts Reticulum with Hub's changes (`electron/reticulum`) into `electron/.build/reticulum`. After a change to these it does so again. For a Python environment of its own:
 
 ```bash
 cd electron

@@ -91,7 +91,7 @@ for a build intended for testers; dirty state is recorded in the receipt.
 The pipeline installs the renderer for Linux and Electron dependencies for
 Windows, builds/syncs the standard renderer, compiles the main process and
 cross-compiles the Go transport. Windows Python under Wine freezes Reticulum
-from the resolved Philreact source revision. It retains only the Windows x64
+in the version of `electron/reticulum`, with Hub's changes. It retains only the Windows x64
 SQLite prebuild and installs Windows Sharp optional dependencies. A real
 Windows Electron process under Wine exercises SQLite and PNG generation before
 and after packaging, and verifies both bundled Q-App preloads are present; a

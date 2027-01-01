@@ -1682,6 +1682,26 @@ class Statement {
       );
     }
     if (this.sql.includes('FROM rchat_dm_events')) {
+      // getDirectLatestEventFromSender
+      if (
+        this.sql.includes('SELECT * FROM rchat_dm_events') &&
+        this.sql.includes('AND sender_address = ?')
+      ) {
+        const [conversationId, senderAddress, now] = args;
+        const [newest] = this.store.reticulumDmEvents
+          .filter(
+            (row) =>
+              row.conversation_id === conversationId &&
+              row.sender_address === senderAddress &&
+              (row.expires_at == null || Number(row.expires_at) > Number(now))
+          )
+          .sort(
+            (a, b) =>
+              Number(b.timestamp) - Number(a.timestamp) ||
+              String(b.event_id).localeCompare(String(a.event_id))
+          );
+        return newest && { ...newest };
+      }
       if (this.sql.includes('SELECT MIN(expires_at) AS expires_at')) {
         const expiries = this.store.reticulumDmEvents
           .map((row) => Number(row.expires_at))
@@ -3130,6 +3150,20 @@ class Statement {
         row.expires_at = 0;
         row.ignored_through = Number(clearedAt || 0);
         row.updated_at = updatedAt;
+      }
+      return { changes: row ? 1 : 0, lastInsertRowid: 0 };
+    }
+    if (
+      this.sql.includes('UPDATE rchat_dm_events') &&
+      this.sql.includes('SET delivery_status')
+    ) {
+      const [status, updatedAt, eventId] = args;
+      const row = this.store.reticulumDmEvents.find(
+        (candidate) => candidate.event_id === eventId
+      );
+      if (row) {
+        row.delivery_status = status;
+        row.delivery_updated_at = updatedAt;
       }
       return { changes: row ? 1 : 0, lastInsertRowid: 0 };
     }

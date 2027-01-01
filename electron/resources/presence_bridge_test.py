@@ -1365,6 +1365,35 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
         self.bridge = load_bridge()
         self.destination_hash = bytes.fromhex("11" * 16)
 
+    def test_wait_for_a_path_ends_although_the_clock_is_set_back(self):
+        elapsed = 0.0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            self.assertLess(elapsed, 3.0, "still waiting")
+
+        for wait in (
+            lambda: self.bridge._await_destination_path(b"\xab" * 16, 2.0),
+            lambda: self.bridge._await_fresh_destination_path(
+                b"\xab" * 16, 2.0, {}, 1_000.0
+            )[0],
+        ):
+            elapsed = 0.0
+            with mock.patch.object(
+                self.bridge, "_reticulum_local_has_path", return_value=False
+            ), mock.patch.object(
+                self.bridge, "_reticulum_path_snapshot", return_value={}
+            ), mock.patch.object(
+                self.bridge.time, "monotonic", lambda: 50.0 + elapsed
+            ), mock.patch.object(
+                self.bridge.time,
+                "time",
+                lambda: 1_000.0 + elapsed - (3_600.0 if elapsed > 1.0 else 0.0),
+            ), mock.patch.object(self.bridge.time, "sleep", sleep):
+                self.assertFalse(wait())
+            self.assertAlmostEqual(elapsed, 2.0)
+
     def test_shared_daemon_path_is_authoritative_when_local_table_misses(self):
         daemon = mock.Mock()
         daemon.is_connected_to_shared_instance = True
@@ -1472,6 +1501,7 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
             {"hops": 2, "timestamp": time.time()},
             None,
         ]
+        daemon.get_next_hop.return_value = None
         daemon.drop_path.return_value = True
         self.bridge._reticulum = daemon
 
@@ -1528,6 +1558,59 @@ class ReticulumPathVisibilityTest(unittest.TestCase):
             await_seconds=0.0,
         )
         nudge.assert_not_called()
+
+    def test_new_path_is_asked_for_only_once_rnsd_forgot_the_old_one(self):
+        said = []
+        table = [b"old way", b"old way", b"old way", None]
+        daemon = mock.Mock(is_connected_to_shared_instance=True)
+        daemon.drop_path.side_effect = lambda _hash: said.append("drop") or True
+        daemon.get_next_hop.side_effect = (
+            lambda _hash: said.append("look") or table.pop(0)
+        )
+        self.bridge._reticulum = daemon
+        with mock.patch.object(
+            self.bridge.RNS.Transport,
+            "request_path",
+            side_effect=lambda _hash: said.append("ask"),
+        ), mock.patch.object(
+            self.bridge.RNS.Transport, "has_path", return_value=True
+        ), mock.patch.object(self.bridge.time, "sleep") as sleep:
+            self.bridge._request_fresh_link_path(
+                self.destination_hash,
+                self.destination_hash.hex(),
+                target="test",
+                reason="test",
+                await_seconds=0.0,
+                force_refresh=True,
+            )
+
+        self.assertEqual(said, ["drop", "look", "look", "look", "look", "ask"])
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05)] * 3)
+
+    def test_a_path_that_stays_is_waited_for_a_second_and_a_half_at_most(self):
+        clock = [100.0]
+        daemon = mock.Mock(is_connected_to_shared_instance=True)
+        daemon.drop_path.return_value = True
+        daemon.get_next_hop.return_value = b"old way"
+        self.bridge._reticulum = daemon
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(
+            self.bridge.time, "monotonic", side_effect=lambda: clock[0]
+        ), mock.patch.object(self.bridge.time, "sleep", side_effect=sleep):
+            self.assertTrue(self.bridge._drop_reticulum_path(self.destination_hash))
+        self.assertAlmostEqual(clock[0], 101.5, delta=0.06)
+
+    def test_nothing_waits_where_no_rnsd_holds_the_paths(self):
+        own = mock.Mock(is_connected_to_shared_instance=False)
+        own.drop_path.return_value = True
+        self.bridge._reticulum = own
+        with mock.patch.object(self.bridge.time, "sleep") as sleep:
+            self.assertTrue(self.bridge._drop_reticulum_path(self.destination_hash))
+        own.get_next_hop.assert_not_called()
+        sleep.assert_not_called()
 
     def test_relayed_liveness_does_not_prove_a_direct_path(self):
         peer_hash = self.destination_hash.hex()
@@ -9330,6 +9413,653 @@ class PresenceBridgeAccountEndpointLeaseTest(unittest.TestCase):
         )
 
 
+class PresenceBridgeKnownPathTest(unittest.TestCase):
+    PEER = "ab" * 16
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+        self.bridge._known_peers[self.PEER] = object()
+        self.clock = 1_000.0
+        self.path = "known"
+        self.said = []
+        self.later = {}  # what happens when: moment -> job
+        self.answer_to_question = None
+        self.generation = 0
+        self.refused = False
+
+        def sleep(seconds):
+            self.clock += seconds
+            for at in sorted(self.later):
+                if at <= self.clock:
+                    self.later.pop(at)()
+
+        def open_link(peer, await_path, open_reason):
+            self.say("open")
+            link_id = "second" if "close" in dict(map(reversed, self.said)) else "first"
+            state = {
+                "linkId": link_id,
+                "link": FakeLink(),
+                "peerPresenceHash": peer,
+                "established": False,
+                "open_reason": open_reason,
+                "destinationPathGeneration": self.generation,
+            }
+            self.bridge._overlay_links_by_id[link_id] = state
+            self.bridge._active_overlay_link_id_by_peer_hash[peer] = link_id
+            return state
+
+        def refresh(_peer, requester_state=None, **_options):
+            self.say("drop and ask")
+            self.requester_state = requester_state
+            if self.refused:
+                return True
+            self.generation += 1
+            self.path = ""
+            sleep(2.0 if self.answer_to_question is None else self.answer_to_question)
+            return self.answer_to_question is not None
+
+        def close(link_id, reason):
+            self.say("close")
+            self.assertFalse(self.bridge._overlay_teardown_should_demote(reason))
+            self.bridge._overlay_links_by_id.pop(link_id)
+            self.bridge._active_overlay_link_id_by_peer_hash.pop(self.PEER)
+
+        def timer(seconds, _job):
+            return mock.Mock(start=lambda: self.say(f"again in {seconds:.0f} s"))
+
+        for owner, name, stand_in in (
+            (self.bridge, "_ensure_overlay_link", open_link),
+            (self.bridge, "_force_overlay_peer_path_refresh", refresh),
+            (self.bridge, "_teardown_overlay_link_id", close),
+            (
+                self.bridge,
+                "_overlay_enqueue_open_after_delay",
+                lambda _peer, _reason, *, delay_seconds, await_path: self.say(
+                    f"open in {delay_seconds} s"
+                ),
+            ),
+            (
+                self.bridge,
+                "_reticulum_local_has_path",
+                lambda _hash: bool(self.path),
+            ),
+            (
+                self.bridge,
+                "_reticulum_path_snapshot",
+                lambda _hash: {"packet": self.path},
+            ),
+            (
+                self.bridge,
+                "_destination_path_generation",
+                lambda _peer: self.generation,
+            ),
+            (self.bridge.time, "monotonic", lambda: self.clock),
+            (self.bridge.time, "sleep", sleep),
+            (self.bridge.threading, "Timer", timer),
+        ):
+            patcher = mock.patch.object(owner, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def say(self, what):
+        self.said.append((round(self.clock - 1_000.0, 2), what))
+
+    def answers(self):
+        state = self.bridge._overlay_links_by_id["first"]
+        state.update(established=True, established_at=self.clock)
+
+    def recover(self):
+        self.bridge._overlay_recovery_job(self.PEER, "test", True)
+
+    def test_path_that_is_still_right_is_neither_dropped_nor_asked_for(self):
+        self.later = {1_000.1: self.answers}
+        self.recover()
+        self.assertEqual(self.said, [(0.0, "open")])
+        self.assertAlmostEqual(self.clock, 1_000.1, delta=0.06)
+
+    def test_dead_path_costs_no_more_than_the_wait_there_was_before(self):
+        self.answer_to_question = 0.5
+        self.recover()
+        self.assertEqual(
+            self.said,
+            [
+                (0.0, "open"),
+                (0.25, "drop and ask"),
+                (0.75, "close"),
+                (0.75, "open"),
+                (0.75, "open in 1.0 s"),
+                (0.75, "open in 2.5 s"),
+            ],
+        )
+        self.assertEqual(self.requester_state["linkId"], "first")
+
+    def test_newer_path_that_comes_by_itself_is_taken_at_once(self):
+        self.later = {1_000.1: lambda: setattr(self, "path", "newer")}
+        self.recover()
+        self.assertEqual(
+            [what for _at, what in self.said],
+            ["open", "close", "open", "open in 1.0 s", "open in 2.5 s"],
+        )
+        self.assertLess(self.clock, 1_000.2)
+
+    def test_late_answer_over_the_known_path_still_counts(self):
+        self.answer_to_question = 0.5
+        self.later = {1_000.6: self.answers}
+        self.recover()
+        self.assertEqual(self.said, [(0.0, "open"), (0.25, "drop and ask")])
+
+    def test_link_stays_while_another_one_keeps_the_known_path(self):
+        self.refused = True  # a call or a file is just opening its own link
+        self.recover()
+        self.assertEqual(
+            self.said,
+            [
+                (0.0, "open"),
+                (0.25, "drop and ask"),
+                (0.25, "open in 1.0 s"),
+                (0.25, "open in 2.5 s"),
+            ],
+        )
+
+    def test_link_without_any_answer_is_closed_before_the_next_try(self):
+        self.recover()
+        self.assertEqual(self.said[-1], (2.25, "again in 15 s"))
+        self.said.clear()
+        self.recover()
+        self.assertEqual(
+            [what for _at, what in self.said],
+            ["close", "drop and ask", "again in 15 s"],
+        )
+
+    def test_announcement_with_the_missing_path_opens_the_link_at_once(self):
+        queued = []
+        with mock.patch.object(
+            self.bridge,
+            "_overlay_enqueue_peer_recovery",
+            lambda peer, _reason, *, force_refresh: queued.append(
+                (peer, force_refresh)
+            ),
+        ):
+            announced = self.bridge._retry_pending_overlay_connect_on_announce
+            announced(self.PEER)
+            self.assertEqual(queued, [])  # nobody waits for it
+            self.recover()
+            self.clock += 14.0
+            announced("cd" * 16)
+            self.assertEqual(queued, [])
+            announced(self.PEER)
+            announced(self.PEER)
+            self.assertEqual(queued, [(self.PEER, False)])
+            self.recover()
+            self.clock += 16.0  # it has been tried again by then
+            announced(self.PEER)
+            self.assertEqual(len(queued), 1)
+
+    def test_try_after_the_announcement_asks_no_more_and_opens(self):
+        self.recover()
+        self.said.clear()
+        self.path = "announced"
+        self.bridge._overlay_recovery_job(self.PEER, "announced", False)
+        self.assertEqual(
+            [what for _at, what in self.said],
+            ["close", "open in 0.25 s", "open in 1.0 s", "open in 2.5 s"],
+        )
+
+    def test_without_a_known_path_a_new_one_is_asked_for_first(self):
+        self.path = ""
+        self.answer_to_question = 0.1
+        self.recover()
+        self.assertEqual(
+            self.said,
+            [
+                (0.0, "drop and ask"),
+                (0.1, "open in 0.25 s"),
+                (0.1, "open in 1.0 s"),
+                (0.1, "open in 2.5 s"),
+            ],
+        )
+
+    def test_link_already_on_its_way_over_a_new_path_is_left_alone(self):
+        self.bridge._overlay_links_by_id["second"] = {
+            "linkId": "second",
+            "link": FakeLink(),
+            "peerPresenceHash": self.PEER,
+            "established": False,
+            "open_reason": "test",
+        }
+        self.bridge._active_overlay_link_id_by_peer_hash[self.PEER] = "second"
+        self.recover()
+        self.assertEqual(
+            self.said, [(0.0, "drop and ask"), (2.0, "again in 15 s")]
+        )
+        self.assertIsNone(self.requester_state)
+
+    def test_link_that_something_else_is_opening_is_left_alone(self):
+        other = {"linkId": "other", "established": False, "open_reason": "call"}
+        self.answer_to_question = 0.1
+        with mock.patch.object(
+            self.bridge, "_ensure_overlay_link", return_value=other
+        ):
+            self.recover()
+        self.assertEqual(self.said[0], (0.0, "drop and ask"))
+        self.assertIsNone(self.requester_state)
+        self.assertNotIn("close", [what for _at, what in self.said])
+
+
+class PresenceBridgeNewerLinkStaysTest(unittest.TestCase):
+    """A dead link closes after the neighbour has opened a new one."""
+
+    PEER = "ab" * 16
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+
+    def link(self, link_id, **more):
+        link = FakeLink()
+        link.teardown_reason = RNS.Link.TIMEOUT
+        self.bridge._overlay_links_by_id[link_id] = {
+            "link": link,
+            "linkId": link_id,
+            "peerPresenceHash": self.PEER,
+            "incoming": True,
+            "established": True,
+            "established_at": time.time(),
+            "overlay_transport_admitted": True,
+            **more,
+        }
+        self.bridge._overlay_link_ids_by_object[id(link)] = link_id
+        self.bridge._active_overlay_link_id_by_peer_hash[self.PEER] = link_id
+        self.bridge._inbound_overlay_neighbors[self.PEER] = time.time()
+        return link
+
+    def assert_neighbour(self, expected):
+        self.assertEqual(self.PEER in self.bridge._inbound_overlay_neighbors, expected)
+        # Whoever failed isn't asked for a link for a while.
+        self.assertEqual(self.PEER in self.bridge._overlay_peer_failures, not expected)
+
+    def test_reticulum_closes_the_dead_link(self):
+        dead = self.link("dead")
+        self.link("new")
+        self.bridge.on_overlay_link_closed(dead)
+        self.assert_neighbour(True)
+        self.assertEqual(
+            self.bridge._active_overlay_link_id_by_peer_hash[self.PEER], "new"
+        )
+
+    def test_the_bridge_closes_the_dead_link(self):
+        self.link("dead")
+        self.link("new")
+        self.bridge._teardown_overlay_link_id("dead", "rx_idle_timeout")
+        self.assert_neighbour(True)
+
+    def test_neighbour_goes_with_its_only_link(self):
+        self.bridge.on_overlay_link_closed(self.link("dead"))
+        self.assert_neighbour(False)
+
+    def test_neighbour_goes_if_the_other_link_is_no_good_either(self):
+        for number, other in enumerate(
+            (
+                {"established": False},
+                {"overlay_transport_admitted": False},
+                {"manager_state": self.bridge._LINK_STATE_CLOSING},
+            )
+        ):
+            with self.subTest(other=other):
+                self.bridge._overlay_peer_failures.clear()
+                dead = self.link(f"dead-{number}")
+                self.link(f"other-{number}", **other)
+                self.bridge.on_overlay_link_closed(dead)
+                self.assert_neighbour(False)
+                self.bridge._overlay_links_by_id.clear()
+
+
+class PresenceBridgeRenewedLinkTest(unittest.TestCase):
+    """The links for messages and files end with the neighbour's old one."""
+
+    PEER = "ab" * 16
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+        self.closed = []
+        patcher = mock.patch.object(
+            self.bridge,
+            "_resource_session_fail_state",
+            lambda state, _reason, **_options: self.closed.append(state["linkId"]),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def session(self, name, unused_for, peer=PEER, **more):
+        self.bridge._qchat_file_links_by_id[name] = {
+            "linkId": name,
+            "link": FakeLink(),
+            "peerPresenceHash": peer,
+            "sessionKey": name,
+            "remote_ready": True,
+            "last_used_at": time.time() - unused_for,
+            "active_requests": {},
+            "provider_active": 0,
+            **more,
+        }
+
+    def admit(self, link_id, **more):
+        state = self.bridge._overlay_links_by_id.setdefault(
+            link_id,
+            {
+                "link": FakeLink(),
+                "linkId": link_id,
+                "peerPresenceHash": self.PEER,
+                "established": True,
+                **more,
+            },
+        )
+        self.assertTrue(
+            self.bridge._admit_overlay_peer_from_transport(
+                self.PEER, link_id, state, "overlay_pong"
+            )
+        )
+
+    def test_idle_ones_from_before_are_closed(self):
+        self.session("before", 20.0)
+        self.session("fetching", 20.0, active_requests={"transfer": {}})
+        self.session("serving", 20.0, provider_active=1)
+        self.session("of-somebody-else", 20.0, peer="cd" * 16)
+        self.admit("new")
+        self.assertEqual(self.closed, ["before"])
+
+    def test_one_just_used_stays_when_both_sides_opened_a_link(self):
+        self.admit("mine")
+        self.session("new", 0.5)
+        self.admit("theirs")
+        self.assertEqual(self.closed, [])
+
+    def test_a_link_that_goes_on_closes_nothing(self):
+        self.admit("new")
+        self.session("idle", 20.0)
+        self.admit("new")
+        self.assertEqual(self.closed, [])
+
+    def test_trying_a_better_route_closes_nothing(self):
+        self.session("idle", 20.0)
+        self.admit("candidate", migration_candidate=True)
+        self.assertEqual(self.closed, [])
+
+
+class PresenceBridgeHubReturnTest(unittest.TestCase):
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.bridge._destination = FakeDestination()
+        self.clock = 1_000.0
+        self.asked = []
+        self.answers = {}
+        self.closed = []
+        self.reopened = []
+        self.recovered = []
+        self.later = {}  # what happens when: moment -> job
+        self.sessions_closed = []
+
+        def sleep(seconds):
+            self.clock += seconds
+            for at in sorted(self.later):
+                if at <= self.clock:
+                    self.later.pop(at)()
+            for link_id, at in list(self.answers.items()):
+                if at <= self.clock:
+                    self.bridge._overlay_links_by_id[link_id]["last_rx_at"] = at
+
+        def enqueue(_lane, _label, job, *args, **_options):
+            if job is self.bridge._reopen_overlay_link_over_fresh_path:
+                self.reopened.append(args[0])
+            return True
+
+        for name, stand_in in {
+            "_ping_overlay_link": lambda link_id, _state, _reason: self.asked.append(
+                (self.clock, link_id)
+            )
+            or True,
+            "_overlay_enqueue_close": lambda link_id, _reason: self.closed.append(
+                link_id
+            )
+            or True,
+            "_enqueue_scheduler_task": enqueue,
+            "_overlay_enqueue_peer_recovery": (
+                lambda peer, _reason, **_options: self.recovered.append(peer)
+            ),
+            "_resource_session_fail_state": lambda state, _reason, **_options: (
+                self.sessions_closed.append(state["linkId"])
+            ),
+            "announce_local_destination": mock.Mock(),
+        }.items():
+            patcher = mock.patch.object(self.bridge, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for name, stand_in in {"time": lambda: self.clock, "sleep": sleep}.items():
+            patcher = mock.patch.object(self.bridge.time, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def link(self, number, **more):
+        link_id = f"link-{number}"
+        self.bridge._overlay_links_by_id[link_id] = {
+            "link": FakeLink(),
+            "peerPresenceHash": f"{number:032x}",
+            "established": True,
+            "established_at": 900.0,
+            "last_rx_at": 990.0,
+            **more,
+        }
+        return link_id
+
+    def session(self, number, name, **more):
+        self.bridge._qchat_file_links_by_id[name] = {
+            "linkId": name,
+            "link": FakeLink(),
+            "peerPresenceHash": f"{number:032x}",
+            "sessionKey": name,
+            "remote_ready": True,
+            "last_used_at": 990.0,
+            "active_requests": {},
+            "provider_active": 0,
+            **more,
+        }
+
+    def test_link_that_leaves_two_questions_unanswered_is_closed_and_reopened(self):
+        silent = self.link(1)
+        slow = self.link(2)
+        quick = self.link(3)
+        self.answers = {quick: 1_000.2, slow: 1_007.5}
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(
+            self.asked,
+            [
+                (1_000.0, silent),
+                (1_000.0, slow),
+                (1_000.0, quick),
+                (1_004.0, silent),
+                (1_004.0, slow),
+            ],
+        )
+        self.assertEqual(self.closed, [silent])
+        self.assertEqual(self.reopened, [f"{1:032x}"])
+        self.bridge.announce_local_destination.assert_called_once()
+
+    def test_nothing_more_is_said_once_all_links_answered(self):
+        self.answers = {self.link(1): 1_001.0, self.link(2): 1_004.0}
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(len(self.asked), 2)
+        self.assertEqual(self.closed, [])
+        self.bridge.announce_local_destination.assert_not_called()
+
+    def test_silence_while_the_computer_slept_closes_nothing(self):
+        self.link(1)
+
+        def sleep(_seconds):
+            self.clock += 600.0
+
+        with mock.patch.object(self.bridge.time, "sleep", sleep):
+            self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.closed, [])
+
+    def test_answers_count_although_the_clock_was_set_back(self):
+        answering = self.link(1)
+        silent = self.link(2)
+        set_back = [3_600.0]
+
+        def sleep(seconds):
+            self.clock += seconds - set_back.pop() if set_back else seconds
+            self.bridge._overlay_links_by_id[answering]["last_rx_at"] = self.clock
+
+        with mock.patch.object(self.bridge.time, "sleep", sleep):
+            self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.closed, [silent])
+
+    def test_link_with_a_call_or_a_file_is_left_alone(self):
+        self.link(1)
+        self.bridge._active_audio_link_id_by_peer_hash[f"{1:032x}"] = "audio"
+        self.link(2)
+        self.bridge._overlay_links_by_id["link-2"]["link"].outgoing_resources = ["file"]
+        self.link(3)
+        self.bridge._overlay_links_by_id["link-3"]["link"].incoming_resources = ["file"]
+        self.link(4)
+        with mock.patch.object(
+            self.bridge,
+            "_overlay_peer_is_pinned_for_call",
+            side_effect=lambda peer: peer == f"{4:032x}",
+        ):
+            self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.closed, [])
+
+    def test_link_the_neighbour_opened_is_left_for_it_to_open_again(self):
+        incoming = self.link(1, incoming=True)
+        self.bridge._inbound_overlay_neighbors[f"{1:032x}"] = 990.0
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.closed, [incoming])
+        self.assertEqual(self.reopened, [])
+        self.assertEqual(self.bridge._inbound_overlay_neighbors, {})
+
+    def test_neighbour_that_has_opened_it_again_already_stays(self):
+        silent = self.link(1, incoming=True)
+        new = self.link(2, incoming=True, overlay_transport_admitted=True)
+        self.bridge._overlay_links_by_id[new]["peerPresenceHash"] = f"{1:032x}"
+        self.bridge._inbound_overlay_neighbors[f"{1:032x}"] = 990.0
+        self.answers = {new: 1_000.2}
+        self.bridge._close_overlay_links_lost_with_hub()
+        self.assertEqual(self.closed, [silent])
+        self.assertIn(f"{1:032x}", self.bridge._inbound_overlay_neighbors)
+
+    def give_up(self, link_id, at, why="TIMEOUT"):
+        """Reticulum ends the link by itself at that moment."""
+
+        def ended():
+            link = self.bridge._overlay_links_by_id[link_id]["link"]
+            link.teardown_reason = getattr(self.bridge.RNS.Link, why)
+            peer = self.bridge._overlay_links_by_id.pop(link_id)["peerPresenceHash"]
+            self.bridge._overlay_peer_failures[peer] = {
+                "count": 1,
+                "last_failure_at": at,
+                "suppress_until": at + 16.0,
+            }
+
+        self.later[at] = ended
+
+    def test_link_reticulum_gave_up_meanwhile_is_opened_again_too(self):
+        for at in (1_001.0, 1_005.0):
+            with self.subTest(at=at):
+                self.clock = 1_000.0
+                self.closed.clear()
+                self.recovered.clear()
+                self.sessions_closed.clear()
+                self.bridge.announce_local_destination.reset_mock()
+                self.give_up(self.link(1), at)
+                self.session(1, "idle")
+
+                self.bridge._close_overlay_links_lost_with_hub()
+
+                self.assertEqual(self.closed, [])
+                self.assertEqual(self.recovered, [f"{1:032x}"])
+                self.assertEqual(self.sessions_closed, ["idle"])
+                self.bridge.announce_local_destination.assert_called_once()
+                self.assertFalse(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+
+    def test_given_up_link_of_the_neighbour_only_lifts_the_bar(self):
+        self.give_up(self.link(1, incoming=True), 1_001.0)
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
+        self.assertFalse(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+        self.bridge.announce_local_destination.assert_called_once()
+
+    def test_link_the_neighbour_has_closed_itself_is_not_opened_again(self):
+        self.give_up(self.link(1), 1_001.0, "DESTINATION_CLOSED")
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
+        self.assertTrue(self.bridge._overlay_peer_is_suppressed(f"{1:032x}"))
+        self.bridge.announce_local_destination.assert_not_called()
+
+    def test_given_up_link_stays_away_if_others_have_taken_its_place(self):
+        self.give_up(self.link(1), 1_001.0)
+        for number in range(2, 2 + self.bridge._OVERLAY_MAX_OUTBOUND_NEIGHBORS):
+            self.bridge._active_overlay_neighbors[f"{number:032x}"] = 990.0
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.recovered, [])
+
+    def test_idle_second_link_for_files_is_closed_with_the_first(self):
+        self.link(1)
+        self.answers = {self.link(2): 1_001.0}
+        self.session(1, "idle")
+        self.session(1, "fetching", active_requests={"transfer": {}})
+        self.session(1, "serving", provider_active=1)
+        self.session(1, "used-since", last_used_at=1_003.0)
+        self.session(1, "opening", remote_ready=False)
+        self.session(2, "of-a-living-link")
+
+        self.bridge._close_overlay_links_lost_with_hub()
+
+        self.assertEqual(self.sessions_closed, ["idle"])
+
+    def test_links_are_asked_when_a_hub_is_back_and_only_then(self):
+        def state(online):
+            return {"onlineRemoteHubInterfaces": online}
+
+        with mock.patch.object(
+            self.bridge, "_close_overlay_links_lost_with_hub"
+        ) as ask, mock.patch.object(
+            self.bridge, "summarize_transport_state", return_value=""
+        ), mock.patch.object(
+            self.bridge, "emit_event"
+        ), mock.patch.object(
+            self.bridge.threading,
+            "Thread",
+            side_effect=lambda target, **_options: mock.Mock(start=target),
+        ):
+            seen = []
+            for online in (2, 2, 1, 2, 0, 1):
+                with mock.patch.object(
+                    self.bridge, "collect_transport_state", return_value=state(online)
+                ):
+                    self.bridge.maybe_emit_transport_state()
+                seen.append(ask.call_count)
+
+        self.assertEqual(seen, [0, 0, 0, 1, 1, 2])
+
+
 class PresenceBridgeOverlaySyncTest(unittest.TestCase):
     def setUp(self):
         self.bridge = load_bridge()
@@ -10026,6 +10756,189 @@ class MasqueSignedDiscoveryTest(unittest.TestCase):
             self.handler.received_payload(json.dumps({"v": 1, "h": "8.8.8.8", "p": 47322,
                 "s": "relay.test", "c": "ab" * 32, "x": expiry + 1}).encode())
             self.assertEqual(list(self.bridge._community_masque_recent_endpoints.values())[0]["protocolVersion"], 2)
+
+
+class StampedAnnouncementTest(unittest.TestCase):
+    """Reticulum 1.6 signs 18 bytes onto the end of an announcement's data."""
+
+    # Ends like text that strip() would shorten.
+    STAMP = b"\xc1\x00" + bytes(range(200, 214)) + b" \n"
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.events = []
+        patcher = mock.patch.object(
+            self.bridge, "emit_event", lambda *event: self.events.append(event)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_a_stamp_is_cut_off(self):
+        cut = self.bridge._without_announce_stamp
+        self.assertEqual(cut(b"presence" + self.STAMP), b"presence")
+        self.assertEqual(cut(self.STAMP), b"")
+        for data in (
+            None,
+            b"",
+            b"presence",
+            b"\xc1\x00",
+            self.STAMP[1:],
+            b"presence" + self.STAMP + b"!",
+            b"presence" + b"\xc1\x01" + self.STAMP[2:],
+            "presence with a good deal of text",
+        ):
+            self.assertIs(cut(data), data)
+
+    def test_presence_says_whether_there_is_room(self):
+        read = self.bridge._parse_presence_announce_capacity
+        self.assertIs(read(b"presence" + self.STAMP), False)
+        self.assertIs(read(b"presence-full" + self.STAMP), True)
+        self.assertIs(read(b'{"inboundFree":0}' + self.STAMP), True)
+        self.assertIsNone(read(self.STAMP))
+
+    def test_stun_endpoint_and_question_are_read(self):
+        handler = self.bridge.CommunityStunAnnounceHandler()
+        port = self.bridge.COMMUNITY_STUN_PORT
+        expiry = int(time.time()) + 600
+        endpoint = {"v": 1, "h": "8.8.8.8", "p": port, "x": expiry}
+        handler.received_announce(
+            b"a" * 16, None, json.dumps(endpoint).encode() + self.STAMP
+        )
+        self.assertEqual(
+            self.events,
+            [
+                (
+                    "community_stun_endpoint",
+                    {"host": "8.8.8.8", "port": port, "expiresAt": expiry * 1000},
+                )
+            ],
+        )
+        self.bridge._community_stun_local_endpoint = {
+            "host": "9.9.9.9",
+            "port": port,
+            "expiresAt": expiry * 1000,
+        }
+        with mock.patch.object(self.bridge.threading, "Timer") as timer:
+            handler.received_announce(b"b" * 16, None, b'{"v":1,"q":true}' + self.STAMP)
+        timer.return_value.start.assert_called_once_with()
+
+    def test_the_stamp_does_not_count_towards_the_size_limit(self):
+        handler = self.bridge.CommunityStunAnnounceHandler()
+        value = {
+            "v": 1,
+            "h": "8.8.8.8",
+            "p": self.bridge.COMMUNITY_STUN_PORT,
+            "x": int(time.time()) + 600,
+        }
+        payload = json.dumps(value).encode().ljust(256)
+        handler.received_announce(b"a" * 16, None, payload + b" ")
+        self.assertEqual(self.events, [])
+        handler.received_announce(b"a" * 16, None, payload + self.STAMP)
+        self.assertEqual(len(self.events), 1)
+
+    def test_relay_advertisements_are_read(self):
+        from masque_discovery_codec import MAX_PAYLOAD, encode
+
+        handler = self.bridge.CommunityMasqueRelayAnnounceHandler()
+        expiry = int(time.time()) + 600
+        relay = {"v": 1, "h": "8.8.8.8", "p": 47322, "s": "relay.test", "c": "ab" * 32}
+        handler.received_announce(
+            b"a" * 16, None, json.dumps({**relay, "x": expiry}).encode() + self.STAMP
+        )
+        name = "r" * (MAX_PAYLOAD - 205)
+        longest = encode(
+            RNS.Identity(), "8.8.4.4", 47322, name, "ab" * 32, expiry, "public", [], "cd" * 32
+        )
+        self.assertEqual(len(longest), MAX_PAYLOAD)
+        handler.received_announce(b"b" * 16, None, longest + self.STAMP)
+        self.assertEqual(
+            [event[1]["host"] for event in self.events], ["8.8.8.8", "8.8.4.4"]
+        )
+
+    def test_a_signature_that_looks_like_a_stamp_stays_whole(self):
+        import masque_discovery_codec
+
+        packet = b"\x03" + b"x" * 120 + self.STAMP
+        value = {
+            "v": 3,
+            "h": "8.8.8.8",
+            "p": 47322,
+            "s": "relay.test",
+            "c": "ab" * 32,
+            "x": int(time.time()) + 600,
+        }
+        read = []
+
+        def decode(raw):
+            read.append(raw)
+            if raw != packet:
+                raise ValueError("invalid relay advertisement")
+            return value
+
+        with mock.patch.object(masque_discovery_codec, "decode", decode):
+            self.bridge.CommunityMasqueRelayAnnounceHandler().received_payload(packet)
+        self.assertEqual(read[-1], packet)
+        self.assertEqual(len(self.events), 1)
+
+
+class MasqueRelayQueryTest(unittest.TestCase):
+    """Relays are asked for every few seconds until some have answered."""
+
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.announced = []
+        for patch in (
+            mock.patch.object(RNS.Transport, "register_destination"),
+            mock.patch.object(RNS.Transport, "deregister_destination"),
+            mock.patch.object(RNS.Transport, "register_announce_handler"),
+            mock.patch.object(
+                RNS.Destination,
+                "announce",
+                lambda destination, app_data=None: self.announced.append(destination),
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ask(self):
+        self.bridge.handle_get_community_masque_relays("1", {"announce": True})
+
+    def test_each_question_has_its_own_address(self):
+        self.ask()
+        self.ask()
+        first, second = self.announced
+        self.assertNotEqual(first.hash, second.hash)
+
+    def test_one_that_waits_for_its_stamp_keeps_its_address(self):
+        self.ask()
+        self.announced[0].announces_waiting = True
+        self.ask()
+        self.assertEqual(len(self.announced), 1)
+        self.announced[0].announces_waiting = False
+        self.ask()
+        self.assertEqual(len(self.announced), 2)
+
+    def test_its_stamp_is_worth_what_hubs_ask_for(self):
+        self.ask()
+        self.assertEqual(
+            self.announced[0].target_value, RNS.Transport.DESTINATION_COST
+        )
+        self.assertLess(
+            RNS.Transport.DESTINATION_COST, RNS.Transport.DESTINATION_VALUE
+        )
+
+    def test_its_stamp_leaves_no_file(self):
+        """Each address is used once: thousands of files would stay for good."""
+        self.ask()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            RNS.Reticulum, "storagepath", folder
+        ), mock.patch.object(RNS.Transport, "DESTINATION_COST", 4.0):
+            query = self.announced[0]
+            self.assertTrue(query._await_stamp())
+            self.assertTrue(query.stamped())
+            self.assertEqual(
+                [name for _, _, names in os.walk(folder) for name in names], []
+            )
 
 
 if __name__ == "__main__":

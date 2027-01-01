@@ -1,5 +1,5 @@
 /**
- * Dev-only: first-run Reticulum (rns + lxmf) setup with a small loader window while
+ * Dev-only: first-run Reticulum setup with a small loader window while
  * scripts/ensure-reticulum-for-dev.mjs runs (get-pip + pip install).
  */
 
@@ -8,59 +8,31 @@ import { app, BrowserWindow, dialog } from 'electron';
 import electronIsDev from 'electron-is-dev';
 import fs from 'fs';
 import path from 'path';
+import { DEV_RETICULUM_SOURCE_DIR } from './reticulum-daemon';
 
 const PROGRESS_PREFIX = '__RET_ENSURE__:';
-const RETICULUM_REQUIRED_SOURCE = 'github.com/Philreact/Reticulum';
 
 function resourcesDir(): string {
   return path.join(__dirname, '..', '..', 'resources');
 }
 
-function canImportModule(py: string, module: string, shell: boolean): boolean {
-  const r = spawnSync(py, ['-c', `import ${module}`], {
-    encoding: 'utf8',
-    windowsHide: true,
-    shell,
-  });
-  return r.status === 0;
-}
-
-function canImportRequiredReticulum(py: string, shell: boolean): boolean {
-  const code = `
-import importlib.metadata as md
-try:
-    import RNS
-    dist = md.distribution("rns")
-    direct = dist.read_text("direct_url.json") or ""
-    raise SystemExit(0 if "${RETICULUM_REQUIRED_SOURCE}" in direct else 1)
-except Exception:
-    raise SystemExit(1)
-`;
-  const r = spawnSync(py, ['-c', code], {
-    encoding: 'utf8',
-    windowsHide: true,
-    shell,
-  });
-  return r.status === 0;
-}
-
-function hasRequiredGameWebSockets(py: string, shell: boolean): boolean {
-  const r = spawnSync(
-    py,
-    [
-      '-c',
-      'import websockets; raise SystemExit(0 if websockets.__version__ == "14.2" else 1)',
-    ],
-    {
-      encoding: 'utf8',
+/** What scripts/ensure-reticulum-for-dev.mjs asks as well. */
+function isReticulumReady(py: string, shell: boolean): boolean {
+  const electronRoot = path.join(__dirname, '..', '..');
+  const args = [
+    path.join(electronRoot, 'reticulum', 'prepare.py'),
+    '--check',
+    DEV_RETICULUM_SOURCE_DIR,
+  ];
+  return (
+    spawnSync(py, shell ? args.map((arg) => `"${arg}"`) : args, {
       windowsHide: true,
       shell,
-    }
+    }).status === 0
   );
-  return r.status === 0;
 }
 
-/** Same fast checks as ensure-reticulum-for-dev.mjs (keep in sync). */
+/** The same order as in ensure-reticulum-for-dev.mjs (keep in sync). */
 export function needsDevReticulumEnsure(): boolean {
   if (!electronIsDev) return false;
   if (process.env.QORTAL_RETICULUM_SKIP_ENSURE === '1') return false;
@@ -75,35 +47,15 @@ export function needsDevReticulumEnsure(): boolean {
           path.join(res, 'reticulum-runtime', 'venv', 'bin', 'python'),
         ];
 
-  for (const py of venvCandidates) {
-    if (!py || !fs.existsSync(py)) continue;
-    if (!canImportRequiredReticulum(py, false)) return true;
-    if (
-      canImportModule(py, 'LXMF', false) &&
-      hasRequiredGameWebSockets(py, false)
-    ) {
-      return false;
-    }
-    return true;
-  }
+  const venv = venvCandidates.find((py) => fs.existsSync(py));
+  if (venv) return !isReticulumReady(venv, false);
 
   const names =
     process.platform === 'win32'
       ? ['python', 'python3']
       : ['python3', 'python'];
   const shell = process.platform === 'win32';
-  for (const name of names) {
-    if (!canImportRequiredReticulum(name, shell)) continue;
-    if (
-      canImportModule(name, 'LXMF', shell) &&
-      hasRequiredGameWebSockets(name, shell)
-    ) {
-      return false;
-    }
-    return true;
-  }
-
-  return true;
+  return !names.some((name) => isReticulumReady(name, shell));
 }
 
 function loaderHtml(): string {
@@ -137,8 +89,7 @@ const STATUS_MAP: Record<string, string> = {
   get_pip_check: 'Checking Python environment…',
   get_pip_download: 'Downloading Python tooling…',
   get_pip_run: 'Installing pip…',
-  pip_install_rns:
-    'Installing Qortal Reticulum runtime, LXMF, and game transport…',
+  pip_install_rns: 'Installing Reticulum and what it needs…',
   done: 'Done.',
 };
 
@@ -238,8 +189,7 @@ export async function runDevReticulumEnsureIfNeeded(): Promise<boolean> {
         await dialog.showMessageBox({
           type: 'error',
           title: 'Reticulum setup failed',
-          message:
-            'Could not install Reticulum, LXMF, and the game transport automatically.',
+          message: 'Could not install Reticulum automatically.',
           detail: `${stderrBuf.trim().slice(-1800) || `Process exited with code ${code}.`}
 
 You need Python 3.9+ on PATH and a working internet connection.

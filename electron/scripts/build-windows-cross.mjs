@@ -168,18 +168,6 @@ export async function buildWindowsCross() {
   run('npm', ['run', 'build:private-transport'], electron);
   const runtime = path.join(electron, '.build/cross-reticulum');
   fs.mkdirSync(runtime, { recursive: true });
-  const reticulumCommit = run(
-    'git',
-    [
-      'ls-remote',
-      'https://github.com/Philreact/Reticulum.git',
-      'refs/heads/master',
-    ],
-    root,
-    true
-  ).split(/\s/)[0];
-  if (!/^[a-f\d]{40}$/.test(reticulumCommit))
-    throw new Error('Cannot resolve Reticulum source revision.');
   run(
     'wine',
     [
@@ -188,11 +176,7 @@ export async function buildWindowsCross() {
       '--output-dir',
       winPath(runtime),
     ],
-    electron,
-    false,
-    {
-      QORTAL_RETICULUM_PIP_PACKAGE: `https://github.com/Philreact/Reticulum/archive/${reticulumCommit}.zip`,
-    }
+    electron
   );
   const sqlite = path.join(electron, 'node_modules/better-sqlite3/prebuilds');
   for (const name of fs.readdirSync(sqlite))
@@ -333,7 +317,11 @@ export async function buildWindowsCross() {
     go: run('go', ['version'], root, true),
     wine: wineVersion,
     python: py,
-    reticulumCommit,
+    reticulum: JSON.parse(
+      fs
+        .readFileSync(path.join(runtime, 'BUNDLE_READY'), 'utf8')
+        .match(/^reticulum_metadata=(.*)$/m)[1]
+    ),
     nativeSmoke: native,
     ffmpeg: { recipe: ffmpegRecipe, sha256: mediaHashes },
     artifacts,

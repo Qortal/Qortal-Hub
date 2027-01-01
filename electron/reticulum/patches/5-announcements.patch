@@ -1,0 +1,64 @@
+Announcements in the same second are not lost.
+
+Reticulum puts off the second and drops the third. One that goes to a single
+interface is sent, and of several that wait the newest one is. None is sent past
+one that still waits for its stamp, and nobody waits for a better stamp.
+
+--- a/RNS/Destination.py
++++ b/RNS/Destination.py
+@@ -183,6 +183,8 @@ class Destination:
+         self.latest_ratchet_id = None
+         self.__enforce_ratchets = False
+         self.timebase_deferred_waiting = False
++        self.deferred_app_data = None  # Qortal patch
++        self.announces_waiting = False # Qortal patch
+         self.announce_timebase = 0
+         self.mtu = 0
+ 
+@@ -265,9 +267,13 @@ class Destination:
+ 
+         return False
+ 
++    # Qortal patch: whether it has the stamp it is going to announce with.
++    def stamped(self):
++        return self.stamp != None and self.stamp_value != None and self.stamp_value >= quantize_cost(self.target_value)
++
+     def _await_stamp(self):
+         with self.stamp_generation_lock:
+-            if self.stamp == None or self.stamp_value == None or self.stamp_value < quantize_cost(self.target_value):
++            if not self.stamped():
+                 stamp_entry = load_destination_stamp(self.hash, self.stamp_material(), self.target_value)
+                 if stamp_entry != None: self.stamp, self.stamp_value = stamp_entry
+                 else:
+@@ -296,21 +302,26 @@ class Destination:
+         if self.type != Destination.SINGLE:  raise TypeError("Only SINGLE destination types can be announced")
+         if self.direction != Destination.IN: raise TypeError("Only IN destination types can be announced")
+ 
+-        if not path_response and send and int(time.time()) <= self.announce_timebase:
+-            if self.timebase_deferred_waiting: RNS.log(f"Timebase-equivalent announce emission with already deferred announce attempted on {self}, dropping", RNS.LOG_WARNING)
+-            else:
++        # Qortal patch: only for the same second, not until a clock that was set
++        # back has caught up, and not for an announce over one interface alone,
++        # as the others don't hear it. Of several that wait the newest is sent.
++        if not path_response and send and attached_interface == None and int(time.time()) == self.announce_timebase:
++            self.deferred_app_data = app_data
++            if not self.timebase_deferred_waiting:
+                 RNS.log(f"Timebase-equivalent announce emission attempted on {self}, deferring", RNS.LOG_DEBUG) if RNS.sl(RNS.LOG_DEBUG) else None
+                 self.timebase_deferred_waiting = True
+                 def job():
+                     time.sleep(2.5)
+-                    try: self.announce(app_data=app_data, path_response=path_response, attached_interface=attached_interface, tag=tag)
++                    try: self.announce(app_data=self.deferred_app_data, tag=tag)
+                     except Exception as e: RNS.log(f"Error while processing timebase-deferred announce: {e}", RNS.LOG_ERROR)
+                     finally: self.timebase_deferred_waiting = False
+                 threading.Thread(target=job, daemon=True).start()
+ 
+             return
+ 
+-        if send and RNS.Transport.STAMP_DESTINATIONS and self.stamp == None:
++        # Qortal patch: nobody who announces waits for a better stamp either, and
++        # an announce doesn't overtake one that waits for its stamp.
++        if send and RNS.Transport.STAMP_DESTINATIONS and (self.announces_waiting or not self.stamped()):
+             # If no stamp is available, queue for background generation
+             # and announce emission once ready.
+             RNS.Transport.enqueue_stamped_announce(self, app_data=app_data, path_response=path_response,

@@ -1,0 +1,35 @@
+A busy hub is read again after twelve seconds at the latest.
+
+It was left alone for 48 times the time since the last look at it, which after
+the computer had slept was days.
+
+--- a/RNS/Interfaces/BackboneInterface.py
++++ b/RNS/Interfaces/BackboneInterface.py
+@@ -61,6 +61,7 @@ class BackboneInterface(Interface):
+     DP_IC_INTERVAL      = 0.250
+     DP_IC_TRIGGER       = 1.5
+     DP_IC_RCVBUF        = 32768
++    DP_IC_MAX_HOLD      = 12.0 # Qortal patch: seconds
+     DP_IC_IF_HEADROOM   = 32
+     DP_IC_PENALTY       = 1.5
+     DP_EC_INTERVAL      = 1.0
+@@ -345,7 +346,7 @@ class BackboneInterface(Interface):
+                 data  = selected.dp_ingress_bytes
+                 pkts  = selected.dp_ingress_packets
+                 alloc = 1/((max(len(interfaces), BackboneInterface.DP_IC_IF_HEADROOM))*BackboneInterface.DP_IC_PENALTY)
+-                hold = (avail/max(avail*alloc, 1))*span
++                hold = min((avail/max(avail*alloc, 1))*span, BackboneInterface.DP_IC_MAX_HOLD) # Qortal patch: as below
+ 
+                 if BackboneInterface.__throttle_ingress(selected, hold=hold):
+                     taken = time.time()-st
+@@ -477,7 +478,9 @@ class BackboneInterface(Interface):
+                                     data  = selected.dp_ingress_bytes
+                                     pkts  = selected.dp_ingress_packets
+                                     alloc = 1/((max(len(interfaces), BackboneInterface.DP_IC_IF_HEADROOM))*BackboneInterface.DP_IC_PENALTY)
+-                                    hold = (avail/max(avail*alloc, 1))*span
++                                    # Qortal patch: 48 times the time since the last look, which on a
++                                    # computer that slept meanwhile is a day.
++                                    hold = min((avail/max(avail*alloc, 1))*span, BackboneInterface.DP_IC_MAX_HOLD)
+ 
+                                     if BackboneInterface.__throttle_ingress(selected, hold=hold):
+                                         taken = time.time()-st

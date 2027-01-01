@@ -1,0 +1,53 @@
+Packets of a link can go through a dispatcher of the app.
+
+Reticulum starts a thread for each link and drops packets when it falls behind.
+The bridge has lanes of its own, with a limit and an order for each kind.
+
+--- a/RNS/Link.py
++++ b/RNS/Link.py
+@@ -261,6 +261,8 @@ class Link:
+         self.pending_packets    = deque(maxlen=self.packet_max_pending)
+         self.callback_condition = threading.Condition()
+         self.callback_thread    = None
++        # Qortal patch: see set_packet_callback_dispatcher()
++        self.packet_callback_dispatcher = None
+         self.inbound_dropped    = 0
+         self.last_inbound = 0
+         self.last_outbound = 0
+@@ -1067,7 +1069,13 @@ class Link:
+                         if plaintext != None:
+                             self.__update_phy_stats(packet, query_shared=True)
+ 
+-                            if self.callbacks.packet != None:
++                            if self.callbacks.packet != None and self.packet_callback_dispatcher != None:
++                                try: self.packet_callback_dispatcher(self.callbacks.packet, plaintext, packet)
++                                except Exception as e:
++                                    RNS.log(f"Packet callback dispatcher failed on {self}: {e}; falling back to direct callback thread", RNS.LOG_ERROR)
++                                    threading.Thread(target=self.callbacks.packet, args=(plaintext, packet), daemon=True).start()
++
++                            elif self.callbacks.packet != None:
+                                 with self.callback_condition:
+                                     if not self.callback_thread:
+                                         self.callback_thread = threading.Thread(target=self.__callback_loop, daemon=True)
+@@ -1338,6 +1346,21 @@ class Link:
+         """
+         self.callbacks.packet = callback
+ 
++    # Qortal patch: the app hands packets on in lanes of its own, with a limit and
++    # an order for each kind. RNS's own thread for each link wakes five times a
++    # second for as long as the link is open.
++    def set_packet_callback_dispatcher(self, dispatcher):
++        """
++        Set an optional dispatcher for incoming packet callbacks. The
++        dispatcher is called as ``dispatcher(callback, data, packet)`` and can
++        enqueue work on an application-owned bounded executor.
++
++        Passing ``None`` restores the default behaviour.
++        """
++        if dispatcher != None and not callable(dispatcher):
++            raise TypeError("Packet callback dispatcher must be callable or None")
++        self.packet_callback_dispatcher = dispatcher
++
+     def set_resource_callback(self, callback):
+         """
+         Registers a function to be called when a resource has been
