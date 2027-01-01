@@ -27,6 +27,13 @@ HELPER_VARIABLE = "QORTAL_STAMPS_HELPER"
 _LONG_SEARCH = 20 * 256
 # A helper that ended so often is of no use here.
 _MOST_ENDS = 3
+# A search waits in steps of this. Steps are counted, and not the time: a computer
+# that slept has made none.
+_STEP_SECONDS = 0.2
+# After so many without an answer the helper is asked for a sign of life, which takes
+# it no work, and after as many again it is ended. One that never answered anything
+# is of no use: a program from before it made stamps starts too, and waits.
+_SILENT_STEPS = 75
 
 
 def _log(text):
@@ -50,6 +57,7 @@ class _Helper:
         self._searches = {}
         self._process = None
         self._ends = 0
+        self._has_answered = False
 
     def _start(self):
         self._process = subprocess.Popen(
@@ -69,6 +77,7 @@ class _Helper:
                 continue
             with self._lock:
                 search = self._searches.pop(answer.get("id"), None)
+                self._has_answered = self._has_answered or search is not None
             if search:
                 search.answer = answer
                 search.done.set()
@@ -86,6 +95,27 @@ class _Helper:
         self._process.stdin.write(json.dumps(message).encode() + b"\n")
         self._process.stdin.flush()
 
+    def _sign_of_life(self):
+        """Asks for one. A question without a target is answered at once, with an error."""
+        sign = _Search()
+        with self._lock:
+            if self._process is None:
+                sign.done.set()
+                return sign
+            number = next(self._numbers)
+            self._searches[number] = sign
+            try:
+                self._write({"id": number})
+            except OSError:
+                pass  # _read() ends all searches
+        return sign
+
+    def _end(self, process):
+        self._log("the helper for stamps doesn't answer")
+        if not self._has_answered:
+            self._ends = _MOST_ENDS
+        process.kill()  # _read() ends all searches
+
     def search(self, go_on, material, target, **request):
         """The answer, with "stamp" in it if there is one. None when the helper is of no use."""
         search = _Search()
@@ -96,6 +126,7 @@ class _Helper:
             try:
                 if self._process is None:
                     self._start()
+                process = self._process
                 self._searches[number] = search
                 self._write(dict(
                     request, id=number, material=base64.b64encode(material).decode(),
@@ -107,7 +138,15 @@ class _Helper:
                 self._log(f"no helper for stamps: {exc}")
                 return None
         cancelled = False
-        while not search.done.wait(0.2):
+        silent, sign = 0, None
+        while not search.done.wait(_STEP_SECONDS):
+            silent += 1
+            if sign is not None and sign.done.is_set():
+                silent, sign = 0, None
+            elif silent == _SILENT_STEPS:
+                sign = self._sign_of_life()
+            elif silent == 2 * _SILENT_STEPS:
+                self._end(process)
             if not cancelled and not go_on():
                 cancelled = True
                 with self._lock:

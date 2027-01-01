@@ -37,6 +37,15 @@ for line in sys.stdin:
         print(json.dumps({"id": asked["cancel"], "error": "cancelled"}), flush=True)
         continue
     kind = %r
+    if kind == "older":
+        print(json.dumps({"requestId": "", "ok": False}), flush=True)
+        continue
+    if "target" not in asked:
+        print(json.dumps({"id": asked["id"], "error": "the target has to be 32 bytes"}), flush=True)
+        continue
+    if kind == "hangs" and asked["long"]:
+        import time
+        time.sleep(3600)
     if kind == "ends":
         sys.exit()
     material, target = (base64.b64decode(asked[name]) for name in ("material", "target"))
@@ -119,6 +128,48 @@ class StampsTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(len(self.own), 5)
         self.assertEqual(self.starts(), qortal_stamps._MOST_ENDS, "tried over and over")
+
+    def test_python_searches_where_the_helper_is_an_older_one(self):
+        self.set_up("older")
+        with mock.patch.object(qortal_stamps, "_STEP_SECONDS", 0.01):
+            for number in range(2):
+                self.assertTrue(self.generated(bytes([number]), 4))
+        self.assertEqual(len(self.own), 2)
+        self.assertEqual(self.starts(), 1, "it was waited for once more")
+
+    def test_a_helper_that_hangs_is_started_again(self):
+        self.set_up("hangs")
+        with mock.patch.object(qortal_stamps, "_STEP_SECONDS", 0.02):
+            self.assertTrue(self.generated(b"first", 4))
+            with mock.patch.object(qortal_stamps, "_LONG_SEARCH", 0):
+                self.assertTrue(self.generated(b"second", 4))
+            self.assertEqual(len(self.own), 1)
+            self.assertTrue(self.generated(b"third", 4))
+        self.assertEqual((len(self.own), self.starts()), (1, 2))
+
+    def test_a_long_search_is_not_a_helper_that_hangs(self):
+        self.set_up("waits")
+        done = []
+        search = threading.Thread(
+            target=lambda: done.append(Stamps.generate_stamp(b"long", 21, expand_rounds=0, size=14)), daemon=True)
+        with mock.patch.object(qortal_stamps, "_STEP_SECONDS", 0.01):
+            self.assertTrue(self.generated(b"short", 4))
+            search.start()
+            search.join(5)
+            self.assertEqual(done, [])
+            Stamps.cancel_work(b"long")
+            search.join(10)
+        self.assertEqual((done, self.starts()), ([(None, None)], 1))
+
+    def generated(self, material, cost):
+        """In a thread: one that waits for ever fails this test alone."""
+        made = []
+        search = threading.Thread(
+            target=lambda: made.append(Stamps.generate_stamp(material, cost, expand_rounds=0, size=14)[0]),
+            daemon=True)
+        search.start()
+        search.join(20)
+        return made and made[0]
 
     def test_what_the_helper_says_is_checked(self):
         self.set_up("lies")
