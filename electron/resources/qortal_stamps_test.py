@@ -24,7 +24,10 @@ from RNS.Utilities import rnsd
 
 import qortal_stamps
 
-HELPER = '''#!%s
+# sh starts Python, because a folder with a space in its name can't stand behind
+# #!, and Python reads the second line as a text.
+HELPER = '''#!/bin/sh
+"exec" "%s" "$0" "$@"
 import base64, json, os, sys
 sys.path[:0] = %r
 import RNS
